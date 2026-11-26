@@ -112,7 +112,6 @@ cases! {
     write_delete_decides_rows:
         assert_eq!(deleted("delete from t where a in (select k from s)"), ["s.k -> t.a rows", "s.k -> t.b rows"]);
     write_delete_own_condition: lacks(&deleted("delete from t where b < 0"), |line| line.contains(" -> "));
-    #[ignore = "plan 017, step 3"]
     write_steps_of_ctes: assert_eq!(stepped(&[("s", &["id", "flag"])], CTES)[..2],
         [vec!["cte a 1:23", "cte b 1:54"], vec!["s.flag -> t.id rows", "s.id -> t.id copy"]]);
     write_unnamed_output: traces(&[("s", &["a"])], "select a + 1 from s", &["refused unnamed_column"]);

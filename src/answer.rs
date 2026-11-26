@@ -13,7 +13,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End};
 use crate::relation::{Name, RelationName, one_line};
-use crate::write::{Outputs, Piece, Reach, Write};
+use crate::write::{Outputs, Piece, Reach, Step, Write};
 
 /// The answer to one write.
 #[derive(Serialize)]
@@ -21,6 +21,8 @@ pub struct Answer {
     write: String,
     /// The output columns, when they are all known and the write is not refused.
     pub columns: Option<Vec<Name>>,
+    /// The steps of its query, in the order of their places; none when it is refused.
+    pub steps: Vec<Step>,
     pub edges: Vec<Edge>,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
@@ -109,8 +111,14 @@ impl Answer {
         dialect: Dialect,
         defaults: &[Name],
     ) -> (Answer, bool) {
-        let answer =
-            Answer { write: write.id.clone(), columns: None, edges: Vec::new(), gaps: Vec::new(), refusal: None };
+        let answer = Answer {
+            write: write.id.clone(),
+            columns: None,
+            steps: Vec::new(),
+            edges: Vec::new(),
+            gaps: Vec::new(),
+            refusal: None,
+        };
         let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults) {
             Ok(read) => read,
             Err(refusal) => {
@@ -124,14 +132,16 @@ impl Answer {
         if replaces {
             return (answers.next().expect("a replace write is one piece"), true);
         }
-        let (mut edges, mut gaps) = (Vec::new(), Vec::new());
+        let (mut edges, mut gaps, mut steps) = (Vec::new(), Vec::new(), Vec::<Step>::new());
         for piece in answers {
             if piece.refusal.is_some() {
                 return (piece, false);
             }
             edges.extend(piece.edges);
             gaps.extend(piece.gaps);
+            steps.extend(piece.steps);
         }
+        let steps = Step::merged(steps);
         // A contribute write's columns are its target's that its pieces map onto, in the
         // target's order, or, the target unknown, a gap for it and those that the statement
         // names; its edges are ordered by them, one per pair of columns, of the first kind.
@@ -147,7 +157,7 @@ impl Answer {
         let ends = End::of_columns(target, &columns);
         let placed = edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge));
         let edges = Edge::ordered(placed.collect());
-        (Answer { columns: known.map(|_| columns), edges, ..answer }.ended(gaps), false)
+        (Answer { columns: known.map(|_| columns), steps, edges, ..answer }.ended(gaps), false)
     }
 
     /// The answer to `piece`, one of `write`'s, whose target is `target`, which the statement
@@ -162,14 +172,22 @@ impl Answer {
         dialect: Dialect,
         defaults: &[Name],
     ) -> Answer {
-        let answer =
-            Answer { write: write.id.clone(), columns: None, edges: Vec::new(), gaps: Vec::new(), refusal: None };
+        let answer = Answer {
+            write: write.id.clone(),
+            columns: None,
+            steps: Vec::new(),
+            edges: Vec::new(),
+            gaps: Vec::new(),
+            refusal: None,
+        };
         let sql = &piece.text;
         let query = match Write::query(sql, dialect) {
             Ok(query) => query,
             Err(refusal) => return answer.refused(refusal),
         };
-        let reach = Reach::of(sql, &query, catalog, dialect, defaults);
+        let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
+        let reach = Reach::of(sql, &query, tree, catalog, dialect, defaults);
+        let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
         let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
         let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).collect();
@@ -265,7 +283,7 @@ impl Answer {
 
     /// This answer refused, with nothing traced.
     fn refused(self, refusal: Refusal) -> Answer {
-        Answer { columns: None, edges: Vec::new(), gaps: Vec::new(), refusal: Some(refusal), ..self }
+        Answer { columns: None, steps: Vec::new(), edges: Vec::new(), gaps: Vec::new(), refusal: Some(refusal), ..self }
     }
 
     /// This answer with `gaps`, in their order, each once.
