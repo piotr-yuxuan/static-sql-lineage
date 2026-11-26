@@ -15,7 +15,7 @@ use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_
 use polyglot_sql::{
     ColumnUseContext, LineageNode, SetOperator, Token, TokenType, generate, lineage_at_with_schema, parse_one,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
@@ -76,12 +76,40 @@ pub struct Key {
 }
 
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
-/// output columns map by position, or none where its query names them; and whether it
-/// reads the target's own row, whose conditions then give no edge.
+/// output columns map by position, or none where its query names them; whether it reads
+/// the target's own row, whose conditions then give no edge; and its tree in the
+/// statement, before generation, none where its text is the statement's.
 pub struct Piece {
     pub text: String,
     pub columns: Option<Vec<Name>>,
     pub own: bool,
+    pub tree: Option<Expression>,
+}
+
+/// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
+/// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
+/// the write spells it; its place in the write's SQL, none where its own scope writes no
+/// name; the offset of that place, by which a script places it in its file; and the path
+/// of its scope, as [`scopes`] writes it.
+#[derive(Clone, Serialize)]
+pub struct Step {
+    pub kind: &'static str,
+    pub name: Option<Name>,
+    pub place: Option<Place>,
+    #[serde(skip)]
+    pub at: Option<usize>,
+    #[serde(skip)]
+    scope: String,
+}
+
+impl Step {
+    /// `steps`, those of one or more pieces of a write, in the order of their places, those
+    /// without one last; each step that several pieces hold, as a `MERGE`'s source, once.
+    pub fn merged(mut steps: Vec<Step>) -> Vec<Step> {
+        steps.sort_by_cached_key(|step| (step.at.is_none(), step.at, step.scope.clone()));
+        steps.dedup_by(|one, other| (one.at, &one.scope) == (other.at, &other.scope));
+        steps
+    }
 }
 
 /// The columns of a piece as its statement names them: a replace write's column list,
@@ -119,6 +147,13 @@ impl Place {
 impl fmt::Display for Place {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{}:{}", self.line, self.column)
+    }
+}
+
+impl Serialize for Place {
+    /// As it displays, `<line>:<column>`.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -168,7 +203,8 @@ impl Write {
             if !reading.replaces && columns.is_none() {
                 continue;
             }
-            pieces.push(Piece { text: Write::text(tree.as_ref(), &self.sql, dialect)?, columns, own: reading.own });
+            let text = Write::text(tree.as_ref(), &self.sql, dialect)?;
+            pieces.push(Piece { text, columns, own: reading.own, tree });
         }
         Ok((found, reading.replaces, pieces))
     }
@@ -573,8 +609,9 @@ impl Write {
 /// whether its outermost query does, and whether it holds an `INTERSECT` or an `EXCEPT`;
 /// which CTEs of its outermost `WITH` that query reads, directly or through others of that
 /// `WITH`; the holders of its subqueries; the keys that its joins merge, if their sides are
-/// told; and, once [`Reach::with_lineage`] gives them, the places of its output columns and
-/// the engine's lineage of each, where the write needs it.
+/// told; its steps, in the order of their places; and, once
+/// [`Reach::with_lineage`] gives them, the places of its output columns and the engine's
+/// lineage of each, where the write needs it.
 pub struct Reach {
     pub relations: Vec<RelationName>,
     limited: bool,
@@ -584,6 +621,7 @@ pub struct Reach {
     pub order: Vec<usize>,
     holders: Vec<(String, Option<Holder>)>,
     keys: Option<Vec<Key>>,
+    pub steps: Vec<Step>,
     lineage: Vec<Option<LineageNode>>,
 }
 
@@ -592,11 +630,67 @@ impl Reach {
     /// are known: its relations, as [`Write::relations`] finds them, the holders of its
     /// subqueries, as [`Write::holders`] finds them, and the keys that its joins merge
     /// against `catalog`, as [`Write::keys`] finds them, all three from the one reading of
-    /// its scopes. A CTE is matched by its name under the dialect.
-    pub fn of<'q>(sql: &str, query: &'q Expression, catalog: &Catalog, dialect: Dialect, defaults: &[Name]) -> Reach {
+    /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
+    /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
+    /// path for path, else from its own scopes: each scope but the root and a table
+    /// function's, a CTE placed at its name, any other step at the `SELECT` that opens it,
+    /// the nearest before the first column, alias or relation name that its own scope, or
+    /// its first branch's, writes, not inside parentheses that close before that name.
+    pub fn of<'q>(
+        sql: &str,
+        query: &'q Expression,
+        tree: Option<(&str, &Expression)>,
+        catalog: &Catalog,
+        dialect: Dialect,
+        defaults: &[Name],
+    ) -> Reach {
+        let (text, tree) = tree.map_or((sql, None), |(text, tree)| (text, Some(build_scope(tree))));
         let sql: Vec<char> = sql.chars().collect();
         let root = build_scope(query);
         let all = scopes(&root, &sql, dialect);
+        let (statement, tokens) = (text.chars().collect::<Vec<char>>(), dialect.tokens(text).unwrap_or_default());
+        let starts = Place::starts(&statement);
+        // The `SELECT` that opens the scope whose first name is at `offset`.
+        let opens = |offset: usize| {
+            let mut depth = 0;
+            let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
+            let mut found = before.filter(|token| {
+                depth += nesting(token);
+                depth >= 0 && token.token_type == TokenType::Select
+            });
+            found.next().map(|token| token.span.start)
+        };
+        let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
+            let kind = match scope_steps(&path).last()?.1 {
+                "ctes" => "cte",
+                "derived" => "derived_table",
+                "subqueries" => "subquery",
+                "branches" => "branch",
+                _ => return None,
+            };
+            let mut first = scope;
+            while let Some(branch) = first.union_scopes.first() {
+                first = branch;
+            }
+            let written = match query_of(first) {
+                Expression::Subquery(subquery) => &subquery.this,
+                query => query,
+            };
+            let names = walk_in_scope(written, false).filter_map(|node| match node {
+                Expression::Column(column) => column.span.or(column.name.span),
+                Expression::Table(table) => table.name.span,
+                Expression::Alias(alias) => alias.alias.span,
+                _ => None,
+            });
+            let at = match &scope.expression {
+                Expression::Cte(cte) => cte.alias.span.map(|span| span.start),
+                _ => names.map(|span| span.start).min().and_then(opens),
+            };
+            let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
+            Some(Step { kind, name, place: at.map(|at| Place::at(&starts, at)), at, scope: path })
+        };
+        let stated = tree.as_ref().map(|root| scopes(root, &statement, dialect));
+        let steps = Step::merged(stated.unwrap_or_else(|| all.clone()).into_iter().filter_map(step).collect());
         let relations = Write::relations(&all, &sql, query, dialect, defaults);
         let limited = |select: &Select| {
             select.limit.is_some() || select.offset.is_some() || select.fetch.is_some() || select.top.is_some()
@@ -637,8 +731,8 @@ impl Reach {
             }
         }
         let limited = query.dfs().any(|node| matches!(node, Expression::Select(select) if limited(select)));
-        let (order, lineage) = (Vec::new(), Vec::new());
-        Reach { relations, limited: limited || outermost, outermost, filtering, read, order, holders, keys, lineage }
+        let (order, lineage, limited) = (Vec::new(), Vec::new(), limited || outermost);
+        Reach { relations, limited, outermost, filtering, read, order, holders, keys, steps, lineage }
     }
 
     /// This reach with the places of the output columns, whose projections `order`

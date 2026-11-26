@@ -135,6 +135,7 @@ response to the request above:
     {
       "write": "model.shop.stg_orders",
       "columns": ["order_id", "amount"],
+      "steps": [],
       "edges": [
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
          "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "rows"},
@@ -149,6 +150,7 @@ response to the request above:
     {
       "write": "model.shop.orders",
       "columns": ["order_id", "method"],
+      "steps": [],
       "edges": [
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
          "child": {"relation": "ORDERS", "column": "order_id"}, "kind": "copy"},
