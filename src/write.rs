@@ -107,6 +107,13 @@ impl Place {
         let line = starts.partition_point(|start| *start <= offset);
         Place { line, column: offset - starts[line - 1] + 1 }
     }
+
+    /// Where each line of `chars` starts, as [`Place::at`] reads them: a `\n` ends one, so a
+    /// `\r` is its last column.
+    pub fn starts(chars: &[char]) -> Vec<usize> {
+        let ends = chars.iter().enumerate().filter(|(_, char)| **char == '\n');
+        std::iter::once(0).chain(ends.map(|(at, _)| at + 1)).collect()
+    }
 }
 
 impl fmt::Display for Place {

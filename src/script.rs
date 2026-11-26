@@ -160,10 +160,7 @@ impl Script {
             }
         };
         let chars: Vec<char> = text.chars().collect();
-        // Where each line starts: a `\n` ends one, so a `\r` is its last column.
-        let starts: Vec<usize> = std::iter::once(0)
-            .chain(chars.iter().enumerate().filter(|(_, char)| **char == '\n').map(|(at, _)| at + 1))
-            .collect();
+        let starts = Place::starts(&chars);
         let first = |at: usize| at == 0 || chars[tokens[at - 1].span.end..tokens[at].span.start].contains(&'\n');
         let tsql = dialect == Dialect::Tsql;
         // Whether `token` is one of T-SQL's first words of statements.
