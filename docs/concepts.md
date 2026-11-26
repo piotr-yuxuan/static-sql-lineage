@@ -124,6 +124,9 @@ have. A reject scenario names an answer that must not be given.
   `<path>:<line>:<column>`.
 - part, location: where the write and each of its clauses start, each a place: a line
   and a column, both from 1, counted in characters, in the SQL text that holds them.
+- part, step: a CTE, a derived table, a subquery or a branch of a set operation inside
+  the write's query, with its kind, its name where it has one, as the write spells it,
+  and its place. A step belongs to its write alone and is never a relation.
 - not: the relation, which may have several writes or none. Not a statement that reads
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
@@ -162,6 +165,10 @@ have. A reject scenario names an answer that must not be given.
   `delete from t where a in (select k from s)`: the edges `s.k -> t.a` and
   `s.k -> t.b`, `rows`; no gap.
 - reject `write.delete-own-condition`: for `delete from t where b < 0`, any edge.
+- accept `write.steps-of-ctes`: query
+  `with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
+  the steps `a`, a CTE at 1:23, and `b`, a CTE at 1:54; the edges `s.id -> t.id`,
+  `copy`, and `s.flag -> t.id`, `rows`; no gap.
 
 ## Edge
 
@@ -188,10 +195,10 @@ have. A reject scenario names an answer that must not be given.
   scalar subquery, is carried over from the proof of concept as tests, which are its
   home (`decisions.md`, R7).
 - not: the dependency of one relation on another as a whole, which belongs to the
-  graph and holds whether or not a column flows. Not a step through a CTE or a
-  subquery. No edge comes from a column read only by `ORDER BY` without a limit or by
-  `DISTINCT`, nor from a literal, `count(*)` or `current_date`, which have no parent
-  column.
+  graph and holds whether or not a column flows. A step is never an end; an edge's
+  paths name the steps between its ends. No edge comes from a column read only by
+  `ORDER BY` without a limit or by `DISTINCT`, nor from a literal, `count(*)` or
+  `current_date`, which have no parent column.
 - avoid: link, flow, dependency, mapping.
 - home: `Edge`, `End`, `Kind`.
 - operations:
@@ -209,6 +216,27 @@ have. A reject scenario names an answer that must not be given.
 - accept `edge.order-without-limit`: query `select a from s order by b`: the edge
   `s.a -> t.a`, `copy`; no gap.
 - reject `edge.order-is-rows`: for that query, any edge from `s.b`.
+- accept `edge.path-through-ctes`: for the query of `write.steps-of-ctes`, the edge
+  `s.id -> t.id`, `copy`, whose path is `a.id` (`copy`), `b.id` (`copy`), and the edge
+  `s.flag -> t.id`, `rows`, whose path is `a.flag` (`copy`), `b.id` (`rows`); no gap.
+- accept `edge.path-through-derived-table`: query
+  `select x from (select id as x from s) d`: the step `d`, a derived table at 1:33, and
+  the edge `s.id -> t.x`, `copy`, whose path is `d.x` (`copy`); no gap.
+- accept `edge.paths-of-a-union`: query `select id from s union all select id from u`:
+  two steps, branches at 1:18 and 1:45, and the edges `s.id -> t.id` and `u.id -> t.id`,
+  `copy`, each with one path, the `id` of its own branch (`copy`); no gap.
+- accept `edge.path-through-subquery`: query
+  `select id from s where id in (select k from u)`: the step, a subquery at 1:48; the
+  edge `s.id -> t.id`, `copy`, with no path, and the edge `u.k -> t.id`, `rows`, whose
+  path is the subquery's `k` (`copy`); no gap.
+- accept `edge.path-through-exists`: query
+  `select id from s where exists (select 1 from u where u.k = s.id)`: the step, a
+  subquery at 1:49; the edges `s.id -> t.id`, `copy`, and `u.k -> t.id`, `rows`, each
+  with one path, the subquery's column, which has no name (`rows`); no gap.
+- reject `edge.path-splits-edge`: query
+  `with a as (select id from s), b as (select id from s) select a.id + b.id as id from a, b`:
+  two edges `s.id -> t.id`, one per path, where there is one, `derive`, with the two
+  paths `a.id` (`copy`) and `b.id` (`copy`).
 
 ## Answer
 
