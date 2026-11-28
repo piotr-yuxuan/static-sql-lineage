@@ -219,19 +219,15 @@ impl Edge {
             path.iter().map(|hop| (hop.step, hop.column.as_ref().map(Name::to_string), hop.kind)).collect::<Vec<_>>()
         };
         let pairs = edges.chunk_by(|(_, one), (_, other)| (&one.parent, &one.child) == (&other.parent, &other.child));
-        pairs
-            .map(|pair| {
-                let mut paths = pair
-                    .iter()
-                    .map(|(_, edge)| edge.paths.clone())
-                    .collect::<Option<Vec<_>>>()
-                    .map(|paths| paths.concat());
-                paths.iter_mut().for_each(|paths| {
-                    paths.sort_by_cached_key(hops);
-                    paths.dedup();
-                });
-                Edge { paths, ..pair[0].1.clone() }
-            })
-            .collect()
+        let merged = pairs.map(|pair| {
+            let paths: Option<Vec<Vec<Vec<Hop>>>> = pair.iter().map(|(_, edge)| edge.paths.clone()).collect();
+            let mut paths = paths.map(|paths| paths.concat());
+            paths.iter_mut().for_each(|paths| {
+                paths.sort_by_cached_key(hops);
+                paths.dedup();
+            });
+            Edge { paths, ..pair[0].1.clone() }
+        });
+        merged.collect()
     }
 }
