@@ -983,7 +983,7 @@ impl Reach {
                 Expression::Subquery(subquery) => &subquery.this,
                 body => body,
             };
-            let (path, ..) = all.iter().find(|(_, scope, _)| scope.expression == *body).ok_or(false)?;
+            let (path, ..) = all.iter().find(|(_, scope, _)| same(&scope.expression, body)).ok_or(false)?;
             let columns = step(path).map(|step| &self.steps[step].columns).ok_or(false)?;
             let at = columns.iter().position(|named| named.as_ref().is_some_and(|named| named.reported_as(column)));
             at.map(|at| (path.clone(), at)).ok_or(false)
@@ -1002,7 +1002,7 @@ impl Reach {
             let read = walk_in_scope(item, false).filter_map(|node| match node {
                 Expression::Column(column) => Some(resolve(path, &column.table.as_ref()?.name, &column.name.name)),
                 Expression::Subquery(subquery) => {
-                    let at = found.subquery_scopes.iter().position(|scope| scope.expression == subquery.this)?;
+                    let at = found.subquery_scopes.iter().position(|scope| same(&scope.expression, &subquery.this))?;
                     Some(Ok((format!("{path}.subqueries[{at}]"), 0)))
                 }
                 _ => None,
@@ -1101,6 +1101,13 @@ fn first_name(query: &Expression) -> Option<usize> {
     names.map(|span| span.start).min()
 }
 
+/// Whether the queries `one` and `other`, of the engine's scopes, are one: equal, an
+/// equality that leaves out where names are written, and with their first names at one
+/// place, which tells apart two queries written alike.
+fn same(one: &Expression, other: &Expression) -> bool {
+    one == other && first_name(one) == first_name(other)
+}
+
 /// Every scope of `root`, the engine's scopes of a query, with its path as the engine
 /// writes it without its steps `expressions[<n>]`, such as `root.ctes[0].subqueries[1]`,
 /// and the name of the CTE or derived table that it is, or is a branch of.
@@ -1114,14 +1121,14 @@ fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &
             ("branches", &scope.union_scopes),
             ("udtfs", &scope.udtf_scopes),
         ];
-        // A derived table's scope keeps its query, which the source that names it holds.
+        // A derived table's scope keeps its query, which the source that names it holds, and
+        // the places of its names, which tell apart two equal queries: the first such source.
         let derived = |child: &Scope| {
-            scope.sources.values().find_map(|source| match &source.expression {
-                Expression::Subquery(subquery) if subquery.this == child.expression => {
-                    Name::of(subquery.alias.as_ref()?, sql, dialect)
-                }
+            let named = scope.sources.values().filter_map(|source| match &source.expression {
+                Expression::Subquery(subquery) if same(&subquery.this, &child.expression) => subquery.alias.as_ref(),
                 _ => None,
-            })
+            });
+            Name::of(named.min_by_key(|alias| alias.span.map(|span| span.start))?, sql, dialect)
         };
         for (kind, children) in kinds {
             pending.extend(children.iter().enumerate().map(|(at, child)| {
