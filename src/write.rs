@@ -1057,12 +1057,10 @@ impl Reach {
         let starts = match used {
             None => vec![Ok(child.clone())],
             Some((path, Some(at))) => {
-                let mut columns = root.expression.dfs().filter_map(|node| match node {
-                    Expression::Column(column) => Some(column),
+                let written = root.expression.dfs().find_map(|node| match node {
+                    Expression::Column(column) if first_name(node) == Some(at) => Some(column),
                     _ => None,
                 });
-                let written =
-                    columns.find(|column| column.span.or(column.name.span).map(|span| span.start) == Some(at));
                 vec![resolve(path, written?)]
             }
             Some((path, None)) => {
