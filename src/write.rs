@@ -829,19 +829,6 @@ impl Reach {
             }
             _ => None,
         };
-        // A step copies when its own expression is a column, aliased or not.
-        let expressed = |node: &LineageNode| {
-            let mut expression = &node.expression;
-            loop {
-                expression = match expression {
-                    Expression::Alias(alias) => &alias.this,
-                    Expression::Paren(paren) => &paren.this,
-                    Expression::Annotated(annotated) => &annotated.this,
-                    Expression::Column(_) => return Kind::Copy,
-                    _ => return Kind::Derive,
-                };
-            }
-        };
         // The kinds of the left and right sides of the key merged into the column of
         // `node`, with the right's relation or CTE: the outermost `SELECT`'s, at the root,
         // or those of the CTE or derived table that its step names; none for no key, and
@@ -887,8 +874,9 @@ impl Reach {
             let sides = sides(node, root)?;
             // A merge's own expression holds its `COALESCE`, which its sides' kinds replace;
             // an expression around the key derives.
-            let own = sides
-                .map_or(own.max(expressed(node)), |(_, _, key)| if key.computed { own.max(Kind::Derive) } else { own });
+            let own = sides.map_or(own.max(expressed(&node.expression)), |(_, _, key)| {
+                if key.computed { own.max(Kind::Derive) } else { own }
+            });
             if leaf(node).as_ref() == Some(parent) {
                 let reference = if crossed { own } else { kind };
                 reached.push(through.map_or(reference, |through| through.max(reference)));
@@ -902,6 +890,20 @@ impl Reach {
             }));
         }
         Some(reached.into_iter().min().unwrap_or(kind))
+    }
+}
+
+/// The kind with which a step's own `expression` gives its column: copy for a column,
+/// aliased or not, derive for anything else.
+fn expressed(mut expression: &Expression) -> Kind {
+    loop {
+        expression = match expression {
+            Expression::Alias(alias) => &alias.this,
+            Expression::Paren(paren) => &paren.this,
+            Expression::Annotated(annotated) => &annotated.this,
+            Expression::Column(_) => return Kind::Copy,
+            _ => return Kind::Derive,
+        };
     }
 }
 
