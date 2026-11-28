@@ -683,10 +683,7 @@ impl Reach {
             let (_, kind) = (kinds.into_iter())
                 .find(|(scoped, _)| Some(*scoped) == scope_steps(&path).last().map(|step| step.1))
                 .filter(|(_, kind)| *kind != "branch" || scope.union_scopes.is_empty())?;
-            let mut first = scope;
-            while let Some(branch) = first.union_scopes.first() {
-                first = branch;
-            }
+            let first = std::iter::successors(Some(scope), |scope| scope.union_scopes.first()).last()?;
             let written = match query_of(first) {
                 Expression::Subquery(subquery) => &subquery.this,
                 query => query,
@@ -1074,10 +1071,7 @@ impl Reach {
         // the output column's value comes, then the rest of that route; else to the step's
         // rows, and from a subquery's to those of the scope whose clause holds it, in turn.
         let holders = std::iter::successors(Some(used.map_or("root", |(path, _)| path)), |holder| {
-            match scope_steps(holder).last() {
-                Some((parent, "subqueries", _)) => Some(parent),
-                _ => None,
-            }
+            scope_steps(holder).last().filter(|(_, kind, _)| *kind == "subqueries").map(|(parent, ..)| parent)
         });
         let (mut tail, mut above) = (Vec::new(), None);
         for (holder, index) in holders.map_while(|holder| Some((holder, step(holder)?))) {
