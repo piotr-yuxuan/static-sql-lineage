@@ -125,21 +125,19 @@ impl Answer {
         if replaces {
             return (answers.next().expect("a replace write is one piece"), true);
         }
-        let (mut edges, mut gaps, mut held) = (Vec::new(), Vec::new(), Vec::<Step>::new());
+        let answers: Vec<Answer> = answers.collect();
+        let steps = Step::merged(answers.iter().flat_map(|piece| piece.steps.clone()).collect());
+        let (mut edges, mut gaps) = (Vec::new(), Vec::new());
         for mut piece in answers {
             if piece.refusal.is_some() {
                 return (piece, false);
             }
             // Each hop's step among those of all the pieces.
-            let hops = piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten());
-            hops.for_each(|hop| hop.step += held.len());
+            for hop in piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
+                hop.step = steps.iter().position(|step| *step == piece.steps[hop.step]).expect("a step is merged");
+            }
             edges.extend(piece.edges);
             gaps.extend(piece.gaps);
-            held.extend(piece.steps);
-        }
-        let steps = Step::merged(held.clone());
-        for hop in edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
-            hop.step = steps.iter().position(|step| *step == held[hop.step]).expect("a step of a piece is merged");
         }
         // A contribute write's columns are its target's that its pieces map onto, in the
         // target's order, or, the target unknown, a gap for it and those that the statement
