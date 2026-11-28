@@ -995,8 +995,7 @@ impl Reach {
         let reads = |path: &str, at: usize| {
             let Some(found) = scope(path) else { return Vec::new() };
             let Expression::Select(select) = query_of(found) else {
-                let filtering = !matches!(query_of(found), Expression::Union(_));
-                let kind = |branch| if filtering && branch > 0 { Kind::Rows } else { Kind::Copy };
+                let kind = |branch| if filters(found, branch) { Kind::Rows } else { Kind::Copy };
                 let branches = (0..found.union_scopes.len()).map(|at| format!("{path}.branches[{at}]"));
                 return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect::<Vec<_>>();
             };
