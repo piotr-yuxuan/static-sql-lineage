@@ -195,12 +195,17 @@ impl Start {
         let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
         let chars: Vec<char> = named.chars().collect();
         let (before, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
-        let (before, column) =
-            (before.iter().collect::<String>(), Name::read(&column.iter().collect::<String>(), dialect)?);
+        let (before, column) = (before.iter().collect::<String>(), column.iter().collect::<String>());
         let defaults = defaults.read(dialect)?;
+        // The relation or the step is read before the column, so that it is refused first.
         Ok(match written {
-            Some((write, _)) => Start::Step(write.to_string(), Name::read(&before, dialect)?, column),
-            None => Start::Column(End { relation: RelationName::read(&before, dialect, &defaults)?, column }),
+            Some((write, _)) => {
+                Start::Step(write.to_string(), Name::read(&before, dialect)?, Name::read(&column, dialect)?)
+            }
+            None => {
+                let relation = RelationName::read(&before, dialect, &defaults)?;
+                Start::Column(End { relation, column: Name::read(&column, dialect)? })
+            }
         })
     }
 }
