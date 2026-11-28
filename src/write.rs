@@ -695,10 +695,7 @@ impl Reach {
                 Expression::Subquery(subquery) => &subquery.this,
                 query => query,
             };
-            let at = match &scope.expression {
-                Expression::Cte(cte) => cte.alias.span.map(|span| span.start),
-                _ => first_name(written).and_then(opens),
-            };
+            let at = if kind == "cte" { first_name(&scope.expression) } else { first_name(written).and_then(opens) };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
             let ctes = scope.cte_sources.values().filter_map(|source| match &source.expression {
                 Expression::Cte(cte) => Some(&**cte),
