@@ -955,9 +955,15 @@ impl Reach {
     /// and a set operation's branches at its position, to the parent; each path the hops
     /// of its route from the parent, one per column of a step, of the kind with which the
     /// column is reached: its item's own, as [`expressed`] reads it, rows from the branch
-    /// that filters an `INTERSECT` or an `EXCEPT`, else copy. A route visits a column once,
-    /// and one through no step is no path. No path where the query has no step; none where
-    /// the preparation failed, or no route reaches the parent.
+    /// that filters an `INTERSECT` or an `EXCEPT`, else copy. For a use's reference, `used`
+    /// gives the path of its clause's scope and the offset of the reference: each route down
+    /// from the column that the clause writes there, or, with no offset, from the first
+    /// column of each subquery that the scope holds; then, where the scope is a step, a hop
+    /// `rows` to each of its columns through which the output column's value comes, and the
+    /// rest of that route, else to the step's rows, then those of the scope whose clause
+    /// holds a subquery, in turn. A route visits a column once, and one through no step is
+    /// no path. No path where the query has no step; none where the preparation failed, no
+    /// column is at the reference's offset, or no route reaches the parent.
     pub fn paths(&self, place: usize, parent: &End, used: Option<(&str, Option<usize>)>, catalog: &Catalog) -> Paths {
         if self.steps.is_empty() {
             return Some(Vec::new());
@@ -1010,7 +1016,7 @@ impl Reach {
             read.map(|read| (read, expressed(item))).collect::<Vec<_>>()
         };
         // Each route down from the column `from` to the parent, or, `within` the path of a
-        // scope, to one of its columns: its hops from the child's side, and the position of
+        // scope, to one of its columns: its hops from the parent's side, and the position of
         // the column reached.
         let routes = |from: (String, usize), within: Option<&str>| {
             let (mut pending, mut found) = (vec![(from, Vec::new(), Vec::new())], Vec::new());
