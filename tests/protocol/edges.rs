@@ -74,6 +74,20 @@ cases! {
         vec!["u.k -> t.a derive", "u.k -> t.b derive"],
         vec!["0.- derive", "1.- derive"],
     ]);
+    each_written_branch_is_one_step: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
+            "select id from s union all select id from u union all select id from w"), [
+        vec!["branch - 1:18", "branch - 1:45", "branch - 1:72"],
+        vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id copy"],
+        vec!["0.id copy", "1.id copy", "2.id copy"],
+    ]);
+    a_filtering_branch_after_two_is_one_step: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
+            "select id from s union select id from u except select id from w"), [
+        vec!["branch - 1:18", "branch - 1:41", "branch - 1:65"],
+        vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id rows"],
+        vec!["0.id copy", "1.id copy", "2.id copy; 2.id rows"],
+    ]);
 }
 
 #[test]
