@@ -97,8 +97,11 @@ pub struct Edge {
     pub parent: End,
     pub child: End,
     pub kind: Kind,
-    pub paths: Option<Vec<Vec<Hop>>>,
+    pub paths: Paths,
 }
+
+/// An edge's paths, none where they are not known.
+pub type Paths = Option<Vec<Vec<Hop>>>;
 
 /// A hop of a path: the index of its step among its answer's steps, the step's column,
 /// none where it has no name or the hop reaches the step's rows, and the kind with which
