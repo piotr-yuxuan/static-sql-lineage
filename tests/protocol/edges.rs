@@ -2,7 +2,11 @@
 //! The kinds of edges and their reach, as the Edge entry of `docs/concepts.md` and the
 //! proof of concept's catalogue of clauses give them.
 
+use super::scenarios::stepped;
 use super::{outline, request, respond, trace, trace_in, traces};
+
+/// Two derived tables written alike.
+const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
 
 cases! {
     a_derived_table_is_a_step: traces(&[("s", &["a"])], "select x from (select a as x from s) d", &["s.a -> t.x copy"]);
@@ -55,6 +59,28 @@ cases! {
     a_clause_in_an_unread_cte_is_a_gap: traces(&[("s", &["a", "b"])],
         "with c as (select a from s), d as (select a from s where b > 0), e as (select a from d) select a from c",
         &["s.a -> t.a copy", "gap unattributed_use - -"]);
+    twin_derived_tables_are_two_steps: assert_eq!(stepped(&[("s", &["id"])], TWINS), [
+        vec!["derived_table x 1:49", "derived_table y 1:71"],
+        vec!["s.id -> t.id derive"],
+        vec!["x.id copy; y.id copy"],
+    ]);
+    twin_subqueries_of_one_column_are_two_steps: assert_eq!(
+        stepped(&[("s", &["a"]), ("u", &["k"])], "select (select max(k) from u) + (select max(k) from u) as x from s"),
+        [vec!["subquery - 1:26", "subquery - 1:51"], vec!["u.k -> t.x derive"], vec!["0.- derive; 1.- derive"]]);
+    twin_subqueries_of_two_columns_are_two_steps: assert_eq!(
+        stepped(&[("s", &["a"]), ("u", &["k"])],
+            "select (select max(k) from u) as a, (select max(k) from u) as b from s"), [
+        vec!["subquery - 1:26", "subquery - 1:55"],
+        vec!["u.k -> t.a derive", "u.k -> t.b derive"],
+        vec!["0.- derive", "1.- derive"],
+    ]);
+}
+
+#[test]
+fn a_request_gives_one_answer_each_time() {
+    // The same request gives the same response (`docs/decisions.md`), twins' steps included.
+    let first = stepped(&[("s", &["id"])], TWINS);
+    assert!((0..8).all(|_| stepped(&[("s", &["id"])], TWINS) == first));
 }
 
 #[test]
