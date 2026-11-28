@@ -467,6 +467,31 @@ fn trace_and_uses_start_at_a_step() {
 }
 
 #[test]
+fn outline_gives_steps_and_their_paths() {
+    // D10: a line per step after the columns, a line per path after its edge; a step with no
+    // name is known by its kind and its place.
+    let outline = |line: usize| lines(&["outline", "--dialect", "snowflake", &format!("{STEPS}:{line}:1"), STEPS]);
+    let (view, union) = (outline(2), outline(7));
+    let after = |found: &[String]| found.iter().position(|line| line.starts_with("columns: ")).map(|at| at + 1);
+    let view = &view[after(&view).expect("columns")..];
+    let lines = [
+        "step: cte a 3:6",
+        "step: cte b 4:6",
+        "edge: s.flag -> t.id rows",
+        "via: a.flag copy, b.id rows",
+        "edge: s.id -> t.id copy",
+        "via: a.id copy, b.id copy",
+    ];
+    assert_eq!(view[..6], lines);
+    let union = &union[after(&union).expect("columns")..];
+    assert_eq!(union[..2], ["step: branch - 7:18", "step: branch - 7:45"]);
+    assert_eq!(
+        union[2..6],
+        ["edge: s.id -> w.id copy", "via: branch@7:18.id copy", "edge: u.id -> w.id copy", "via: branch@7:45.id copy"]
+    );
+}
+
+#[test]
 fn outline_gives_a_write_in_brief() {
     // A replace write and its answer; a contribute write, refused, its detail text for a person.
     prints("outline-lineage-vBase");
