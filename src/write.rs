@@ -3,7 +3,7 @@
 //! query of each, the relations it reads, and the names of its output columns.
 
 use std::cell::LazyCell;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use polyglot_sql::expressions::{
@@ -968,8 +968,9 @@ impl Reach {
     /// rest of that route, else to the step's rows, then those of the scope whose clause
     /// holds a subquery, in turn. A route visits a column once, and one through no step is
     /// no path. No path where the query has no step; none where the preparation failed, no
-    /// column is at the reference's offset, no route reaches the parent, or the search
-    /// follows more than [`ROUTES`] reads or gives more than [`ROUTES`] paths.
+    /// column is at the reference's offset, no route reaches the parent, or one search
+    /// follows more than [`ROUTES`] reads, each from a column to what it reads, once however
+    /// often its item reads it, or the reference gives more than [`ROUTES`] paths.
     pub fn paths(&self, place: usize, parent: &End, used: Option<(&str, Option<usize>)>, catalog: &Catalog) -> Paths {
         // A query is prepared for paths only where it has a step.
         let Some(root) = self.scoped.as_ref() else { return self.steps.is_empty().then(Vec::new) };
@@ -1001,15 +1002,15 @@ impl Reach {
             at.map(|at| (path.clone(), at)).ok_or(false)
         };
         // What the column at `at` of the scope at `path` reads, each with the kind with
-        // which it gives the column.
+        // which it gives the column, once however often its item reads it.
         let reads = |path: &str, at: usize| {
-            let Some(found) = scope(path) else { return Vec::new() };
+            let Some(found) = scope(path) else { return BTreeSet::new() };
             let Expression::Select(select) = query_of(found) else {
                 let kind = |branch| if filters(found, branch) { Kind::Rows } else { Kind::Copy };
                 let branches = (0..found.union_scopes.len()).map(|at| format!("{path}.branches[{at}]"));
-                return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect::<Vec<_>>();
+                return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect();
             };
-            let Some(item) = select_list(select).nth(at) else { return Vec::new() };
+            let Some(item) = select_list(select).nth(at) else { return BTreeSet::new() };
             let read = walk_in_scope(item, false).filter_map(|node| match node {
                 Expression::Column(column) => Some(resolve(path, column)),
                 Expression::Subquery(subquery) => {
@@ -1018,11 +1019,12 @@ impl Reach {
                 }
                 _ => None,
             });
-            read.map(|read| (read, expressed(item))).collect::<Vec<_>>()
+            read.map(|read| (read, expressed(item))).collect::<BTreeSet<_>>()
         };
         // Each route from what `from` reads, a column or the parent, to the parent, or,
         // `within` the path of a scope, to one of its columns: its hops from the parent's
-        // side, and the position of the column reached; none past [`ROUTES`] reads.
+        // side, and the position of the column reached; none past [`ROUTES`] reads, each
+        // from a column to one that it reads.
         let routes = |from: Result<(String, usize), bool>, within: Option<&str>| {
             let (mut pending, mut found) = (vec![(from, Vec::new(), Vec::new())], Vec::new());
             for _ in 0..ROUTES {
@@ -1044,7 +1046,7 @@ impl Reach {
                     _ => {}
                 }
             }
-            None
+            pending.is_empty().then_some(found)
         };
         let child = ("root".to_string(), self.order[place]);
         // The routes down from the output column, or from the column that a use's clause

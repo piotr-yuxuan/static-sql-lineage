@@ -191,7 +191,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   own branches are, each placed at its `SELECT`, and the kind with which it gives its
   columns, `rows` from a branch that it filters, goes to the hop of the step that holds
   it, where the Write entry counts every branch as a step. Class: an intended gap.
-- An edge's paths are `null` where the search of one of its references' routes follows
-  more than 1,000 reads or gives more than 1,000 paths, as a chain of twelve CTEs does
-  each of whose columns reads both of the one before, where the Edge entry lists every
-  path of every edge. Class: an intended gap.
+- An edge's paths are `null` where a search of one of its references' routes follows
+  more than 1,000 reads, each from a column to what it reads, once however often, along
+  each route, or where the reference gives more than 1,000 paths, as a chain of twelve
+  CTEs does each of whose columns reads both of the one before, where the Edge entry
+  lists every path of every edge. Class: an intended gap.
