@@ -637,8 +637,8 @@ impl Reach {
     /// against `catalog`, as [`Write::keys`] finds them, all three from the one reading of
     /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
     /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
-    /// path for path, else from its own scopes: each scope but the root and a table
-    /// function's, a CTE placed at its name, any other step at the `SELECT` that opens it,
+    /// path for path, else from its own scopes: each scope but the root, a table function's
+    /// and a branch that is itself a set operation, a CTE placed at its name, any other step at the `SELECT` that opens it,
     /// the nearest before the first column, alias or relation name that its own scope, or
     /// its first branch's, writes, not inside parentheses that close before that name; each
     /// with its columns, as [`named`] gives them under the CTEs that its scope sees.
@@ -671,8 +671,11 @@ impl Reach {
         let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
             let kinds =
                 [("ctes", "cte"), ("derived", "derived_table"), ("subqueries", "subquery"), ("branches", "branch")];
-            let (_, kind) =
-                kinds.into_iter().find(|(scoped, _)| Some(*scoped) == scope_steps(&path).last().map(|step| step.1))?;
+            // A branch that is itself a set operation, as `a union b union c` holds `a union b`,
+            // is no step: its own branches are.
+            let (_, kind) = (kinds.into_iter())
+                .find(|(scoped, _)| Some(*scoped) == scope_steps(&path).last().map(|step| step.1))
+                .filter(|(_, kind)| *kind != "branch" || scope.union_scopes.is_empty())?;
             let mut first = scope;
             while let Some(branch) = first.union_scopes.first() {
                 first = branch;

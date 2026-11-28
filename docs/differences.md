@@ -186,3 +186,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A use of a key that `USING` or `NATURAL` names, which the prepared query holds as no
   column, has no known route: the paths of each edge that it gives are `null`, where the
   path names the steps between its ends. Class: an aspiration.
+- A branch of a set operation that is itself a set operation, as `a union b union c`
+  holds `a union b`, and as parentheses around two branches write one, is no step: its
+  own branches are, each placed at its `SELECT`, where the Write entry counts every
+  branch as a step. Class: an intended gap.
