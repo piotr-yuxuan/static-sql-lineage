@@ -127,10 +127,8 @@ cases! {
     #[ignore = "plan 017, step 5"]
     edge_path_through_ctes: assert_eq!(stepped(&[("s", &["id", "flag"])], CTES)[1..],
         [vec!["s.flag -> t.id rows", "s.id -> t.id copy"], vec!["a.flag copy, b.id rows", "a.id copy, b.id copy"]]);
-    #[ignore = "plan 017, step 4"]
     edge_path_through_derived_table: assert_eq!(stepped(&[("s", &["id"])], "select x from (select id as x from s) d"),
         [vec!["derived_table d 1:33"], vec!["s.id -> t.x copy"], vec!["d.x copy"]]);
-    #[ignore = "plan 017, step 4"]
     edge_paths_of_a_union: assert_eq!(stepped(&[("s", &["id"]), ("u", &["id"])], "select id from s union all select id from u"),
         [vec!["branch - 1:18", "branch - 1:45"], vec!["s.id -> t.id copy", "u.id -> t.id copy"], vec!["0.id copy", "1.id copy"]]);
     #[ignore = "plan 017, step 5"]
@@ -140,7 +138,6 @@ cases! {
     edge_path_through_exists: assert_eq!(
         stepped(&[("s", &["id"]), ("u", &["k"])], "select id from s where exists (select 1 from u where u.k = s.id)"),
         [vec!["subquery - 1:49"], vec!["s.id -> t.id copy", "u.k -> t.id rows"], vec!["0.- rows", "0.- rows"]]);
-    #[ignore = "plan 017, step 4"]
     edge_path_splits_edge: assert_eq!(
         stepped(&[("s", &["id"])], "with a as (select id from s), b as (select id from s) select a.id + b.id as id from a, b")[1..],
         [vec!["s.id -> t.id derive"], vec!["a.id copy; b.id copy"]]);
