@@ -6,17 +6,15 @@ use std::path::PathBuf;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use clap_complete::Shell;
-use polyglot_sql::TokenType;
 use serde_json::json;
 use tracing::field::Empty;
 
 use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::End;
 use crate::graph::Graph;
-use crate::lineage::Lineage;
-use crate::relation::{Defaults, Name, RelationName, listing};
+use crate::lineage::{Lineage, start};
+use crate::relation::{Defaults, listing};
 use crate::script::{Script, Scripted};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
@@ -167,15 +165,7 @@ impl Command {
                 Ok(self.outline(&graph.writes[at], &lineage.answers[at]))
             }
             Verb::Trace(_) | Verb::Uses(_) => {
-                // The argument's last part is its column, the rest its relation.
-                let tokens = self.dialect.tokens(argument).unwrap_or_default();
-                let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
-                let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
-                let chars: Vec<char> = argument.chars().collect();
-                let (relation, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
-                let defaults = self.defaults.read(self.dialect)?;
-                let relation = RelationName::read(&relation.iter().collect::<String>(), self.dialect, &defaults)?;
-                let from = End { relation, column: Name::read(&column.iter().collect::<String>(), self.dialect)? };
+                let from = start(argument, self.dialect, &self.defaults.read(self.dialect)?)?;
                 let lineage = Lineage::of(&graph, catalog, self.dialect, false);
                 let walk = lineage.walk(&from, matches!(self.verb, Verb::Trace(_)));
                 Ok(walk.ok_or_else(|| format!("no script knows the column {from}"))?.printed(options.json))

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use polyglot_sql::TokenType;
 use serde_json::json;
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
@@ -142,6 +143,18 @@ impl<'w> Lineage<'w> {
         let (refused, not_read) = (self.refused.clone(), self.not_read.clone());
         Some(Walk { from, edges, gaps, refusals, refused, not_read, cycles })
     }
+}
+
+/// The column that `argument`, `<relation>.<column>`, names under `dialect` and `defaults`,
+/// or why it names none: its last part is its column, the rest its relation.
+pub fn start(argument: &str, dialect: Dialect, defaults: &[Name]) -> Result<End, String> {
+    let tokens = dialect.tokens(argument).unwrap_or_default();
+    let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
+    let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
+    let chars: Vec<char> = argument.chars().collect();
+    let (relation, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
+    let relation = RelationName::read(&relation.iter().collect::<String>(), dialect, defaults)?;
+    Ok(End { relation, column: Name::read(&column.iter().collect::<String>(), dialect)? })
 }
 
 impl Walk<'_> {
