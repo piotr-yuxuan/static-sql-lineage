@@ -799,14 +799,12 @@ impl Reach {
             tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(&schema)));
             Some(build_scope(&query))
         });
-        if gated {
-            let lineage = |place| {
-                tracing::trace_span!("lineage_at_with_schema").in_scope(|| {
-                    lineage_at_with_schema(place, read.as_ref()?, Some(&schema), Some(polyglot), false).ok()
-                })
-            };
-            self.lineage = order.iter().map(|&at| lineage(at)).collect();
-        }
+        let lineage = |place| {
+            tracing::trace_span!("lineage_at_with_schema")
+                .in_scope(|| lineage_at_with_schema(place, read.as_ref()?, Some(&schema), Some(polyglot), false).ok())
+        };
+        // The engine's lineage only where the rules take it.
+        self.lineage = order.iter().filter(|_| gated).map(|&at| lineage(at)).collect();
         self
     }
 
