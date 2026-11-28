@@ -13,7 +13,7 @@ use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::graph::Graph;
-use crate::lineage::{Lineage, start};
+use crate::lineage::{Lineage, Start};
 use crate::relation::{Defaults, listing};
 use crate::script::{Script, Scripted};
 
@@ -164,14 +164,18 @@ impl Command {
                 let lineage = Lineage::of(&graph, catalog, self.dialect, true);
                 Ok(self.outline(&graph.writes[at], &lineage.answers[at]))
             }
-            Verb::Trace(_) | Verb::Uses(_) => {
-                let from = start(argument, self.dialect, &self.defaults.read(self.dialect)?)?;
-                let lineage = Lineage::of(&graph, catalog, self.dialect, false);
-                let walk = lineage.walk(&from, matches!(self.verb, Verb::Trace(_)));
-                Ok(walk.ok_or_else(|| format!("no script knows the column {from}"))?.printed(options.json))
-            }
+            Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
+    }
+
+    /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
+    /// upstream for `trace`, over the lineage of `graph` against `catalog`, with paths for
+    /// a walk from a step.
+    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
+        let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
+        let lineage = Lineage::of(graph, catalog, self.dialect, matches!(from, Start::Step(..)));
+        Ok(lineage.walk(&from, matches!(self.verb, Verb::Trace(_)))?.printed(self.verb.parts().1.json))
     }
 
     /// `write`, whose answer is `answer`, in brief: as JSON, or one field per line, then its
