@@ -65,7 +65,7 @@ const CTES: &str = "with a as (select id, flag from s), b as (select id from a w
 /// its steps, each `<kind> <name> <place>`; its outline; and the paths of each edge, `; `
 /// between two, each its hops `<step>.<column> <kind>` from the parent, the step by its
 /// name or else its index, `-` for null.
-fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<String>> {
+pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<String>> {
     let answer = &respond(&request(catalog, &[("t", &format!("create view t as {query}"))]))[0];
     let text = |value: &Value| value.as_str().map_or_else(|| value.to_string().replace("null", "-"), str::to_string);
     let all = |value: &Value| value.as_array().cloned().unwrap_or_default();
