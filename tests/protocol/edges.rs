@@ -2,6 +2,8 @@
 //! The kinds of edges and their reach, as the Edge entry of `docs/concepts.md` and the
 //! proof of concept's catalogue of clauses give them.
 
+use serde_json::json;
+
 use super::scenarios::stepped;
 use super::{outline, request, respond, trace, trace_in, traces};
 
@@ -67,6 +69,9 @@ cases! {
     twin_subqueries_of_one_column_are_two_steps: assert_eq!(
         stepped(&[("s", &["a"]), ("u", &["k"])], "select (select max(k) from u) + (select max(k) from u) as x from s"),
         [vec!["subquery - 1:26", "subquery - 1:51"], vec!["u.k -> t.x derive"], vec!["0.- derive; 1.- derive"]]);
+    twin_derived_tables_that_write_no_name_are_two_steps: assert_eq!(
+        stepped(&[("s", &["id"])], "select s.id from s, (select 1) x, (select 1) y")[0],
+        ["derived_table x -", "derived_table y -"]);
     twin_subqueries_of_two_columns_are_two_steps: assert_eq!(
         stepped(&[("s", &["a"]), ("u", &["k"])],
             "select (select max(k) from u) as a, (select max(k) from u) as b from s"), [
@@ -115,6 +120,16 @@ fn a_column_read_twice_is_one_read() {
     let sql = format!("with c0 as (select a from s){} select a from c12", ctes.collect::<String>());
     let paths = stepped(&[("s", &["a"])], &sql).pop().expect("the paths");
     assert_eq!(paths.iter().map(|paths| paths.split(", ").count()).collect::<Vec<_>>(), [13]);
+}
+
+#[test]
+fn twin_ctes_of_two_scopes_are_two_steps() {
+    // Each derived table reads its own CTE `a`: `d`'s is the first step and `e`'s the third.
+    let sql = "select d.id + e.id as id from (with a as (select id from s) select id from a) d, \
+        (with a as (select id from s) select id from a) e";
+    let answer = &respond(&request(&[("s", &["id"])], &[("t", &format!("create view t as {sql}"))]))[0];
+    let hop = |step| json!({"step": step, "column": "id", "kind": "copy"});
+    assert_eq!(answer["edges"][0]["paths"], json!([[hop(0), hop(1)], [hop(2), hop(3)]]));
 }
 
 #[test]
