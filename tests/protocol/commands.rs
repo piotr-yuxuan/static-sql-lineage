@@ -443,6 +443,29 @@ fn trace_reads_its_argument_under_the_dialect() {
     assert_refused(&command(&["trace", "--dialect", "snowflake", "t.\"b\"", path]), "t.\"b\"");
 }
 
+/// The script of the scenarios' CTEs, `write.steps-of-ctes`, its view at 2:1.
+const STEPS: &str = "tests/scripts/snowflake/05-steps.sql";
+
+#[test]
+fn trace_and_uses_start_at_a_step() {
+    // D9: the view's edges whose paths have a hop at the step's column, then on from them.
+    let view = format!("{STEPS}:2:1");
+    let walked = |verb: &str, column: &str| {
+        let mut found = lines(&[verb, "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]);
+        found.sort();
+        found
+    };
+    let (flag, id) = (format!("s.flag -> t.id rows {view}"), format!("s.id -> t.id copy {view}"));
+    assert_eq!(walked("trace", "b.id"), [flag.clone(), id.clone()]);
+    assert_eq!(walked("trace", "a.flag"), [flag]);
+    assert_eq!(walked("uses", "A.ID"), [id]);
+    let found = printed_json(&["trace", "--dialect", "snowflake", "--json", &format!("{view}/b.id"), STEPS]);
+    assert_eq!(found["column"], json!({"write": view, "step": "b", "column": "id"}));
+    for (column, named) in [("c.id", "c"), ("a.nope", "nope")] {
+        assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]), named);
+    }
+}
+
 #[test]
 fn outline_gives_a_write_in_brief() {
     // A replace write and its answer; a contribute write, refused, its detail text for a person.
