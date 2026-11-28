@@ -9,13 +9,15 @@ use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
+use crate::edge::Hop;
 use crate::graph::Graph;
 use crate::lineage::{Lineage, Start};
-use crate::relation::{Defaults, listing};
+use crate::relation::{Defaults, Name, listing};
 use crate::script::{Script, Scripted};
+use crate::write::Step;
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -179,7 +181,9 @@ impl Command {
     }
 
     /// `write`, whose answer is `answer`, in brief: as JSON, or one field per line, then its
-    /// answer's edges, gaps and refusal, then the words and the place of each of its clauses.
+    /// answer's steps, its edges, each with its paths, its gaps and its refusal, then the
+    /// words and the place of each of its clauses. A hop is its step's name, or its kind and
+    /// its place, its column and its kind.
     pub fn outline(&self, write: &Scripted, answer: &Answer) -> String {
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.verb.parts().1.json {
@@ -199,7 +203,18 @@ impl Command {
             format!("place: {}", write.place),
             format!("columns: {}", answer.columns.as_ref().map_or_else(|| "-".to_string(), listing)),
         ];
-        let edges = answer.edges.iter().map(|edge| format!("edge: {edge}"));
+        let place = |step: &Step| spelled(&step.place);
+        let steps =
+            answer.steps.iter().map(|step| format!("step: {} {} {}", step.kind, spelled(&step.name), place(step)));
+        let hop = |hop: &Hop| {
+            let step = &answer.steps[hop.step];
+            let named = step.name.as_ref().map_or_else(|| format!("{}@{}", step.kind, place(step)), Name::to_string);
+            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
+        };
+        let edges = steps.chain(answer.edges.iter().flat_map(|edge| {
+            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
+            std::iter::once(format!("edge: {edge}")).chain(paths)
+        }));
         let gaps = answer.gaps.iter().map(|gap| format!("gap: {gap}"));
         let refusal = answer.refusal.iter().map(|refusal| format!("refused: {refusal}"));
         let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
