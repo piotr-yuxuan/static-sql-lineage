@@ -441,6 +441,9 @@ fn trace_reads_its_argument_under_the_dialect() {
     assert_eq!(lines(&["trace", "--dialect", "snowflake", "t.\"B\"", path]), quoted);
     assert_eq!(lines(&["trace", "--dialect", "snowflake", "T.b", path]), quoted);
     assert_refused(&command(&["trace", "--dialect", "snowflake", "t.\"b\"", path]), "t.\"b\"");
+    // Where neither part reads, the relation is refused, then the step.
+    assert_refused(&command(&["trace", "--dialect", "snowflake", "a b.c d", path]), "\"a b\"");
+    assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{path}:2:1/a b.c d"), path]), "\"a b\"");
 }
 
 /// The script of the scenarios' CTEs, `write.steps-of-ctes`, its view at 2:1.
