@@ -61,7 +61,7 @@ impl<'w> Lineage<'w> {
                 catalog.answer(&Write { id, target, sql, paths }, scripted.target.clone(), dialect, &scripted.defaults);
             // Each step at its place in the script's file.
             for step in &mut answer.steps {
-                step.place = step.at.map(|at| scripted.place.within(&scripted.text, at).to_string());
+                step.place = scripted.steps.iter().find(|(at, _)| Some(*at) == step.at).map(|(_, place)| place.clone());
             }
             for edge in &answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
