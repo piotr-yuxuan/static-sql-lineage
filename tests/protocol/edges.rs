@@ -91,6 +91,19 @@ cases! {
 }
 
 #[test]
+fn paths_too_many_to_follow_are_unknown() {
+    // CTEs each of whose columns reads both of the one before: 2^(n - 1) paths per edge, `null`
+    // past the protocol's 1,000 reads; three CTEs after the first give their four.
+    let chain = |n: usize| {
+        let ctes = (1..=n).map(|at| format!(", c{at} as (select a + b as a, a - b as b from c{})", at - 1));
+        format!("with c0 as (select a, b from s){} select a from c{n}", ctes.collect::<String>())
+    };
+    let paths = |n| stepped(&[("s", &["a", "b"])], &chain(n)).pop().expect("the paths");
+    assert_eq!(paths(12), ["-", "-"]);
+    assert!(paths(3).iter().all(|paths| paths.split("; ").count() == 4), "{:?}", paths(3));
+}
+
+#[test]
 fn a_request_gives_one_answer_each_time() {
     // The same request gives the same response (`docs/decisions.md`), twins' steps included.
     let first = stepped(&[("s", &["id"])], TWINS);

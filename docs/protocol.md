@@ -190,7 +190,9 @@ response to the request above:
   parent's side, a hop a `step`, its index in `steps`, the step's `column`, `null` where
   it has no name or where the hop reaches the step's rows, and the `kind` with which the
   column is reached; the hop to the child is the edge's own and is not listed. `[]` where
-  no route crosses a step, `null` where the routes are not known. One edge per pair of
+  no route crosses a step, `null` where the routes are not known, or are too many to
+  follow: the search of one reference's routes follows at most 1,000 reads, from a
+  column to what it reads, and gives at most 1,000 paths. One edge per pair of
   columns, ordered by the child column's place, then by the parent's relation and
   column; its paths by their hops' steps, columns and kinds. For the view
   `create view t as with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
