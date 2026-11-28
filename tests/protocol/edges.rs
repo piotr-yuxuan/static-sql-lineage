@@ -88,6 +88,10 @@ cases! {
         vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id rows"],
         vec!["0.id copy", "1.id copy", "2.id copy; 2.id rows"],
     ]);
+    a_filtering_branch_after_two_in_a_cte_decides_its_rows: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
+            "with c as (select id from s except select id from u union select id from w) select id from c")[2],
+        ["1.id copy, c.id copy", "2.id copy, c.id rows; 2.id rows, c.id rows", "3.id copy, c.id copy"]);
 }
 
 #[test]
