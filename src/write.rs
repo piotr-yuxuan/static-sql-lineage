@@ -446,10 +446,9 @@ impl Write {
     ) -> Vec<(String, Option<Holder>)> {
         // A branch that filters an `INTERSECT` or an `EXCEPT`, or a branch of one, decides
         // rows by its select list.
-        let filters = |path: &str| {
-            let filtered = |scope: &Scope| matches!(query_of(scope), Expression::Intersect(_) | Expression::Except(_));
-            let set = |prefix: &str| all.iter().any(|(parent, scope, _)| parent == prefix && filtered(scope));
-            scope_steps(path).filter(|&(_, kind, at)| (kind, at) == ("branches", 1)).any(|(prefix, ..)| set(prefix))
+        let filtered = |path: &str| {
+            let set = |prefix: &str, at| all.iter().any(|(parent, scope, _)| parent == prefix && filters(scope, at));
+            scope_steps(path).any(|(prefix, kind, at)| kind == "branches" && set(prefix, at))
         };
         let mut found = Vec::new();
         for (path, scope, owner) in all {
@@ -460,7 +459,7 @@ impl Write {
             // In the select list, the output column at its place or, in a CTE or a
             // derived table, the column that the list names there.
             let clause = |context| Some(Holder::Clause(context));
-            let filtering = filters(path);
+            let filtering = filtered(path);
             let star = select_list(select).position(|expression| matches!(expression, Expression::Star(_)));
             let listed = select_list(select).enumerate().map(|(at, expression)| {
                 if filtering {
@@ -1102,6 +1101,12 @@ fn first_name(query: &Expression) -> Option<usize> {
         _ => None,
     });
     names.map(|span| span.start).min()
+}
+
+/// Whether the branch at `branch` of the set operation that is the scope `set` filters
+/// its rows: the second of an `INTERSECT` or an `EXCEPT`.
+fn filters(set: &Scope, branch: usize) -> bool {
+    branch == 1 && matches!(query_of(set), Expression::Intersect(_) | Expression::Except(_))
 }
 
 /// Whether the queries `one` and `other`, of the engine's scopes, are one: equal, an
