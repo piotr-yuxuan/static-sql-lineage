@@ -61,7 +61,8 @@ impl<'w> Lineage<'w> {
                 catalog.answer(&Write { id, target, sql }, scripted.target.clone(), dialect, &scripted.defaults, paths);
             // Each step at its place in the script's file.
             answer.steps.iter_mut().for_each(|step| {
-                step.place = scripted.steps.iter().find(|known| known.at == step.at).and_then(|known| known.place);
+                step.place =
+                    scripted.steps.iter().find(|known| known.at == step.at).and_then(|known| known.place.clone());
             });
             for edge in &answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
@@ -101,36 +102,29 @@ impl<'w> Lineage<'w> {
                 if !(declared || ended || self.writes.iter().zip(&self.answers).any(output)) {
                     return Err(format!("no script knows the column {column}"));
                 }
-                return Ok(self.search(from, vec![(column, 0)], Vec::new(), upstream));
+                return Ok(self.search(from, vec![(column, 0)], upstream));
             }
         };
-        let answer = &self.answers[self.writes.iter().position(|known| known.id == *write).expect("a write's id")];
+        let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
+        let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
         let index = answer.steps.iter().position(|known| known.name.as_ref() == Some(step));
         let index = index.ok_or_else(|| format!("the write {write} has no step {step}"))?;
         let hopped = |edge: &&Edge| {
             edge.paths.iter().flatten().flatten().any(|hop| (hop.step, hop.column.as_ref()) == (index, Some(column)))
         };
-        let lineage = |edge: &Edge| {
-            self.edges.iter().find(|(known, _)| (&known.parent, &known.child) == (&edge.parent, &edge.child))
-        };
-        let edges: Vec<_> =
-            answer.edges.iter().filter(hopped).filter_map(lineage).map(|(edge, ids)| (edge, &ids[..], 1)).collect();
+        let edges: Vec<_> = answer.edges.iter().filter(hopped).map(|edge| (edge, ids, 1)).collect();
         if edges.is_empty() {
             return Err(format!("no path has a hop at the column {column} of the step {step}"));
         }
         let start = edges.iter().map(|(edge, ..)| (if upstream { &edge.parent } else { &edge.child }, 1)).collect();
-        Ok(self.search(from, start, edges, upstream))
+        let mut walk = self.search(from, start, upstream);
+        walk.edges.splice(0..0, edges);
+        Ok(walk)
     }
 
-    /// The walk named after `from` that goes on from `start`, columns with their depths,
-    /// once `edges` are followed, as [`Lineage::walk`] goes.
-    fn search<'l>(
-        &'l self,
-        from: &'l Start,
-        start: Vec<(&'l End, usize)>,
-        mut edges: Vec<(&'l Edge, &'l [String], usize)>,
-        upstream: bool,
-    ) -> Walk<'l> {
+    /// The walk named after `from` that goes on from `start`, columns with their depths, as
+    /// [`Lineage::walk`] goes.
+    fn search<'l>(&'l self, from: &'l Start, start: Vec<(&'l End, usize)>, upstream: bool) -> Walk<'l> {
         // Each edge's ends, the one that the walk comes from first.
         let ends = |edge: &'l Edge| if upstream { (&edge.child, &edge.parent) } else { (&edge.parent, &edge.child) };
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
@@ -139,13 +133,12 @@ impl<'w> Lineage<'w> {
         }
         // The columns in the order of their reaching, each with its depth, and the columns
         // that each reaches.
-        let (mut columns, mut places, mut reaches) = (Vec::new(), HashMap::new(), Vec::new());
+        let (mut columns, mut places, mut reaches, mut edges) = (Vec::new(), HashMap::new(), Vec::new(), Vec::new());
         for (column, depth) in start {
-            places.entry(column).or_insert_with(|| {
+            if *places.entry(column).or_insert(columns.len()) == columns.len() {
                 columns.push((column, depth));
                 reaches.push(Vec::new());
-                columns.len() - 1
-            });
+            }
         }
         let mut at = 0;
         while let Some(&(column, depth)) = columns.get(at) {
@@ -210,11 +203,10 @@ impl Start {
         let (before, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
         let (before, column) =
             (before.iter().collect::<String>(), Name::read(&column.iter().collect::<String>(), dialect)?);
+        let defaults = defaults.read(dialect)?;
         Ok(match slash {
             Some(at) => Start::Step(argument[..at].to_string(), Name::read(&before, dialect)?, column),
-            None => {
-                Start::Column(End { relation: RelationName::read(&before, dialect, &defaults.read(dialect)?)?, column })
-            }
+            None => Start::Column(End { relation: RelationName::read(&before, dialect, &defaults)?, column }),
         })
     }
 }
