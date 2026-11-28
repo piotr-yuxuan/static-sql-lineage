@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, Cte, Expression, From, Identifier, Join, JoinKind, Literal, Merge, Null, Select, TableRef,
+    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Literal, Merge, Null, Select, TableRef,
     ViewColumn, Where, With,
 };
 use polyglot_sql::lineage::expand_cte_stars;
@@ -31,6 +31,10 @@ const CLAUSES: &str =
 
 /// The words of a join before its `JOIN` or `APPLY`.
 const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
+
+/// The most reads that one search of routes follows, and the most paths that one reference
+/// gives: past either, the reference's paths are unknown.
+const ROUTES: usize = 1000;
 
 /// The request's form of a write: its id, its target and its SQL, a query or a statement;
 /// and whether its answer gives the paths of its edges, as a request's always does.
@@ -959,20 +963,21 @@ impl Reach {
     /// rest of that route, else to the step's rows, then those of the scope whose clause
     /// holds a subquery, in turn. A route visits a column once, and one through no step is
     /// no path. No path where the query has no step; none where the preparation failed, no
-    /// column is at the reference's offset, or no route reaches the parent.
+    /// column is at the reference's offset, no route reaches the parent, or the search
+    /// follows more than [`ROUTES`] reads or gives more than [`ROUTES`] paths.
     pub fn paths(&self, place: usize, parent: &End, used: Option<(&str, Option<usize>)>, catalog: &Catalog) -> Paths {
-        if self.steps.is_empty() {
-            return Some(Vec::new());
-        }
+        // A query is prepared for paths only where it has a step.
+        let Some(root) = self.scoped.as_ref() else { return self.steps.is_empty().then(Vec::new) };
         // The prepared query's text is not kept: its scopes are known by their paths alone.
-        let all = scopes(self.scoped.as_ref()?, &[], self.dialect);
+        let all = scopes(root, &[], self.dialect);
         let scope = |path: &str| all.iter().find(|(other, ..)| other == path).map(|(_, scope, _)| *scope);
         let step = |path: &str| self.steps.iter().position(|step| step.scope == path);
         let column = |step: usize, at: usize| self.steps[step].columns.get(at).cloned().flatten();
-        // The column `column` of the source `source` of the scope at `path`, or of a scope
-        // that holds it: a scope's column, by its path and its position, or whether it is
-        // the parent, its position by the names of the step that the scope is.
-        let resolve = |path: &str, source: &str, column: &str| -> Result<(String, usize), bool> {
+        // What `column` of the scope at `path` reads, through the source that qualifies it
+        // there or in a scope that holds it: a scope's column, by its path and its position,
+        // or whether it is the parent, its position by the names of the step that the scope is.
+        let resolve = |path: &str, column: &Column| -> Result<(String, usize), bool> {
+            let (source, column) = (&column.table.as_ref().ok_or(false)?.name, &column.name.name);
             let mut holders = std::iter::successors(Some(path), |path| Some(path.rsplit_once('.')?.0));
             let read = holders.find_map(|holder| scope(holder)?.sources.get(source)).ok_or(false)?;
             let body = match &read.expression {
@@ -1001,7 +1006,7 @@ impl Reach {
             };
             let Some(item) = select_list(select).nth(at) else { return Vec::new() };
             let read = walk_in_scope(item, false).filter_map(|node| match node {
-                Expression::Column(column) => Some(resolve(path, &column.table.as_ref()?.name, &column.name.name)),
+                Expression::Column(column) => Some(resolve(path, column)),
                 Expression::Subquery(subquery) => {
                     let at = found.subquery_scopes.iter().position(|scope| same(&scope.expression, &subquery.this))?;
                     Some(Ok((format!("{path}.subqueries[{at}]"), 0)))
@@ -1010,69 +1015,74 @@ impl Reach {
             });
             read.map(|read| (read, expressed(item))).collect::<Vec<_>>()
         };
-        // Each route down from the column `from` to the parent, or, `within` the path of a
-        // scope, to one of its columns: its hops from the parent's side, and the position of
-        // the column reached.
-        let routes = |from: (String, usize), within: Option<&str>| {
+        // Each route from what `from` reads, a column or the parent, to the parent, or,
+        // `within` the path of a scope, to one of its columns: its hops from the parent's
+        // side, and the position of the column reached; none past [`ROUTES`] reads.
+        let routes = |from: Result<(String, usize), bool>, within: Option<&str>| {
             let (mut pending, mut found) = (vec![(from, Vec::new(), Vec::new())], Vec::new());
-            while let Some(((path, at), hops, mut seen)) = pending.pop() {
-                seen.push((path.clone(), at));
-                for (read, kind) in reads(&path, at) {
-                    let mut hops: Vec<Hop> = hops.clone();
-                    hops.splice(0..0, step(&path).map(|step| Hop { step, column: column(step, at), kind }));
-                    match read {
-                        Ok((next, at)) if within == Some(next.as_str()) => found.push((hops, at)),
-                        Ok(next) if !seen.contains(&next) => pending.push((next, hops, seen.clone())),
-                        Err(true) if within.is_none() => found.push((hops, at)),
-                        _ => {}
+            for _ in 0..ROUTES {
+                let Some((read, hops, mut seen)) = pending.pop() else { return Some(found) };
+                match read {
+                    Ok((path, at)) if within == Some(path.as_str()) => found.push((hops, at)),
+                    Ok((path, at)) if !seen.contains(&(path.clone(), at)) => {
+                        seen.push((path.clone(), at));
+                        for (read, kind) in reads(&path, at) {
+                            let mut hops: Vec<Hop> = hops.clone();
+                            hops.splice(0..0, step(&path).map(|step| Hop { step, column: column(step, at), kind }));
+                            pending.push((read, hops, seen.clone()));
+                        }
                     }
+                    Err(true) if within.is_none() => found.push((hops, 0)),
+                    _ => {}
                 }
             }
-            found
+            None
         };
-        let child = ("root".to_string(), *self.order.get(place)?);
+        let child = ("root".to_string(), self.order[place]);
         // The routes down from the output column, or from the column that a use's clause
         // writes, else from the first column of each subquery that its scope holds.
-        let below = match used {
-            None => routes(child.clone(), None),
+        let starts = match used {
+            None => vec![Ok(child.clone())],
             Some((path, Some(at))) => {
-                let mut columns = walk_in_scope(query_of(scope(path)?), false).filter_map(|node| match node {
-                    Expression::Column(column) => Some(column),
+                let written = root.expression.dfs().find_map(|node| match node {
+                    Expression::Column(column)
+                        if column.span.or(column.name.span).map(|span| span.start) == Some(at) =>
+                    {
+                        Some(column)
+                    }
                     _ => None,
                 });
-                let written =
-                    columns.find(|column| column.span.or(column.name.span).map(|span| span.start) == Some(at))?;
-                match resolve(path, &written.table.as_ref()?.name, &written.name.name) {
-                    Ok(from) => routes(from, None),
-                    Err(true) => vec![(Vec::new(), 0)],
-                    Err(false) => Vec::new(),
-                }
+                vec![resolve(path, written?)]
             }
             Some((path, None)) => {
-                let subqueries = 0..scope(path)?.subquery_scopes.len();
-                subqueries.flat_map(|at| routes((format!("{path}.subqueries[{at}]"), 0), None)).collect()
+                let subqueries = 0..scope(path).map_or(0, |scope| scope.subquery_scopes.len());
+                subqueries.map(|at| Ok((format!("{path}.subqueries[{at}]"), 0))).collect()
             }
         };
+        let below = starts.into_iter().map(|start| routes(start, None)).collect::<Option<Vec<_>>>()?.concat();
         // Then, where a use's scope is a step, `rows` to each of its columns through which
         // the output column's value comes, then the rest of that route; else to the step's
         // rows, and from a subquery's to those of the scope whose clause holds it, in turn.
-        let (mut holder, mut tail) = (used.map_or("root", |(path, _)| path).to_string(), Vec::new());
-        let above: Vec<Vec<Hop>> = loop {
-            let Some(index) = step(&holder) else { break vec![tail] };
+        let holders = std::iter::successors(Some(used.map_or("root", |(path, _)| path)), |holder| {
+            match scope_steps(holder).last() {
+                Some((parent, "subqueries", _)) => Some(parent),
+                _ => None,
+            }
+        });
+        let (mut tail, mut above) = (Vec::new(), None);
+        for (holder, index) in holders.map_while(|holder| Some((holder, step(holder)?))) {
             let rows =
                 |at: Option<usize>| Hop { step: index, column: at.and_then(|at| column(index, at)), kind: Kind::Rows };
-            let reached = routes(child.clone(), Some(&holder));
+            let reached = routes(Ok(child.clone()), Some(holder))?;
             if !reached.is_empty() {
-                break reached.iter().map(|(up, at)| [&tail[..], &[rows(Some(*at))], up].concat()).collect();
+                above = Some(reached.iter().map(|(up, at)| [&tail[..], &[rows(Some(*at))], up].concat()).collect());
+                break;
             }
             tail.push(rows(None));
-            match scope_steps(&holder).last() {
-                Some((parent, "subqueries", _)) => holder = parent.to_string(),
-                _ => break vec![tail],
-            }
-        };
+        }
+        let above: Vec<Vec<Hop>> = above.unwrap_or_else(|| vec![tail]);
         let paths = below.iter().flat_map(|(down, _)| above.iter().map(move |up| [&down[..], up].concat()));
-        (!below.is_empty()).then(|| paths.filter(|path| !path.is_empty()).collect())
+        (1..=ROUTES).contains(&(below.len() * above.len())).then(|| paths.filter(|path| !path.is_empty()).collect())
     }
 }
 

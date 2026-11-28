@@ -190,3 +190,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   holds `a union b`, and as parentheses around two branches write one, is no step: its
   own branches are, each placed at its `SELECT`, where the Write entry counts every
   branch as a step. Class: an intended gap.
+- An edge's paths are `null` where the search of one of its references' routes follows
+  more than 1,000 reads or gives more than 1,000 paths, as a chain of twelve CTEs does
+  each of whose columns reads both of the one before, where the Edge entry lists every
+  path of every edge. Class: an intended gap.
