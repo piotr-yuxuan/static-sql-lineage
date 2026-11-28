@@ -90,18 +90,17 @@ impl<'w> Lineage<'w> {
     pub fn walk<'l>(&'l self, from: &'l Start, upstream: bool) -> Result<Walk<'l>, String> {
         let (write, step, column) = match from {
             Start::Step(write, step, column) => (write, step, column),
-            Start::Column(column) => {
+            Start::Column(from) => {
                 let output = |(write, answer): (&Scripted, &Answer)| {
-                    write.target == column.relation
-                        && answer.columns.as_ref().is_some_and(|columns| columns.contains(&column.column))
+                    write.target == from.relation
+                        && answer.columns.as_ref().is_some_and(|columns| columns.contains(&from.column))
                 };
-                let declared =
-                    self.declared.get(&column.relation).is_some_and(|(_, known)| known.contains(&column.column));
-                let ended = self.edges.iter().any(|(edge, _)| edge.parent == *column || edge.child == *column);
+                let declared = self.declared.get(&from.relation).is_some_and(|(_, known)| known.contains(&from.column));
+                let ended = self.edges.iter().any(|(edge, _)| edge.parent == *from || edge.child == *from);
                 if !(declared || ended || self.writes.iter().zip(&self.answers).any(output)) {
-                    return Err(format!("no script knows the column {column}"));
+                    return Err(format!("no script knows the column {from}"));
                 }
-                return Ok(self.search(json!(column), vec![(column, 0)], upstream));
+                return Ok(self.search(json!(from), vec![(from, 0)], upstream));
             }
         };
         let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
