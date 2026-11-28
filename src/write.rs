@@ -681,15 +681,9 @@ impl Reach {
                 Expression::Subquery(subquery) => &subquery.this,
                 query => query,
             };
-            let names = walk_in_scope(written, false).filter_map(|node| match node {
-                Expression::Column(column) => column.span.or(column.name.span),
-                Expression::Table(table) => table.name.span,
-                Expression::Alias(alias) => alias.alias.span,
-                _ => None,
-            });
             let at = match &scope.expression {
                 Expression::Cte(cte) => cte.alias.span.map(|span| span.start),
-                _ => names.map(|span| span.start).min().and_then(opens),
+                _ => first_name(written).and_then(opens),
             };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
             let ctes = scope.cte_sources.values().filter_map(|source| match &source.expression {
@@ -1093,6 +1087,18 @@ fn expressed(mut expression: &Expression) -> Kind {
             _ => return Kind::Derive,
         };
     }
+}
+
+/// The offset of the first name, a column, a relation or an alias, that `query` writes in
+/// its own scope; none where it writes none.
+fn first_name(query: &Expression) -> Option<usize> {
+    let names = walk_in_scope(query, false).filter_map(|node| match node {
+        Expression::Column(column) => column.span.or(column.name.span),
+        Expression::Table(table) => table.name.span,
+        Expression::Alias(alias) => alias.alias.span,
+        _ => None,
+    });
+    names.map(|span| span.start).min()
 }
 
 /// Every scope of `root`, the engine's scopes of a query, with its path as the engine
