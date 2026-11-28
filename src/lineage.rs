@@ -183,9 +183,10 @@ pub enum Start {
 }
 
 impl Start {
-    /// The start that `argument` names under `dialect` and `defaults`: after the last `/`
-    /// whose part before it is the id of one of `writes`, `<step>.<column>`; else
-    /// `<relation>.<column>`; its last part the column. Why not: neither.
+    /// The start that `argument` names under `dialect`: after the last `/` whose part
+    /// before it is the id of one of `writes`, `<step>.<column>`; else
+    /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
+    /// not: neither, or defaults that do not read.
     pub fn read(argument: &str, writes: &[Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Start, String> {
         let written = argument.rsplit_once('/').filter(|(write, _)| writes.iter().any(|known| known.id == *write));
         let named = written.map_or(argument, |(_, named)| named);
@@ -195,14 +196,13 @@ impl Start {
         let chars: Vec<char> = named.chars().collect();
         let (before, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
         let (before, column) = (before.iter().collect::<String>(), column.iter().collect::<String>());
-        let defaults = defaults.read(dialect)?;
         // The relation or the step is read before the column, so that it is refused first.
         Ok(match written {
             Some((write, _)) => {
                 Start::Step(write.to_string(), Name::read(&before, dialect)?, Name::read(&column, dialect)?)
             }
             None => {
-                let relation = RelationName::read(&before, dialect, &defaults)?;
+                let relation = RelationName::read(&before, dialect, &defaults.read(dialect)?)?;
                 Start::Column(End { relation, column: Name::read(&column, dialect)? })
             }
         })
