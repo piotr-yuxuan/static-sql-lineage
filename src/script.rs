@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
-use crate::write::{Place, Reach, Step, Write, nesting, word};
+use crate::write::{Place, Reach, Write, nesting, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -47,8 +47,8 @@ const WRITES: [(TokenType, &[TokenType], &[TokenType]); 9] = [
 /// target, as its statement names it; whether it replaces its target; the relations that
 /// its pieces read, as they name them, without repeats; for its answer, its statement's text
 /// and the defaults in force there; and its place, with the words and the place of each of
-/// its clauses, as [`Write::clauses`] finds them, and the steps of its pieces, each placed
-/// in the file.
+/// its clauses, as [`Write::clauses`] finds them, and the place in the file of each step of
+/// its pieces, by its offset in the statement.
 #[derive(Serialize)]
 pub struct Scripted {
     pub id: String,
@@ -65,7 +65,7 @@ pub struct Scripted {
     #[serde(skip)]
     pub clauses: Vec<(String, Place)>,
     #[serde(skip)]
-    pub steps: Vec<Step>,
+    pub steps: Vec<(usize, String)>,
 }
 
 /// What the reading of scripts finds besides their writes: a statement refused, a write or a
@@ -327,11 +327,8 @@ impl Script {
             let mut seen = HashSet::new();
             let reads = reaches.iter().flat_map(|reach| &reach.relations);
             let reads = reads.filter(|relation| seen.insert(*relation)).cloned().collect();
-            let steps = reaches.iter().flat_map(|reach| reach.steps.iter().cloned());
-            let steps = steps.map(|mut step| {
-                step.place = step.at.map(|offset| at(offset).to_string());
-                step
-            });
+            let steps = reaches.iter().flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
+            let steps = steps.map(|offset| (offset, at(offset).to_string()));
             let clauses =
                 Write::clauses(text, dialect).into_iter().map(|(words, offset)| (words, at(offset))).collect();
             let (text, replaces, steps) = (text.to_string(), read.replaces, steps.collect());
