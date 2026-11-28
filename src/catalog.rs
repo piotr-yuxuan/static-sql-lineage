@@ -88,10 +88,18 @@ impl Catalog {
     }
 
     /// The answer to `write`, whose target is `target`, against the catalog as it stands
-    /// just before it, once what the write makes of its target is recorded.
+    /// just before it, with the paths of its edges where `paths` says so, once what the
+    /// write makes of its target is recorded.
     #[tracing::instrument(level = "debug", skip_all, fields(id = %write.id))]
-    pub fn answer(&mut self, write: &Write, target: RelationName, dialect: Dialect, defaults: &[Name]) -> Answer {
-        let (answer, replaces) = Answer::of(write, &target, self, dialect, defaults);
+    pub fn answer(
+        &mut self,
+        write: &Write,
+        target: RelationName,
+        dialect: Dialect,
+        defaults: &[Name],
+        paths: bool,
+    ) -> Answer {
+        let (answer, replaces) = Answer::of(write, &target, self, dialect, defaults, paths);
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
         // A refused write's mode is not known; the catalog records it by its own rule, as a
         // replace one only when it does not parse.

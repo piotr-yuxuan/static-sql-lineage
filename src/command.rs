@@ -163,7 +163,7 @@ impl Command {
             Verb::Outline(_) => {
                 let at = graph.writes.iter().position(|write| write.id == argument);
                 let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
-                let lineage = Lineage::of(&graph, catalog, self.dialect);
+                let lineage = Lineage::of(&graph, catalog, self.dialect, true);
                 Ok(self.outline(&graph.writes[at], &lineage.answers[at]))
             }
             Verb::Trace(_) | Verb::Uses(_) => {
@@ -176,7 +176,7 @@ impl Command {
                 let defaults = self.defaults.read(self.dialect)?;
                 let relation = RelationName::read(&relation.iter().collect::<String>(), self.dialect, &defaults)?;
                 let from = End { relation, column: Name::read(&column.iter().collect::<String>(), self.dialect)? };
-                let lineage = Lineage::of(&graph, catalog, self.dialect);
+                let lineage = Lineage::of(&graph, catalog, self.dialect, false);
                 let walk = lineage.walk(&from, matches!(self.verb, Verb::Trace(_)));
                 Ok(walk.ok_or_else(|| format!("no script knows the column {from}"))?.printed(options.json))
             }

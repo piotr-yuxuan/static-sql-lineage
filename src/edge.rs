@@ -5,7 +5,7 @@ use std::fmt;
 
 use polyglot_sql::expressions::JoinKind;
 use polyglot_sql::scope::SourceKind;
-use polyglot_sql::{ColumnReferenceFact, QueryAnalysis, ReferenceConfidence, TransformKind};
+use polyglot_sql::{ColumnReferenceFact, ColumnUseReferenceFact, QueryAnalysis, ReferenceConfidence, TransformKind};
 use serde::Serialize;
 
 use crate::answer::{Gap, GapReason, spelled};
@@ -90,11 +90,23 @@ impl End {
     }
 }
 
-/// `(parent relation, column) -> (child relation, column)`, with its kind.
+/// `(parent relation, column) -> (child relation, column)`, with its kind and its paths:
+/// none where they are not known.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Edge {
     pub parent: End,
     pub child: End,
+    pub kind: Kind,
+    pub paths: Option<Vec<Vec<Hop>>>,
+}
+
+/// A hop of a path: the index of its step among its answer's steps, the step's column,
+/// none where it has no name or the hop reaches the step's rows, and the kind with which
+/// the column is reached.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Hop {
+    pub step: usize,
+    pub column: Option<Name>,
     pub kind: Kind,
 }
 
@@ -121,15 +133,21 @@ impl Edge {
         if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
             return Err(format!("{source}.{}", reference.column));
         }
-        Ok(End::of(source, &reference.column, relations, catalog)?.map(|parent| Edge { parent, child, kind }))
+        Ok(End::of(source, &reference.column, relations, catalog)?.map(|parent| Edge {
+            parent,
+            child,
+            kind,
+            paths: None,
+        }))
     }
 
     /// The edges to `children`, the ends of a write's output columns in their order, and
     /// the gaps, from the engine's `analysis` of its query, whose projections `reach`'s
     /// `order` gives for each: each projection's upstream references by their kind, as
     /// `reach` says they reach, and each use's references as `rows` to the output columns
-    /// that `reach` places it at; one edge per pair of columns, of the first kind. No
-    /// `rows` edge comes from `own`, a target whose own row the query reads (Q4).
+    /// that `reach` places it at, each edge with the paths that `reach` gives its
+    /// references; one edge per pair of columns, of the first kind. No `rows` edge comes
+    /// from `own`, a target whose own row the query reads (Q4).
     pub fn of_analysis(
         analysis: &QueryAnalysis,
         reach: &Reach,
@@ -138,12 +156,13 @@ impl Edge {
         own: Option<&RelationName>,
     ) -> (Vec<Edge>, Vec<Gap>) {
         let mut gaps = Vec::new();
-        // Each reference with its place and, for a projection's, its kind: a use's is rows.
-        let mut found: Vec<(usize, &ColumnReferenceFact, Option<Kind>)> = (reach.order.iter().enumerate())
+        // Each reference with its place and, for a projection's, its kind; a use's is rows,
+        // with the path of its scope and the offset of its reference.
+        let mut found: Vec<_> = (reach.order.iter().enumerate())
             .flat_map(|(place, &at)| {
                 let values = analysis.projections[at].upstream.iter();
                 values.filter_map(move |reference| {
-                    Some((place, reference, Some(Kind::of(reference.path_transform_kind?)?)))
+                    Some((place, reference, Some(Kind::of(reference.path_transform_kind?)?), None))
                 })
             })
             .collect();
@@ -157,10 +176,11 @@ impl Edge {
                 continue;
             };
             let used = places.into_iter().flat_map(|place| use_.references.iter().map(move |used| (place, used)));
-            found.extend(used.map(|(place, used)| (place, &used.reference, None)));
+            let at = |used: &ColumnUseReferenceFact| Some((path.clone(), used.span.map(|span| span.start)));
+            found.extend(used.map(|(place, used)| (place, &used.reference, None, at(used))));
         }
         let mut edges = Vec::new();
-        for (place, reference, value) in found {
+        for (place, reference, value, used) in found {
             let child = &children[place];
             let edge = match Edge::of_reference(reference, Kind::Rows, child.clone(), &reach.relations, catalog) {
                 Ok(Some(edge)) => edge,
@@ -173,7 +193,11 @@ impl Edge {
             let source = reference.source_name.as_deref().unwrap_or_default();
             match value.map_or(Some(Kind::Rows), |kind| reach.kind(place, &edge.parent, kind, catalog)) {
                 Some(Kind::Rows) if own.is_some_and(|own| own.reported_as(source)) => {}
-                Some(kind) => edges.push((Some(place), Edge { kind, ..edge })),
+                Some(kind) => {
+                    let used = used.as_ref().map(|(path, at)| (path.as_str(), *at));
+                    let paths = reach.paths(place, &edge.parent, used, catalog);
+                    edges.push((Some(place), Edge { kind, paths, ..edge }));
+                }
                 None => {
                     let detail = "the engine's lineage does not say how its values reach it";
                     gaps.push(Gap::of(GapReason::UnattributedUse, Some(child.column.to_string()), detail));
@@ -185,12 +209,27 @@ impl Edge {
 
     /// A write's `edges`, each with its child's place among the write's output columns,
     /// none first: ordered by that place, then by the parent's spelling and the child's,
-    /// as protocol 1 orders edges, then by their kind; the first of each pair of ends.
+    /// as protocol 1 orders edges, then by their kind; the first of each pair of ends, with
+    /// the paths of all of them, each once, ordered by their hops' steps, columns and kinds,
+    /// unknown where those of one are.
     pub fn ordered(mut edges: Vec<(Option<usize>, Edge)>) -> Vec<Edge> {
-        edges.sort_by_cached_key(|(place, Edge { parent, child, kind })| {
+        edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
             (*place, parent.relation.to_string(), parent.column.to_string(), child.column.to_string(), *kind)
         });
-        edges.dedup_by(|(_, one), (_, other)| one.child == other.child && one.parent == other.parent);
+        edges.dedup_by(|(_, one), (_, other)| {
+            let same = one.child == other.child && one.parent == other.parent;
+            if same {
+                other.paths = other.paths.take().zip(one.paths.take()).map(|(kept, more)| [kept, more].concat());
+            }
+            same
+        });
+        let hops = |path: &Vec<Hop>| {
+            path.iter().map(|hop| (hop.step, hop.column.as_ref().map(Name::to_string), hop.kind)).collect::<Vec<_>>()
+        };
+        for paths in edges.iter_mut().filter_map(|(_, edge)| edge.paths.as_mut()) {
+            paths.sort_by_cached_key(hops);
+            paths.dedup();
+        }
         edges.into_iter().map(|(_, edge)| edge).collect()
     }
 }
