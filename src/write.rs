@@ -17,7 +17,7 @@ use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_
 use polyglot_sql::{
     ColumnUseContext, LineageNode, SetOperator, Token, TokenType, generate, lineage_at_with_schema, parse_one,
 };
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
@@ -101,7 +101,7 @@ pub struct Piece {
 pub struct Step {
     pub kind: &'static str,
     pub name: Option<Name>,
-    pub place: Option<Place>,
+    pub place: Option<String>,
     #[serde(skip)]
     pub at: Option<usize>,
     #[serde(skip)]
@@ -130,7 +130,7 @@ pub enum Columns {
 
 /// Where a token of SQL text starts: its line and its column, both from 1, counted in
 /// characters.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct Place {
     line: usize,
     column: usize,
@@ -155,13 +155,6 @@ impl Place {
 impl fmt::Display for Place {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{}:{}", self.line, self.column)
-    }
-}
-
-impl Serialize for Place {
-    /// As it displays, `<line>:<column>`.
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
     }
 }
 
@@ -674,13 +667,10 @@ impl Reach {
             found.next().map(|token| token.span.start)
         };
         let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
-            let kind = match scope_steps(&path).last()?.1 {
-                "ctes" => "cte",
-                "derived" => "derived_table",
-                "subqueries" => "subquery",
-                "branches" => "branch",
-                _ => return None,
-            };
+            let kinds =
+                [("ctes", "cte"), ("derived", "derived_table"), ("subqueries", "subquery"), ("branches", "branch")];
+            let (_, kind) =
+                kinds.into_iter().find(|(scoped, _)| Some(*scoped) == scope_steps(&path).last().map(|step| step.1))?;
             let mut first = scope;
             while let Some(branch) = first.union_scopes.first() {
                 first = branch;
@@ -705,7 +695,7 @@ impl Reach {
                 _ => None,
             });
             let columns = named(query_of(scope), &ctes.collect::<Vec<_>>(), &statement, catalog, dialect, defaults);
-            let (place, columns) = (at.map(|at| Place::at(&starts, at)), columns.unwrap_or_default());
+            let (place, columns) = (at.map(|at| Place::at(&starts, at).to_string()), columns.unwrap_or_default());
             Some(Step { kind, name, place, at, scope: path, columns })
         };
         let stated = tree.as_ref().map(|root| scopes(root, &statement, dialect));
@@ -1011,11 +1001,9 @@ impl Reach {
             let Some(found) = scope(path) else { return Vec::new() };
             let Expression::Select(select) = query_of(found) else {
                 let filtering = !matches!(query_of(found), Expression::Union(_));
-                let branches = (0..found.union_scopes.len()).map(|branch| {
-                    let kind = if filtering && branch > 0 { Kind::Rows } else { Kind::Copy };
-                    (Ok((format!("{path}.branches[{branch}]"), at)), kind)
-                });
-                return branches.collect::<Vec<_>>();
+                let kind = |branch| if filtering && branch > 0 { Kind::Rows } else { Kind::Copy };
+                let branches = (0..found.union_scopes.len()).map(|at| format!("{path}.branches[{at}]"));
+                return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect::<Vec<_>>();
             };
             let Some(item) = select_list(select).nth(at) else { return Vec::new() };
             let read = walk_in_scope(item, false).filter_map(|node| match node {

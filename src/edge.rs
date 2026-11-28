@@ -133,12 +133,8 @@ impl Edge {
         if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
             return Err(format!("{source}.{}", reference.column));
         }
-        Ok(End::of(source, &reference.column, relations, catalog)?.map(|parent| Edge {
-            parent,
-            child,
-            kind,
-            paths: None,
-        }))
+        let edge = |parent| Edge { parent, child, kind, paths: None };
+        Ok(End::of(source, &reference.column, relations, catalog)?.map(edge))
     }
 
     /// The edges to `children`, the ends of a write's output columns in their order, and
@@ -216,20 +212,19 @@ impl Edge {
         edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
             (*place, parent.relation.to_string(), parent.column.to_string(), child.column.to_string(), *kind)
         });
-        edges.dedup_by(|(_, one), (_, other)| {
-            let same = one.child == other.child && one.parent == other.parent;
-            if same {
-                other.paths = other.paths.take().zip(one.paths.take()).map(|(kept, more)| [kept, more].concat());
-            }
-            same
-        });
         let hops = |path: &Vec<Hop>| {
             path.iter().map(|hop| (hop.step, hop.column.as_ref().map(Name::to_string), hop.kind)).collect::<Vec<_>>()
         };
-        for paths in edges.iter_mut().filter_map(|(_, edge)| edge.paths.as_mut()) {
-            paths.sort_by_cached_key(hops);
-            paths.dedup();
-        }
-        edges.into_iter().map(|(_, edge)| edge).collect()
+        let pairs = edges.chunk_by(|(_, one), (_, other)| (&one.parent, &one.child) == (&other.parent, &other.child));
+        let merged = pairs.map(|pair| {
+            let mut paths =
+                pair.iter().map(|(_, edge)| edge.paths.clone()).collect::<Option<Vec<_>>>().map(|paths| paths.concat());
+            paths.iter_mut().for_each(|paths| {
+                paths.sort_by_cached_key(hops);
+                paths.dedup();
+            });
+            Edge { paths, ..pair[0].1.clone() }
+        });
+        merged.collect()
     }
 }
