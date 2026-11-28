@@ -172,3 +172,17 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   which prints a shell's completion script, and `-`, which reads a request on standard
   input, both of which `Verb` holds with the four; and clap's own `help`. Class: an
   intended gap.
+- A step whose own scope writes no name, as `(select 1)`, has no place, `null`: it is
+  known by neither its name nor its place, only by its kind and its index among its
+  answer's steps, where the Write entry knows a step without a name by its place.
+  Class: an intended gap.
+- A hop through a key that an inner join's `USING` or `NATURAL` merges takes the kind of
+  the engine's `COALESCE`, `derive`, where the Edge entry gives each key the kind of its
+  join's side, `copy`; an outer join's key is its kept side's column, and a full join's
+  derives either way. Class: an aspiration.
+- A route through a step whose columns a list renames, or a `*` over a source unknown to
+  the catalog, is not followed: the edge's paths are `null`, where the path names that
+  step's column. Class: an aspiration.
+- A use of a key that `USING` or `NATURAL` names, which the prepared query holds as no
+  column, has no known route: the paths of each edge that it gives are `null`, where the
+  path names the steps between its ends. Class: an aspiration.
