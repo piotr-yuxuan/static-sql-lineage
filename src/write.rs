@@ -782,12 +782,11 @@ impl Reach {
         let (text, polyglot) = (dialect.polyglot_text(sql), dialect.polyglot());
         let schema = mapping_schema_from_validation_schema_with_dialect(schema, polyglot);
         let read = (gated || text != sql).then(|| Write::query(&text, dialect).ok()).flatten();
-        let bare = |branch: &mut Expression| {
-            if let Expression::Subquery(subquery) = branch
-                && subquery.alias.is_none()
-            {
+        let bare = |branch: &mut Expression| match branch {
+            Expression::Subquery(subquery) if subquery.alias.is_none() => {
                 *branch = std::mem::replace(&mut subquery.this, Expression::Null(Null));
             }
+            _ => {}
         };
         let unwrapped = |mut node: Expression| {
             match &mut node {
