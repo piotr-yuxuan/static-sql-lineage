@@ -201,7 +201,7 @@ have. A reject scenario names an answer that must not be given.
   `ORDER BY` without a limit or by `DISTINCT`, nor from a literal, `count(*)` or
   `current_date`, which have no parent column.
 - avoid: link, flow, dependency, mapping.
-- home: `Edge`, `End`, `Kind`.
+- home: `Edge`, `End`, `Kind`, `Paths`.
 - operations:
   - `Kind::of`: the kind of a projection's upstream reference.
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
