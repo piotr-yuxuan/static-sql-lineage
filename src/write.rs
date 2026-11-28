@@ -642,7 +642,7 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// The reach of the clauses of `query`, parsed from `sql`, before its output columns
+    /// The reach of the clauses of `query`, parsed from `piece`, before its output columns
     /// are known: its relations, as [`Write::relations`] finds them, the holders of its
     /// subqueries, as [`Write::holders`] finds them, and the keys that its joins merge
     /// against `catalog`, as [`Write::keys`] finds them, all three from the one reading of
@@ -655,20 +655,19 @@ impl Reach {
     /// parentheses that close before that name; each with its columns, as [`named`] gives
     /// them under the CTEs that its scope sees.
     pub fn of<'q>(
-        sql: &str,
+        piece: &str,
         query: &'q Expression,
         tree: Option<(&str, &Expression)>,
         catalog: &Catalog,
         dialect: Dialect,
         defaults: &[Name],
     ) -> Reach {
-        let (chars, root) = (sql.chars().collect::<Vec<char>>(), build_scope(query));
-        let all = scopes(&root, &chars, dialect);
+        let (sql, root) = (piece.chars().collect::<Vec<char>>(), build_scope(query));
+        let all = scopes(&root, &sql, dialect);
         // A piece without a step has no scope but its root: its statement is neither scoped
         // nor tokenized for steps.
         let tree = tree.filter(|_| all.len() > 1);
-        let (text, tree) = tree.map_or((sql, None), |(text, tree)| (text, Some(build_scope(tree))));
-        let sql = chars;
+        let (text, tree) = tree.map_or((piece, None), |(text, tree)| (text, Some(build_scope(tree))));
         let (statement, tokens) =
             (text.chars().collect::<Vec<char>>(), LazyCell::new(|| dialect.tokens(text).unwrap_or_default()));
         let starts = Place::starts(&statement);
