@@ -2,6 +2,7 @@
 //! A write as the request gives it: the pieces that its statement is read into, and the
 //! query of each, the relations it reads, and the names of its output columns.
 
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -655,11 +656,13 @@ impl Reach {
     ) -> Reach {
         let (chars, root) = (sql.chars().collect::<Vec<char>>(), build_scope(query));
         let all = scopes(&root, &chars, dialect);
-        // A piece without a step has no scope but its root: its statement is read for none.
-        let (text, tree) = tree.map_or((sql, None), |(text, tree)| (text, Some(tree)));
-        let (text, tree) = if all.len() > 1 { (text, tree.map(build_scope)) } else { ("", None) };
+        // A piece without a step has no scope but its root: its statement is neither scoped
+        // nor tokenized for steps.
+        let tree = tree.filter(|_| all.len() > 1);
+        let (text, tree) = tree.map_or((sql, None), |(text, tree)| (text, Some(build_scope(tree))));
         let sql = chars;
-        let (statement, tokens) = (text.chars().collect::<Vec<char>>(), dialect.tokens(text).unwrap_or_default());
+        let (statement, tokens) =
+            (text.chars().collect::<Vec<char>>(), LazyCell::new(|| dialect.tokens(text).unwrap_or_default()));
         let starts = Place::starts(&statement);
         // The `SELECT` that opens the scope whose first name is at `offset`.
         let opens = |offset: usize| {
