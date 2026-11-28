@@ -94,6 +94,18 @@ impl<'w> Lineage<'w> {
         if !(declared || ended || answered.clone().any(output)) {
             return None;
         }
+        Some(self.search(from, vec![(from, 0)], Vec::new(), upstream))
+    }
+
+    /// The walk named after `from` that goes on from `start`, columns with their depths,
+    /// once `edges` are followed, as [`Lineage::walk`] goes.
+    fn search<'l>(
+        &'l self,
+        from: &'l End,
+        start: Vec<(&'l End, usize)>,
+        mut edges: Vec<(&'l Edge, &'l [String], usize)>,
+        upstream: bool,
+    ) -> Walk<'l> {
         // Each edge's ends, the one that the walk comes from first.
         let ends = |edge: &'l Edge| if upstream { (&edge.child, &edge.parent) } else { (&edge.parent, &edge.child) };
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
@@ -102,8 +114,14 @@ impl<'w> Lineage<'w> {
         }
         // The columns in the order of their reaching, each with its depth, and the columns
         // that each reaches.
-        let (mut columns, mut places, mut reaches, mut edges) =
-            (vec![(from, 0)], HashMap::from([(from, 0)]), vec![Vec::new()], Vec::new());
+        let (mut columns, mut places, mut reaches) = (Vec::new(), HashMap::new(), Vec::new());
+        for (column, depth) in start {
+            places.entry(column).or_insert_with(|| {
+                columns.push((column, depth));
+                reaches.push(Vec::new());
+                columns.len() - 1
+            });
+        }
         let mut at = 0;
         while let Some(&(column, depth)) = columns.get(at) {
             for &edge in next.get(column).into_iter().flatten() {
@@ -131,7 +149,7 @@ impl<'w> Lineage<'w> {
             }
         };
         let (mut gaps, mut refusals) = (Vec::new(), Vec::new());
-        for (write, answer) in answered.filter(met) {
+        for (write, answer) in self.writes.iter().zip(&self.answers).filter(met) {
             let followed = |column: &String| {
                 let column = Name::read(column, self.dialect);
                 column.is_ok_and(|column| places.contains_key(&End { relation: write.target.clone(), column }))
@@ -141,7 +159,7 @@ impl<'w> Lineage<'w> {
             refusals.extend(answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
         }
         let (refused, not_read) = (self.refused.clone(), self.not_read.clone());
-        Some(Walk { from, edges, gaps, refusals, refused, not_read, cycles })
+        Walk { from, edges, gaps, refusals, refused, not_read, cycles }
     }
 }
 
