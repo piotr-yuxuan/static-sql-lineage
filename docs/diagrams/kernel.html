@@ -61,7 +61,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1040 632" width="1040" height="632" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="kernel-title kernel-desc">
         <title id="kernel-title">The kernel of static-sql-lineage</title>
-        <desc id="kernel-desc">Entity-relationship view of the six kernel concepts: each Write, read under one Dialect and against the Catalog, has exactly one Answer, which holds Edges and updates the Catalog for later writes; a Write has one target Relation and reads others, and the Catalog knows Relations.</desc>
+        <desc id="kernel-desc">Entity-relationship view of the six kernel concepts: each Write, read under one Dialect and against the Catalog, has exactly one Answer, which holds Edges and updates the Catalog for later writes; a Write has one target Relation and reads others, its steps inside it and never Relations, and an Edge's paths name the steps between its ends; the Catalog knows Relations.</desc>
         <rect width="100%" height="100%" fill="#f7f7f7"/>
 
         <!-- Relationships, behind the entities -->
@@ -69,8 +69,8 @@
         <path d="M 640,116 H 760" fill="none" stroke="#8959a8" stroke-width="1.2"/>
         <path d="M 400,140 H 348 Q 340,140 340,148 V 340 Q 340,348 332,348 H 280" fill="none" stroke="#5e605c" stroke-width="1"/>
         <path d="M 280,392 H 400" fill="none" stroke="#5e605c" stroke-width="1"/>
-        <path d="M 480,192 V 304" fill="none" stroke="#5e605c" stroke-width="1"/>
-        <path d="M 560,192 V 304" fill="none" stroke="#5e605c" stroke-width="1"/>
+        <path d="M 480,212 V 304" fill="none" stroke="#5e605c" stroke-width="1"/>
+        <path d="M 560,212 V 304" fill="none" stroke="#5e605c" stroke-width="1"/>
         <path d="M 880,192 V 304" fill="none" stroke="#5e605c" stroke-width="1"/>
         <path d="M 1000,116 H 1016 Q 1024,116 1024,124 V 484 Q 1024,492 1016,492 H 168 Q 160,492 160,484 V 436" fill="none" stroke="#5e605c" stroke-width="1"/>
 
@@ -109,12 +109,12 @@
         <text x="302" y="410" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">0..1</text>
         <rect x="362" y="400" width="32" height="12" rx="2" fill="#f7f7f7"/>
         <text x="378" y="410" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">0..N</text>
-        <rect x="440" y="198" width="32" height="12" rx="2" fill="#f7f7f7"/>
-        <text x="456" y="208" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">0..N</text>
+        <rect x="440" y="216" width="32" height="12" rx="2" fill="#f7f7f7"/>
+        <text x="456" y="226" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">0..N</text>
         <rect x="462" y="286" width="12" height="12" rx="2" fill="#f7f7f7"/>
         <text x="468" y="296" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1</text>
-        <rect x="568" y="198" width="32" height="12" rx="2" fill="#f7f7f7"/>
-        <text x="584" y="208" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">0..N</text>
+        <rect x="568" y="216" width="32" height="12" rx="2" fill="#f7f7f7"/>
+        <text x="584" y="226" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">0..N</text>
         <rect x="568" y="286" width="32" height="12" rx="2" fill="#f7f7f7"/>
         <text x="584" y="296" fill="#5e605c" font-size="10" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1..N</text>
         <rect x="862" y="198" width="12" height="12" rx="2" fill="#f7f7f7"/>
@@ -144,8 +144,8 @@
         <text x="264" y="160" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">refused as a whole</text>
 
         <!-- Entity: Write (focal) -->
-        <rect x="400" y="40" width="240" height="152" rx="6" fill="#f7f7f7"/>
-        <rect x="400" y="40" width="240" height="152" rx="6" fill="rgba(137,89,168,0.04)" stroke="#8959a8" stroke-width="1.2"/>
+        <rect x="400" y="40" width="240" height="172" rx="6" fill="#f7f7f7"/>
+        <rect x="400" y="40" width="240" height="172" rx="6" fill="rgba(137,89,168,0.04)" stroke="#8959a8" stroke-width="1.2"/>
         <rect x="400" y="40" width="240" height="40" rx="6" fill="rgba(137,89,168,0.08)"/>
         <rect x="400" y="72" width="240" height="8" fill="rgba(137,89,168,0.08)"/>
         <line x1="400" y1="80" x2="640" y2="80" stroke="rgba(137,89,168,0.35)" stroke-width="1"/>
@@ -161,6 +161,8 @@
         <text x="624" y="160" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">over relations</text>
         <text x="416" y="180" fill="#4d4d4c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">location</text>
         <text x="624" y="180" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">line·column</text>
+        <text x="416" y="200" fill="#4d4d4c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">steps</text>
+        <text x="624" y="200" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">CTE·derived·subquery·branch</text>
 
         <!-- Entity: Answer -->
         <rect x="760" y="40" width="240" height="152" rx="6" fill="#f7f7f7"/>
@@ -213,11 +215,11 @@
         <text x="416" y="404" fill="#4d4d4c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">is</text>
         <text x="624" y="404" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">any named set of rows</text>
         <text x="416" y="424" fill="#4d4d4c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">not</text>
-        <text x="624" y="424" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">a CTE or subquery</text>
+        <text x="624" y="424" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">a step</text>
 
         <!-- Entity: Edge -->
-        <rect x="760" y="304" width="240" height="132" rx="6" fill="#f7f7f7"/>
-        <rect x="760" y="304" width="240" height="132" rx="6" fill="#ffffff" stroke="#4d4d4c" stroke-width="1"/>
+        <rect x="760" y="304" width="240" height="152" rx="6" fill="#f7f7f7"/>
+        <rect x="760" y="304" width="240" height="152" rx="6" fill="#ffffff" stroke="#4d4d4c" stroke-width="1"/>
         <rect x="760" y="304" width="240" height="40" rx="6" fill="rgba(77,77,76,0.04)"/>
         <rect x="760" y="336" width="240" height="8" fill="rgba(77,77,76,0.04)"/>
         <line x1="760" y1="344" x2="1000" y2="344" stroke="rgba(77,77,76,0.22)" stroke-width="1"/>
@@ -231,6 +233,8 @@
         <text x="984" y="404" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">copy·derive·rows</text>
         <text x="776" y="424" fill="#4d4d4c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">one</text>
         <text x="984" y="424" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">per pair, per write</text>
+        <text x="776" y="444" fill="#4d4d4c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">paths</text>
+        <text x="984" y="444" fill="#5e605c" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">hops through steps</text>
 
         <!-- Legend strip -->
         <line x1="40" y1="540" x2="1000" y2="540" stroke="rgba(77,77,76,0.1)" stroke-width="0.8"/>
