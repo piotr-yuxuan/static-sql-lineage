@@ -138,11 +138,14 @@ response to the request above:
       "steps": [],
       "edges": [
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
-         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "rows"},
+         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "rows",
+         "paths": []},
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "ID"},
-         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "copy"},
+         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "copy",
+         "paths": []},
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
-         "child": {"relation": "STG_ORDERS", "column": "amount"}, "kind": "derive"}
+         "child": {"relation": "STG_ORDERS", "column": "amount"}, "kind": "derive",
+         "paths": []}
       ],
       "gaps": [],
       "refusal": null
@@ -153,9 +156,11 @@ response to the request above:
       "steps": [],
       "edges": [
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
-         "child": {"relation": "ORDERS", "column": "order_id"}, "kind": "copy"},
+         "child": {"relation": "ORDERS", "column": "order_id"}, "kind": "copy",
+         "paths": []},
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
-         "child": {"relation": "ORDERS", "column": "method"}, "kind": "rows"}
+         "child": {"relation": "ORDERS", "column": "method"}, "kind": "rows",
+         "paths": []}
       ],
       "gaps": [
         {"reason": "unknown_relation", "relation": "payments", "column": null,

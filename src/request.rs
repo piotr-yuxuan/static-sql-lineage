@@ -74,7 +74,7 @@ impl Request {
             return Err(format!("two writes have the id {id:?}"));
         }
         let answers = (self.writes.iter().zip(targets))
-            .map(|(write, target)| catalog.answer(write, target, dialect, &defaults))
+            .map(|(write, target)| catalog.answer(write, target, dialect, &defaults, true))
             .collect();
         Ok(Response { protocol: self.protocol, answers })
     }

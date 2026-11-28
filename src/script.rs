@@ -334,18 +334,8 @@ impl Script {
             });
             let clauses =
                 Write::clauses(text, dialect).into_iter().map(|(words, offset)| (words, at(offset))).collect();
-            let (text, replaces) = (text.to_string(), read.replaces);
-            self.writes.push(Scripted {
-                id,
-                target,
-                replaces,
-                reads,
-                text,
-                defaults,
-                place,
-                clauses,
-                steps: steps.collect(),
-            });
+            let (text, replaces, steps) = (text.to_string(), read.replaces, steps.collect());
+            self.writes.push(Scripted { id, target, replaces, reads, text, defaults, place, clauses, steps });
             return;
         }
         // Dynamic SQL: `EXEC` of a string or a variable, or of `sp_executesql`, bare or under

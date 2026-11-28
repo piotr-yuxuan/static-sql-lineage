@@ -145,6 +145,7 @@ have. A reject scenario names an answer that must not be given.
   - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
+  - `Reach::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
   - `Write::clauses`: the words and the offset of each clause of a statement, its location part.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
@@ -372,6 +373,7 @@ have. A reject scenario names an answer that must not be given.
 |---|---|---|
 | base relation | a relation that no write of the request has as its target; its columns come from the catalog. Avoid: source | |
 | lineage | the edges of all the answers to one request; where several writes give one pair of columns, the first of `copy`, `derive`, `rows` (`decisions.md`, R12) | `Lineage`, `Walk` |
+| path | the columns of steps through which an edge's parent reaches its child, in order, each with the kind of that hop; an edge may have several | `Hop` |
 | graph | the relations and the writes between them: a write links its target to each relation its query reads | `Graph`, `Search` |
 | trace | a column's edges upstream, followed through earlier writes to base relations | |
 | uses | a column's edges downstream | |

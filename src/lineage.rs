@@ -47,8 +47,9 @@ pub struct Walk<'l> {
 impl<'w> Lineage<'w> {
     /// The lineage of the writes of `graph`, in migration order, each answered with its text
     /// and the defaults in force at its statement against `catalog`, as the scripts'
-    /// declarations give it and the writes before it change it, under `dialect`.
-    pub fn of(graph: &'w Graph, mut catalog: Catalog, dialect: Dialect) -> Lineage<'w> {
+    /// declarations give it and the writes before it change it, under `dialect`, with the
+    /// paths of its edges where `paths` says so.
+    pub fn of(graph: &'w Graph, mut catalog: Catalog, dialect: Dialect, paths: bool) -> Lineage<'w> {
         let (writes, declared) = (graph.writes.as_slice(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
@@ -56,7 +57,7 @@ impl<'w> Lineage<'w> {
         for scripted in writes {
             let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
             let mut answer =
-                catalog.answer(&Write { id, target, sql }, scripted.target.clone(), dialect, &scripted.defaults);
+                catalog.answer(&Write { id, target, sql }, scripted.target.clone(), dialect, &scripted.defaults, paths);
             // Each step at its place in the script's file.
             answer.steps.iter_mut().for_each(|step| {
                 step.place = scripted.steps.iter().find(|known| known.at == step.at).and_then(|known| known.place);

@@ -16,7 +16,7 @@ use crate::relation::{Name, RelationName, one_line};
 use crate::write::{Outputs, Piece, Reach, Step, Write};
 
 /// The answer to one write.
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct Answer {
     write: String,
     /// The output columns, when they are all known and the write is not refused.
@@ -102,24 +102,18 @@ pub enum RefusalReason {
 
 impl Answer {
     /// The answer to `write`, whose target is `target`, against `catalog` as it stands just
-    /// before it, and whether the write replaces its target, as one may that does not
-    /// parse.
+    /// before it, with the paths of its edges where `paths` says so, and whether the write
+    /// replaces its target, as one may that does not parse.
     pub fn of(
         write: &Write,
         target: &RelationName,
         catalog: &Catalog,
         dialect: Dialect,
         defaults: &[Name],
+        paths: bool,
     ) -> (Answer, bool) {
-        let answer = Answer {
-            write: write.id.clone(),
-            columns: None,
-            steps: Vec::new(),
-            edges: Vec::new(),
-            gaps: Vec::new(),
-            refusal: None,
-        };
-        let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults) {
+        let answer = Answer { write: write.id.clone(), ..Answer::default() };
+        let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults, paths) {
             Ok(read) => read,
             Err(refusal) => {
                 let replaces = matches!(refusal.reason, RefusalReason::Unparsed);
@@ -132,16 +126,22 @@ impl Answer {
         if replaces {
             return (answers.next().expect("a replace write is one piece"), true);
         }
-        let (mut edges, mut gaps, mut steps) = (Vec::new(), Vec::new(), Vec::<Step>::new());
-        for piece in answers {
+        let (mut edges, mut gaps, mut held) = (Vec::new(), Vec::new(), Vec::<Step>::new());
+        for mut piece in answers {
             if piece.refusal.is_some() {
                 return (piece, false);
             }
+            // Each hop's step among those of all the pieces.
+            let hops = piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten());
+            hops.for_each(|hop| hop.step += held.len());
             edges.extend(piece.edges);
             gaps.extend(piece.gaps);
-            steps.extend(piece.steps);
+            held.extend(piece.steps);
         }
-        let steps = Step::merged(steps);
+        let steps = Step::merged(held.clone());
+        for hop in edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
+            hop.step = steps.iter().position(|step| *step == held[hop.step]).expect("a step of a piece is merged");
+        }
         // A contribute write's columns are its target's that its pieces map onto, in the
         // target's order, or, the target unknown, a gap for it and those that the statement
         // names; its edges are ordered by them, one per pair of columns, of the first kind.
@@ -172,14 +172,7 @@ impl Answer {
         dialect: Dialect,
         defaults: &[Name],
     ) -> Answer {
-        let answer = Answer {
-            write: write.id.clone(),
-            columns: None,
-            steps: Vec::new(),
-            edges: Vec::new(),
-            gaps: Vec::new(),
-            refusal: None,
-        };
+        let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let sql = &piece.text;
         let query = match Write::query(sql, dialect) {
             Ok(query) => query,
@@ -274,7 +267,7 @@ impl Answer {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
         let children = End::of_columns(target, &outputs);
-        let reach = reach.with_lineage(&text, &order, &schema, dialect);
+        let reach = reach.with_lineage(sql, piece.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own);
         gaps.extend(found);
@@ -283,7 +276,7 @@ impl Answer {
 
     /// This answer refused, with nothing traced.
     fn refused(self, refusal: Refusal) -> Answer {
-        Answer { columns: None, steps: Vec::new(), edges: Vec::new(), gaps: Vec::new(), refusal: Some(refusal), ..self }
+        Answer { write: self.write, refusal: Some(refusal), ..Answer::default() }
     }
 
     /// This answer with `gaps`, in their order, each once.
