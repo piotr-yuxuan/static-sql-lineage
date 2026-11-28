@@ -31,10 +31,10 @@ pub struct Lineage<'w> {
 }
 
 /// A walk over the lineage from a column, `from`, a relation's or a step's: each edge that
-/// it follows, with the ids of its writes and the depth of its first reaching; the gaps and the refusals of the writes
-/// that it meets, each with its write's id; the scripts' refused writes and what they do not
-/// read, such as dynamic SQL, any of which may read or write the columns that it follows;
-/// and the cycles among those columns.
+/// it follows, with the ids of its writes and the depth of its first reaching; the gaps and
+/// the refusals of the writes that it meets, each with its write's id; the scripts' refused
+/// writes and what they do not read, such as dynamic SQL, any of which may read or write
+/// the columns that it follows; and the cycles among those columns.
 pub struct Walk<'l> {
     pub from: Value,
     pub edges: Vec<(&'l Edge, &'l [String], usize)>,
