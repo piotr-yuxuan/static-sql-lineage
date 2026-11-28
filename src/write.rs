@@ -983,34 +983,26 @@ impl Reach {
         let column = |step: usize, at: usize| self.steps[step].columns.get(at).cloned().flatten();
         // The column `column` of the source `source` of the scope at `path`, or of a scope
         // that holds it: a scope's column, by its path and its position, or whether it is
-        // the parent.
+        // the parent. The qualification names every item of a select list.
         let resolve = |path: &str, source: &str, column: &str| -> Result<(String, usize), bool> {
             let mut holders = std::iter::successors(Some(path), |path| Some(path.rsplit_once('.')?.0));
-            let found = holders.find_map(|holder| Some((holder, scope(holder)?.sources.get(source)?)));
-            let (holder, read) = found.ok_or(false)?;
-            let found = match (&read.kind, &read.expression) {
-                (SourceKind::Table, Expression::Table(table)) => {
+            let read = holders.find_map(|holder| scope(holder)?.sources.get(source)).ok_or(false)?;
+            let body = match &read.expression {
+                Expression::Table(table) if read.kind == SourceKind::Table => {
                     let parts = [&table.catalog, &table.schema].into_iter().flatten().chain([&table.name]);
                     let relation = parts.map(|part| part.name.as_str()).collect::<Vec<_>>().join(".");
                     let end = End::of(&relation, column, &self.relations, catalog).ok().flatten();
                     return Err(end.as_ref() == Some(parent));
                 }
-                (SourceKind::Cte, cte) => all.iter().find(|(_, scope, _)| scope.expression == *cte),
-                (_, Expression::Subquery(subquery)) => all.iter().find(|(path, scope, _)| {
-                    path.starts_with(&format!("{holder}.derived[")) && scope.expression == subquery.this
-                }),
-                _ => None,
+                Expression::Subquery(subquery) => &subquery.this,
+                body => body,
             };
-            let &(ref path, mut first, _) = found.ok_or(false)?;
+            let &(ref path, mut first, _) = all.iter().find(|(_, scope, _)| scope.expression == *body).ok_or(false)?;
             while let Some(branch) = first.union_scopes.first() {
                 first = branch;
             }
             let Expression::Select(select) = query_of(first) else { return Err(false) };
-            let named = |item: &Expression| match item {
-                Expression::Alias(alias) => alias.alias.name.eq_ignore_ascii_case(column),
-                Expression::Column(item) => item.name.name.eq_ignore_ascii_case(column),
-                _ => false,
-            };
+            let named = |item: &Expression| matches!(item, Expression::Alias(item) if item.alias.name.eq_ignore_ascii_case(column));
             select_list(select).position(named).map(|at| (path.clone(), at)).ok_or(false)
         };
         // What the column at `at` of the scope at `path` reads, each with the kind with
@@ -1063,14 +1055,12 @@ impl Reach {
         let below = match used {
             None => routes(child.clone(), None),
             Some((path, Some(at))) => {
-                let written = walk_in_scope(query_of(scope(path)?), false).find_map(|node| match node {
-                    Expression::Column(column)
-                        if column.span.or(column.name.span).is_some_and(|span| span.start == at) =>
-                    {
-                        Some(column)
-                    }
+                let mut columns = walk_in_scope(query_of(scope(path)?), false).filter_map(|node| match node {
+                    Expression::Column(column) => Some(column),
                     _ => None,
-                })?;
+                });
+                let written =
+                    columns.find(|column| column.span.or(column.name.span).map(|span| span.start) == Some(at))?;
                 match resolve(path, &written.table.as_ref()?.name, &written.name.name) {
                     Ok(from) => routes(from, None),
                     Err(true) => vec![(Vec::new(), 0)],
