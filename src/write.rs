@@ -642,10 +642,11 @@ impl Reach {
     /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
     /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
     /// path for path, else from its own scopes: each scope but the root, a table function's
-    /// and a branch that is itself a set operation, a CTE placed at its name, any other step at the `SELECT` that opens it,
-    /// the nearest before the first column, alias or relation name that its own scope, or
-    /// its first branch's, writes, not inside parentheses that close before that name; each
-    /// with its columns, as [`named`] gives them under the CTEs that its scope sees.
+    /// and a branch that is itself a set operation, a CTE placed at its name, any other
+    /// step at the `SELECT` that opens it, the nearest before the first column, alias or
+    /// relation name that its own scope, or its first branch's, writes, not inside
+    /// parentheses that close before that name; each with its columns, as [`named`] gives
+    /// them under the CTEs that its scope sees.
     pub fn of<'q>(
         sql: &str,
         query: &'q Expression,
@@ -958,7 +959,8 @@ impl Reach {
     /// and a set operation's branches at its position, to the parent; each path the hops
     /// of its route from the parent, one per column of a step, of the kind with which the
     /// column is reached: its item's own, as [`expressed`] reads it, rows from the branch
-    /// that filters an `INTERSECT` or an `EXCEPT`, else copy. For a use's reference, `used`
+    /// that filters an `INTERSECT` or an `EXCEPT`, else copy, or the strongest of those
+    /// through a scope below it that is no step. For a use's reference, `used`
     /// gives the path of its clause's scope and the offset of the reference: each route down
     /// from the column that the clause writes there, or, with no offset, from the first
     /// column of each subquery that the scope holds; then, where the scope is a step, a hop
@@ -1032,6 +1034,9 @@ impl Reach {
                         for (read, kind) in reads(&path, at) {
                             let mut hops: Vec<Hop> = hops.clone();
                             hops.splice(0..0, step(&path).map(|step| Hop { step, column: column(step, at), kind }));
+                            // A scope that is no step, a branch that is itself a set operation,
+                            // gives its kind to the hop of the step that holds it.
+                            hops.iter_mut().take(1).for_each(|hop| hop.kind = hop.kind.max(kind));
                             pending.push((read, hops, seen.clone()));
                         }
                     }
