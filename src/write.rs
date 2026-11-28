@@ -156,13 +156,6 @@ impl Place {
         let ends = chars.iter().enumerate().filter(|(_, char)| **char == '\n');
         std::iter::once(0).chain(ends.map(|(at, _)| at + 1)).collect()
     }
-
-    /// The place of the character at `offset` in `text`, a text that starts at this place.
-    pub fn within(&self, text: &str, offset: usize) -> Place {
-        let place = Place::at(&Place::starts(&text.chars().collect::<Vec<char>>()), offset);
-        let column = if place.line == 1 { self.column + place.column - 1 } else { place.column };
-        Place { line: self.line + place.line - 1, column }
-    }
 }
 
 impl fmt::Display for Place {

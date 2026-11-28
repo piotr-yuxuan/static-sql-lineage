@@ -47,7 +47,8 @@ const WRITES: [(TokenType, &[TokenType], &[TokenType]); 9] = [
 /// target, as its statement names it; whether it replaces its target; the relations that
 /// its pieces read, as they name them, without repeats; for its answer, its statement's text
 /// and the defaults in force there; and its place, with the words and the place of each of
-/// its clauses, as [`Write::clauses`] finds them.
+/// its clauses, as [`Write::clauses`] finds them, and the place in the file of each step of
+/// its pieces, by its offset in the statement.
 #[derive(Serialize)]
 pub struct Scripted {
     pub id: String,
@@ -63,6 +64,8 @@ pub struct Scripted {
     pub place: Place,
     #[serde(skip)]
     pub clauses: Vec<(String, Place)>,
+    #[serde(skip)]
+    pub steps: Vec<(usize, String)>,
 }
 
 /// What the reading of scripts finds besides their writes: a statement refused, a write or a
@@ -313,18 +316,23 @@ impl Script {
         if let (Some(read), Some(target)) = (read, target) {
             // Each piece's text, as answers read it: polyglot's scopes take no table from the
             // `Alias` that a `MERGE`'s tree holds for its target and its source.
-            let pieces = read.pieces.iter().map(|(piece, _)| Write::text(piece.as_ref(), text, dialect));
-            let reads = pieces.flatten().flat_map(|piece| {
-                Write::query(&piece, dialect)
-                    .map(|query| Reach::of(&piece, &query, None, &self.catalog, dialect, &defaults).relations)
-                    .unwrap_or_default()
-            });
+            let reaches: Vec<Reach> = (read.pieces.iter())
+                .filter_map(|(tree, _)| {
+                    let piece = Write::text(tree.as_ref(), text, dialect).ok()?;
+                    let query = Write::query(&piece, dialect).ok()?;
+                    let tree = tree.as_ref().map(|tree| (text, tree));
+                    Some(Reach::of(&piece, &query, tree, &self.catalog, dialect, &defaults))
+                })
+                .collect();
             let mut seen = HashSet::new();
-            let reads = reads.filter(|relation| seen.insert(relation.clone())).collect();
+            let reads = reaches.iter().flat_map(|reach| &reach.relations);
+            let reads = reads.filter(|relation| seen.insert(*relation)).cloned().collect();
+            let steps = reaches.iter().flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
+            let steps = steps.map(|offset| (offset, at(offset).to_string()));
             let clauses =
                 Write::clauses(text, dialect).into_iter().map(|(words, offset)| (words, at(offset))).collect();
-            let text = text.to_string();
-            self.writes.push(Scripted { id, target, replaces: read.replaces, reads, text, defaults, place, clauses });
+            let (text, replaces, steps) = (text.to_string(), read.replaces, steps.collect());
+            self.writes.push(Scripted { id, target, replaces, reads, text, defaults, place, clauses, steps });
             return;
         }
         // Dynamic SQL: `EXEC` of a string or a variable, or of `sp_executesql`, bare or under
