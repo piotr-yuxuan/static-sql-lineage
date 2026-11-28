@@ -82,15 +82,13 @@ pub struct Key {
 
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
 /// output columns map by position, or none where its query names them; whether it reads
-/// the target's own row, whose conditions then give no edge; its tree in the statement,
-/// before generation, none where its text is the statement's; and whether its answer
-/// gives the paths of its edges.
+/// the target's own row, whose conditions then give no edge; and its tree in the
+/// statement, before generation, none where its text is the statement's.
 pub struct Piece {
     pub text: String,
     pub columns: Option<Vec<Name>>,
     pub own: bool,
     pub tree: Option<Expression>,
-    pub paths: bool,
 }
 
 /// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
@@ -208,7 +206,7 @@ impl Write {
                 continue;
             }
             let text = Write::text(tree.as_ref(), &self.sql, dialect)?;
-            pieces.push(Piece { text, columns, own: reading.own, tree, paths: self.paths });
+            pieces.push(Piece { text, columns, own: reading.own, tree });
         }
         Ok((found, reading.replaces, pieces))
     }
@@ -652,10 +650,12 @@ impl Reach {
         dialect: Dialect,
         defaults: &[Name],
     ) -> Reach {
-        let (text, tree) = tree.map_or((sql, None), |(text, tree)| (text, Some(build_scope(tree))));
-        let sql: Vec<char> = sql.chars().collect();
-        let root = build_scope(query);
-        let all = scopes(&root, &sql, dialect);
+        let (chars, root) = (sql.chars().collect::<Vec<char>>(), build_scope(query));
+        let all = scopes(&root, &chars, dialect);
+        // A piece without a step has no scope but its root: its statement is read for none.
+        let (text, tree) = tree.map_or((sql, None), |(text, tree)| (text, Some(tree)));
+        let (text, tree) = if all.len() > 1 { (text, tree.map(build_scope)) } else { ("", None) };
+        let sql = chars;
         let (statement, tokens) = (text.chars().collect::<Vec<char>>(), dialect.tokens(text).unwrap_or_default());
         let starts = Place::starts(&statement);
         // The `SELECT` that opens the scope whose first name is at `offset`.
@@ -1018,7 +1018,7 @@ impl Reach {
                 seen.push((path.clone(), at));
                 for (read, kind) in reads(&path, at) {
                     let mut hops: Vec<Hop> = hops.clone();
-                    hops.extend(step(&path).map(|step| Hop { step, column: column(step, at), kind }));
+                    hops.splice(0..0, step(&path).map(|step| Hop { step, column: column(step, at), kind }));
                     match read {
                         Ok((next, at)) if within == Some(next.as_str()) => found.push((hops, at)),
                         Ok(next) if !seen.contains(&next) => pending.push((next, hops, seen.clone())),
@@ -1030,7 +1030,6 @@ impl Reach {
             found
         };
         let child = ("root".to_string(), *self.order.get(place)?);
-        let from = |hops: &Vec<Hop>| hops.iter().rev().cloned().collect::<Vec<_>>();
         // The routes down from the output column, or from the column that a use's clause
         // writes, else from the first column of each subquery that its scope holds.
         let below = match used {
@@ -1063,7 +1062,7 @@ impl Reach {
                 |at: Option<usize>| Hop { step: index, column: at.and_then(|at| column(index, at)), kind: Kind::Rows };
             let reached = routes(child.clone(), Some(&holder));
             if !reached.is_empty() {
-                break reached.iter().map(|(up, at)| [&tail[..], &[rows(Some(*at))], &from(up)].concat()).collect();
+                break reached.iter().map(|(up, at)| [&tail[..], &[rows(Some(*at))], up].concat()).collect();
             }
             tail.push(rows(None));
             match scope_steps(&holder).last() {
@@ -1071,7 +1070,7 @@ impl Reach {
                 _ => break vec![tail],
             }
         };
-        let paths = below.iter().flat_map(|(down, _)| above.iter().map(move |up| [from(down), up.clone()].concat()));
+        let paths = below.iter().flat_map(|(down, _)| above.iter().map(move |up| [&down[..], up].concat()));
         (!below.is_empty()).then(|| paths.filter(|path| !path.is_empty()).collect())
     }
 }
