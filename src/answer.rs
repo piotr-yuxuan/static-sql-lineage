@@ -266,7 +266,7 @@ impl Answer {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
         let children = End::of_columns(target, &outputs);
-        let reach = reach.with_lineage(sql, piece.paths.then_some(&query), &order, &schema, dialect);
+        let reach = reach.with_lineage(sql, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own);
         gaps.extend(found);
