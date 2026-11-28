@@ -329,7 +329,7 @@ impl Script {
             let reads = reads.filter(|relation| seen.insert(*relation)).cloned().collect();
             let steps = reaches.iter().flat_map(|reach| reach.steps.iter().cloned());
             let steps = steps.map(|mut step| {
-                step.place = step.at.map(at);
+                step.place = step.at.map(|offset| at(offset).to_string());
                 step
             });
             let clauses =
