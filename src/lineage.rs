@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use polyglot_sql::TokenType;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
@@ -36,7 +36,7 @@ pub struct Lineage<'w> {
 /// read, such as dynamic SQL, any of which may read or write the columns that it follows;
 /// and the cycles among those columns.
 pub struct Walk<'l> {
-    pub from: &'l Start,
+    pub from: Value,
     pub edges: Vec<(&'l Edge, &'l [String], usize)>,
     pub gaps: Vec<(&'l str, &'l Gap)>,
     pub refusals: Vec<(&'l str, &'l Refusal)>,
@@ -58,7 +58,7 @@ impl<'w> Lineage<'w> {
         for scripted in writes {
             let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
             let mut answer =
-                catalog.answer(&Write { id, target, sql }, scripted.target.clone(), dialect, &scripted.defaults, paths);
+                catalog.answer(&Write { id, target, sql, paths }, scripted.target.clone(), dialect, &scripted.defaults);
             // Each step at its place in the script's file.
             answer.steps.iter_mut().for_each(|step| {
                 step.place =
@@ -102,7 +102,7 @@ impl<'w> Lineage<'w> {
                 if !(declared || ended || self.writes.iter().zip(&self.answers).any(output)) {
                     return Err(format!("no script knows the column {column}"));
                 }
-                return Ok(self.search(from, vec![(column, 0)], upstream));
+                return Ok(self.search(json!(column), vec![(column, 0)], upstream));
             }
         };
         let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
@@ -117,14 +117,14 @@ impl<'w> Lineage<'w> {
             return Err(format!("no path has a hop at the column {column} of the step {step}"));
         }
         let start = edges.iter().map(|(edge, ..)| (if upstream { &edge.parent } else { &edge.child }, 1)).collect();
-        let mut walk = self.search(from, start, upstream);
+        let mut walk = self.search(json!({"write": write, "step": step, "column": column}), start, upstream);
         walk.edges.splice(0..0, edges);
         Ok(walk)
     }
 
     /// The walk named after `from` that goes on from `start`, columns with their depths, as
     /// [`Lineage::walk`] goes.
-    fn search<'l>(&'l self, from: &'l Start, start: Vec<(&'l End, usize)>, upstream: bool) -> Walk<'l> {
+    fn search<'l>(&'l self, from: Value, start: Vec<(&'l End, usize)>, upstream: bool) -> Walk<'l> {
         // Each edge's ends, the one that the walk comes from first.
         let ends = |edge: &'l Edge| if upstream { (&edge.child, &edge.parent) } else { (&edge.parent, &edge.child) };
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
@@ -238,11 +238,7 @@ impl Walk<'_> {
             let (edges, gaps, refusals): (Vec<_>, Vec<_>, Vec<_>) =
                 (edges.collect(), gaps.collect(), refusals.chain(self.refused.iter().filter_map(placed)).collect());
             let not_read: Vec<_> = self.not_read.iter().filter_map(placed).collect();
-            let from = match self.from {
-                Start::Column(column) => json!(column),
-                Start::Step(write, step, column) => json!({"write": write, "step": step, "column": column}),
-            };
-            let cycles = &self.cycles;
+            let (from, cycles) = (&self.from, &self.cycles);
             return json!({
                 "column": from, "edges": edges, "gaps": gaps, "refusals": refusals, "not_read": not_read, "cycles": cycles,
             })

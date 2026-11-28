@@ -102,18 +102,17 @@ pub enum RefusalReason {
 
 impl Answer {
     /// The answer to `write`, whose target is `target`, against `catalog` as it stands just
-    /// before it, with the paths of its edges where `paths` says so, and whether the write
-    /// replaces its target, as one may that does not parse.
+    /// before it, and whether the write replaces its target, as one may that does not
+    /// parse.
     pub fn of(
         write: &Write,
         target: &RelationName,
         catalog: &Catalog,
         dialect: Dialect,
         defaults: &[Name],
-        paths: bool,
     ) -> (Answer, bool) {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
-        let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults, paths) {
+        let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults) {
             Ok(read) => read,
             Err(refusal) => {
                 let replaces = matches!(refusal.reason, RefusalReason::Unparsed);

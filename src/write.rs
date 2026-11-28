@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::{End, Hop, Kind};
+use crate::edge::{End, Hop, Kind, Paths};
 use crate::relation::{Name, RelationName, names_cte, repeated};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
@@ -32,13 +32,16 @@ const CLAUSES: &str =
 /// The words of a join before its `JOIN` or `APPLY`.
 const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
 
-/// The request's form of a write: its id, its target and its SQL, a query or a statement.
+/// The request's form of a write: its id, its target and its SQL, a query or a statement;
+/// and whether its answer gives the paths of its edges, as a request's always does.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Write {
     pub id: String,
     pub target: String,
     pub sql: String,
+    #[serde(skip)]
+    pub paths: bool,
 }
 
 /// The names of a write's output columns, or, when a `*` leaves them unknown, the
@@ -176,14 +179,13 @@ impl Write {
     /// would need the target's columns is left out. Refused when the statement does not
     /// parse, is not a write that the tool reads, names another target than `target`,
     /// which completes it as it completes the request's names, or a column that the
-    /// target lacks. Each piece's answer gives the paths of its edges where `paths` says so.
+    /// target lacks.
     pub fn pieces(
         &self,
         target: &RelationName,
         catalog: &Catalog,
         dialect: Dialect,
         defaults: &[Name],
-        paths: bool,
     ) -> Result<(RelationName, bool, Vec<Piece>), Refusal> {
         let refused = |reason, detail: String| Refusal { reason, detail };
         let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&self.sql, dialect.polyglot())))
@@ -206,7 +208,7 @@ impl Write {
                 continue;
             }
             let text = Write::text(tree.as_ref(), &self.sql, dialect)?;
-            pieces.push(Piece { text, columns, own: reading.own, tree, paths });
+            pieces.push(Piece { text, columns, own: reading.own, tree, paths: self.paths });
         }
         Ok((found, reading.replaces, pieces))
     }
@@ -956,13 +958,7 @@ impl Reach {
     /// that filters an `INTERSECT` or an `EXCEPT`, else copy. A route visits a column once,
     /// and one through no step is no path. No path where the query has no step; none where
     /// the preparation failed, or no route reaches the parent.
-    pub fn paths(
-        &self,
-        place: usize,
-        parent: &End,
-        used: Option<(&str, Option<usize>)>,
-        catalog: &Catalog,
-    ) -> Option<Vec<Vec<Hop>>> {
+    pub fn paths(&self, place: usize, parent: &End, used: Option<(&str, Option<usize>)>, catalog: &Catalog) -> Paths {
         if self.steps.is_empty() {
             return Some(Vec::new());
         }
@@ -973,7 +969,7 @@ impl Reach {
         let column = |step: usize, at: usize| self.steps[step].columns.get(at).cloned().flatten();
         // The column `column` of the source `source` of the scope at `path`, or of a scope
         // that holds it: a scope's column, by its path and its position, or whether it is
-        // the parent. The qualification names every item of a select list.
+        // the parent, its position by the names of the step that the scope is.
         let resolve = |path: &str, source: &str, column: &str| -> Result<(String, usize), bool> {
             let mut holders = std::iter::successors(Some(path), |path| Some(path.rsplit_once('.')?.0));
             let read = holders.find_map(|holder| scope(holder)?.sources.get(source)).ok_or(false)?;
@@ -987,13 +983,10 @@ impl Reach {
                 Expression::Subquery(subquery) => &subquery.this,
                 body => body,
             };
-            let &(ref path, mut first, _) = all.iter().find(|(_, scope, _)| scope.expression == *body).ok_or(false)?;
-            while let Some(branch) = first.union_scopes.first() {
-                first = branch;
-            }
-            let Expression::Select(select) = query_of(first) else { return Err(false) };
-            let named = |item: &Expression| matches!(item, Expression::Alias(item) if item.alias.name.eq_ignore_ascii_case(column));
-            select_list(select).position(named).map(|at| (path.clone(), at)).ok_or(false)
+            let (path, ..) = all.iter().find(|(_, scope, _)| scope.expression == *body).ok_or(false)?;
+            let columns = step(path).map(|step| &self.steps[step].columns).ok_or(false)?;
+            let at = columns.iter().position(|named| named.as_ref().is_some_and(|named| named.reported_as(column)));
+            at.map(|at| (path.clone(), at)).ok_or(false)
         };
         // What the column at `at` of the scope at `path` reads, each with the kind with
         // which it gives the column.
