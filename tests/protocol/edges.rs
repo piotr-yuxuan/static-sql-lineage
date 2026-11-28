@@ -108,6 +108,16 @@ fn paths_too_many_to_follow_are_unknown() {
 }
 
 #[test]
+fn a_column_read_twice_is_one_read() {
+    // Twelve CTEs each of whose column reads the one before twice: one path of thirteen hops,
+    // where reading each twice would follow 4,096 routes.
+    let ctes = (1..=12).map(|at| format!(", c{at} as (select iff(a > 0, a, 0) as a from c{})", at - 1));
+    let sql = format!("with c0 as (select a from s){} select a from c12", ctes.collect::<String>());
+    let paths = stepped(&[("s", &["a"])], &sql).pop().expect("the paths");
+    assert_eq!(paths.iter().map(|paths| paths.split(", ").count()).collect::<Vec<_>>(), [13]);
+}
+
+#[test]
 fn a_request_gives_one_answer_each_time() {
     // The same request gives the same response (`docs/decisions.md`), twins' steps included.
     let first = stepped(&[("s", &["id"])], TWINS);
