@@ -153,16 +153,9 @@ cases! {
     select_ilike: expect("select * ilike '%name%' from db.s.users", &["USERS.NAME>NAME copy"]);
     object_construct: expect("select id, object_construct(*) as obj from db.s.users",
         &["USERS.ID>id copy", "USERS.ID USERS.NAME USERS.SECRET>obj derive"]);
-}
-
-#[test]
-fn unquoted_column_against_a_quoted_one() {
-    assert_eq!(case("select amount from db.s.\"MixedCase\""), ["refused invalid"]);
-}
-
-#[test]
-fn unquoted_relation_against_a_quoted_one() {
-    assert_eq!(case("select id from db.s.mixedcase"), ["gap unknown_relation db.s.mixedcase -"]);
+    unquoted_column_against_a_quoted_one: assert_eq!(case("select amount from db.s.\"MixedCase\""), ["refused invalid"]);
+    unquoted_relation_against_a_quoted_one:
+        assert_eq!(case("select id from db.s.mixedcase"), ["gap unknown_relation db.s.mixedcase -"]);
 }
 
 /// The file's `merge`, outside its scope then, written to its own target: its `ON`
