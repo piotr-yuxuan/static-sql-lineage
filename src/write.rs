@@ -1322,6 +1322,11 @@ fn query_of(scope: &Scope) -> &Expression {
     }
 }
 
+/// Whether the select list of `select` holds a `*`, qualified or not.
+pub fn star_listed(select: &Select) -> bool {
+    select_list(select).any(|item| matches!(item, Expression::Star(_)))
+}
+
 /// Whether `join` merges keys, by its `USING` or as `NATURAL`.
 pub fn merges_keys(join: &Join) -> bool {
     !join.using.is_empty() || natural(join)
