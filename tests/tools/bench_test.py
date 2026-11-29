@@ -90,8 +90,8 @@ class Estate(unittest.TestCase):
     def test_refused_writes_merge_a_key_and_some_read_a_column_that_base_lacks(self):
         written = views(bench.estate("refused", 7, 50))
         self.assertTrue(all(" join base y using (a) where x.b in (select z." in q for _, q in written))
-        lacking = [name for name, query in written if query.endswith(" z.u from base z)")]
-        self.assertTrue(lacking and "last" not in lacking, lacking)
+        # Some writes read `u`, and `last` is none of them.
+        self.assertEqual({n == "last" for n, q in written if q.endswith(" z.u from base z)")}, {False})
 
     def test_wide_writes_join_twelve_relations_in_batches_of_tsql(self):
         files = bench.estate("wide", 7, 20)
