@@ -304,6 +304,27 @@ pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<End> {
     ends
 }
 
+/// polyglot-sql reads a derived table's column list over its query, and resolves a column
+/// that the list does not name through to the query's relations, as if the list renamed
+/// nothing (row `derived_column_list_hides_names`), so that no gap can stand for it: the
+/// messages of the errors of the validation, `errors`, at a column that a relation lacks,
+/// `E201`, whose name no column list of `query`, read from `sql`, gives, where `query`
+/// holds one, which keep refusing the write, as at the base. One that a list gives, as
+/// over a `*` that the validation does not expand, refuses nothing.
+pub fn unlisted(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<String> {
+    let mut listed = Vec::new();
+    for item in query.dfs() {
+        let Expression::Subquery(subquery) = item else { continue };
+        listed.extend(subquery.column_aliases.iter().map(|alias| Name::of(alias, &sql.chars, sql.dialect)));
+    }
+    let read = |chars: &[char]| Name::read(&String::from_iter(chars), sql.dialect).ok();
+    let kept = errors.iter().filter(|error| {
+        let name = sql.chars.get(error.start.unwrap_or_default()..error.end.unwrap_or_default()).and_then(read);
+        error.code == "E201" && !listed.is_empty() && !listed.contains(&name)
+    });
+    kept.map(|error| error.message.clone()).collect()
+}
+
 /// The ends of the columns of `relations`, those that the catalog of `sql` knows, apart
 /// from `name` by case alone.
 fn ends_apart_by_case<'a>(
