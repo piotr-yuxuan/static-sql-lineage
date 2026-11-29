@@ -13,7 +13,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End};
 use crate::relation::{Name, RelationName, one_line};
-use crate::write::{Outputs, Piece, Reach, Step, Write};
+use crate::write::{Outputs, Piece, Reach, Sql, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -178,7 +178,8 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
-        let reach = Reach::of(sql, &query, tree, catalog, dialect, defaults);
+        let chars = Sql::of(sql, catalog, dialect, defaults);
+        let reach = Reach::of(&chars, &query, tree);
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
         let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
@@ -194,7 +195,7 @@ impl Answer {
         if !errors.is_empty() {
             return answer.refused(Refusal { reason: RefusalReason::Invalid, detail: errors.join("; ") });
         }
-        let outputs = match Write::outputs(sql, &query, piece.columns.as_deref(), catalog, dialect, defaults) {
+        let outputs = match Write::outputs(&chars, &query, piece.columns.as_deref()) {
             Ok(Outputs::Named(outputs)) => outputs,
             Ok(Outputs::Unknown(relation)) => {
                 gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
