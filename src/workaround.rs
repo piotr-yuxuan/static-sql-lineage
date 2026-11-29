@@ -5,15 +5,18 @@
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
 use polyglot_sql::expressions::{Alias, Expression, Function};
-use polyglot_sql::scope::{Scope, build_scope};
+use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{QueryAnalysis, Token, TokenType};
+use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
 
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
-use crate::relation::Name;
+use crate::edge::End;
+use crate::relation::{Name, RelationName};
 use crate::script::{blank, nestings, upper_words};
-use crate::write::{Piece, Sql, holds_merged_star, named, scopes, star_listed};
+use crate::write::{
+    Piece, Sql, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources, star_listed,
+};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -217,4 +220,101 @@ pub fn traced_in_ctes(query: &Expression, analysis: &QueryAnalysis, text: &str) 
     };
     let items = with.ctes.iter().filter_map(|cte| cte.this.as_select()).flat_map(|select| &select.expressions);
     items.filter_map(star_alone).filter(once).count()
+}
+
+/// polyglot-sql's analysis resolves a column by folding case, where the dialect tells two
+/// names apart by it, to a column that its relation has only so (row
+/// `columns_apart_by_case`): the ends of `query`, read from `sql`, onto which it may fold a
+/// column at an error of the validation, one of `errors`: the columns, apart from it by
+/// case alone, of each relation that it may read, its qualifier's, else any, in its own
+/// scope and in each that holds it, outwards, as a correlated reference reads an enclosing
+/// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing
+/// query's relations too, which they cannot read: a gap in place of such an edge, never a
+/// wrong edge. `Edge::of_reference` gives no edge from these ends.
+pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<End> {
+    let starts: Vec<Option<usize>> = errors.iter().map(|error| error.start).collect();
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let root = build_scope(query);
+    let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
+    for (path, scope, _) in &all {
+        for expression in walk_in_scope(query_of(scope), false) {
+            let Expression::Column(column) = expression else { continue };
+            let (Some(span), Some(name)) = (column.name.span, Name::of(&column.name, &sql.chars, sql.dialect)) else {
+                continue;
+            };
+            if !starts.contains(&Some(span.start)) {
+                continue;
+            }
+            // A scope holds another whose path its own begins.
+            let held = all.iter().filter(|(other, ..)| path.starts_with(other.as_str()));
+            let read = held.flat_map(|(_, scope, _)| relations_of(scope, sql));
+            let qualified = read.filter(|(key, _)| column.table.as_ref().is_none_or(|table| table.name == **key));
+            ends.extend(ends_apart_by_case(qualified, &name, sql));
+        }
+    }
+    ends
+}
+
+/// The same fault for a key of a join's `USING`, which the validation does not read
+/// (tobilg/polyglot#569; row `columns_apart_by_case`): the ends of `query`, read from `sql`,
+/// that the engine resolves a key to by folding case: those of the columns, apart from the
+/// key by case alone, of the relations on either side of its join, those that the `SELECT`
+/// reads before the join and the one that it joins.
+pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<End> {
+    let (root, mut ends) = (build_scope(query), Vec::new());
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
+        for (at, source) in sources(select) {
+            if let Expression::Table(table) = source {
+                sides.extend(read.iter().filter(|(key, _)| **key == known_by(table).name).cloned());
+            }
+            let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
+            for name in keys.iter().filter_map(|key| Name::of(key, &sql.chars, sql.dialect)) {
+                ends.extend(ends_apart_by_case(sides.iter().cloned(), &name, sql));
+            }
+        }
+    }
+    ends
+}
+
+/// The same fault for a `NATURAL` join, which merges the columns of one name on its two
+/// sides, and which the engine takes to merge two columns apart by case alone (row
+/// `columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
+/// relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone from
+/// another of them.
+pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<End> {
+    let (root, mut ends) = (build_scope(query), Vec::new());
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        if !select.joins.iter().any(natural) {
+            continue;
+        }
+        let read: Vec<_> = relations_of(scope, sql).collect();
+        for (_, relation) in &read {
+            let Some((_, columns)) = sql.catalog.get(relation) else { continue };
+            for name in columns {
+                ends.extend(ends_apart_by_case(read.iter().cloned(), name, sql));
+            }
+        }
+    }
+    ends
+}
+
+/// The ends of the columns of `relations`, those that the catalog of `sql` knows, apart
+/// from `name` by case alone.
+fn ends_apart_by_case<'a>(
+    relations: impl Iterator<Item = (&'a String, RelationName)>,
+    name: &Name,
+    sql: &Sql,
+) -> Vec<End> {
+    let mut ends = Vec::new();
+    for (_, relation) in relations {
+        let Some((known, columns)) = sql.catalog.get(&relation) else { continue };
+        let apart: Vec<Name> = columns.iter().filter(|other| other.apart_by_case(name)).cloned().collect();
+        ends.extend(End::of_columns(known, &apart));
+    }
+    ends
 }
