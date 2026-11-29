@@ -85,10 +85,10 @@ impl Graph {
     /// declarations give, each declared in reading order by [`Catalog::declare`], its finding
     /// among its script's at its place: a relation declared again, or one refused by the
     /// catalog's rule. The strongly connected components of the writes' dependencies, as
-    /// [`Graph::dependencies`] finds them, found in one pass, come in order: among those whose dependencies are
-    /// all ordered, the one with the earliest write next, its writes in reading order. A
-    /// component of more than one write is a cycle, reported with its writes' targets; so
-    /// is a relation with more than one replace write, with those writes.
+    /// [`Graph::dependencies`] finds them, come in one pass in order: among those whose
+    /// dependencies are all ordered, the one with the earliest write next, its writes in
+    /// reading order. A component of more than one write is a cycle, reported with its
+    /// writes' targets; so is a relation with more than one replace write, with those writes.
     pub fn of(scripts: Vec<Script>) -> (Graph, Catalog) {
         let (mut writes, mut findings, mut skipped, mut catalog) = (Vec::new(), Vec::new(), 0, Catalog::default());
         for script in scripts {

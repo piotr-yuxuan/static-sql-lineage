@@ -47,8 +47,8 @@ const WRITES: [(TokenType, &[TokenType], &[TokenType]); 9] = [
 /// target, as its statement names it; whether it replaces its target; the relations that
 /// its pieces read, as they name them, without repeats; for its answer, its statement's text
 /// and the defaults in force there; and its place, with the words and the place of each of
-/// its clauses, as [`Write::clauses`] finds them, and the place in the file of each step of
-/// its pieces, by its offset in the statement.
+/// its clauses, as [`Write::clauses`] finds them, and, where its script reads steps, the
+/// place in the file of each step of its pieces, by its offset in the statement.
 #[derive(Serialize)]
 pub struct Scripted {
     pub id: String,
@@ -117,8 +117,9 @@ impl fmt::Display for Finding {
     }
 }
 
-/// A file read as a script: its writes, in reading order, its findings, and the number of
-/// statements skipped; its declarations whose names read, in order, each with its place,
+/// A file read as a script: its writes, in reading order, its findings, but for those of
+/// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
+/// and the number of statements skipped; its declarations whose names read, in order, each with its place,
 /// its relation, its columns and the number of findings before it; its path, the defaults
 /// as they stand, and whether it reads its writes' steps.
 pub struct Script {
@@ -135,13 +136,14 @@ impl Script {
     /// The script that `bytes`, the file at `path`, hold under `dialect`, its names
     /// completed by `defaults` until a `USE` changes them, read against an empty catalog,
     /// since nothing that it keeps of a write depends on one, with its writes' steps where
-    /// `steps` says so. A byte order mark chooses UTF-8, UTF-16 LE or UTF-16 BE; none, UTF-8. The text, tokenized once, is split at each `;`
-    /// at depth 0 and, in T-SQL, into batches at each line of `GO` and each SQLCMD line,
-    /// a batch that creates or alters a view or a routine being one statement; the rest of
-    /// T-SQL's into windows, each ending before the next cut and growing over it while its
-    /// parse fails at its last token, or ending where polyglot-sql stops after a complete
-    /// statement at a statement's first word; each parsed as [`parse`] reads it. A file that
-    /// does not decode or tokenize is not read.
+    /// `steps` says so. A byte order mark chooses UTF-8, UTF-16 LE or UTF-16 BE; none,
+    /// UTF-8. The text, tokenized once, is split at each `;` at depth 0 and, in T-SQL, into
+    /// batches at each line of `GO` and each SQLCMD line, a batch that creates or alters a
+    /// view or a routine being one statement; the rest of T-SQL's into windows, each ending
+    /// before the next cut and growing over it while its parse fails at its last token, or
+    /// ending where polyglot-sql stops after a complete statement at a statement's first
+    /// word; each parsed as [`parse`] reads it. A file that does not decode or tokenize is
+    /// not read.
     pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults, steps: bool) -> Script {
         let (writes, findings, declarations, path) = (Vec::new(), Vec::new(), Vec::new(), path.to_string());
         let mut script = Script { writes, findings, skipped: 0, declarations, path, defaults, steps };
