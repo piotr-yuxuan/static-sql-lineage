@@ -1,26 +1,16 @@
 # SPDX-License-Identifier: EUPL-1.2
-"""The functions of src/ above McCabe's 10, closures counted, which `make complexity` compares.
-
-    complexity.py DIRECTORY
-
-DIRECTORY holds rust-code-analysis-cli's JSON of src/, from `-m -O json`.  Each function
-above LIMIT is printed as `<figure> <file> <name>`, sorted by its file and its name: its
-figure the cyclomatic sum of its whole space, its closures and the spaces nested in it
-included; its name `Type::name` for a function of a type's `impl` or a trait, the type
-without its generics; the larger figure for a name defined twice.
-"""
+"""`complexity.py DIRECTORY`: the functions above McCabe's 10, closures counted, in the JSON
+that `rust-code-analysis-cli -m -O json -p src -o DIRECTORY` writes, as `make complexity` reads them."""
 
 import json
 import re
 import sys
 from pathlib import Path
 
-LIMIT = 10
-
 
 def walk(space: dict, owner: str, file: str, figures: dict[str, int]) -> None:
-    """Record in `figures` each function that `space` is or holds, by `<file> <name>`, under
-    `owner`, the type of the `impl` or the trait that holds `space`, if any."""
+    """Record each function that `space` is or holds, at its larger figure if it is named twice,
+    under `owner`, its type without its generics."""
     kind, name = space.get("kind"), space.get("name") or ""
     inner = re.sub(r"<.*", "", name) if kind in ("impl", "trait") else owner
     for child in space.get("spaces", []):
@@ -31,14 +21,13 @@ def walk(space: dict, owner: str, file: str, figures: dict[str, int]) -> None:
 
 
 def listed(directory: Path) -> list[str]:
-    """The lines of the functions above LIMIT in the JSON files under `directory`."""
+    """Each function above 10 under `directory`, as `<figure> <file> <Type::name>`, by file and name."""
     figures: dict[str, int] = {}
     for path in directory.rglob("*.json"):
         unit = json.loads(path.read_text())
         walk(unit, "", unit["name"], figures)
-    return [f"{figure} {key}" for key, figure in sorted(figures.items()) if figure > LIMIT]
+    return [f"{figure} {key}" for key, figure in sorted(figures.items()) if figure > 10]
 
 
 if __name__ == "__main__":
-    for line in listed(Path(sys.argv[1])):
-        print(line)
+    sys.stdout.writelines(f"{line}\n" for line in listed(Path(sys.argv[1])))
