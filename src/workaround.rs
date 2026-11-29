@@ -12,8 +12,8 @@ use polyglot_sql::{QueryAnalysis, Token, TokenType};
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
 use crate::relation::{Name, names_cte};
-use crate::script::{blank, nestings};
-use crate::write::{Piece, Sql, merges_keys, named, scopes, star_listed, word};
+use crate::script::{blank, nestings, upper_words};
+use crate::write::{Piece, Sql, merges_keys, named, scopes, star_listed};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -46,7 +46,7 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// [`HELD`] outside its own parentheses; else as it is, and the view stays refused.
 pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
     let depths = nestings(tokens);
-    let upper: Vec<String> = tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect();
+    let upper = upper_words(tokens);
     let words: Vec<&str> = upper.iter().map(String::as_str).collect();
     let Some(r#as) = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)) else { return };
     let open = r#as + 1 + usize::from(words[r#as + 1..].starts_with(&["(", "("]));
@@ -67,7 +67,7 @@ pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
 /// `AS`, and every other dialect's text, are left as they are.
 pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], dialect: Dialect) {
     let depths = nestings(tokens);
-    let upper: Vec<String> = tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect();
+    let upper = upper_words(tokens);
     let words: Vec<&str> = upper.iter().map(String::as_str).collect();
     if dialect != Dialect::Snowflake || words.first() != Some(&"CREATE") {
         return;
