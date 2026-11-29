@@ -416,12 +416,12 @@ impl Script {
 /// place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
     let tokens = dialect.tokens(text).unwrap_or_default();
-    let word = |token: &Token| word(token).map_or_else(String::new, str::to_uppercase);
+    let words = upper_words(&tokens);
     let depths = nestings(&tokens);
     let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect == Dialect::Tsql
         && first == [TokenType::Create, TokenType::Table]
-        && !tokens.iter().zip(&depths).any(|(token, depth)| *depth == 0 && word(token) == "AS");
+        && !words.iter().zip(&depths).any(|(word, depth)| *depth == 0 && word == "AS");
     let list =
         tokens.iter().zip(&depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
     let mut chars: Vec<char> = text.chars().collect();
@@ -433,14 +433,20 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
     let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
     let mut blanked = false;
     for (at, token) in tokens.iter().enumerate() {
-        let word = word(token);
-        blanked |= at > list && depths[at] == 0 && ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word.as_str());
-        let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word.as_str());
+        let word = words[at].as_str();
+        blanked |= at > list && depths[at] == 0 && ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word);
+        let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word);
         if (at < list && attribute && !opens(&tokens[at - 1])) || (at > list && blanked) {
             blank(&mut chars, token.span.start..token.span.end);
         }
     }
     parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
+}
+
+/// Each of `tokens` as a word of SQL in upper case, `""` for a quoted name or a string,
+/// which [`word`] reads as none.
+pub fn upper_words(tokens: &[Token]) -> Vec<String> {
+    tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect()
 }
 
 /// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
