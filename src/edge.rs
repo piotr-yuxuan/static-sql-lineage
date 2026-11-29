@@ -10,8 +10,7 @@ use serde::Serialize;
 
 use crate::answer::{Gap, GapReason, spelled};
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
-use crate::relation::{Defaults, Name, RelationName};
+use crate::relation::{Name, RelationName};
 use crate::write::Reach;
 
 /// How a parent column reaches a child column, in the order in which one is kept when
@@ -83,13 +82,6 @@ impl End {
             (Some(column), None) => Ok(Some(End { relation: known.clone(), column: column.clone() })),
             _ => Err(unresolved()),
         }
-    }
-
-    /// The end that `relation`, a relation's text, and `column`, a column's, name under the
-    /// dialect, the relation completed by `defaults`; why not, the relation's first.
-    pub fn read(relation: &str, column: &str, dialect: Dialect, defaults: &Defaults) -> Result<End, String> {
-        let relation = RelationName::read(relation, dialect, &defaults.read(dialect)?)?;
-        Ok(End { relation, column: Name::read(column, dialect)? })
     }
 
     /// The ends of `columns`, columns of `relation`, in their order.
