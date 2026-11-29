@@ -55,6 +55,12 @@ cases! {
     derive_outranks_rows: traces(&[("s", &["a"])], "select a + 1 as x from s where a > 0", &["s.a -> t.x derive"]);
     a_literal_or_count_has_no_parent:
         assert!(trace(&[("s", &["a"])], "select 1 as one, count(*) as n, current_date as d from s").is_empty());
+    // The Write entry: a derived table's column list renames its columns by position.
+    a_derived_tables_column_list_renames_by_position:
+        traces(&[("s", &["k", "a"])], "select d.y from (select k, a from s) as d (x, y)", &["s.a -> t.y copy"]);
+    // An unaliased derived table is read as an aliased one: its `c` groups the rows of `n`.
+    a_group_through_an_unaliased_derived_table_decides_rows: traces(&[("s", &["id"])],
+        "select c, count(*) as n from (select id as c from s) group by c", &["s.id -> t.c copy", "s.id -> t.n rows"]);
     a_clause_in_a_cte_reaches_every_column: traces(&[("s", &["a", "b"])],
         "with c as (select a from s where b > 0), d as (select a from c) select a from d",
         &["s.a -> t.a copy", "s.b -> t.a rows"]);

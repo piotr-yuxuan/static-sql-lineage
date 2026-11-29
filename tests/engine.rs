@@ -272,4 +272,16 @@ cases! {
         let sql = "select a from (select distinct a, b from s.t) as d";
         assert_eq!(uses(&analysis(DuckDB, tables, sql)), ["Distinct: a", "Distinct: b"]);
     };
+    // SQL's derived column list renames a derived table's columns by position: `y` is `a`.
+    derived_column_aliases: {
+        let found = analysis(Snowflake, TU, "select d.y from (select k, a from s.t) as d (x, y)");
+        assert_eq!(upstream(&found, 0), ["s.t.a"]);
+    };
+    // A derived table without an alias, which Snowflake allows, is read as one with an alias.
+    unaliased_derived_tables: {
+        let found = analysis(Snowflake, TU, "select c, count(*) as n from (select k as c from s.t) group by c");
+        assert_eq!(upstream(&found, 0), ["s.t.k"]);
+        let grouped = found.column_uses.iter().filter(|u| u.context == ColumnUseContext::Group);
+        assert_eq!(named(grouped.flat_map(|u| &u.references).map(|r| &r.reference)), ["s.t.k"]);
+    };
 }
