@@ -78,7 +78,8 @@ fn filter() {
 
 #[test]
 fn a_command_answers_only_the_writes_that_its_question_needs() {
-    // `s` and `r` declared; v1 <- s, v2 <- v1, w <- r, x <- v2, w.
+    // `s` and `r` declared; v1 <- s, v2 <- v1, w <- r, x <- v2, w; and y <- s, which none of
+    // these questions needs.
     let path = "tests/scripts/duckdb/needed/views.sql";
     let [v1, v2, w, x] = [3, 4, 5, 6].map(|line| format!("{path}:{line}:1"));
     let views = [v1.as_str(), &v2, &w, &x];
