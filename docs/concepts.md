@@ -73,6 +73,8 @@ have. A reject scenario names an answer that must not be given.
   - `RelationName::read`: reads a bare name of one to three parts, completed by the defaults.
   - `RelationName::of`: the name of a table reference parsed from a write's SQL.
   - `RelationName::reported_as`: whether the engine's text for a relation is this one's.
+  - `RelationName::alike`: whether two relations differ although the engine's text for one is the other's.
+  - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Defaults::used`: the defaults after a `USE`.
