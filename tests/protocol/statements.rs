@@ -131,8 +131,8 @@ cases! {
         for sql in ["insert into t (k, a) select k, x, y from s", "insert into t select k, x from s"] {
             expect("snowflake", sql, &["refused invalid"]);
         };
-    insert_into_a_column_the_target_lacks_is_refused:
-        expect("snowflake", "insert into t (k, nope) select k, x from s", &["refused invalid"]);
+    insert_into_a_column_the_target_lacks_gives_a_gap: answered(CATALOG, "insert into t (k, nope) select k, x from s",
+        json!(["k"]), &["s.k -> t.k copy", "gap unresolved_reference - nope"]);
     a_with_before_a_statement_is_read: {
         let expected = ["s.flag -> t.k rows", "s.k -> t.k copy", "s.flag -> t.a rows", "s.x -> t.a copy"];
         let cte = "with c as (select k, x from s where flag = 1)";
@@ -159,8 +159,8 @@ cases! {
         expect("snowflake", "update t set a = a + 1 where b > 0", &["t.a -> t.a derive"]);
         expect("snowflake", "update t set b = a", &["t.a -> t.b copy"]);
     };
-    set_of_a_column_the_target_lacks_is_refused:
-        expect("snowflake", "update t set nope = s.x from s", &["refused invalid"]);
+    set_of_a_column_the_target_lacks_gives_a_gap:
+        answered(CATALOG, "update t set nope = s.x from s", json!([]), &["gap unresolved_reference - nope"]);
     tsql_update_through_an_alias_finds_its_target: {
         let expected = ["s.k -> t.a rows", "s.x -> t.a copy"];
         expect("tsql", "update tt set a = s.x from t as tt join s on tt.k = s.k", &expected);
@@ -210,11 +210,13 @@ cases! {
     a_when_condition_decides_rows_of_its_columns_only:
         expect("snowflake", "merge into t using s on t.k = s.k when matched and s.flag = 1 then update set a = s.x",
         &["s.k -> t.k rows", "s.flag -> t.a rows", "s.k -> t.a rows", "s.x -> t.a copy", "s.k -> t.b rows"]);
-    merge_of_a_column_the_target_lacks_is_refused: {
+    merge_of_a_column_the_target_lacks_gives_a_gap: {
         let merge = "merge into t using s on t.k = s.k when";
-        expect("snowflake", &format!("{merge} matched then update set nope = s.x"), &["refused invalid"]);
+        let rest = ["s.k -> t.a rows", "s.k -> t.b rows", "gap unresolved_reference - nope"];
+        let set = format!("{merge} matched then update set nope = s.x");
+        expect("snowflake", &set, &[&["s.k -> t.k rows"][..], &rest].concat());
         let insert = format!("{merge} not matched then insert (k, nope) values (s.k, s.x)");
-        expect("snowflake", &insert, &["refused invalid"]);
+        expect("snowflake", &insert, &[&["s.k -> t.k copy"][..], &rest].concat());
     };
     // Its columns would be the target's, which the clause does not name: refused, not read as
     // no copy, in every dialect, as polyglot-sql parses it in every one.

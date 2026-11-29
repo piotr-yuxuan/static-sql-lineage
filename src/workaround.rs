@@ -4,16 +4,20 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function};
-use polyglot_sql::scope::{Scope, build_scope};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier};
+use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{QueryAnalysis, Token, TokenType};
+use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
 
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
-use crate::relation::{Name, names_cte};
+use crate::edge::End;
+use crate::relation::{Name, RelationName};
 use crate::script::{blank, nestings, upper_words};
-use crate::write::{Piece, Sql, holds_merged_star, named, scopes, star_listed};
+use crate::write::{
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
+    star_listed,
+};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -116,7 +120,7 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
 /// CTE of the query but whose name's text is the CTE's, as `"c"` beside `with c as (...)`
 /// in Snowflake, which polyglot-sql takes for the CTE, its names compared ignoring ASCII
 /// case alone (tobilg/polyglot#576, row `polyglot_576`): a gap, `ambiguous_relation`, so
-/// that the write is not traced. [`Name::reported_as`] ignores more than ASCII case: at
+/// that the write is not traced. [`Name::apart_by_case`] ignores more than ASCII case: at
 /// most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let root = build_scope(query);
@@ -125,10 +129,10 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
         let Expression::Cte(cte) = &scope.expression else { continue };
         for item in query.dfs() {
             let Expression::Table(table) = item else { continue };
-            let taken =
-                Name::of(&table.name, &sql.chars, sql.dialect).is_some_and(|name| name.reported_as(&cte.alias.name));
-            let apart = !names_cte(table, &cte.alias, &sql.chars, sql.dialect);
-            if table.schema.is_none() && table.catalog.is_none() && taken && apart {
+            let (name, alias) =
+                (Name::of(&table.name, &sql.chars, sql.dialect), Name::of(&cte.alias, &sql.chars, sql.dialect));
+            let taken = name.zip(alias).is_some_and(|(name, alias)| name.apart_by_case(&alias));
+            if table.schema.is_none() && table.catalog.is_none() && taken {
                 let detail = format!("{} and the CTE {}", table.name.name, cte.alias.name);
                 gaps.push(Gap::of(GapReason::AmbiguousRelation, None, detail));
             }
@@ -217,4 +221,152 @@ pub fn traced_in_ctes(query: &Expression, analysis: &QueryAnalysis, text: &str) 
     };
     let items = with.ctes.iter().filter_map(|cte| cte.this.as_select()).flat_map(|select| &select.expressions);
     items.filter_map(star_alone).filter(once).count()
+}
+
+/// polyglot-sql's analysis resolves a column by folding case, where the dialect tells two
+/// names apart by it, to a column that its relation has only so (row
+/// `columns_apart_by_case`): the ends of `query`, read from `sql`, onto which it may fold a
+/// column at an error of the validation, one of `errors`: the columns, apart from it by
+/// case alone, of each relation that it may read, its qualifier's, else any, in its own
+/// scope and in each that holds it, outwards, as a correlated reference reads an enclosing
+/// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing
+/// query's relations too, which they cannot read: a gap in place of such an edge, never a
+/// wrong edge. Each end comes with the column's name; `Edge::of_reference` gives no edge
+/// from these ends.
+pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
+    let starts: Vec<Option<usize>> = errors.iter().map(|error| error.start).collect();
+    if starts.is_empty() {
+        return Vec::new();
+    }
+    let root = build_scope(query);
+    let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
+    for (path, scope, _) in &all {
+        for expression in walk_in_scope(query_of(scope), false) {
+            let Expression::Column(column) = expression else { continue };
+            let (Some(span), Some(name)) = (column.name.span, Name::of(&column.name, &sql.chars, sql.dialect)) else {
+                continue;
+            };
+            if !starts.contains(&Some(span.start)) {
+                continue;
+            }
+            // A scope holds another whose path its own begins.
+            let held = all.iter().filter(|(other, ..)| path.starts_with(other.as_str()));
+            let read = held.flat_map(|(_, scope, _)| relations_of(scope, sql));
+            // A qualifier as the engine folds it.
+            let qualified =
+                read.filter(|(known, _)| column.table.as_ref().is_none_or(|table| known.reported_as(&table.name)));
+            ends.extend(ends_apart_by_case(qualified, &name, sql));
+        }
+    }
+    ends
+}
+
+/// The same fault for a key of a join's `USING`, which the validation does not read
+/// (tobilg/polyglot#569; row `columns_apart_by_case`): the ends of `query`, read from `sql`,
+/// that the engine resolves a key to by folding case: those of the columns, apart from the
+/// key by case alone, of the relations on either side of its join, those that the `SELECT`
+/// reads before the join and the one that it joins; each with the key's name.
+pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
+    let (root, mut ends) = (build_scope(query), Vec::new());
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
+        for (at, source) in sources(select) {
+            if let Expression::Table(table) = source {
+                sides.extend(read.iter().filter(|(known, _)| known.reported_as(&known_by(table).name)).cloned());
+            }
+            let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
+            for name in keys.iter().filter_map(|key| Name::of(key, &sql.chars, sql.dialect)) {
+                ends.extend(ends_apart_by_case(sides.iter().cloned(), &name, sql));
+            }
+        }
+    }
+    ends
+}
+
+/// The same fault for a `NATURAL` join, which merges the columns of one name on its two
+/// sides, and which the engine takes to merge two columns apart by case alone (row
+/// `columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
+/// relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone from
+/// another of them, each with that one's name.
+pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
+    let (root, mut ends) = (build_scope(query), Vec::new());
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        if !select.joins.iter().any(natural) {
+            continue;
+        }
+        let read: Vec<_> = relations_of(scope, sql).collect();
+        for (_, relation) in &read {
+            let Some((_, columns)) = sql.catalog.get(relation) else { continue };
+            for name in columns {
+                ends.extend(ends_apart_by_case(read.iter().cloned(), name, sql));
+            }
+        }
+    }
+    ends
+}
+
+/// polyglot-sql reads a derived table's column list over its query, and resolves a column
+/// that the list does not name through to the query's relations, as if the list renamed
+/// nothing (row `derived_column_list_hides_names`), so that no gap can stand for it: the
+/// messages of the errors of the validation, `errors`, at a column that a relation lacks,
+/// `E201`, where `query` holds a derived table's column list, which keep refusing the
+/// write, as at the base. Which list a column reads is not looked up, so one that its list
+/// names, which the validation does not find over a `*`, keeps refusing too.
+pub fn unlisted(errors: &[ValidationError], query: &Expression) -> Vec<String> {
+    let mut listed = false;
+    for item in query.dfs() {
+        let Expression::Subquery(subquery) = item else { continue };
+        listed |= !subquery.column_aliases.is_empty();
+    }
+    let kept = errors.iter().filter(|error| listed && error.code == "E201");
+    kept.map(|error| error.message.clone()).collect()
+}
+
+/// The ends of the columns of `relations`, those that the catalog of `sql` knows, apart
+/// from `name` by case alone, each with `name`.
+fn ends_apart_by_case(
+    relations: impl Iterator<Item = (Name, RelationName)>,
+    name: &Name,
+    sql: &Sql,
+) -> Vec<(End, Name)> {
+    let mut ends = Vec::new();
+    for (_, relation) in relations {
+        let Some((known, columns)) = sql.catalog.get(&relation) else { continue };
+        let apart: Vec<Name> = columns.iter().filter(|other| other.apart_by_case(name)).cloned().collect();
+        ends.extend(End::of_columns(known, &apart).into_iter().map(|end| (end, name.clone())));
+    }
+    ends
+}
+
+/// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
+/// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
+/// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
+/// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
+/// unknown to [`named`], but for a relation unknown to the catalog, whose gap says so.
+pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
+    let (root, mut gaps) = (build_scope(query), Vec::new());
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
+            (ctes_in_scope(scope).collect(), Ok(Vec::new()));
+        for (at, source) in sources(select) {
+            let right = named(source, &ctes, sql);
+            // A side lacks a key, or its columns are unknown, its relation known.
+            let lacks = |key: &&Identifier| {
+                let name = Name::of(key, &sql.chars, sql.dialect);
+                [&left, &right]
+                    .into_iter()
+                    .any(|side| side.as_ref().map_or_else(Option::is_none, |columns| !columns.contains(&name)))
+            };
+            let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
+            gaps.extend(keys.iter().filter(lacks).map(|key| {
+                let detail = format!("{} of USING: a side lacks it, or its columns are unknown", key.name);
+                Gap::of(GapReason::UnresolvedReference, None, detail)
+            }));
+            left = [left, right].into_iter().collect::<Result<Vec<_>, _>>().map(|sides| sides.concat());
+        }
+    }
+    gaps
 }

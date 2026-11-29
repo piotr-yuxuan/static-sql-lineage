@@ -199,7 +199,7 @@ impl fmt::Display for Place {
 /// defaults that it is read against.
 pub struct Sql<'a> {
     pub chars: Vec<char>,
-    catalog: &'a Catalog,
+    pub catalog: &'a Catalog,
     pub dialect: Dialect,
     defaults: &'a [Name],
 }
@@ -409,19 +409,8 @@ impl Write {
     /// dialect compares names, and those that Snowflake's `IDENTIFIER` names by its one
     /// string literal in a `FROM` or a join, ordered by their spelling.
     pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
-        // The engine's scopes match a CTE's name ignoring ASCII case alone.
-        let cte = |scope: &Scope, table: &TableRef| {
-            ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect))
-        };
-        let scoped = all.iter().flat_map(|(_, scope, _)| scope.sources.values().map(move |source| (*scope, source)));
         let mut relations: Vec<RelationName> =
-            (scoped.filter_map(|(scope, source)| match (&source.kind, &source.expression) {
-                (SourceKind::Table, Expression::Table(table)) if !cte(scope, table) => {
-                    RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)
-                }
-                _ => None,
-            }))
-            .collect();
+            all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
         // The engine scopes `IDENTIFIER('<name>')` as a table that the SQL does not spell.
         let selects = query.dfs().filter_map(|node| match node {
             Expression::Select(select) => Some(select),
@@ -861,13 +850,11 @@ impl Reach {
             }
         };
         match context {
-            // The engine counts these in the upstream of the projection that holds them; and no
-            // edge comes from a column read only by `DISTINCT`, as the Edge entry says.
+            // The engine counts these in the upstream of the projection that holds them.
             ColumnUseContext::WindowPartition
             | ColumnUseContext::WindowOrder
             | ColumnUseContext::WindowFrame
-            | ColumnUseContext::AggregateOrder
-            | ColumnUseContext::Distinct => Some(Vec::new()),
+            | ColumnUseContext::AggregateOrder => Some(Vec::new()),
             ColumnUseContext::Order if !self.limited => Some(Vec::new()),
             ColumnUseContext::Order => (self.outermost && path == "root").then(|| (0..self.order.len()).collect()),
             _ => match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
@@ -1296,18 +1283,33 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
 
 /// The sources of `select`: those of its `FROM`, then the table of each join, with the
 /// join's place.
-fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
+pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
     let froms = select.from.iter().flat_map(|from| &from.expressions).map(|source| (None, source));
     froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
 }
 
+/// The relations that `scope`, read from `sql`, reads, each with the name by which the scope
+/// knows it, as [`known_by`] gives it: its sources that are tables naming no CTE in scope, as
+/// the engine scopes them and as the dialect compares names.
+pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
+    // The engine's scopes match a CTE's name ignoring ASCII case alone.
+    let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
+    scope.sources.values().filter_map(move |source| match (&source.kind, &source.expression) {
+        (SourceKind::Table, Expression::Table(table)) if !cte(table) => Some((
+            Name::of(known_by(table), &sql.chars, sql.dialect)?,
+            RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?,
+        )),
+        _ => None,
+    })
+}
+
 /// The identifier by which `table` is known in its query: its alias, else its name.
-fn known_by(table: &TableRef) -> &Identifier {
+pub fn known_by(table: &TableRef) -> &Identifier {
     table.alias.as_ref().unwrap_or(&table.name)
 }
 
 /// The CTEs that `scope` sees, its own and those of the scopes that hold it.
-fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
+pub fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
     scope.cte_sources.values().filter_map(|source| match &source.expression {
         Expression::Cte(cte) => Some(&**cte),
         _ => None,
@@ -1315,7 +1317,7 @@ fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
 }
 
 /// The query of `scope`, that of its CTE for a CTE's.
-fn query_of(scope: &Scope) -> &Expression {
+pub fn query_of(scope: &Scope) -> &Expression {
     match &scope.expression {
         Expression::Cte(cte) => &cte.this,
         query => query,
@@ -1341,7 +1343,7 @@ pub fn merges_keys(join: &Join) -> bool {
 }
 
 /// Whether `join` is `NATURAL`, which merges the columns that both its sides have.
-fn natural(join: &Join) -> bool {
+pub fn natural(join: &Join) -> bool {
     matches!(join.kind, JoinKind::Natural | JoinKind::NaturalLeft | JoinKind::NaturalRight | JoinKind::NaturalFull)
 }
 
@@ -1365,9 +1367,9 @@ fn name(expression: &Expression, sql: &[char], dialect: Dialect) -> Option<Name>
 }
 
 /// The target's columns that `identifiers`, parsed from `sql`, name, as `known`, the
-/// target's columns, spells them, or as `sql` does when the target is unknown; or, for no
-/// identifier, every column of the target, unknown with it. Refused when one does not
-/// read as a name, is named twice, or the target lacks one.
+/// target's columns, spells them, or as `sql` does when the target is unknown or lacks
+/// one; or, for no identifier, every column of the target, unknown with it. Refused when
+/// one does not read as a name, or is named twice.
 fn columns<'a>(
     identifiers: impl IntoIterator<Item = &'a Identifier>,
     known: Option<&[Name]>,
@@ -1385,11 +1387,8 @@ fn columns<'a>(
         return Ok(known.map(<[Name]>::to_vec));
     }
     let Some(known) = known else { return Ok(Some(named)) };
-    let found = named.iter().map(|name| {
-        let column = known.iter().find(|column| *column == name).cloned();
-        column.ok_or_else(|| refused(format!("the target has no column {name}")))
-    });
-    found.collect::<Result<_, _>>().map(Some)
+    let found = named.into_iter().map(|name| known.iter().find(|column| **column == name).cloned().unwrap_or(name));
+    Ok(Some(found.collect()))
 }
 
 /// The names of `columns`, the column list of the view `view`, read from the tokens of

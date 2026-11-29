@@ -97,10 +97,10 @@ fn an_unexplained_difference_fails() {
 
 #[test]
 fn an_explanation_that_explains_nothing_fails() {
-    let (request, dbt, _) = project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/agreement/fixture"));
+    let (request, dbt, explain) = project(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/agreement/fixture"));
     let made_up =
         "\"shop\".\"main\".\"raw_orders\"\tstatus\t\"shop\".\"main\".\"stg_orders\"\torder_id\trows\t-\tmeaning\tnone";
-    let (differences, unused) = unexplained(&request, &dbt, made_up);
+    let (differences, unused) = unexplained(&request, &dbt, &format!("{explain}{made_up}"));
     assert!(differences.is_empty(), "{differences:?}");
     assert_eq!(unused, [made_up]);
 }
