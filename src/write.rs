@@ -654,10 +654,10 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// The reach of the clauses of `query`, parsed from `piece`, before its output columns
-    /// are known: its relations, as [`Write::relations`] finds them, the holders of its
-    /// subqueries, as [`Write::holders`] finds them, and the keys that its joins merge
-    /// against `catalog`, as [`Write::keys`] finds them, all three from the one reading of
+    /// The reach of the clauses of `query`, parsed from `sql`, a piece's, before its output
+    /// columns are known: its relations, as [`Write::relations`] finds them, the holders of
+    /// its subqueries, as [`Write::holders`] finds them, and the keys that its joins merge
+    /// against the catalog, as [`Write::keys`] finds them, all three from the one reading of
     /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
     /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
     /// path for path, else from its own scopes: each scope but the root, a table function's
