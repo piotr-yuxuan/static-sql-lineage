@@ -217,12 +217,14 @@ impl Edge {
         (Edge::ordered(edges), gaps)
     }
 
-    /// A write's `edges`, each with its child's place among the write's output columns,
-    /// none first: ordered by that place, then by the parent's spelling and the child's,
-    /// as protocol 1 orders edges, then by their kind; the first of each pair of ends, with
-    /// the paths of all of them, each once, ordered by their hops' steps, columns and kinds,
-    /// unknown where those of one are.
+    /// A write's `edges`, placed by their child's place among the write's output columns,
+    /// an edge whose child has no place there being none of the write's: ordered by that
+    /// place, then by the parent's spelling and the child's, as protocol 1 orders edges,
+    /// then by their kind; the first of each pair of ends, with the paths of all of them,
+    /// each once, ordered by their hops' steps, columns and kinds, unknown where those of
+    /// one are.
     pub fn ordered(mut edges: Vec<(Option<usize>, Edge)>) -> Vec<Edge> {
+        edges.retain(|(place, _)| place.is_some());
         edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
             (*place, parent.relation.to_string(), parent.column.to_string(), child.column.to_string(), *kind)
         });

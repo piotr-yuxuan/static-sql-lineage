@@ -156,9 +156,15 @@ impl Answer {
         // target unknown, a gap for it and those that the statement names.
         let known = catalog.get(target).map(|(_, columns)| columns);
         let columns = Piece::target_columns(&pieces, known);
+        // A column that the pieces name and the target lacks is a gap.
+        let named = Piece::target_columns(&pieces, None);
+        let lacked = named.iter().filter(|column| !columns.contains(column)).map(|column| {
+            Gap::of(GapReason::UnresolvedReference, Some(column.to_string()), format!("{found} has no column {column}"))
+        });
         let (ends, gaps) = (End::of_columns(target, &columns), known.is_none().then(|| Gap::unknown(&found)));
+        let gaps = gaps.into_iter().chain(lacked).collect();
         let answer = Answer { columns: known.map(|_| columns), ..answer };
-        (answer.merged(answers, &ends, gaps.into_iter().collect()), false)
+        (answer.merged(answers, &ends, gaps), false)
     }
 
     /// This answer, a contribute write's, with the edges, the gaps and the steps of its
