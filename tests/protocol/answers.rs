@@ -6,9 +6,7 @@
 
 use serde_json::json;
 
-use super::{
-    answered, answers, assert_refused, outline, outlines, request, request_in, respond, trace_in, traces, traces_in,
-};
+use super::{answered, outline, outlines, refused, request, request_in, respond, trace_in, traces, traces_in};
 
 cases! {
     columns_name_a_write_with_no_edge: answered(&[("s", &["a"])], "select count(*) as n from s", json!(["n"]), &[]);
@@ -33,10 +31,8 @@ cases! {
     };
     tsql_declarations_alike_but_for_case_are_refused: {
         let catalog: &[(&str, &[&str])] = &[("[dbo].[T]", &["a"]), ("dbo.t", &["b"])];
-        let relations = request_in("tsql", catalog, &[("u", "select a from dbo.t")]);
-        assert_refused(&answers(relations.to_string().as_bytes()), "dbo.t twice");
-        let columns = request_in("tsql", &[("[dbo].[T]", &["[A]", "a"])], &[("u", "select a from dbo.t")]);
-        assert_refused(&answers(columns.to_string().as_bytes()), "a twice");
+        refused(&request_in("tsql", catalog, &[("u", "select a from dbo.t")]), "dbo.t twice");
+        refused(&request_in("tsql", &[("[dbo].[T]", &["[A]", "a"])], &[("u", "select a from dbo.t")]), "a twice");
     };
     tsql_a_string_alias_is_a_name: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"])];
