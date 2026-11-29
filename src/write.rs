@@ -374,9 +374,7 @@ impl Write {
     pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
         // The engine's scopes match a CTE's name ignoring ASCII case alone.
         let cte = |scope: &Scope, table: &TableRef| {
-            scope.cte_sources.values().any(|source| {
-                matches!(&source.expression, Expression::Cte(cte) if names_cte(table, &cte.alias, &sql.chars, sql.dialect))
-            })
+            ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect))
         };
         let scoped = all.iter().flat_map(|(_, scope, _)| scope.sources.values().map(move |source| (*scope, source)));
         let mut relations: Vec<RelationName> =
