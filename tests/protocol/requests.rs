@@ -78,7 +78,7 @@ fn answers_a_request_on_standard_input() {
     let fields = |answer: &Value| answer.as_object().map(|answer| answer.keys().cloned().collect::<Vec<_>>());
     let answers = response["answers"].as_array().expect("answers");
     assert_eq!(answers.iter().map(|answer| answer["write"].clone()).collect::<Vec<_>>(), [json!("t"), json!("u")]);
-    assert!(answers.iter().all(|answer| fields(answer).is_some_and(|fields| fields.len() == 5)), "{answers:?}");
+    assert!(answers.iter().all(|answer| fields(answer).is_some_and(|fields| fields.len() == 6)), "{answers:?}");
 }
 
 #[test]

@@ -58,6 +58,33 @@ fn ignoring_case() -> Vec<String> {
     trace_in("tsql", &[("[dbo].[Orders]", &["[OrderId]"])], "select orderid from dbo.orders")
 }
 
+/// The query of `write.steps-of-ctes`.
+const CTES: &str = "with a as (select id, flag from s), b as (select id from a where flag) select id from b";
+
+/// The answer to `create view t as <query>` against `catalog`, as protocol 1 spells it:
+/// its steps, each `<kind> <name> <place>`; its outline; and the paths of each edge, `; `
+/// between two, each its hops `<step>.<column> <kind>` from the parent, the step by its
+/// name or else its index, `-` for null.
+pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<String>> {
+    let answer = &respond(&request(catalog, &[("t", &format!("create view t as {query}"))]))[0];
+    let text = |value: &Value| value.as_str().map_or_else(|| value.to_string().replace("null", "-"), str::to_string);
+    let all = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let steps = all(&answer["steps"]);
+    let named = |at: &Value| {
+        let name = steps.get(at.as_u64().map_or(usize::MAX, |at| at as usize)).map(|step| &step["name"]);
+        name.filter(|name| name.is_string()).map_or_else(|| text(at), text)
+    };
+    let hop = |hop: &Value| format!("{}.{} {}", named(&hop["step"]), text(&hop["column"]), text(&hop["kind"]));
+    let path = |path: &Value| all(path).iter().map(hop).collect::<Vec<_>>().join(", ");
+    let paths = |edge: &Value| match &edge["paths"] {
+        Value::Array(paths) => paths.iter().map(path).collect::<Vec<_>>().join("; "),
+        unknown => text(unknown),
+    };
+    let listed =
+        steps.iter().map(|step| format!("{} {} {}", text(&step["kind"]), text(&step["name"]), text(&step["place"])));
+    vec![listed.collect(), outline(answer), all(&answer["edges"]).iter().map(paths).collect()]
+}
+
 cases! {
     relation_cte_is_a_step: traces(&[("raw.orders", &["id"])], CTE, &["raw.orders.id -> t.id copy"]);
     relation_cte_is_an_end: lacks(&trace(&[("raw.orders", &["id"])], CTE), |line| line.starts_with("orders."));
@@ -85,6 +112,8 @@ cases! {
     write_delete_decides_rows:
         assert_eq!(deleted("delete from t where a in (select k from s)"), ["s.k -> t.a rows", "s.k -> t.b rows"]);
     write_delete_own_condition: lacks(&deleted("delete from t where b < 0"), |line| line.contains(" -> "));
+    write_steps_of_ctes: assert_eq!(stepped(&[("s", &["id", "flag"])], CTES)[..2],
+        [vec!["cte a 1:23", "cte b 1:54"], vec!["s.flag -> t.id rows", "s.id -> t.id copy"]]);
     write_unnamed_output: traces(&[("s", &["a"])], "select a + 1 from s", &["refused unnamed_column"]);
     write_engine_label: lacks(&trace(&[("s", &["a"])], "select a + 1 from s"), |line| line.contains("-> t._col_"));
     write_duplicate_output: traces(&[("s", &["a"])], "select a, a as A from s", &["refused duplicate_column"]);
@@ -95,6 +124,26 @@ cases! {
     edge_order_without_limit: traces(&[("s", &["a", "b"])], "select a from s order by b", &["s.a -> t.a copy"]);
     edge_order_is_rows:
         lacks(&trace(&[("s", &["a", "b"])], "select a from s order by b"), |line| line.starts_with("s.b "));
+    edge_path_through_ctes: assert_eq!(stepped(&[("s", &["id", "flag"])], CTES)[1..],
+        [vec!["s.flag -> t.id rows", "s.id -> t.id copy"], vec!["a.flag copy, b.id rows", "a.id copy, b.id copy"]]);
+    edge_path_through_derived_table: assert_eq!(stepped(&[("s", &["id"])], "select x from (select id as x from s) d"),
+        [vec!["derived_table d 1:33"], vec!["s.id -> t.x copy"], vec!["d.x copy"]]);
+    edge_paths_of_a_union: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"])], "select id from s union all select id from u"), [
+        vec!["branch - 1:18", "branch - 1:45"],
+        vec!["s.id -> t.id copy", "u.id -> t.id copy"],
+        vec!["0.id copy", "1.id copy"],
+    ]);
+    edge_path_through_subquery: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["k"])], "select id from s where id in (select k from u)"),
+        [vec!["subquery - 1:48"], vec!["s.id -> t.id copy", "u.k -> t.id rows"], vec!["", "0.k copy"]]);
+    edge_path_through_exists: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["k"])], "select id from s where exists (select 1 from u where u.k = s.id)"),
+        [vec!["subquery - 1:49"], vec!["s.id -> t.id copy", "u.k -> t.id rows"], vec!["0.- rows", "0.- rows"]]);
+    edge_path_splits_edge: assert_eq!(
+        stepped(&[("s", &["id"])],
+            "with a as (select id from s), b as (select id from s) select a.id + b.id as id from a, b")[1..],
+        [vec!["s.id -> t.id derive"], vec!["a.id copy; b.id copy"]]);
     answer_silent_none: assert!(!trace(&[], "select * from r").is_empty());
     answer_refusal_spreads: assert_eq!(spread(), [vec!["refused invalid"], vec!["gap unknown_relation t -"]]);
     answer_stale_shape: lacks(&spread()[1], |line| line == "t.a -> u.a copy");

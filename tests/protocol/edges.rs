@@ -2,7 +2,13 @@
 //! The kinds of edges and their reach, as the Edge entry of `docs/concepts.md` and the
 //! proof of concept's catalogue of clauses give them.
 
+use serde_json::json;
+
+use super::scenarios::stepped;
 use super::{outline, request, respond, trace, trace_in, traces};
+
+/// Two derived tables written alike.
+const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
 
 cases! {
     a_derived_table_is_a_step: traces(&[("s", &["a"])], "select x from (select a as x from s) d", &["s.a -> t.x copy"]);
@@ -55,6 +61,85 @@ cases! {
     a_clause_in_an_unread_cte_is_a_gap: traces(&[("s", &["a", "b"])],
         "with c as (select a from s), d as (select a from s where b > 0), e as (select a from d) select a from c",
         &["s.a -> t.a copy", "gap unattributed_use - -"]);
+    twin_derived_tables_are_two_steps: assert_eq!(stepped(&[("s", &["id"])], TWINS), [
+        vec!["derived_table x 1:49", "derived_table y 1:71"],
+        vec!["s.id -> t.id derive"],
+        vec!["x.id copy; y.id copy"],
+    ]);
+    twin_subqueries_of_one_column_are_two_steps: assert_eq!(
+        stepped(&[("s", &["a"]), ("u", &["k"])], "select (select max(k) from u) + (select max(k) from u) as x from s"),
+        [vec!["subquery - 1:26", "subquery - 1:51"], vec!["u.k -> t.x derive"], vec!["0.- derive; 1.- derive"]]);
+    twin_derived_set_operations_are_two_steps: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"])], &TWINS.replace("s)", "s union select id from u)"))[2],
+        ["1.id copy, x.id copy; 4.id copy, y.id copy", "2.id copy, x.id copy; 5.id copy, y.id copy"]);
+    twin_derived_tables_that_write_no_name_are_two_steps: assert_eq!(
+        stepped(&[("s", &["id"])], "select s.id from s, (select 1) x, (select 1) y")[0],
+        ["derived_table x -", "derived_table y -"]);
+    twin_subqueries_of_two_columns_are_two_steps: assert_eq!(
+        stepped(&[("s", &["a"]), ("u", &["k"])],
+            "select (select max(k) from u) as a, (select max(k) from u) as b from s"), [
+        vec!["subquery - 1:26", "subquery - 1:55"],
+        vec!["u.k -> t.a derive", "u.k -> t.b derive"],
+        vec!["0.- derive", "1.- derive"],
+    ]);
+    each_written_branch_is_one_step: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
+            "select id from s union all select id from u union all select id from w"), [
+        vec!["branch - 1:18", "branch - 1:45", "branch - 1:72"],
+        vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id copy"],
+        vec!["0.id copy", "1.id copy", "2.id copy"],
+    ]);
+    a_filtering_branch_after_two_is_one_step: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
+            "select id from s union select id from u except select id from w"), [
+        vec!["branch - 1:18", "branch - 1:41", "branch - 1:65"],
+        vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id rows"],
+        vec!["0.id copy", "1.id copy", "2.id copy; 2.id rows"],
+    ]);
+    a_filtering_branch_after_two_in_a_cte_decides_its_rows: assert_eq!(
+        stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
+            "with c as (select id from s except select id from u union select id from w) select id from c")[2],
+        ["1.id copy, c.id copy", "2.id copy, c.id rows; 2.id rows, c.id rows", "3.id copy, c.id copy"]);
+}
+
+#[test]
+fn paths_too_many_to_follow_are_unknown() {
+    // CTEs each of whose columns reads both of the one before: 2^(n - 1) paths per edge, `null`
+    // past the protocol's 1,000 reads; three CTEs after the first give their four.
+    let chain = |n: usize| {
+        let ctes = (1..=n).map(|at| format!(", c{at} as (select a + b as a, a - b as b from c{})", at - 1));
+        format!("with c0 as (select a, b from s){} select a from c{n}", ctes.collect::<String>())
+    };
+    let paths = |n| stepped(&[("s", &["a", "b"])], &chain(n)).pop().expect("the paths");
+    assert_eq!(paths(12), ["-", "-"]);
+    assert!(paths(3).iter().all(|paths| paths.split("; ").count() == 4), "{:?}", paths(3));
+}
+
+#[test]
+fn a_column_read_twice_is_one_read() {
+    // Twelve CTEs each of whose column reads the one before twice: one path of thirteen hops,
+    // where reading each twice would follow 4,096 routes.
+    let ctes = (1..=12).map(|at| format!(", c{at} as (select iff(a > 0, a, 0) as a from c{})", at - 1));
+    let sql = format!("with c0 as (select a from s){} select a from c12", ctes.collect::<String>());
+    let paths = stepped(&[("s", &["a"])], &sql).pop().expect("the paths");
+    assert_eq!(paths.iter().map(|paths| paths.split(", ").count()).collect::<Vec<_>>(), [13]);
+}
+
+#[test]
+fn twin_ctes_of_two_scopes_are_two_steps() {
+    // Each derived table reads its own CTE `a`: `d`'s is the first step and `e`'s the third.
+    let sql = "select d.id + e.id as id from (with a as (select id from s) select id from a) d, \
+        (with a as (select id from s) select id from a) e";
+    let answer = &respond(&request(&[("s", &["id"])], &[("t", &format!("create view t as {sql}"))]))[0];
+    let hop = |step| json!({"step": step, "column": "id", "kind": "copy"});
+    assert_eq!(answer["edges"][0]["paths"], json!([[hop(0), hop(1)], [hop(2), hop(3)]]));
+}
+
+#[test]
+fn a_request_gives_one_answer_each_time() {
+    // The same request gives the same response (`docs/decisions.md`), twins' steps included.
+    let first = stepped(&[("s", &["id"])], TWINS);
+    assert!((0..8).all(|_| stepped(&[("s", &["id"])], TWINS) == first));
 }
 
 #[test]
