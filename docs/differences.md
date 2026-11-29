@@ -199,12 +199,17 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A qualified `*` on a line after a comment, as `users.*` in
   `select` / `-- all` / `users.* from users`, gives an `analysis_failed` gap, "the analysis
   names other output columns", and no edge, in every dialect of the build, where the Edge
-  entry copies through `*`: polyglot-sql's parser wraps a select item that a comment line
-  precedes in an `Annotated`, unless it is aliased or a bare `*`. A bare `*` there, and a
-  qualified one on the line of its `SELECT`, are read. Class: a defect of the code.
+  entry copies through `*`: polyglot-sql's parser wraps the item in an `Annotated` after
+  the comment line, the tool reads it so wrapped and names the output columns, but the
+  engine's analysis does not expand a qualified `*` so wrapped. A bare `*` there, and a
+  qualified one on the line of its `SELECT`, are read. No issue is filed yet, nor a row of
+  `tests/engine.rs`, which R26 asks of plan 032. Class: a defect of the code.
 - A walk from `<write id>/<step>.<column>` where two steps of the write share that name
   takes the first of them alone: over
   `select d.id + e.id as id from (with a as (select id from s) select id from a) d, (with a as (select id from u) select id from a) e`,
-  `trace` of its `a.id` gives `s.id -> t.id` and not `u.id -> t.id`, where the lineage
-  term walks from a step's column, which both CTEs `a` have: `Lineage::walk` finds the
-  step by its name, the first of that name. Class: a defect of the code.
+  `trace` of its `a.id` gives `s.id -> t.id` and not `u.id -> t.id`. `docs/protocol.md`
+  reads that address as the column of a CTE or a derived table of the write that has a
+  name, one column, while the Write entry's step part knows a step by its kind, its name
+  and its place: the address names a step by a name that two steps may share, and says
+  not which of them it means. Whether such a start takes both steps, is refused, or names
+  a step by its place is the owner's to rule. Class: a defect of the definition.
