@@ -22,6 +22,8 @@ use serde_json::json;
 #[path = "protocol/rows.rs"]
 mod rows;
 
+/// The dialects of the build.
+const ALL: [DialectType; 6] = [Snowflake, TSQL, DuckDB, PostgreSQL, Redshift, Databricks];
 /// The table of most issues' reproductions.
 const T: &[(&str, &[&str])] = &[("s.t", &["k", "status", "amount", "c"])];
 /// The tables of the reproductions of #562 and #563.
@@ -291,5 +293,21 @@ cases! {
     // ends within the condition or right after it is no statement.
     tsql_if_without_a_statement: for sql in ["if (1 = 1)", "if (1 = 1", "if ("] {
         assert!(parse_one(sql, TSQL).is_err(), "{sql}");
+    };
+    // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
+    // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
+    #[ignore = "src/workaround.rs uncommented"]
+    hint_in_an_expression: for dialect in ALL {
+        for sql in ["select a /*+ x */ from s.t", "select a + /*+ x */ k as c from s.t"] {
+            assert!(parse_one(sql, dialect).is_ok(), "{dialect:?}: {sql}");
+        }
+    };
+    // A comment is a separator: `x.*` after one is every column of `x`.
+    #[ignore = "src/workaround.rs uncommented"]
+    qualified_star_after_a_comment: for dialect in ALL {
+        for comment in ["-- all", "/* all */"] {
+            let sql = format!("select\n{comment}\nx.* from s.t as x");
+            assert_eq!(analysis(dialect, TU, &sql).projections.len(), 2, "{dialect:?}: {sql}");
+        }
     };
 }

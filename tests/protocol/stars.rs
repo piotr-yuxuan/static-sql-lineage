@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, request, request_in, respond, traces};
+use super::{answered, outline, request, request_in, respond, traces, traces_in};
 
 /// Two relations with the columns `k` and `a` in common, and `w2` with `w`'s columns in
 /// another order.
@@ -78,6 +78,14 @@ cases! {
         let star = format!("with c as ({list}) select * from c");
         traces(&[("s", &["a", "b"])], &star, &["s.a -> t.a copy", "s.b -> t.b copy"]);
     };
+    // A comment bears on nothing: `x.*` on the line after one copies every column of `x`.
+    a_qualified_star_after_a_comment_copies:
+        for dialect in ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"] {
+            for comment in ["-- all", "/* all */"] {
+                let sql = format!("select\n{comment}\nx.* from s as x");
+                traces_in(dialect, &[("s", &["k", "a"])], &sql, &["s.k -> t.k copy", "s.a -> t.a copy"]);
+            }
+        };
     an_unnamed_output_through_a_star_is_a_wildcard_gap:
         traces(&[("s", &["a"])], "with c as (select a + 1 from s) select * from c", &["gap wildcard - -"]);
 }

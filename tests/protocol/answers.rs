@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::{answered, outline, outlines, refused, request, request_in, respond, trace_in, traces, traces_in};
+use super::{answered, lines, outline, outlines, refused, request, request_in, respond, trace_in, traces, traces_in};
 
 cases! {
     columns_name_a_write_with_no_edge: answered(&[("s", &["a"])], "select count(*) as n from s", json!(["n"]), &[]);
@@ -28,6 +28,18 @@ cases! {
         let mut request = request(&[("db.s.\"Orders\"", &["id"])], &[("t", "select id from \"Orders\"")]);
         request["defaults"] = json!({"database": "db", "schema": "s"});
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
+    };
+    // A comment bears on nothing, `/*+ ... */` in an expression too, in a request as in a
+    // script, where the views are read and none refused.
+    a_hint_in_an_expression_is_a_comment: {
+        let sql = "select a /*+ note */, a + /*+ x */ k as c from s";
+        let expected = ["s.a -> t.a copy", "s.a -> t.c derive", "s.k -> t.c derive"];
+        for dialect in ["snowflake", "tsql"] {
+            traces_in(dialect, &[("s", &["a", "k"])], sql, &expected);
+        }
+        let path = "tests/scripts/tsql/26-comments.sql";
+        let views = [format!("{path}:1:1 dbo.vHint <- dbo.s"), format!("{path}:3:1 dbo.vStar <- dbo.s")];
+        assert_eq!(lines(&["graph", "--dialect", "tsql", path]), [&views[..], &["skipped: 0".to_string()]].concat());
     };
     tsql_declarations_alike_but_for_case_are_refused: {
         let catalog: &[(&str, &[&str])] = &[("[dbo].[T]", &["a"]), ("dbo.t", &["b"])];
