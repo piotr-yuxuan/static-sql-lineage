@@ -563,7 +563,7 @@ impl Write {
         let mut keys = Vec::new();
         for (path, scope, owner) in all {
             let Expression::Select(select) = query_of(scope) else { continue };
-            if !select.joins.iter().any(|join| !join.using.is_empty() || natural(join)) {
+            if !select.joins.iter().any(merges_keys) {
                 continue;
             }
             let placed = !scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs", "branches"].contains(&kind));
@@ -1320,6 +1320,11 @@ fn query_of(scope: &Scope) -> &Expression {
         Expression::Cte(cte) => &cte.this,
         query => query,
     }
+}
+
+/// Whether `join` merges keys, by its `USING` or as `NATURAL`.
+pub fn merges_keys(join: &Join) -> bool {
+    !join.using.is_empty() || natural(join)
 }
 
 /// Whether `join` is `NATURAL`, which merges the columns that both its sides have.
