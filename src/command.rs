@@ -159,7 +159,7 @@ impl Command {
         match self.verb {
             Verb::Graph(_) => Ok(graph.printed(options.json)),
             Verb::Outline(_) => {
-                let at = Scripted::index_of(&graph.writes, argument);
+                let at = graph.writes.iter().position(|write| write.id == argument);
                 let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
                 let lineage = Lineage::of(&graph, catalog, self.dialect, true);
                 Ok(self.outline(&graph.writes[at], &lineage.answers[at]))
