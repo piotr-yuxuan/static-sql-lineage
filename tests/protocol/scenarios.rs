@@ -26,7 +26,18 @@ fn completed() -> Vec<String> {
 
 /// The two answers of `answer.refusal-spreads`.
 fn spread() -> Vec<Vec<String>> {
-    outlines(&request(&[("s", &["a"]), ("t", &["a"])], &[("t", "select nope from s"), ("u", "select a from t")]))
+    outlines(&request(&[("s", &["a"]), ("t", &["a"])], &[("t", "select a + 1 from s"), ("u", "select a from t")]))
+}
+
+/// The two answers of `answer.missing-column-is-a-gap`.
+fn missing() -> Vec<Vec<String>> {
+    outlines(&request(&[("s", &["a"])], &[("t", "select a, nope from s"), ("u", "select a, nope from t")]))
+}
+
+/// The answer of `edge.outer-join-condition`.
+fn preserved() -> Vec<String> {
+    let query = "select o.id, c.name from o left join c on o.cid = c.id and c.name = 'x'";
+    trace(&[("o", &["id", "cid"]), ("c", &["id", "name"])], query)
 }
 
 /// The request of `dialect.not-built`.
@@ -47,7 +58,7 @@ fn deleted(sql: &str) -> Vec<String> {
 
 /// The second answer of `catalog.refused-contribute-keeps-target`.
 fn kept() -> Vec<String> {
-    let writes = [("t", "insert into t (nope) select x from s"), ("u", "create view u as select a from t")];
+    let writes = [("t", "insert into t (a) select x, x from s"), ("u", "create view u as select a from t")];
     let answers = respond(&request(&[("t", &["a"]), ("s", &["x"])], &writes));
     assert_eq!(outline(&answers[0]), ["refused invalid"]);
     outline(&answers[1])
@@ -89,7 +100,11 @@ cases! {
     relation_cte_is_a_step: traces(&[("raw.orders", &["id"])], CTE, &["raw.orders.id -> t.id copy"]);
     relation_cte_is_an_end: lacks(&trace(&[("raw.orders", &["id"])], CTE), |line| line.starts_with("orders."));
     column_declared_bare: traces(&[("s", &["amount"])], "select AMOUNT as a from s", &["s.amount -> t.a copy"]);
-    column_declared_quoted: traces(&[("s", &["\"Amount\""])], "select amount as a from s", &["refused invalid"]);
+    column_declared_quoted: {
+        let answer = &respond(&request(&[("s", &["\"Amount\""])], &[("t", "select amount as a from s")]))[0];
+        assert_eq!(outline(answer), ["gap unresolved_reference - a"]);
+        assert!(answer["gaps"][0]["detail"].as_str().is_some_and(|detail| detail.to_lowercase().contains("amount")));
+    };
     column_folded_by_hand: lacks(&trace(&[("s", &["\"Amount\""])], "select amount as a from s"),
         |line| line.starts_with("s.\"Amount\" -> t.a"));
     relation_completed_by_defaults: assert_eq!(completed(), ["db.s.orders.id -> t.id copy"]);
@@ -98,7 +113,7 @@ cases! {
     column_defined_folded: {
         let found = defined("select total as x from u");
         lacks(&found, |line| line.starts_with("u.\"Total\" -> v.x"));
-        assert_eq!(found, ["refused invalid"]);
+        assert_eq!(found, ["gap unresolved_reference - x"]);
     };
     column_defined_through_star: {
         let first = "with c as (select a as \"Total\" from s) select * from c";
@@ -144,9 +159,31 @@ cases! {
         stepped(&[("s", &["id"])],
             "with a as (select id from s), b as (select id from s) select a.id + b.id as id from a, b")[1..],
         [vec!["s.id -> t.id derive"], vec!["a.id copy; b.id copy"]]);
+    edge_distinct_as_group_by: traces(&[("s", &["a", "b"])], "select distinct a, b from s",
+        &["s.a -> t.a copy", "s.b -> t.a rows", "s.a -> t.b rows", "s.b -> t.b copy"]);
+    edge_distinct_without_rows:
+        assert_ne!(trace(&[("s", &["a", "b"])], "select distinct a, b from s"), ["s.a -> t.a copy", "s.b -> t.b copy"]);
+    edge_outer_join_condition: assert_eq!(preserved(), [
+        "c.id -> t.id rows",
+        "c.name -> t.id rows",
+        "o.cid -> t.id rows",
+        "o.id -> t.id copy",
+        "c.id -> t.name rows",
+        "c.name -> t.name copy",
+        "o.cid -> t.name rows",
+    ]);
+    edge_outer_join_preserves: {
+        let found = preserved();
+        let reaches = |parent: &str| found.iter().any(|line| line.starts_with(&format!("{parent} -> t.id ")));
+        assert!(reaches("c.id") && reaches("c.name"), "{found:?}");
+    };
     answer_silent_none: assert!(!trace(&[], "select * from r").is_empty());
-    answer_refusal_spreads: assert_eq!(spread(), [vec!["refused invalid"], vec!["gap unknown_relation t -"]]);
+    answer_refusal_spreads: assert_eq!(spread(), [vec!["refused unnamed_column"], vec!["gap unknown_relation t -"]]);
     answer_stale_shape: lacks(&spread()[1], |line| line == "t.a -> u.a copy");
+    answer_missing_column_is_a_gap: assert_eq!(missing(),
+        [vec!["s.a -> t.a copy", "gap unresolved_reference - nope"], vec!["t.a -> u.a copy", "t.nope -> u.nope copy"]]);
+    answer_missing_column_refuses:
+        lacks(&missing().concat(), |line| line.starts_with("refused") || line == "gap unknown_relation t -");
     catalog_refused_contribute_keeps_target: assert_eq!(kept(), ["t.a -> u.a copy"]);
     catalog_refused_contribute_as_unknown: lacks(&kept(), |line| line == "gap unknown_relation t -");
     catalog_unknown_relation: traces(&[], "select a from r", &["gap unknown_relation r -"]);
