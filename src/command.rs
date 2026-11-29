@@ -9,13 +9,13 @@ use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::graph::Graph;
+use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::Defaults;
-use crate::script::{Script, Scripted};
+use crate::script::Script;
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -119,7 +119,8 @@ impl Command {
 
     /// What the command prints, or why it cannot run: a path that does not read, or an
     /// argument that names no column or write of the scripts. Each path is read in the order
-    /// given, a directory's files ending `.sql`, in any case, sorted by path, into the graph of
+    /// given, a directory's files ending `.sql`, in any case, sorted by path, each file
+    /// alone and in parallel, up to the first whose bytes do not read, into the graph of
     /// their writes and the catalog of their declarations; then `graph` prints the graph,
     /// `trace` and `uses` the walk from the argument's column, upstream or downstream, over the
     /// lineage of the writes, and `outline` the argument's write in brief.
@@ -127,7 +128,7 @@ impl Command {
     pub fn run(&self) -> Result<String, String> {
         let (argument, options) = self.verb.parts();
         let unread = |path: &PathBuf, error: std::io::Error| format!("{} does not read: {error}", path.display());
-        let (mut scripts, mut catalog) = (Vec::new(), Catalog::default());
+        let mut scripts = Vec::new();
         for given in &options.paths {
             // Each path to read, with whether it is a directory: a link to one found under a
             // directory is not, so that a cyclic link ends.
@@ -145,52 +146,84 @@ impl Command {
                 }
             }
             files.sort();
-            for file in files {
-                let bytes = std::fs::read(&file).map_err(|error| unread(&file, error))?;
-                let path = file.display().to_string();
-                let mut script = Script::read(&path, &bytes, self.dialect, self.defaults.clone(), catalog);
-                catalog = std::mem::take(&mut script.catalog);
-                scripts.push(script);
+            // The bytes of each file, on this thread, up to the first that does not read, which
+            // is reported once those before it are read, as they would panic first.
+            let mut read = Vec::new();
+            let failed = files.into_iter().find_map(|file| match std::fs::read(&file) {
+                Ok(bytes) => {
+                    read.push((file.display().to_string(), bytes));
+                    None
+                }
+                Err(error) => Some(unread(&file, error)),
+            });
+            let (dialect, steps) = (self.dialect, matches!(self.verb, Verb::Outline(_)));
+            scripts.extend(in_parallel(&read, |(path, bytes)| {
+                Script::read(path, bytes, dialect, self.defaults.clone(), steps)
+            }));
+            if let Some(reason) = failed {
+                return Err(reason);
             }
         }
         tracing::Span::current().record("files", scripts.len());
-        let graph = Graph::of(scripts);
+        let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
             Verb::Graph(_) => Ok(graph.printed(options.json)),
-            Verb::Outline(_) => {
-                let at = graph.writes.iter().position(|write| write.id == argument);
-                let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
-                let lineage = Lineage::of(&graph, catalog, self.dialect, true);
-                Ok(self.outline(&graph.writes[at], &lineage.answers[at]))
-            }
+            Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
     }
 
     /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
-    /// upstream for `trace`, over the lineage of `graph` against `catalog`, with paths for
-    /// a walk from a step.
+    /// upstream for `trace`, over the lineage of the writes of `graph` that it needs against
+    /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
+    /// column's relation, or the step's write's target, and, for `uses`, those that read it
+    /// and every write that depends on one of them, transitively.
     pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
-        let lineage = Lineage::of(graph, catalog, self.dialect, matches!(from, Start::Step(..)));
-        Ok(lineage.walk(&from, matches!(self.verb, Verb::Trace(_)))?.printed(self.verb.parts().1.json))
+        let upstream = matches!(self.verb, Verb::Trace(_));
+        let relation = match &from {
+            Start::Column(end) => &end.relation,
+            Start::Step(write, ..) => {
+                &graph.writes.iter().find(|known| known.id == *write).expect("a write's id").target
+            }
+        };
+        let started = (0..graph.writes.len()).filter(|&at| {
+            let write = &graph.writes[at];
+            write.target == *relation || !upstream && write.reads.contains(relation)
+        });
+        let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
+        let lineage = Lineage::of(graph, from_writes, catalog, self.dialect, matches!(from, Start::Step(..)));
+        Ok(lineage.walk(&from, upstream)?.printed(self.verb.parts().1.json))
     }
 
-    /// `write`, whose answer is `answer`, in brief: as JSON, or one field per line, then its
-    /// answer as it displays, then the words and the place of each of its clauses.
-    pub fn outline(&self, write: &Scripted, answer: &Answer) -> String {
+    /// The write of `graph` whose id is `argument`, in brief, answered with every write that
+    /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
+    /// its answer as it displays, each step at its place in the file, then the words and the
+    /// place of each of its clauses. Why not: no script has that write.
+    pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
+        let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
+            return Err(format!("no script has the write {argument}"));
+        };
+        let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
+        let write = &graph.writes[at];
+        let mut answer =
+            lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
+        // Each step at its place in the script's file.
+        for step in &mut answer.steps {
+            step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
+        }
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.verb.parts().1.json {
             let clauses =
                 write.clauses.iter().map(|(words, place)| json!({"keyword": words, "place": place.to_string()}));
             let clauses: Vec<_> = clauses.collect();
             let (id, target, place) = (&write.id, &write.target, write.place.to_string());
-            return json!({
+            return Ok(json!({
                 "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
             })
-            .to_string();
+            .to_string());
         }
         let fields = [
             format!("id: {}", write.id),
@@ -200,6 +233,6 @@ impl Command {
             answer.to_string(),
         ];
         let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
-        fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n")
+        Ok(fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n"))
     }
 }

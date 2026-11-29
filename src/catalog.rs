@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::answer::Answer;
 use crate::dialect::Dialect;
+use crate::in_parallel;
 use crate::relation::{Name, RelationName, repeated};
 use crate::write::Write;
 
@@ -89,14 +90,65 @@ impl Catalog {
 
     /// The answer to `write`, whose target is `target`, against the catalog as it stands
     /// just before it, once what the write makes of its target is recorded.
-    #[tracing::instrument(level = "debug", skip_all, fields(id = %write.id))]
     pub fn answer(&mut self, write: &Write, target: RelationName, dialect: Dialect, defaults: &[Name]) -> Answer {
-        let (answer, replaces) = Answer::of(write, &target, self, dialect, defaults);
+        let (answer, replaces) = self.unrecorded_answer(write, &target, dialect, defaults);
+        self.record(target, replaces, answer.columns.clone());
+        answer
+    }
+
+    /// The answers to `writes`, each a write, its target and the defaults in force at it, in
+    /// migration order, whose dependencies among them `depends` gives by index, each against
+    /// the catalog as the writes before it leave it, then what each makes of its target. The
+    /// writes come in waves, each a run of writes of which none depends on another, cut
+    /// before the first that depends on one of it or on which one of it depends: no write
+    /// of a wave changes what another reads, so a wave is answered in parallel, then
+    /// recorded in order.
+    pub fn answers(
+        &mut self,
+        writes: &[(Write, RelationName, &[Name])],
+        depends: &[Vec<usize>],
+        dialect: Dialect,
+    ) -> Vec<Answer> {
+        // Where each wave starts, and for each write the number of the last wave that holds a
+        // write that depends on it.
+        let (mut waves, mut wanted) = (vec![0], vec![0; writes.len()]);
+        for (at, depended) in depends.iter().enumerate() {
+            let start = waves[waves.len() - 1];
+            if wanted[at] == waves.len() || depended.iter().any(|other| (start..at).contains(other)) {
+                waves.push(at);
+            }
+            depended.iter().for_each(|&other| wanted[other] = waves.len());
+        }
+        waves.push(writes.len());
+        let mut answers = Vec::with_capacity(writes.len());
+        for wave in waves.windows(2).map(|wave| &writes[wave[0]..wave[1]]) {
+            let catalog = &*self;
+            let answered = in_parallel(wave, |(write, target, defaults)| {
+                catalog.unrecorded_answer(write, target, dialect, defaults)
+            });
+            for ((_, target, _), (answer, replaces)) in wave.iter().zip(answered) {
+                self.record(target.clone(), replaces, answer.columns.clone());
+                answers.push(answer);
+            }
+        }
+        answers
+    }
+
+    /// The answer to `write`, whose target is `target`, against the catalog as it stands
+    /// just before it, and whether the write replaces its target; the catalog unchanged.
+    #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %write.id))]
+    fn unrecorded_answer(
+        &self,
+        write: &Write,
+        target: &RelationName,
+        dialect: Dialect,
+        defaults: &[Name],
+    ) -> (Answer, bool) {
+        let (answer, replaces) = Answer::of(write, target, self, dialect, defaults);
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
         // A refused write's mode is not known; the catalog records it by its own rule, as a
         // replace one only when it does not parse.
         tracing::debug!(replaces = (!refused).then_some(replaces), edges, gaps, refused, "answered");
-        self.record(target, replaces, answer.columns.clone());
-        answer
+        (answer, replaces)
     }
 }

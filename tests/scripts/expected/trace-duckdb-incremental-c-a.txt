@@ -1,0 +1,5 @@
+$ static-sql-lineage trace --dialect duckdb tests/scripts/duckdb/incremental/t.sql:3:1/c.a tests/scripts/duckdb/incremental
+t.a -> t.a copy tests/scripts/duckdb/incremental/t.sql:3:1
+  t.a -> t.a copy tests/scripts/duckdb/incremental/t.sql:3:1
+  s.a -> t.a copy tests/scripts/duckdb/incremental/t.sql:4:1
+cycle: t.a

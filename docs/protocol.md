@@ -57,6 +57,10 @@ is a usage error.
 | debug | each write answered, by its id: its mode unless it is refused, its numbers of edges and gaps, whether it is refused, the number of pieces its statement is read into, and its time |
 | trace | each call into the engine that answers a write, named after the engine's function, and its time: for an answer that gives paths and whose query has a step, also `qualify_tables`, `qualify_columns` and `expand_cte_stars`, which prepare the query, after one `parse_one` more in T-SQL, Redshift and Databricks where no other call parses the lowered text |
 
+A command answers only the writes that its question needs, as its section says, and
+answers in parallel writes of which none depends on another, whose debug and trace lines
+may then come in any order.
+
 Without `-v`, either of two environment variables asks for a log, in the filter syntax
 of `tracing-subscriber`: a level, such as `debug`, or a level per module, such as
 `static_sql_lineage::write=trace`. Which wins: `-v` when given, the variables then
@@ -366,11 +370,18 @@ static-sql-lineage trace --dialect <name> [--json] <write id>/<step>.<column> <p
   parents, for `trace`, or their children, for `uses`, as from a column. Its JSON's
   `column` is `{"write", "step", "column"}`. A walk prints no path.
 
-The writes are answered in migration order, each as protocol 1 answers it, with its
-statement's text and the defaults in force there, against the catalog as the scripts'
-declarations give it and the writes before it change it. The lineage is the edges of all
-the answers, one per pair of columns, where several writes give one pair the first of
-`copy`, `derive`, `rows` (R12), with the ids of those writes.
+The writes that the walk needs are answered in migration order, each as protocol 1
+answers it, with its statement's text and the defaults in force there, against the
+catalog as the scripts' declarations give it and the writes before it change it: for
+`trace`, the writes that fill the column's relation, or, from a step, the writes that
+fill its write's target, and every write that one of them depends on, transitively; for
+`uses`, the writes that fill the column's relation and those that read it, or, from a
+step, the step's write and those that read its target, with every write that depends on
+one of them, transitively, and every write that one of all these writes depends on,
+transitively. No other write's answer could change what the walk prints. The walk follows
+the edges of these answers, one per pair of columns, where several writes give one pair
+the first of `copy`, `derive`, `rows` (R12), with the ids of those writes. Among these
+edges is every edge of the lineage that the walk can reach.
 
 The walk goes from the column, `trace` from children to parents and `uses` from parents to
 children, breadth first: each column once, each edge once, at the depth of its first
@@ -436,7 +447,8 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
 ```
 
 - The options and the paths are `graph`'s; `<id>`, a write's id as `graph` prints it.
-- The answer is the write's, as `trace` answers it, in migration order.
+- The answer is the write's, as `trace` answers it: the write and every write that it
+  depends on, transitively, are answered in migration order.
 - A clause is placed at its first word, among the statement's words outside parentheses and
   `CASE ... END`: `WITH`, as the statement's first word or after `AS`; `SELECT`, `INTO`,
   `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT`, `UNION`,
