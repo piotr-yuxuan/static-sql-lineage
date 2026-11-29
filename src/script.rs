@@ -440,11 +440,14 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
         }
         let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word.as_str());
         if (at < list && attribute && !opens(&tokens[at - 1])) || (at > list && blanked) {
-            chars[token.span.start..token.span.end]
-                .iter_mut()
-                .filter(|char| **char != '\n')
-                .for_each(|char| *char = ' ');
+            blank(&mut chars, token.span.start..token.span.end);
         }
     }
     parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
+}
+
+/// The characters of `span` in `chars` as spaces, but its newlines, so that every place
+/// stays.
+pub fn blank(chars: &mut [char], span: Range<usize>) {
+    chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
 }
