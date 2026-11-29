@@ -177,27 +177,24 @@ impl Command {
 
     /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
     /// upstream for `trace`, over the lineage of the writes of `graph` that it needs against
-    /// `catalog`, with paths for a walk from a step. It needs the writes that fill the
-    /// column's relation, or the step's write, and, for `uses`, those that read the
-    /// column's relation or the step's target, with every write that depends on one of
-    /// them, transitively; and every write that one of all these depends on, transitively.
+    /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
+    /// column's relation, or the step's write's target, and, for `uses`, those that read it,
+    /// with every write that depends on one of them, transitively.
     pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
-        let (step, relation) = match &from {
-            Start::Column(end) => (None, &end.relation),
+        let relation = match &from {
+            Start::Column(end) => &end.relation,
             Start::Step(write, ..) => {
-                let known = graph.writes.iter().find(|known| known.id == *write).expect("a write's id");
-                (Some(write), &known.target)
+                &graph.writes.iter().find(|known| known.id == *write).expect("a write's id").target
             }
         };
-        let given = (0..graph.writes.len()).filter(|&at| {
+        let started = (0..graph.writes.len()).filter(|&at| {
             let write = &graph.writes[at];
-            step.map_or(write.target == *relation, |id| write.id == *id) || !upstream && write.reads.contains(relation)
+            write.target == *relation || !upstream && write.reads.contains(relation)
         });
-        // Closed upstream, as a lineage needs; a set that `trace` gives already is.
-        let needed = Graph::transitive(&graph.writes, Graph::transitive(&graph.writes, given, upstream), true);
-        let lineage = Lineage::of(graph, &needed, catalog, self.dialect, matches!(from, Start::Step(..)));
+        let started = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
+        let lineage = Lineage::of(graph, started, catalog, self.dialect, matches!(from, Start::Step(..)));
         Ok(lineage.walk(&from, upstream)?.printed(self.verb.parts().1.json))
     }
 
@@ -206,12 +203,13 @@ impl Command {
     /// its answer as it displays, each step at its place in the file, then the words and the
     /// place of each of its clauses. Why not: no script has that write.
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
-        let at = graph.writes.iter().position(|write| write.id == argument);
-        let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
-        let needed = Graph::transitive(&graph.writes, [at], true);
-        let mut lineage = Lineage::of(graph, &needed, catalog, self.dialect, true);
-        let (write, mut answer) =
-            (&graph.writes[at], lineage.answers.swap_remove(needed.binary_search(&at).expect("needed")));
+        let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
+            return Err(format!("no script has the write {argument}"));
+        };
+        let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
+        let write = &graph.writes[at];
+        let mut answer =
+            lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
         // Each step at its place in the script's file.
         for step in &mut answer.steps {
             step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
