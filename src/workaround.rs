@@ -165,8 +165,9 @@ pub fn unswapped(
 /// The same `*` read through a derived table's column list, which polyglot-sql maps by
 /// position in its own order, through every level, where the dialect lists the keys first
 /// (row `star_order_over_using`): `order`, but none in such a dialect where a derived
-/// table's column list renames a `*` and a `SELECT` of `query` holds a `*` over a join that
-/// merges keys, since the projections do not show what the list renames.
+/// table's column list renames a `*`, in any branch or level of its query, and a `SELECT` of
+/// `query` holds a `*` over a join that merges keys, since the projections do not show what
+/// the list renames.
 pub fn unswapped_by_derived_tables(
     order: Option<Vec<usize>>,
     query: &Expression,
@@ -176,7 +177,7 @@ pub fn unswapped_by_derived_tables(
     let merging = selects.any(|select| select.joins.iter().any(merges_keys) && star_listed(select));
     let renamed = query.dfs().any(|node| {
         let Expression::Subquery(subquery) = node else { return false };
-        !subquery.column_aliases.is_empty() && subquery.this.as_select().is_some_and(star_listed)
+        !subquery.column_aliases.is_empty() && subquery.this.dfs().filter_map(Expression::as_select).any(star_listed)
     });
     order.filter(|_| !dialect.keys_first() || !merging || !renamed)
 }
