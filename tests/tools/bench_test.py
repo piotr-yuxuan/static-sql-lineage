@@ -23,8 +23,8 @@ VIEW = re.compile(r"create view (\w+) as (.*);")
 
 
 def views(files):
-    """The writes of an estate's writes.sql, as (name, query) in order."""
-    return [VIEW.fullmatch(line).groups() for line in files["writes.sql"].splitlines()]
+    """The writes of an estate's writes.sql, as (name, query) in order, past T-SQL's GO."""
+    return [VIEW.fullmatch(line).groups() for line in files["writes.sql"].splitlines() if line != "GO"]
 
 
 class Estate(unittest.TestCase):
@@ -32,7 +32,8 @@ class Estate(unittest.TestCase):
         self.assertEqual((len(bench.COLUMNS), bench.CTES, bench.BRANCHES), (20, 4, 4))
 
     def test_every_shape_has_its_writes_and_a_last_one_with_a_column_a(self):
-        self.assertEqual(set(bench.SHAPES), {"chain", "fan", "ctes", "unions", "mix"})
+        shapes = {"chain", "fan", "ctes", "unions", "mix", "refused", "wide"}
+        self.assertEqual(set(bench.SHAPES), shapes)
         for shape in bench.SHAPES:
             with self.subTest(shape=shape):
                 written = views(bench.estate(shape, 7, 30))
@@ -47,7 +48,8 @@ class Estate(unittest.TestCase):
             with self.subTest(shape=shape):
                 files = bench.estate(shape, 7, 20)
                 request = json.loads(files["request.json"])
-                self.assertEqual((request["protocol"], request["dialect"]), (1, "duckdb"))
+                dialect = "tsql" if shape == "wide" else "duckdb"
+                self.assertEqual((request["protocol"], request["dialect"]), (1, dialect))
                 self.assertEqual(
                     [(w["id"], w["sql"]) for w in request["writes"]], [tuple(v) for v in views(files)]
                 )
@@ -85,6 +87,23 @@ class Estate(unittest.TestCase):
         self.assertEqual(len(json.loads(bench.estate("mix", 7, 50)["request.json"])["catalog"]), 5)
         self.assertTrue(all(re.search(r" from raw\d+ x$", query) for _, query in written[:20]))
         self.assertTrue(all(" join " in query for _, query in written[20:]))
+
+    def test_refused_writes_merge_a_key_and_some_read_a_column_that_base_lacks(self):
+        written = views(bench.estate("refused", 7, 50))
+        merged = " from base x join base y using (a) where x.b in (select z."
+        self.assertTrue(all(merged in query for _, query in written))
+        lacking = [name for name, query in written if query.endswith(" z.u from base z)")]
+        self.assertTrue(lacking)
+        self.assertNotIn("last", lacking)
+
+    def test_wide_writes_join_twelve_relations_in_batches_of_tsql(self):
+        files = bench.estate("wide", 7, 20)
+        self.assertEqual(files["writes.sql"].count(";\nGO\n"), 20)
+        for _, query in views(files):
+            self.assertEqual(len(set(re.findall(r"raw\d+", query))), 12)
+            self.assertEqual(len(re.findall(r"\be\d as \(select ", query)), 4)
+            self.assertIn(" select distinct ", query)
+            self.assertIn(" case when ", query)
 
     def test_refuses_an_estate_too_small(self):
         with self.assertRaises(ValueError):

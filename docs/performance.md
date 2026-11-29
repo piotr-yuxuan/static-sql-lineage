@@ -22,8 +22,8 @@ hand and weekly, and keeps both files as the run's artifact; it publishes nothin
 
 An estate is written from a seed, 7, under `target/bench/<size>/<shape>/`, never tracked,
 and is synthetic (R5). Its dialect is `duckdb`, whose bare identifiers keep the tokeniser
-out of the figures. Every relation has the same W = 20 columns, `a` to `t`; only the
-number of writes, the size, grows. Its shapes:
+out of the figures, but for `wide`, in `tsql`. Every relation has the same W = 20 columns,
+`a` to `t`; only the number of writes, the size, grows. Its shapes:
 
 | Shape | Each write |
 |---|---|
@@ -32,9 +32,12 @@ number of writes, the size, grows. Its shapes:
 | `ctes` | a chain of K = 4 CTEs over an earlier relation |
 | `unions` | a union of B = 4 branches, each over an earlier relation |
 | `mix` | shaped like a dbt project: the first two fifths, staging, each over one base relation, of a tenth as many as writes; the next two fifths, intermediate, each a join of two staging writes; the rest, marts, each a join of an intermediate write and any earlier one |
+| `refused` | a join of the one base relation to itself `USING` a key, with a subquery in its `WHERE`, which reads, in about one write in two but never in the last, a column that the relation lacks, so that the write is refused |
+| `wide` | a star join, as the views of a warehouse: a fact and eleven dimensions of 64 base relations, four through CTEs that filter by literals, under `DISTINCT`, with a `CASE` |
 
 An estate is three files: `tables.sql`, the base relations' `CREATE TABLE`, which
-declare them to the commands (R15); `writes.sql`, one `CREATE VIEW` per line; and
+declare them to the commands (R15); `writes.sql`, one `CREATE VIEW` per line, each
+followed by a line `GO` in `tsql`, as SQL Server's tools write one batch per view; and
 `request.json`, the request of protocol 1 that gives the same writes, the base relations
 as its catalog. The last write is `last`, with a column `a`.
 
@@ -45,7 +48,7 @@ as its catalog. The last write is `last`, with a column `a`.
 | `protocol1` | the binary, `request.json` on standard input |
 | `graph` | `graph --json` over the scripts |
 | `trace`, `uses` | of `last.a` |
-| `outline` | of `last`, `writes.sql:<size>:1` |
+| `outline` | of `last`, `writes.sql:<line>:1`, at its line |
 
 ## Figures
 
