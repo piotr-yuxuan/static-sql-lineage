@@ -409,19 +409,8 @@ impl Write {
     /// dialect compares names, and those that Snowflake's `IDENTIFIER` names by its one
     /// string literal in a `FROM` or a join, ordered by their spelling.
     pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
-        // The engine's scopes match a CTE's name ignoring ASCII case alone.
-        let cte = |scope: &Scope, table: &TableRef| {
-            ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect))
-        };
-        let scoped = all.iter().flat_map(|(_, scope, _)| scope.sources.values().map(move |source| (*scope, source)));
         let mut relations: Vec<RelationName> =
-            (scoped.filter_map(|(scope, source)| match (&source.kind, &source.expression) {
-                (SourceKind::Table, Expression::Table(table)) if !cte(scope, table) => {
-                    RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)
-                }
-                _ => None,
-            }))
-            .collect();
+            all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
         // The engine scopes `IDENTIFIER('<name>')` as a table that the SQL does not spell.
         let selects = query.dfs().filter_map(|node| match node {
             Expression::Select(select) => Some(select),
@@ -1299,6 +1288,20 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
 fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
     let froms = select.from.iter().flat_map(|from| &from.expressions).map(|source| (None, source));
     froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
+}
+
+/// The relations that `scope`, read from `sql`, reads, each with the name by which the scope
+/// knows it: its sources that are tables naming no CTE in scope, as the engine scopes them
+/// and as the dialect compares names.
+pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (&'s String, RelationName)> {
+    // The engine's scopes match a CTE's name ignoring ASCII case alone.
+    let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
+    scope.sources.iter().filter_map(move |(key, source)| match (&source.kind, &source.expression) {
+        (SourceKind::Table, Expression::Table(table)) if !cte(table) => {
+            Some((key, RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?))
+        }
+        _ => None,
+    })
 }
 
 /// The identifier by which `table` is known in its query: its alias, else its name.
