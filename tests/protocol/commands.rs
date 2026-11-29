@@ -160,10 +160,12 @@ cases! {
         prints("graph-01-tables");
         prints("graph-01-tables-02-views");
     };
-    // The view's `*` reads the declared columns, the column `sparse` and `[Blob]` among them.
+    // The view's `*` reads the declared columns, the column `sparse` and `[Blob]` among them;
+    // another reads a declaration placed `ON PRIMARY`, the keyword.
     declarations_feed_the_catalog: {
         prints("trace-18-storage-vDoc-sparse");
         prints("trace-18-storage-vDoc-Blob");
+        prints("trace-18-storage-vBare-Id");
     };
     // `s` and `u` in a file, then `S`, a refused write and `u` again in another: the
     // findings in reading order, `S` declared twice at its own file's place, before the

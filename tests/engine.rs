@@ -446,13 +446,14 @@ cases! {
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
-    // `ON` a filegroup before `WITH` its options.
+    // `ON` a filegroup, before `WITH` its options or written as the keyword `PRIMARY`.
     #[ignore = "src/script.rs parse"]
     tsql_storage_clauses: for sql in [
         "create table t (a int sparse null)",
         "create table t (a varbinary(max) filestream)",
         "create table t (a int) filestream_on fg",
         "create table t (a int) on [primary] with (data_compression = page)",
+        "create table t (a int) on primary",
     ] {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
