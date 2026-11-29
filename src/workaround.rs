@@ -13,7 +13,7 @@ use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
 use crate::relation::{Name, names_cte};
 use crate::script::{blank, nestings, upper_words};
-use crate::write::{Piece, Sql, merges_keys, named, scopes, star_listed};
+use crate::write::{Piece, Sql, holds_merged_star, named, scopes, star_listed};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -173,8 +173,7 @@ pub fn unswapped_by_derived_tables(
     query: &Expression,
     dialect: Dialect,
 ) -> Option<Vec<usize>> {
-    let mut selects = query.dfs().filter_map(Expression::as_select);
-    let merging = selects.any(|select| select.joins.iter().any(merges_keys) && star_listed(select));
+    let merging = holds_merged_star(query);
     let renamed = query.dfs().any(|node| {
         let Expression::Subquery(subquery) = node else { return false };
         !subquery.column_aliases.is_empty() && subquery.this.dfs().filter_map(Expression::as_select).any(star_listed)
