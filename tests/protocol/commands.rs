@@ -312,44 +312,25 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     let found = tsql(&[path]);
     assert!(found[1].starts_with(&format!("refused: {path}:1:1 ")) && found[1].contains("no column"), "{found:?}");
     assert!(found[2].starts_with(&format!("refused: {path}:3:1 ")) && found[2].contains("twice"), "{found:?}");
-}
-
-#[test]
-fn a_relation_declared_twice_is_reported() {
     // `dbo.Stage`, then `[dbo].[Stage]`: one relation, declared again, the later kept.
-    let path = "tests/scripts/tsql/17-declarations.sql";
-    let found = tsql(&[path]);
     assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- dbo.Stage"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
     let note = format!("[dbo].[Stage].[Note] -> dbo.vStage.[Note] copy {path}:9:1");
     assert_eq!(walked("trace", "dbo.vStage.Note", &[path]), [note]);
 }
 
-/// The lines that `graph` prints for the script of T-SQL's tables.
-fn tables() -> Vec<String> {
-    tsql(&["tests/scripts/tsql/18-storage.sql"])
-}
-
 #[test]
 fn tsql_storage_clauses_are_ignored() {
     // SSMS's table with `ROWGUIDCOL`, `FILESTREAM` and `SPARSE` in its columns, and `ON`,
     // `TEXTIMAGE_ON`, `FILESTREAM_ON` and `WITH` after them: declared, not refused, not skipped.
-    let found = tables();
+    let path = "tests/scripts/tsql/18-storage.sql";
+    let found = tsql(&[path]);
     assert!(!found.iter().any(|line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:1:1 ")), "{found:?}");
     assert_eq!(found.last().map(String::as_str), Some("skipped: 0"));
-}
-
-cases! {
     // `ON ps_Day([Day])` is read as polyglot reads it; blanked, its `([Day])` would not parse.
-    a_partition_scheme_is_kept:
-        lacks(&tables(), |line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:10:1 "));
-}
-
-#[test]
-fn a_create_table_as_is_not_blanked() {
-    // Its join's `ON` stays, whether a column list or `WITH` follows its name.
-    let path = "tests/scripts/tsql/18-storage.sql";
-    let found = tables();
+    lacks(&found, |line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:10:1 "));
+    // A `CREATE TABLE ... AS`'s join's `ON` stays, whether a column list or `WITH` follows its
+    // name.
     assert_eq!(
         found[..2],
         [
