@@ -19,6 +19,8 @@
           pkgs.actionlint
           # For `make size`.
           pkgs.tokei
+          # For `make complexity`.
+          pkgs.rust-code-analysis
         ];
       };
       # For `make bench-corpora`: the default shell's packages, and duckdb, whose
