@@ -215,8 +215,11 @@ impl Answer {
         let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
+        let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
+        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural].concat();
+        // A column that a relation lacks, `E201`, is a gap, which its reference gives.
         let errors: Vec<String> = (checked.errors.into_iter())
-            .filter(|error| error.severity == ValidationSeverity::Error && error.code != "E200")
+            .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
             .map(|error| error.message)
             .collect();
         if !errors.is_empty() {
@@ -297,7 +300,7 @@ impl Answer {
         let children = End::of_columns(target, &outputs);
         let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
-        let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own);
+        let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
         gaps.extend(found);
         Answer { edges, ..answer }.ended(gaps)
     }

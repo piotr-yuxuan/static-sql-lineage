@@ -436,7 +436,7 @@ cases! {
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
-    #[ignore = "nowhere yet"]
+    #[ignore = "src/answer.rs Answer::of_piece"]
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
     // Snowflake resolves an unquoted name in upper case and a quoted one as written, and
