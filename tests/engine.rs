@@ -285,7 +285,6 @@ cases! {
     };
     // T-SQL's `IF` takes a condition and then a statement (SQL Server's IF...ELSE): text that
     // ends within the condition or right after it is no statement.
-    #[ignore = "the fork"]
     tsql_if_without_a_statement: for sql in ["if (1 = 1)", "if (1 = 1", "if ("] {
         assert!(parse_one(sql, TSQL).is_err(), "{sql}");
     };
