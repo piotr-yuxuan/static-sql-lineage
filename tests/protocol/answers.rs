@@ -106,6 +106,30 @@ cases! {
             &["a.id -> t.id copy", "b.id -> t.id rows", id, id]);
         traces_in("duckdb", &[("s", &["\"Amount\""])], "select amount as a from s", &["s.\"Amount\" -> t.a copy"]);
     };
+    // The Answer entry: a key of `USING` that a side lacks is a column that it lacks, a gap,
+    // as where a side's columns are unknown, its key there or not; a relation unknown to the
+    // catalog has its own gap, and a key of both sides none.
+    a_key_of_using_that_a_side_lacks_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("orders", &["id", "amount"]), ("buyers", &["id", "region"])];
+        let (joined, lacked) = ("select o.amount from orders o join", "gap unresolved_reference - -");
+        traces(catalog, &format!("{joined} buyers b using (amount)"), &["orders.amount -> t.amount copy", lacked]);
+        traces(catalog, "select o.amount, b.region from orders o join buyers b using (region)", &[
+            "buyers.region -> t.amount rows",
+            "orders.amount -> t.amount copy",
+            "buyers.region -> t.region copy",
+            lacked,
+        ]);
+        let listed = trace(catalog, &format!("with c (id) as (select id from buyers) {joined} c using (id)"));
+        assert!(listed.contains(&lacked.to_string()), "{listed:?}");
+        let unknown = trace(catalog, &format!("{joined} nowhere n using (id)"));
+        assert!(unknown.contains(&"gap unknown_relation nowhere -".to_string()) && !unknown.contains(&lacked.into()));
+        let both = ["buyers.id -> t.amount rows", "orders.amount -> t.amount copy", "orders.id -> t.amount rows"];
+        traces(catalog, &format!("{joined} buyers b using (id)"), &both);
+        let folded = &[("orders", &["id", "\"Amount\""][..]), ("buyers", &["id", "\"Amount\""])];
+        let found = trace(folded, "select o.id from orders o join buyers b using (amount)");
+        assert!(found.contains(&"orders.id -> t.id copy".into()) && found.contains(&lacked.into()), "{found:?}");
+        lacks(&found, |line| line.contains(".\"Amount\" -> "));
+    };
     tsql_declarations_alike_but_for_case_are_refused: {
         let catalog: &[(&str, &[&str])] = &[("[dbo].[T]", &["a"]), ("dbo.t", &["b"])];
         refused(&request_in("tsql", catalog, &[("u", "select a from dbo.t")]), "dbo.t twice");
