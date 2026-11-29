@@ -416,15 +416,7 @@ impl Script {
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
     let tokens = dialect.tokens(text).unwrap_or_default();
     let word = |token: &Token| word(token).map_or_else(String::new, str::to_uppercase);
-    // Each token's depth outside its own parentheses.
-    let mut depth = 0;
-    let depths: Vec<i32> = (tokens.iter())
-        .map(|token| {
-            let before = depth;
-            depth += nesting(token);
-            before.min(depth)
-        })
-        .collect();
+    let depths = nestings(&tokens);
     let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect == Dialect::Tsql
         && first == [TokenType::Create, TokenType::Table]
@@ -446,6 +438,18 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
         }
     }
     parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
+}
+
+/// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
+/// around them.
+pub fn nestings(tokens: &[Token]) -> Vec<i32> {
+    let mut depth = 0;
+    let depths = tokens.iter().map(|token| {
+        let before = depth;
+        depth += nesting(token);
+        before.min(depth)
+    });
+    depths.collect()
 }
 
 /// The characters of `span` in `chars` as spaces, but its newlines, so that every place
