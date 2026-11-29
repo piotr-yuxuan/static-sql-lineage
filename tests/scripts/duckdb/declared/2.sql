@@ -1,0 +1,3 @@
+create table S (a int, c int);
+create table u (b int, B int);
+create view t as select a, c from s;
