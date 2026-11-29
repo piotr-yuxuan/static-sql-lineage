@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Tests of scripts/complexity.py: the functions above 10 in rust-code-analysis-cli's JSON."""
 
-import importlib.util
 import json
 import tempfile
 import unittest
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-
-spec = importlib.util.spec_from_file_location("complexity", ROOT / "scripts" / "complexity.py")
-complexity = importlib.util.module_from_spec(spec)
+spec = spec_from_file_location("complexity", Path(__file__).parents[2] / "scripts/complexity.py")
+complexity = module_from_spec(spec)
 spec.loader.exec_module(complexity)
 
 
@@ -25,14 +23,9 @@ class Listed(unittest.TestCase):
         free = space("function", "free", 11, space("function", "<anonymous>", 12))
         reach = space("impl", "Reach<'q>", 41, space("function", "of", 30), space("function", "at", 10))
         step = space("trait", "Step", 9, space("function", "alias", 13, space("function", "inner", 12)))
-        units = [space("unit", "src/a.rs", 52, free, reach), space("unit", "src/b.rs", 13, step)]
+        units = [space("unit", "a", 52, free, reach), space("unit", "b", 13, step)]
         with tempfile.TemporaryDirectory() as directory:
             for at, unit in enumerate(units):
                 (Path(directory) / f"{at}.json").write_text(json.dumps(unit))
             found = complexity.listed(Path(directory))
-        expected = ["30 src/a.rs Reach::of", "11 src/a.rs free", "13 src/b.rs Step::alias"]
-        self.assertEqual(found, [*expected, "12 src/b.rs Step::inner"])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertEqual(found, ["30 a Reach::of", "11 a free", "13 b Step::alias", "12 b Step::inner"])
