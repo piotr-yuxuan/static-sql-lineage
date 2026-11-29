@@ -229,7 +229,7 @@ cases! {
     ] {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#579"]
+    #[ignore = "tobilg/polyglot#579: src/script.rs parse, TEXTIMAGE_ON, ROWGUIDCOL; the engine, ON; else nowhere yet"]
     polyglot_579: for sql in [
         "create table t (a int, index ix_a nonclustered (a))",
         "create table t (a int index ix_a nonclustered)",
@@ -344,5 +344,9 @@ cases! {
     cte_column_list_over_a_star: for dialect in [Snowflake, DuckDB] {
         let found = analysis(dialect, TU, "with c (p, q) as (select * from s.t) select p, q from c");
         assert_eq!([upstream(&found, 0), upstream(&found, 1)], [["s.t.k"], ["s.t.a"]], "{dialect:?}");
+    };
+    // SQL Server's CREATE TABLE puts a table on a filegroup or on a partition scheme by `ON`.
+    tsql_on_a_filegroup: for sql in ["on [primary]", "on ps_a (a)", "on \"default\""] {
+        assert!(parse_one(&format!("create table t (a int) {sql}"), TSQL).is_ok(), "{sql}");
     };
 }
