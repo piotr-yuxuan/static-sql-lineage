@@ -14,13 +14,14 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the Edge entry gives the edge `s.a -> t.a`, `copy`, since the dialect's rules
   for case make `o` and `O` one alias: polyglot-sql looks a qualifier up exactly (#573).
   Class: a defect of the code.
-- T-SQL's alias written before its expression, as in `select Total = a from s`, is read
-  as a comparison, and the write refused, where the Write entry names its output column
-  `Total`: polyglot-sql does not parse that form (#577). Class: a defect of the code.
 - A `*` over a source whose columns a list renames, such as `with c (x) as (...)` or a
   derived table with column aliases, leaves a write's output columns unknown, a
   `wildcard` gap, where the Edge entry says that a column selected through `*` is a
   `copy`. Class: an aspiration.
+- A CTE's column list over a `*`, as `with c (p, q) as (select * from s)`, gives an
+  `analysis_failed` gap and is not traced, where the Write entry renames the `*`'s
+  columns by position: polyglot-sql reads the list against the `*` unexpanded, the first
+  column given no value and the others none. Class: a defect of the code.
 - A write that holds a `PIVOT` gives `analysis_failed` and no edge, where the Edge entry
   says that its grouping columns decide rows: a pivot's sources and the names of its
   output columns are not read. Class: an aspiration.
@@ -31,9 +32,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A `*` as a function's argument gives a `wildcard` gap, where the Edge entry derives the
   output column from every column the `*` reads, but for Snowflake's
   `object_construct(*)`, `object_construct_keep_null(*)` and `hash(*)`, each alone in a
-  column of the outermost select list and after no `*`: polyglot-sql gives the others no
-  upstream, such as Snowflake's `array_construct(*)` or Databricks's `struct(*)`, and its
-  analysis gives no projection of a function in a CTE. Class: a defect of the code.
+  column of the outermost select list and after no `*`, or alone in a CTE's select list
+  where its function's name occurs nowhere else in the write: polyglot-sql gives the
+  others no upstream, such as Snowflake's `array_construct(*)` or Databricks's
+  `struct(*)`, and one whose function's name the write uses elsewhere keeps its gap.
+  Class: a defect of the code.
 - A tuple's `IN`, such as `(a, b) in (select x, c from u)`, gives an `unattributed_use`
   gap for its clause, where the Edge entry says that `IN` decides rows: polyglot-sql
   reports only the subquery's first column (#574). Class: a defect of the code.
@@ -66,10 +69,9 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   middle relation's column from the `*`, where static-sql-lineage names it and refuses
   the write as `duplicate_column`, as a Snowflake view refuses duplicate names. Class:
   an intended gap.
-- T-SQL's `INSERT t (...) SELECT ...`, without `INTO`, as SQL Server's scripts write it,
-  and `DELETE FROM t FROM t JOIN ...` are refused `unparsed`, and reported as refused
-  writes by `graph`, where the Write entry reads them as writes: polyglot-sql parses
-  neither (#578). Class: a defect of the code.
+- T-SQL's `DELETE FROM t FROM t JOIN ...` is refused `unparsed`, and reported as a
+  refused write by `graph`, where the Write entry reads it as a write: polyglot-sql does
+  not parse it (#578). Class: a defect of the code.
 - Snowflake's `INSERT ALL`, which writes several targets, and DuckDB's
   `INSERT ... BY NAME`, which maps its columns by name, are refused `not_a_query`, where
   the Write entry reads `INSERT ... SELECT` as a write. Class: an aspiration.
@@ -85,11 +87,14 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `when matched and s.a > 1 then do nothing`, though such a clause changes no row of the
   target. An over-approximation, at the base in every dialect, which
   PostgreSQL's `DO NOTHING` now reaches. Class: a defect of the code.
-- A contribute write that maps a `*` over `USING` or `NATURAL` onto its target's columns
-  by position takes its sources' order of columns, not the `*`'s, which lists the merged
-  keys first in Snowflake, PostgreSQL, Redshift and Databricks, so that a key and a
-  column before it swap targets, where the Write entry maps the `*`'s columns in order.
-  Class: a defect of the code.
+- In Snowflake, PostgreSQL, Redshift and Databricks, whose `*` over `USING` or `NATURAL`
+  lists the merged keys first, a piece mapped by position, a contribute write's or a
+  column list's, whose query lists its columns in another order than polyglot-sql's, and
+  a write in which a derived table's column list renames a `*` while a `*` of the write
+  reads such a join, give an `analysis_failed` gap and are not traced, where the Write
+  entry maps the `*`'s columns in its order: polyglot-sql expands such a `*` with each
+  key at its first place. A CTE's column list over a set operation whose branches are a
+  `*`, in such a write, gives the same gap. Class: a defect of the code.
 - `select * ilike '<pattern>'` whose pattern matches no column is answered with no column,
   no edge and no gap, since no column is selected; whether Snowflake accepts such a
   write is not checked here: as for the statements below, validating SQL is out of
@@ -102,10 +107,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   a relation, which the Write entry's *not*, "a statement that reads no relation",
   overlooks; it is refused `not_a_query`. Class: a defect of the definition.
 - Under Snowflake, a quoted name that differs from a CTE's only by case or quotes, as
-  `"c"` beside `with c as (...)`, names another relation, but polyglot-sql's lineage
-  matches CTE names ignoring ASCII case, so a write that reads `"c"` while the catalog
-  declares it may take the CTE's columns as its parents, with no gap (#576). Class: a
-  defect of the code.
+  `"c"` beside `with c as (...)`, names another relation, but polyglot-sql matches CTE
+  names ignoring ASCII case and takes it for the CTE (#576): such a write gives an
+  `ambiguous_relation` gap and is not traced, or is refused `invalid` where it reads a
+  column that the CTE lacks, and `graph` does not list the quoted relation among its
+  reads, where the Write entry reads it. Class: a defect of the code.
 - Dynamic SQL other than SSMS's existence check, such as `EXEC` of a string or of a
   variable, or `sp_executesql` of a variable, is reported by `graph` as not read, where
   the Write entry reads each statement that writes a relation. Class: an aspiration.
@@ -122,6 +128,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `IF ... INSERT ...`: that cut relies on polyglot-sql 0.14.4's wording of the error,
   "Invalid expression / Unexpected token", which the test
   `tsql_a_statement_after_an_if_on_its_line_is_read` pins. Class: a defect of the code.
+- In T-SQL, `IF (<condition>)` with a statement after it on its line, as
+  `IF (@a = 1) INSERT INTO t SELECT x FROM d`, is skipped, where the Write entry reads the
+  `INSERT`: polyglot-sql reads what follows a parenthesised condition as one `Command`, a
+  statement it does not parse. Class: a defect of the code.
 - SQLCMD variables, such as `$(DatabaseName)` in `USE [$(DatabaseName)]`, are left
   unresolved, so that the name that holds one completes the names after it, where the
   Relation entry completes them with the database that the variable names. Class: an
@@ -196,14 +206,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   each route, or where the reference gives more than 1,000 paths, as a chain of twelve
   CTEs does each of whose columns reads both of the one before, where the Edge entry
   lists every path of every edge. Class: an intended gap.
-- A qualified `*` on a line after a comment, as `users.*` in
-  `select` / `-- all` / `users.* from users`, gives an `analysis_failed` gap, "the analysis
-  names other output columns", and no edge, in every dialect of the build, where the Edge
-  entry copies through `*`: polyglot-sql's parser wraps the item in an `Annotated` after
-  the comment line, the tool reads it so wrapped and names the output columns, but the
-  engine's analysis does not expand a qualified `*` so wrapped. A bare `*` there, and a
-  qualified one on the line of its `SELECT`, are read. No issue is filed yet, nor a row of
-  `tests/engine.rs`, for plan 032. Class: a defect of the code.
+- A `CREATE VIEW` whose query's first branch of a set operation is in parentheses that
+  hold its own `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH`, `TOP` or `WITH` is refused
+  `unparsed`, where the Write entry reads it: polyglot-sql takes the parenthesised first
+  branch after a view's `AS` for its whole query. Class: a defect of the code.
 - A walk from `<write id>/<step>.<column>` where two steps of the write share that name
   takes the first of them alone: over
   `select d.id + e.id as id from (with a as (select id from s) select id from a) d, (with a as (select id from u) select id from a) e`,

@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
+use crate::workaround;
 use crate::write::{Place, Reach, Sql, Write, nesting, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
@@ -166,7 +167,8 @@ impl Script {
                 return script;
             }
         };
-        let chars: Vec<char> = text.chars().collect();
+        let mut chars: Vec<char> = text.chars().collect();
+        workaround::uncommented(&mut chars, &tokens);
         let starts = Place::starts(&chars);
         let first = |at: usize| at == 0 || chars[tokens[at - 1].span.end..tokens[at].span.start].contains(&'\n');
         let tsql = dialect == Dialect::Tsql;
@@ -403,48 +405,70 @@ impl Script {
     }
 }
 
-/// The parse of `text`, a statement, under `dialect`. In T-SQL, a declaration, a
+/// The parse of `text`, a statement, under `dialect`, read as [`workaround::unparenthesised`]
+/// and [`workaround::without_grants_and_tags`] read it. In T-SQL, a declaration, a
 /// `CREATE TABLE` with no `AS` outside parentheses, is read with its storage clauses, which
 /// never bear on lineage, replaced by spaces: in its column list, its first parentheses,
 /// `ROWGUIDCOL`, `SPARSE` and `FILESTREAM` after a column's first token; after it, outside
-/// parentheses, `TEXTIMAGE_ON` and `FILESTREAM_ON` with their filegroup, `ON` with its
-/// filegroup but not a partition scheme, whose name a `(` follows, and `WITH` with its
-/// options. Words in strings and quoted names are no clauses' words; comments, newlines and
-/// every place are kept.
+/// parentheses, `TEXTIMAGE_ON` and `FILESTREAM_ON` with their filegroup, `WITH` with its
+/// options and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY`
+/// or `Date`, each with what follows it, but not `ON` before a quoted name, an identifier
+/// or a partition scheme, which polyglot-sql reads.
+/// Words in strings and quoted names are no clauses' words; comments, newlines and every
+/// place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
     let tokens = dialect.tokens(text).unwrap_or_default();
-    let word = |token: &Token| word(token).map_or_else(String::new, str::to_uppercase);
-    // Each token's depth outside its own parentheses.
-    let mut depth = 0;
-    let depths: Vec<i32> = (tokens.iter())
-        .map(|token| {
-            let before = depth;
-            depth += nesting(token);
-            before.min(depth)
-        })
-        .collect();
+    let words = upper_words(&tokens);
+    let depths = nestings(&tokens);
     let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect == Dialect::Tsql
         && first == [TokenType::Create, TokenType::Table]
-        && !tokens.iter().zip(&depths).any(|(token, depth)| *depth == 0 && word(token) == "AS");
+        && !words.iter().zip(&depths).any(|(word, depth)| *depth == 0 && word == "AS");
     let list =
         tokens.iter().zip(&depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
-    let Some(list) = list.filter(|_| declaration) else { return parse_one(text, dialect.polyglot()) };
     let mut chars: Vec<char> = text.chars().collect();
+    workaround::unparenthesised(&mut chars, &tokens);
+    workaround::without_grants_and_tags(&mut chars, &tokens, dialect);
+    let Some(list) = list.filter(|_| declaration) else {
+        return parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot());
+    };
     let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
     let mut blanked = false;
     for (at, token) in tokens.iter().enumerate() {
-        let word = word(token);
-        if at > list && depths[at] == 0 && ["ON", "TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word.as_str()) {
-            blanked = word != "ON" || tokens.get(at + 2).is_none_or(|next| next.token_type != TokenType::LParen);
-        }
-        let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word.as_str());
+        let word = words[at].as_str();
+        let keyword = word == "ON"
+            && !words.get(at + 1).is_none_or(String::is_empty)
+            && tokens[at + 1].token_type != TokenType::Var;
+        blanked |=
+            at > list && depths[at] == 0 && (keyword || ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word));
+        let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word);
         if (at < list && attribute && !opens(&tokens[at - 1])) || (at > list && blanked) {
-            chars[token.span.start..token.span.end]
-                .iter_mut()
-                .filter(|char| **char != '\n')
-                .for_each(|char| *char = ' ');
+            blank(&mut chars, token.span.start..token.span.end);
         }
     }
     parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
+}
+
+/// Each of `tokens` as a word of SQL in upper case, `""` for a quoted name or a string,
+/// which [`word`] reads as none.
+pub fn upper_words(tokens: &[Token]) -> Vec<String> {
+    tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect()
+}
+
+/// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
+/// around them.
+pub fn nestings(tokens: &[Token]) -> Vec<i32> {
+    let mut depth = 0;
+    let depths = tokens.iter().map(|token| {
+        let before = depth;
+        depth += nesting(token);
+        before.min(depth)
+    });
+    depths.collect()
+}
+
+/// The characters of `span` in `chars` as spaces, but its newlines, so that every place
+/// stays.
+pub fn blank(chars: &mut [char], span: Range<usize>) {
+    chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
 }

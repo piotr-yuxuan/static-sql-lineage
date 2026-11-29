@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{outline, request, respond, trace, trace_in, traces};
+use super::{outline, request, respond, trace, trace_in, traces, traces_in};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -55,6 +55,30 @@ cases! {
     derive_outranks_rows: traces(&[("s", &["a"])], "select a + 1 as x from s where a > 0", &["s.a -> t.x derive"]);
     a_literal_or_count_has_no_parent:
         assert!(trace(&[("s", &["a"])], "select 1 as one, count(*) as n, current_date as d from s").is_empty());
+    // The Write entry: a derived table's column list renames its columns by position.
+    a_derived_tables_column_list_renames_by_position:
+        traces(&[("s", &["k", "a"])], "select d.y from (select k, a from s) as d (x, y)", &["s.a -> t.y copy"]);
+    // An unaliased derived table is read as an aliased one: its `c` groups the rows of `n`.
+    a_group_through_an_unaliased_derived_table_decides_rows: traces(&[("s", &["id"])],
+        "select c, count(*) as n from (select id as c from s) group by c", &["s.id -> t.c copy", "s.id -> t.n rows"]);
+    // The Edge entry's *not*: no edge from a column read only by `DISTINCT`.
+    the_forks_distinct_use_changes_no_answer: {
+        traces(&[("s", &["a", "b"])], "select distinct a, b from s", &["s.a -> t.a copy", "s.b -> t.b copy"]);
+        traces_in("duckdb", &[("s", &["k", "a"])], "select distinct on (k) a from s", &["s.a -> t.a copy"]);
+    };
+    // A CTE's column list renames by position (SQL's `WITH`): over a `*`, a gap, as
+    // `docs/differences.md` says; over an explicit list, its edges.
+    a_ctes_column_list_over_a_star_is_a_gap: for dialect in ["snowflake", "duckdb"] {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
+        for sql in [
+            "with c (p, q) as (select * from s) select p from c",
+            "with c (p, q) as (select s.* from s) select q from c",
+            "with c (p, q) as (select * from s) select p from c union all select a from s",
+        ] {
+            traces_in(dialect, catalog, sql, &["gap analysis_failed - -"]);
+        }
+        traces_in(dialect, catalog, "with c (p, q) as (select a, b from s) select q from c", &["s.b -> t.q copy"]);
+    };
     a_clause_in_a_cte_reaches_every_column: traces(&[("s", &["a", "b"])],
         "with c as (select a from s where b > 0), d as (select a from c) select a from d",
         &["s.a -> t.a copy", "s.b -> t.a rows"]);
