@@ -4,12 +4,12 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression};
+use polyglot_sql::expressions::{Alias, Expression, Function};
 use polyglot_sql::scope::{Scope, build_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, Token, TokenType};
 
-use crate::answer::{Gap, GapReason};
+use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
 use crate::relation::{Name, names_cte};
 use crate::script::{blank, nestings};
@@ -192,4 +192,23 @@ pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, di
         !cte.columns.is_empty() && cte.this.as_select().is_some_and(star_listed)
     };
     order.filter(|_| !scopes(&root, &[], dialect).iter().any(renamed))
+}
+
+/// The functions of `*` alone in the select lists of the CTEs of `query`'s `WITH` that
+/// polyglot-sql traces, as Snowflake's `hash(*)` (row `snowflake_star_argument_in_a_cte`),
+/// where it traces no other function of `*` (row `star_argument_other_functions`): each
+/// whose name is on the path of an upstream reference of `analysis` and occurs once in
+/// `text`, the query's, so that no other use of the name could have put it there.
+pub fn traced_in_ctes(query: &Expression, analysis: &QueryAnalysis, text: &str) -> usize {
+    let Some(with) = query.as_select().and_then(|select| select.with.as_ref()) else { return 0 };
+    let references = analysis.projections.iter().flat_map(|projection| &projection.upstream);
+    let traced: Vec<String> =
+        references.flat_map(|reference| &reference.path_functions).map(|name| name.to_lowercase()).collect();
+    let text = text.to_lowercase();
+    let once = |function: &&Function| {
+        let name = function.name.to_lowercase();
+        text.matches(&name).count() == 1 && traced.contains(&name)
+    };
+    let items = with.ctes.iter().filter_map(|cte| cte.this.as_select()).flat_map(|select| &select.expressions);
+    items.filter_map(star_alone).filter(once).count()
 }

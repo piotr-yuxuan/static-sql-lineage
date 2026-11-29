@@ -349,4 +349,17 @@ cases! {
     tsql_on_a_filegroup: for sql in ["on [primary]", "on ps_a (a)", "on \"default\""] {
         assert!(parse_one(&format!("create table t (a int) {sql}"), TSQL).is_ok(), "{sql}");
     };
+    // Snowflake's `OBJECT_CONSTRUCT(*)` and `HASH(*)` read every column of the `*`, in a
+    // CTE's select list as in the outermost one.
+    snowflake_star_argument_in_a_cte: for function in ["object_construct(*)", "hash(*)"] {
+        let found = analysis(Snowflake, T, &format!("with c as (select k, {function} as v from s.t) select v from c"));
+        assert_eq!(upstream(&found, 0), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{function}");
+    };
+    // Snowflake's `ARRAY_CONSTRUCT(*)` and Databricks's `struct(*)` read every column of the `*`.
+    #[ignore = "src/answer.rs, a gap; src/workaround.rs traced_in_ctes"]
+    star_argument_other_functions:
+        for (dialect, function) in [(Snowflake, "array_construct(*)"), (Databricks, "struct(*)")] {
+        let found = analysis(dialect, T, &format!("select k, {function} as v from s.t"));
+        assert_eq!(upstream(&found, 1), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{dialect:?}: {function}");
+    };
 }
