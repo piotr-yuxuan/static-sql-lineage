@@ -6,8 +6,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    answers, assert_refused, lacks, lines, outline, outlines, request, request_in, respond, trace, trace_in, traced,
-    traces, traces_in,
+    answers, lacks, lines, outline, outlines, refused, request, request_in, respond, trace, trace_in, traced, traces,
+    traces_in,
 };
 
 const CTE: &str = "with orders as (select id from raw.orders) select id from orders";
@@ -151,7 +151,7 @@ cases! {
     catalog_refused_contribute_as_unknown: lacks(&kept(), |line| line == "gap unknown_relation t -");
     catalog_unknown_relation: traces(&[], "select a from r", &["gap unknown_relation r -"]);
     catalog_columns_guessed: lacks(&trace(&[], "select a from r"), |line| line.starts_with("r.a "));
-    dialect_not_built: assert_refused(&answers(bigquery().to_string().as_bytes()), "bigquery");
+    dialect_not_built: refused(&bigquery(), "bigquery");
     dialect_generic_fallback: assert!(answers(bigquery().to_string().as_bytes()).stdout.is_empty());
     dialect_tsql_ignores_case: assert_eq!(ignoring_case(), ["[dbo].[Orders].[OrderId] -> t.orderid copy"]);
     dialect_tsql_delimited_as_exact: lacks(&ignoring_case(), |line| line.starts_with("refused"));
