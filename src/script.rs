@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
+use crate::workaround;
 use crate::write::{Place, Reach, Sql, Write, nesting, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
@@ -166,7 +167,8 @@ impl Script {
                 return script;
             }
         };
-        let chars: Vec<char> = text.chars().collect();
+        let mut chars: Vec<char> = text.chars().collect();
+        workaround::uncommented(&mut chars, &tokens);
         let starts = Place::starts(&chars);
         let first = |at: usize| at == 0 || chars[tokens[at - 1].span.end..tokens[at].span.start].contains(&'\n');
         let tsql = dialect == Dialect::Tsql;
