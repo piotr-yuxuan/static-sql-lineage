@@ -146,9 +146,6 @@ have. A reject scenario names an answer that must not be given.
   - `Write::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
   - `Reach::of`: where the clauses of one write's query reach.
   - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
-  - `Reach::gated`: whether a write needs the engine's lineage of its output columns, by W6's rule.
-  - `Reach::scoped`: the scopes of the query chosen for paths, prepared as the engine prepares it for lineage.
-  - `Reach::unwrapped`: a set operation's branches in parentheses read without them, as paths read them.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
   - `Reach::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.

@@ -16,8 +16,7 @@ use polyglot_sql::scope::{Scope, SourceKind, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
 use polyglot_sql::{
-    ColumnUseContext, LineageNode, MappingSchema, SetOperator, Token, TokenType, generate, lineage_at_with_schema,
-    parse_one,
+    ColumnUseContext, LineageNode, SetOperator, Token, TokenType, generate, lineage_at_with_schema, parse_one,
 };
 use serde::{Deserialize, Serialize};
 
@@ -738,83 +737,69 @@ impl Reach {
         Reach { relations, limited, outermost, filtering, read, order, holders, keys, steps, dialect, lineage, scoped }
     }
 
-    /// This reach with the places of the output columns, whose projections `order` gives,
-    /// and, where it is [`Reach::gated`], the engine's lineage of each against `schema`, none
-    /// where the engine gives none, read from the query that the engine reads for `sql`, the
-    /// piece's text: `query`, the piece's, unless the dialect lowers that text. With `paths`,
-    /// where its answer gives them, and where it has a step: that query's scopes, as
-    /// [`Reach::scoped`] prepares them.
+    /// This reach with the places of the output columns, whose projections `order`
+    /// gives, and the engine's lineage of each against `schema`, read from the text that
+    /// the engine reads for `sql`, the piece's; none where the engine gives none; for a
+    /// query that holds an `INTERSECT` or an `EXCEPT`, a key that a join merges, or a
+    /// subquery in a CTE's or a derived table's select list, as its holders say, and for
+    /// no other. With `paths`, the piece's query, where its answer gives paths, and where
+    /// it has a step: the scopes of the query that the engine reads, the piece's where that
+    /// text is `sql`, prepared once as the engine prepares a query for its lineage, its
+    /// branches in parentheses read without them, which the engine would wrap in a derived
+    /// table of its own; none where the preparation fails.
     pub fn with_lineage(
         mut self,
         sql: &str,
-        query: &Expression,
-        paths: bool,
+        paths: Option<&Expression>,
         order: &[usize],
         schema: &ValidationSchema,
         dialect: Dialect,
     ) -> Reach {
         self.order = order.to_vec();
-        let (gated, paths) = (self.gated(), paths && !self.steps.is_empty());
-        if !gated && !paths {
+        let held = self.holders.iter().any(|(_, holder)| matches!(holder, Some(Holder::Column(..))));
+        let gated = self.filtering || held || self.keys.as_ref().is_some_and(|keys| !keys.is_empty());
+        let paths = paths.filter(|_| !self.steps.is_empty());
+        if !gated && paths.is_none() {
             return self;
         }
         let (text, polyglot) = (dialect.polyglot_text(sql), dialect.polyglot());
         let schema = mapping_schema_from_validation_schema_with_dialect(schema, polyglot);
         let read = (gated || text != sql).then(|| Write::query(&text, dialect).ok()).flatten();
-        let prepared = if text == sql { Some(query) } else { read.as_ref() };
-        self.scoped = Reach::scoped(prepared.filter(|_| paths), &schema, dialect);
-        let read = read.as_ref();
-        // The engine's lineage only where the rules take it.
-        self.lineage = (order.iter().filter(|_| gated))
-            .map(|&place| {
-                tracing::trace_span!("lineage_at_with_schema")
-                    .in_scope(|| lineage_at_with_schema(place, read?, Some(&schema), Some(polyglot), false).ok())
-            })
-            .collect();
-        self
-    }
-
-    /// Whether the write needs the engine's lineage of its output columns: its query holds
-    /// an `INTERSECT` or an `EXCEPT`, a key that a join merges, or a subquery in a CTE's or a
-    /// derived table's select list, as its holders say.
-    pub fn gated(&self) -> bool {
-        let held = self.holders.iter().any(|(_, holder)| matches!(holder, Some(Holder::Column(..))));
-        self.filtering || held || self.keys.as_ref().is_some_and(|keys| !keys.is_empty())
-    }
-
-    /// The scopes of `query`, the one that the caller chose for paths, if any, prepared once
-    /// as the engine prepares a query for its lineage against `schema` under the dialect,
-    /// its branches in parentheses read as [`Reach::unwrapped`] reads them; none where the
-    /// preparation fails.
-    pub fn scoped(query: Option<&Expression>, schema: &MappingSchema, dialect: Dialect) -> Option<Scope> {
-        // Unaliased tables kept, unaliased subqueries aliased, set operations kept.
-        let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);
-        let tables = tables.with_normalize_set_operation_subqueries(false).with_dialect(dialect.polyglot());
-        let columns = QualifyColumnsOptions::new().with_allow_partial(true).with_dialect(dialect.polyglot());
-        let query = transform_all(query?.clone(), &Reach::unwrapped).ok()?;
-        let query = tracing::trace_span!("qualify_tables").in_scope(|| qualify_tables(query, &tables));
-        let mut query =
-            tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, schema, &columns)).ok()?;
-        tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(schema)));
-        Some(build_scope(&query))
-    }
-
-    /// `node` with each branch of a set operation in parentheses read without them, which the
-    /// engine would wrap in a derived table of its own.
-    pub fn unwrapped(mut node: Expression) -> polyglot_sql::Result<Expression> {
         let bare = |branch: &mut Expression| match branch {
             Expression::Subquery(subquery) if subquery.alias.is_none() => {
                 *branch = std::mem::replace(&mut subquery.this, Expression::Null(Null));
             }
             _ => {}
         };
-        match &mut node {
-            Expression::Union(set) => [&mut set.left, &mut set.right].map(bare),
-            Expression::Intersect(set) => [&mut set.left, &mut set.right].map(bare),
-            Expression::Except(set) => [&mut set.left, &mut set.right].map(bare),
-            _ => [(), ()],
+        let unwrapped = |mut node: Expression| {
+            match &mut node {
+                Expression::Union(set) => [&mut set.left, &mut set.right].map(bare),
+                Expression::Intersect(set) => [&mut set.left, &mut set.right].map(bare),
+                Expression::Except(set) => [&mut set.left, &mut set.right].map(bare),
+                _ => [(), ()],
+            };
+            Ok(node)
         };
-        Ok(node)
+        // Unaliased tables kept, unaliased subqueries aliased, set operations kept.
+        let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);
+        let tables = tables.with_normalize_set_operation_subqueries(false).with_dialect(polyglot);
+        let columns = QualifyColumnsOptions::new().with_allow_partial(true).with_dialect(polyglot);
+        let prepared = paths.and_then(|query| if text == sql { Some(query) } else { read.as_ref() });
+        self.scoped = prepared.and_then(|query| {
+            let query = transform_all(query.clone(), &unwrapped).ok()?;
+            let query = tracing::trace_span!("qualify_tables").in_scope(|| qualify_tables(query, &tables));
+            let mut query =
+                tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, &schema, &columns)).ok()?;
+            tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(&schema)));
+            Some(build_scope(&query))
+        });
+        let lineage = |place| {
+            tracing::trace_span!("lineage_at_with_schema")
+                .in_scope(|| lineage_at_with_schema(place, read.as_ref()?, Some(&schema), Some(polyglot), false).ok())
+        };
+        // The engine's lineage only where the rules take it.
+        self.lineage = order.iter().filter(|_| gated).map(|&at| lineage(at)).collect();
+        self
     }
 
     /// The places of the output columns whose rows a use of `context` in the scope at
