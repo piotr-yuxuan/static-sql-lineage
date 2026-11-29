@@ -102,12 +102,12 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
         Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
     };
     let original = tree.clone().unwrap_or_else(|| statement.clone());
-    let rewritten = transform_all(original.clone(), &|node| match node {
+    let rewritten = transform_all(original.clone(), &|expression| match expression {
         Expression::Select(mut select) => {
             select.expressions = select.expressions.into_iter().map(named).collect();
             Ok(Expression::Select(select))
         }
-        node => Ok(node),
+        expression => Ok(expression),
     });
     rewritten.ok().filter(|rewritten| *rewritten != original).or(tree)
 }
@@ -123,8 +123,8 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let mut gaps = Vec::new();
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Cte(cte) = &scope.expression else { continue };
-        for node in query.dfs() {
-            let Expression::Table(table) = node else { continue };
+        for item in query.dfs() {
+            let Expression::Table(table) = item else { continue };
             let taken =
                 Name::of(&table.name, &sql.chars, sql.dialect).is_some_and(|name| name.reported_as(&cte.alias.name));
             let apart = !names_cte(table, &cte.alias, &sql.chars, sql.dialect);
@@ -174,8 +174,8 @@ pub fn unswapped_by_derived_tables(
     dialect: Dialect,
 ) -> Option<Vec<usize>> {
     let merging = holds_merged_star(query);
-    let renamed = query.dfs().any(|node| {
-        let Expression::Subquery(subquery) = node else { return false };
+    let renamed = query.dfs().any(|item| {
+        let Expression::Subquery(subquery) = item else { return false };
         !subquery.column_aliases.is_empty() && subquery.this.dfs().filter_map(Expression::as_select).any(star_listed)
     });
     order.filter(|_| !dialect.keys_first() || !merging || !renamed)
