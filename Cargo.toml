@@ -35,3 +35,7 @@ syn = { version = "2", features = ["full", "visit"] }
 
 [lints.clippy]
 cognitive_complexity = "warn"
+
+# R26: polyglot-sql from its fork, pinned by commit, while the fork carries a patch.
+[patch.crates-io]
+polyglot-sql = { git = "https://github.com/piotr-yuxuan/polyglot", rev = "c7fa07e2d5739a5af4b61db9f68c80b4d51528ec" }

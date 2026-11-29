@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request_in, respond, traces_in};
+use super::{answered, lines, outline, outlines, request_in, respond, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -34,6 +34,55 @@ cases! {
         answered(CATALOG, "create view t (kk, \"Xx\") as select k, x from s", json!(["kk", "\"Xx\""]),
             &["s.k -> t.kk copy", "s.x -> t.\"Xx\" copy"]);
         expect("tsql", "create view t (kk, [Xx]) as select k, x from s", &["s.k -> t.kk copy", "s.x -> t.[Xx] copy"]);
+    };
+    // A view's first branch in parentheses is read, after `AS` as after dbt's `(`; one that
+    // holds its own `LIMIT`, `ORDER BY`, `WITH` or set operation stays refused, as
+    // `docs/differences.md` says, since without its parentheses it would mean another query.
+    a_view_whose_first_branch_is_parenthesised_is_read: {
+        let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
+        let union = "(select k, x from s) union all (select k, z from u)";
+        for query in [union.to_string(), format!("(\n  {union}\n)")] {
+            expect("snowflake", &format!("create or replace view t as {query}"), &expected);
+            expect("tsql", &format!("create view t as {query}"), &expected);
+        }
+        for first in [
+            "select k, x from s limit 1",
+            "select k, x from s order by k",
+            "with w as (select k, x from s) select k, x from w",
+            "select k, x from s union select k, z from u",
+        ] {
+            let sql = format!("create view t as ({first}) union all (select k, z from u)");
+            expect("snowflake", &sql, &["refused unparsed"]);
+        }
+    };
+    // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script,
+    // whose writes, a parenthesised branch's too, are read and none refused.
+    snowflake_copy_grants_and_tags_bear_on_nothing: {
+        for sql in [
+            "create or replace transient table t cluster by (k) copy grants as select k, x from s",
+            "create or replace view t with tag (t1 = 'x') as select k, x from s",
+            "create view t (k with tag (t1 = 'x'), x) as select k, x from s",
+        ] {
+            expect("snowflake", sql, &["s.k -> t.k copy", "s.x -> t.x copy"]);
+        }
+        let path = "tests/scripts/snowflake/06-clauses.sql";
+        let writes = [(1, "v1 <- s, u"), (2, "t2 <- s"), (3, "v3 <- s")];
+        let writes = writes.map(|(line, write)| format!("{path}:{line}:1 {write}"));
+        let found = lines(&["graph", "--dialect", "snowflake", path]);
+        assert_eq!(found, [&writes[..], &["skipped: 0".to_string()]].concat());
+    };
+    // T-SQL's alias before its expression names its output column, as the Write entry does,
+    // in a bare query, a view and `SELECT ... INTO`, a subquery's step placed at its `SELECT`.
+    tsql_an_alias_before_its_expression_names_the_column: {
+        let list = "k, Total = x + 1, [Top] = (select max(z) from u where u.k = s.k)";
+        let top = ["s.k -> t.[Top] rows", "u.k -> t.[Top] rows", "u.z -> t.[Top] derive"];
+        let expected = [&["s.k -> t.k copy", "s.x -> t.Total derive"][..], &top].concat();
+        let into = format!("select {list} into t from s");
+        for sql in [format!("select {list} from s"), format!("create view t as select {list} from s"), into] {
+            expect("tsql", &sql, &expected);
+        }
+        let answer = &respond(&writes("tsql", &[("t", &format!("select {list} from s"))]))[0];
+        assert_eq!(answer["steps"][0]["place"], "1:35");
     };
     a_table_column_list_renames_its_outputs: assert_eq!(
         traced("snowflake", &[

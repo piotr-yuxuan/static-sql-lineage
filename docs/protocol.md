@@ -293,8 +293,10 @@ Each file is a script, read in order:
   storage clauses, which never bear on lineage, are replaced by spaces before it is
   parsed: in its column list, `ROWGUIDCOL`, `SPARSE` and `FILESTREAM` after a column's first
   token; after the list, outside parentheses, `TEXTIMAGE_ON` and `FILESTREAM_ON` with their
-  filegroup, `ON` with its filegroup, but not a partition scheme, and `WITH` with its
-  options. A `CREATE TABLE` with `AS` outside parentheses is not touched.
+  filegroup, `WITH` with its options and `ON` before a bare word that polyglot-sql takes
+  for a keyword, as `PRIMARY` or `Date`, each with what follows it; `ON` before a quoted
+  name, an identifier or a partition scheme is read as it is. A `CREATE TABLE` with `AS`
+  outside parentheses is not touched.
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
   when its first words make it a write or a declaration; any other statement is skipped,
   and counted.

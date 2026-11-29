@@ -32,8 +32,8 @@ Ruled on 2026-11-22.
 - R3. Dialects: Snowflake and T-SQL, and DuckDB for the fixtures carried over. A
   dialect that the build lacks is refused. Adding one changes no concept: it is a
   feature of the engine's build, a name in `--describe`, and its scenarios.
-- R4. Engine: polyglot-sql from crates.io, behind the protocol, so that it can be
-  replaced. The tool is written in Rust.
+- R4. Engine: polyglot-sql from crates.io, or from the fork of R26 while it carries a
+  patch, behind the protocol, so that it can be replaced. The tool is written in Rust.
 - R5. Evidence: tracked SQL is synthetic. Real projects are read locally, and nothing
   of them is committed.
 - R6. The kernel is `concepts.md`. A plan declares the concepts it adds, changes,
@@ -137,6 +137,20 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
   and Edge's homes; a reduction follows the chain (plan 021), approved before it is
   built.
 - R25. The documentation after Diátaxis comes last.
+
+Ruled by the owner on 2026-11-28, after the usability report on 0.1.11:
+
+- R26. The engine's faults are worked around first, so that the tool delivers more and
+  earlier. A fault of polyglot-sql that bears on answers is worked around in our code
+  where a workaround is exact under the dialect, and gives a gap where it cannot be; else
+  it is patched on a fork of polyglot-sql, pinned by commit. Pull requests upstream
+  follow on a lane of their own, to give back, and gate no plan. Each new workaround is
+  a function of `src/workaround.rs`; `tests/engine.rs` lists every fault, each row saying
+  where it is handled; a version of the engine that passes a row removes its workaround
+  or its patch in that version's plan. `make size` gives `src/workaround.rs` apart, and
+  the check of every three plans counts `src/` without it. This supersedes Q9 of the
+  field report of 2026-11-24 and the rulings of 2026-11-26 against workarounds and a
+  fork.
 
 ## Widening, in order
 
