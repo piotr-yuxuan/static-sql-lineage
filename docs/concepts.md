@@ -212,7 +212,7 @@ have. A reject scenario names an answer that must not be given.
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
   - `End::of`: the end that the engine's names of a relation and of its column resolve to.
   - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.
-  - `End::read`: the end that a relation's text and a column's name under the dialect and the defaults.
+  - `End::read`: reads a relation's text and a column's as the end that they name, the relation first.
   - `Edge::of_reference`: the edge from what a reference of the engine reads.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
