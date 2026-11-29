@@ -1,0 +1,3 @@
+$ static-sql-lineage trace --dialect duckdb t.c tests/scripts/duckdb/declared
+S.c -> t.c copy tests/scripts/duckdb/declared/2.sql:4:1
+refused: tests/scripts/duckdb/declared/2.sql:2:1 Expected table name or subquery, got From, at 2:32

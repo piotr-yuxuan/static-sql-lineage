@@ -18,7 +18,8 @@ use crate::write::{Outputs, Piece, Reach, Sql, Step, Write};
 /// The answer to one write.
 #[derive(Default, Serialize)]
 pub struct Answer {
-    write: String,
+    /// The write's id.
+    pub write: String,
     /// The output columns, when they are all known and the write is not refused.
     pub columns: Option<Vec<Name>>,
     /// The steps of its query, in the order of their places; none when it is refused.

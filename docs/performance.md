@@ -123,4 +123,5 @@ pre-merge summary gives the change.
 R22, as the owner ruled it: no absolute target yet. No plan worsens the time of a
 6,000-write estate, the `protocol1` and `trace` rows of every shape, by more than 10%
 without saying why in its pre-merge summary, and the growth from 1,000 to 6,000 writes
-stays below 8.
+stays below 8. An `outline` of the last write of a 6,000-write `fan` takes at most twice
+the time of `graph` over it.

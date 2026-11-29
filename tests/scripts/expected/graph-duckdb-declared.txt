@@ -1,0 +1,7 @@
+$ static-sql-lineage graph --dialect duckdb tests/scripts/duckdb/declared
+tests/scripts/duckdb/declared/2.sql:4:1 t <- s
+refused: tests/scripts/duckdb/declared/1.sql:2:1 the relation u declares a twice
+declared_twice: tests/scripts/duckdb/declared/2.sql:1:1 S
+refused: tests/scripts/duckdb/declared/2.sql:2:1 Expected table name or subquery, got From, at 2:32
+refused: tests/scripts/duckdb/declared/2.sql:3:1 the relation u declares B twice
+skipped: 0

@@ -213,3 +213,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   and its place: the address names a step by a name that two steps may share, and says
   not which of them it means. Whether such a start takes both steps, is refused, or names
   a step by its place is the owner's to rule. Class: a defect of the definition.
+- A `Lineage`, which `outline`, `trace` and `uses` build, holds the answers of the writes
+  that the command needs and their edges, where the lineage is the edges of all the
+  answers; every edge of the lineage that the command reads, or that its walk can reach,
+  is among them. Class: an intended gap.
