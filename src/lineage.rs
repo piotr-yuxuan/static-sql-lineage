@@ -46,22 +46,30 @@ pub struct Walk<'l> {
 }
 
 impl<'w> Lineage<'w> {
-    /// The lineage of the writes of `graph` that `needed` gives by index, a set closed
-    /// upstream, in migration order, each answered with its text and the defaults in force
+    /// The lineage of the writes of `graph` that `from` gives by index and of every write
+    /// that one of them depends on, transitively, in migration order, each answered with its text and the defaults in force
     /// at its statement against `catalog`, as the scripts' declarations give it and the
     /// writes before it change it, under `dialect`, with the paths of its edges where `paths`
     /// says so: these writes, their answers and the edges of those answers.
-    pub fn of(graph: &'w Graph, needed: &[usize], mut catalog: Catalog, dialect: Dialect, paths: bool) -> Lineage<'w> {
-        let (writes, declared): (Vec<_>, _) = (needed.iter().map(|&at| &graph.writes[at]).collect(), catalog.clone());
+    pub fn of(
+        graph: &'w Graph,
+        from: impl IntoIterator<Item = usize>,
+        mut catalog: Catalog,
+        dialect: Dialect,
+        paths: bool,
+    ) -> Lineage<'w> {
+        let needed = Graph::transitive(&graph.writes, from, true);
+        let (writes, declared): (Vec<_>, _) =
+            (needed.into_iter().map(|at| &graph.writes[at]).collect(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
-        let given: Vec<_> = (writes.iter())
+        let asked: Vec<_> = (writes.iter())
             .map(|scripted| {
                 let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
                 (Write { id, target, sql, paths }, scripted.target.clone(), scripted.defaults.as_slice())
             })
             .collect();
-        let answers = catalog.answers(&given, &Graph::dependencies(writes.iter().copied()).0, dialect);
+        let answers = catalog.answers(&asked, &Graph::dependencies(writes.iter().copied()).0, dialect);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
         for (scripted, answer) in writes.iter().zip(&answers) {
             for edge in &answer.edges {
