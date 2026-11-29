@@ -274,7 +274,7 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
-  - `Answer::fmt`: the answer as `outline` prints it, a line for each of its columns, steps, edges with their paths, gaps and refusal.
+  - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
