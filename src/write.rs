@@ -850,13 +850,11 @@ impl Reach {
             }
         };
         match context {
-            // The engine counts these in the upstream of the projection that holds them; and no
-            // edge comes from a column read only by `DISTINCT`, as the Edge entry says.
+            // The engine counts these in the upstream of the projection that holds them.
             ColumnUseContext::WindowPartition
             | ColumnUseContext::WindowOrder
             | ColumnUseContext::WindowFrame
-            | ColumnUseContext::AggregateOrder
-            | ColumnUseContext::Distinct => Some(Vec::new()),
+            | ColumnUseContext::AggregateOrder => Some(Vec::new()),
             ColumnUseContext::Order if !self.limited => Some(Vec::new()),
             ColumnUseContext::Order => (self.outermost && path == "root").then(|| (0..self.order.len()).collect()),
             _ => match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
