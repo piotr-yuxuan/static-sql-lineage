@@ -273,7 +273,8 @@ impl Answer {
             }
         };
         let order = workaround::unswapped(order(&analysis), piece, &sql, &query, &analysis);
-        let Some(order) = workaround::unswapped_by_derived_tables(order, &query, dialect) else {
+        let order = workaround::unswapped_by_derived_tables(order, &query, dialect);
+        let Some(order) = workaround::order_without_cte_lists(order, &query, dialect) else {
             gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the analysis names other output columns"));
             return answer.ended(gaps);
         };
