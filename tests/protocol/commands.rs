@@ -224,11 +224,6 @@ fn ordered(dialect: &str, options: &[&str], paths: &[&str]) -> Vec<String> {
     ids(&lines).into_iter().map(str::to_string).collect()
 }
 
-/// Where `id` comes among `ids`.
-fn place(ids: &[String], id: &str) -> usize {
-    ids.iter().position(|other| other == id).unwrap_or_else(|| panic!("{id} not among {ids:?}"))
-}
-
 #[test]
 fn a_database_option_without_a_schema_takes_the_usual_one() {
     // `vTop` reads the database's view `vBase`, named without a schema: it comes after it only
@@ -254,7 +249,9 @@ fn a_database_option_without_a_schema_takes_the_usual_one() {
 fn used_before(earlier: usize, later: usize) {
     let path = "tests/scripts/tsql/09-use.sql";
     let found = ordered("tsql", &[], &[path]);
-    assert!(place(&found, &format!("{path}:{earlier}:1")) < place(&found, &format!("{path}:{later}:1")), "{found:?}");
+    // Where the write at `line` comes among those found, if it does.
+    let place = |line| found.iter().position(|id| *id == format!("{path}:{line}:1"));
+    assert!(matches!((place(earlier), place(later)), (Some(earlier), Some(later)) if earlier < later), "{found:?}");
 }
 
 cases! {
