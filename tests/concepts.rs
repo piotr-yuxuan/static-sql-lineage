@@ -415,10 +415,7 @@ cases! {
         changed("reads one request.\n", "reads one request.\n  - `Request::write`: writes one.\n"),
         Vec::<String>::new()
     );
-    kernel_refuses_a_removed_name: {
-        let changes = changed("- home: `Request`.", "- home: none yet.");
-        assert!(matches!(changes.as_slice(), [change] if change.contains("Request") && change.contains("`Request`")));
-    };
+    kernel_refuses_a_removed_name: one_change(&changed("- home: `Request`.", "- home: none yet."), "`Request`");
     kernel_refuses_a_name_moved_to_another_entry: {
         let base = KERNEL.replace("| request | one JSON document | |", "| request | one JSON document | `Request` |");
         let head = KERNEL.replace("| protocol | its number | |", "| protocol | its number | `Request` |");
