@@ -426,10 +426,13 @@ cases! {
         assert_eq!(normalised(Identifier::quoted("A")), normalised(Identifier::new("a")));
     };
     // Snowflake's `database.schema.object` and SQL Server's three-part names tell `d1.s.t` from
-    // `d2.s.t`: `a` is a column of the first.
+    // `d2.s.t`: `a` is a column of the first, `b` of the second alone. The engine's schema has
+    // no database part, so the two are given as it can say them; a schema that gains one is
+    // given here with it.
     #[ignore = "src/catalog.rs Catalog::schema"]
     three_part_names: for dialect in [Snowflake, TSQL] {
-        assert!(checked(dialect, &[("s.t", &["a"]), ("s.t", &["b"])], "select a from d1.s.t").is_empty());
+        let errors = |sql| checked(dialect, &[("s.t", &["a"]), ("s.t", &["b"])], sql).len();
+        assert!(errors("select a from d1.s.t") == 0 && errors("select b from d1.s.t") > 0);
     };
     // The derived table of `select x from (select a as x from s.t) d` stands at its `SELECT`,
     // 1:16, the offset 15.
