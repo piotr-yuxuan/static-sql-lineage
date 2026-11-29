@@ -673,11 +673,7 @@ impl Reach {
             };
             let at = if kind == "cte" { first_name(&scope.expression) } else { first_name(written).and_then(opens) };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
-            let ctes = scope.cte_sources.values().filter_map(|source| match &source.expression {
-                Expression::Cte(cte) => Some(&**cte),
-                _ => None,
-            });
-            let columns = named(query_of(scope), &ctes.collect::<Vec<_>>(), statement);
+            let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), statement);
             let (place, columns) = (at.map(|at| Place::at(&starts, at).to_string()), columns.unwrap_or_default());
             Some(Step { kind, name, place, at, scope: path, columns })
         };
@@ -1285,6 +1281,14 @@ fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)
 /// The identifier by which `table` is known in its query: its alias, else its name.
 fn known_by(table: &TableRef) -> &Identifier {
     table.alias.as_ref().unwrap_or(&table.name)
+}
+
+/// The CTEs that `scope` sees, its own and those of the scopes that hold it.
+fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
+    scope.cte_sources.values().filter_map(|source| match &source.expression {
+        Expression::Cte(cte) => Some(&**cte),
+        _ => None,
+    })
 }
 
 /// The query of `scope`, that of its CTE for a CTE's.
