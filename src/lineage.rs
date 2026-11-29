@@ -4,14 +4,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::json;
+use polyglot_sql::TokenType;
+use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::{Edge, End};
+use crate::edge::{Edge, End, Hop};
 use crate::graph::{Graph, Search};
-use crate::relation::{Name, RelationName, listing};
+use crate::relation::{Defaults, Name, RelationName, listing};
 use crate::script::{Finding, Scripted};
 use crate::write::Write;
 
@@ -29,13 +30,13 @@ pub struct Lineage<'w> {
     dialect: Dialect,
 }
 
-/// A walk over the lineage from a column, `from`: each edge that it follows, with the ids of
-/// its writes and the depth of its first reaching; the gaps and the refusals of the writes
-/// that it meets, each with its write's id; the scripts' refused writes and what they do not
-/// read, such as dynamic SQL, any of which may read or write the columns that it follows;
-/// and the cycles among those columns.
+/// A walk over the lineage from a column, `from`, a relation's or a step's: each edge that
+/// it follows, with the ids of its writes and the depth of its first reaching; the gaps and
+/// the refusals of the writes that it meets, each with its write's id; the scripts' refused
+/// writes and what they do not read, such as dynamic SQL, any of which may read or write
+/// the columns that it follows; and the cycles among those columns.
 pub struct Walk<'l> {
-    pub from: &'l End,
+    pub from: Value,
     pub edges: Vec<(&'l Edge, &'l [String], usize)>,
     pub gaps: Vec<(&'l str, &'l Gap)>,
     pub refusals: Vec<(&'l str, &'l Refusal)>,
@@ -47,16 +48,21 @@ pub struct Walk<'l> {
 impl<'w> Lineage<'w> {
     /// The lineage of the writes of `graph`, in migration order, each answered with its text
     /// and the defaults in force at its statement against `catalog`, as the scripts'
-    /// declarations give it and the writes before it change it, under `dialect`.
-    pub fn of(graph: &'w Graph, mut catalog: Catalog, dialect: Dialect) -> Lineage<'w> {
+    /// declarations give it and the writes before it change it, under `dialect`, with the
+    /// paths of its edges where `paths` says so.
+    pub fn of(graph: &'w Graph, mut catalog: Catalog, dialect: Dialect, paths: bool) -> Lineage<'w> {
         let (writes, declared) = (graph.writes.as_slice(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
         let (mut answers, mut edges, mut found) = (Vec::new(), Vec::new(), HashMap::new());
         for scripted in writes {
             let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
-            let answer =
-                catalog.answer(&Write { id, target, sql }, scripted.target.clone(), dialect, &scripted.defaults);
+            let mut answer =
+                catalog.answer(&Write { id, target, sql, paths }, scripted.target.clone(), dialect, &scripted.defaults);
+            // Each step at its place in the script's file.
+            for step in &mut answer.steps {
+                step.place = scripted.steps.iter().find(|(at, _)| Some(*at) == step.at).map(|(_, place)| place.clone());
+            }
             for edge in &answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
                 if at == edges.len() {
@@ -76,18 +82,47 @@ impl<'w> Lineage<'w> {
     /// once, breadth first, each edge at the depth of its first reaching. A write is met at a
     /// column of its target upstream, or of a relation that it reads downstream, and gives
     /// its refusal and its gaps on the whole write or on a column of its target that the walk
-    /// follows. None when no declaration, edge's end or answer's output names `from`.
-    pub fn walk<'l>(&'l self, from: &'l End, upstream: bool) -> Option<Walk<'l>> {
-        let answered = self.writes.iter().zip(&self.answers);
-        let output = |(write, answer): (&Scripted, &Answer)| {
-            write.target == from.relation
-                && answer.columns.as_ref().is_some_and(|columns| columns.contains(&from.column))
+    /// follows. From a step's column, the walk takes at depth 1 the edges of its write whose
+    /// paths have a hop at that column, in its answer's order, then goes on from their
+    /// parents upstream, or their children downstream. Why not: no declaration, edge's end or
+    /// answer's output names a relation's column; the write has no step of that name, or no
+    /// path has a hop at that column of it.
+    pub fn walk<'l>(&'l self, from: &'l Start, upstream: bool) -> Result<Walk<'l>, String> {
+        let (write, step, column) = match from {
+            Start::Step(write, step, column) => (write, step, column),
+            Start::Column(from) => {
+                let output = |(write, answer): (&Scripted, &Answer)| {
+                    write.target == from.relation
+                        && answer.columns.as_ref().is_some_and(|columns| columns.contains(&from.column))
+                };
+                let declared = self.declared.get(&from.relation).is_some_and(|(_, known)| known.contains(&from.column));
+                let ended = self.edges.iter().any(|(edge, _)| edge.parent == *from || edge.child == *from);
+                if !(declared || ended || self.writes.iter().zip(&self.answers).any(output)) {
+                    return Err(format!("no script knows the column {from}"));
+                }
+                return Ok(self.search(json!(from), vec![(from, 0)], upstream));
+            }
         };
-        let declared = self.declared.get(&from.relation).is_some_and(|(_, columns)| columns.contains(&from.column));
-        let ended = self.edges.iter().any(|(edge, _)| edge.parent == *from || edge.child == *from);
-        if !(declared || ended || answered.clone().any(output)) {
-            return None;
+        let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
+        let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
+        let index = answer.steps.iter().position(|known| known.name.as_ref() == Some(step));
+        let hopped = |hop: &Hop| (Some(hop.step), hop.column.as_ref()) == (index, Some(column));
+        let edges = answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
+        let edges: Vec<_> = edges.map(|edge| (edge, ids, 1)).collect();
+        if edges.is_empty() {
+            return Err(format!("no path of the write {write} has a hop at the column {column} of a step {step}"));
         }
+        let mut seen = HashSet::new();
+        let start = edges.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
+        let start = start.filter(|end| seen.insert(*end)).map(|end| (end, 1)).collect();
+        let mut walk = self.search(json!({"write": write, "step": step, "column": column}), start, upstream);
+        walk.edges.splice(0..0, edges);
+        Ok(walk)
+    }
+
+    /// The walk named after `from` that goes on from `start`, columns with their depths, as
+    /// [`Lineage::walk`] goes.
+    fn search<'l>(&'l self, from: Value, start: Vec<(&'l End, usize)>, upstream: bool) -> Walk<'l> {
         // Each edge's ends, the one that the walk comes from first.
         let ends = |edge: &'l Edge| if upstream { (&edge.child, &edge.parent) } else { (&edge.parent, &edge.child) };
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
@@ -96,8 +131,9 @@ impl<'w> Lineage<'w> {
         }
         // The columns in the order of their reaching, each with its depth, and the columns
         // that each reaches.
-        let (mut columns, mut places, mut reaches, mut edges) =
-            (vec![(from, 0)], HashMap::from([(from, 0)]), vec![Vec::new()], Vec::new());
+        let mut places: HashMap<&End, usize> =
+            start.iter().enumerate().map(|(at, (column, _))| (*column, at)).collect();
+        let (mut columns, mut reaches, mut edges) = (start, vec![Vec::new(); places.len()], Vec::new());
         let mut at = 0;
         while let Some(&(column, depth)) = columns.get(at) {
             for &edge in next.get(column).into_iter().flatten() {
@@ -125,7 +161,7 @@ impl<'w> Lineage<'w> {
             }
         };
         let (mut gaps, mut refusals) = (Vec::new(), Vec::new());
-        for (write, answer) in answered.filter(met) {
+        for (write, answer) in self.writes.iter().zip(&self.answers).filter(met) {
             let followed = |column: &String| {
                 let column = Name::read(column, self.dialect);
                 column.is_ok_and(|column| places.contains_key(&End { relation: write.target.clone(), column }))
@@ -135,7 +171,41 @@ impl<'w> Lineage<'w> {
             refusals.extend(answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
         }
         let (refused, not_read) = (self.refused.clone(), self.not_read.clone());
-        Some(Walk { from, edges, gaps, refusals, refused, not_read, cycles })
+        Walk { from, edges, gaps, refusals, refused, not_read, cycles }
+    }
+}
+
+/// Where `trace` and `uses` start: a relation's column, or the column of a step of a write,
+/// by the write's id, the step's name and the column's.
+pub enum Start {
+    Column(End),
+    Step(String, Name, Name),
+}
+
+impl Start {
+    /// The start that `argument` names under `dialect`: after the last `/` whose part
+    /// before it is the id of one of `writes`, `<step>.<column>`; else
+    /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
+    /// not: neither, or defaults that do not read.
+    pub fn read(argument: &str, writes: &[Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Start, String> {
+        let written = argument.rsplit_once('/').filter(|(write, _)| writes.iter().any(|known| known.id == *write));
+        let named = written.map_or(argument, |(_, named)| named);
+        let tokens = dialect.tokens(named).unwrap_or_default();
+        let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
+        let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
+        let chars: Vec<char> = named.chars().collect();
+        let (before, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
+        let (before, column) = (before.iter().collect::<String>(), column.iter().collect::<String>());
+        // The relation or the step is read before the column, so that it is refused first.
+        Ok(match written {
+            Some((write, _)) => {
+                Start::Step(write.to_string(), Name::read(&before, dialect)?, Name::read(&column, dialect)?)
+            }
+            None => {
+                let relation = RelationName::read(&before, dialect, &defaults.read(dialect)?)?;
+                Start::Column(End { relation, column: Name::read(&column, dialect)? })
+            }
+        })
     }
 }
 
@@ -166,7 +236,7 @@ impl Walk<'_> {
             let (edges, gaps, refusals): (Vec<_>, Vec<_>, Vec<_>) =
                 (edges.collect(), gaps.collect(), refusals.chain(self.refused.iter().filter_map(placed)).collect());
             let not_read: Vec<_> = self.not_read.iter().filter_map(placed).collect();
-            let (from, cycles) = (self.from, &self.cycles);
+            let (from, cycles) = (&self.from, &self.cycles);
             return json!({
                 "column": from, "edges": edges, "gaps": gaps, "refusals": refusals, "not_read": not_read, "cycles": cycles,
             })

@@ -55,7 +55,7 @@ is a usage error.
 |---|---|
 | info | a request's dialect and number of writes, or a command's dialect and numbers of files and writes, and the time of each |
 | debug | each write answered, by its id: its mode unless it is refused, its numbers of edges and gaps, whether it is refused, the number of pieces its statement is read into, and its time |
-| trace | each call into the engine that answers a write, named after the engine's function, and its time |
+| trace | each call into the engine that answers a write, named after the engine's function, and its time: for an answer that gives paths and whose query has a step, also `qualify_tables`, `qualify_columns` and `expand_cte_stars`, which prepare the query, after one `parse_one` more in T-SQL, Redshift and Databricks where no other call parses the lowered text |
 
 Without `-v`, either of two environment variables asks for a log, in the filter syntax
 of `tracing-subscriber`: a level, such as `debug`, or a level per module, such as
@@ -135,13 +135,17 @@ response to the request above:
     {
       "write": "model.shop.stg_orders",
       "columns": ["order_id", "amount"],
+      "steps": [],
       "edges": [
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
-         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "rows"},
+         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "rows",
+         "paths": []},
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "ID"},
-         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "copy"},
+         "child": {"relation": "STG_ORDERS", "column": "order_id"}, "kind": "copy",
+         "paths": []},
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
-         "child": {"relation": "STG_ORDERS", "column": "amount"}, "kind": "derive"}
+         "child": {"relation": "STG_ORDERS", "column": "amount"}, "kind": "derive",
+         "paths": []}
       ],
       "gaps": [],
       "refusal": null
@@ -149,11 +153,14 @@ response to the request above:
     {
       "write": "model.shop.orders",
       "columns": ["order_id", "method"],
+      "steps": [],
       "edges": [
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
-         "child": {"relation": "ORDERS", "column": "order_id"}, "kind": "copy"},
+         "child": {"relation": "ORDERS", "column": "order_id"}, "kind": "copy",
+         "paths": []},
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
-         "child": {"relation": "ORDERS", "column": "method"}, "kind": "rows"}
+         "child": {"relation": "ORDERS", "column": "method"}, "kind": "rows",
+         "paths": []}
       ],
       "gaps": [
         {"reason": "unknown_relation", "relation": "payments", "column": null,
@@ -170,11 +177,35 @@ response to the request above:
   statement's column list, names it, or `null` when they are not all known or the write
   is refused; for a contribute statement, the target's columns that it writes, in the
   target's order, or `null` when the catalog does not know the target.
+- `steps`: the CTEs, derived tables, subqueries and branches of set operations of the
+  write's query, in the order of their places, those without one last; each a `kind`,
+  `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
+  as the write spells it, else `null`; and a `place`, `<line>:<column>` in the write's
+  `sql`: a CTE's name, else the `SELECT` that opens the step, or `null` where its own
+  scope writes no name, as `(select 1)`. A refused answer has none.
 - `edges`: each a `parent` and a `child`, a `relation` and a `column` spelled as the
   catalog or the write that made them known spells them, the child's relation as the
-  write's `target`; and a `kind`, `copy`, `derive` or `rows`. One edge per pair of
+  write's `target`; a `kind`, `copy`, `derive` or `rows`; and its `paths`, the routes
+  through steps by which the parent reaches the child, each a list of hops from the
+  parent's side, a hop a `step`, its index in `steps`, the step's `column`, `null` where
+  it has no name or where the hop reaches the step's rows, and the `kind` with which the
+  column is reached; the hop to the child is the edge's own and is not listed. `[]` where
+  no route crosses a step, `null` where the routes are not known, or are too many to
+  follow: each search of a reference's routes, down from its output column or from the
+  column that its clause writes, follows at most 1,000 reads, each from a column to what
+  it reads, once however often its expression reads it, and one reference gives at most
+  1,000 paths. One edge per pair of
   columns, ordered by the child column's place, then by the parent's relation and
-  column.
+  column; its paths by their hops' steps, columns and kinds. For the view
+  `create view t as with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
+
+  ```json
+  "steps": [{"kind": "cte", "name": "a", "place": "1:23"}, {"kind": "cte", "name": "b", "place": "1:54"}],
+  "edges": [{"parent": {"relation": "s", "column": "flag"}, "child": {"relation": "t", "column": "id"}, "kind": "rows",
+             "paths": [[{"step": 0, "column": "flag", "kind": "copy"}, {"step": 1, "column": "id", "kind": "rows"}]]},
+            {"parent": {"relation": "s", "column": "id"}, "child": {"relation": "t", "column": "id"}, "kind": "copy",
+             "paths": [[{"step": 0, "column": "id", "kind": "copy"}, {"step": 1, "column": "id", "kind": "copy"}]]}]
+  ```
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
   `unattributed_use` or `analysis_failed`; the `relation` it concerns, as the write's
@@ -320,6 +351,7 @@ that no write fills, or downstream through the writes that read it.
 ```
 static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--json] <relation>.<column> <path>...
 static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--json] <relation>.<column> <path>...
+static-sql-lineage trace --dialect <name> [--json] <write id>/<step>.<column> <path>...
 ```
 
 - The options and the paths are `graph`'s, and the scripts are read as `graph` reads them.
@@ -327,6 +359,12 @@ static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [
   the dialect, as a request's names are, the relation completed by the defaults: in T-SQL,
   `dbo.vfact.amount` names `[dbo].[vFact].[Amount]`; in Snowflake, `t.b` names `t."B"`, and
   `t."b"` another column.
+- `<write id>/<step>.<column>`: after the last `/`, where what precedes it is a write's id
+  as `graph` prints it, the column of a CTE or a derived table of that write that has a
+  name, both read under the dialect. The walk takes at depth 1 the edges of that write
+  whose paths have a hop at that column, in its answer's order, then goes on from their
+  parents, for `trace`, or their children, for `uses`, as from a column. Its JSON's
+  `column` is `{"write", "step", "column"}`. A walk prints no path.
 
 The writes are answered in migration order, each as protocol 1 answers it, with its
 statement's text and the defaults in force there, against the catalog as the scripts'
@@ -347,8 +385,9 @@ or write the column, and the tool cannot tell which. A cycle is a set of columns
 each of which reaches the others, or one that reaches itself.
 
 A usage error, or unable to run, as `graph` is, without its argument too; and unable to
-run, on one line, for an argument that is not `<relation>.<column>`, or a column that no
-declaration, edge or answer's output column names. A column that one names, with no edge
+run, on one line, for an argument that is not `<relation>.<column>`, a column that no
+declaration, edge or answer's output column names, or a step's column that no path of its
+write has a hop at, the step or the column named. A column that one names, with no edge
 and nothing met, gives an empty line.
 
 The text, by default: one line per edge, in the walk's order, indented by two spaces for
@@ -409,8 +448,10 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
 one line, for an id that no write of the scripts has.
 
-The text, by default: one field per line, then the answer's edges, `edge: <parent> ->
-<child> <kind>`, its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
+The text, by default: one field per line, then the answer's steps, `step: <kind> <name>
+<place>`, its edges, `edge: <parent> -> <child> <kind>`, each followed by one line per path,
+`via: <hop>, ...`, a hop `<step>.<column> <kind>`, the step by its name, or, without one,
+`<kind>@<place>`, its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
 refusal, `refused: <reason> <detail>`, then the clauses, `clause: <words> <place>`:
 
 ```
@@ -425,17 +466,19 @@ clause: SELECT 3:26
 clause: FROM 3:53
 ```
 
-`columns` is `-` when the answer has none. With `--json`, one object, whose `answer` is the
-write's answer as protocol 1 gives it:
+`columns` and a step's `name` and `place` are `-` when the answer has none. With `--json`,
+one object, whose `answer` is the write's answer as protocol 1 gives it, its steps placed in
+the file:
 
 ```json
 {"id": "views.sql:3:1", "target": "dbo.vBase", "mode": "replace", "place": "3:1",
  "clauses": [{"keyword": "SELECT", "place": "3:26"}, {"keyword": "FROM", "place": "3:53"}],
  "answer": {"write": "views.sql:3:1", "columns": ["id", "Total"],
+            "steps": [],
             "edges": [{"parent": {"relation": "[dbo].[Fact]", "column": "[Id]"},
-                       "child": {"relation": "dbo.vBase", "column": "id"}, "kind": "copy"},
+                       "child": {"relation": "dbo.vBase", "column": "id"}, "kind": "copy", "paths": []},
                       {"parent": {"relation": "[dbo].[Fact]", "column": "[Amount]"},
-                       "child": {"relation": "dbo.vBase", "column": "Total"}, "kind": "copy"}],
+                       "child": {"relation": "dbo.vBase", "column": "Total"}, "kind": "copy", "paths": []}],
             "gaps": [], "refusal": null}}
 ```
 

@@ -2,25 +2,28 @@
 //! A write as the request gives it: the pieces that its statement is read into, and the
 //! query of each, the relations it reads, and the names of its output columns.
 
-use std::collections::HashSet;
+use std::cell::LazyCell;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, Cte, Expression, From, Identifier, Join, JoinKind, Literal, Merge, Null, Select, TableRef,
+    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Literal, Merge, Null, Select, TableRef,
     ViewColumn, Where, With,
 };
+use polyglot_sql::lineage::expand_cte_stars;
+use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
 use polyglot_sql::scope::{Scope, SourceKind, build_scope, walk_in_scope};
-use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
+use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
 use polyglot_sql::{
     ColumnUseContext, LineageNode, SetOperator, Token, TokenType, generate, lineage_at_with_schema, parse_one,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::{End, Kind};
+use crate::edge::{End, Hop, Kind, Paths};
 use crate::relation::{Name, RelationName, names_cte, repeated};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
@@ -30,13 +33,20 @@ const CLAUSES: &str =
 /// The words of a join before its `JOIN` or `APPLY`.
 const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
 
-/// The request's form of a write: its id, its target and its SQL, a query or a statement.
+/// The most reads that one search of routes follows, and the most paths that one reference
+/// gives: past either, the reference's paths are unknown.
+const ROUTES: usize = 1000;
+
+/// The request's form of a write: its id, its target and its SQL, a query or a statement;
+/// and whether its answer gives the paths of its edges, as a request's always does.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Write {
     pub id: String,
     pub target: String,
     pub sql: String,
+    #[serde(skip)]
+    pub paths: bool,
 }
 
 /// The names of a write's output columns, or, when a `*` leaves them unknown, the
@@ -76,12 +86,44 @@ pub struct Key {
 }
 
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
-/// output columns map by position, or none where its query names them; and whether it
-/// reads the target's own row, whose conditions then give no edge.
+/// output columns map by position, or none where its query names them; whether it reads
+/// the target's own row, whose conditions then give no edge; and its tree in the
+/// statement, before generation, none where its text is the statement's.
 pub struct Piece {
     pub text: String,
     pub columns: Option<Vec<Name>>,
     pub own: bool,
+    pub tree: Option<Expression>,
+}
+
+/// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
+/// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
+/// the write spells it; its place in the write's SQL, none where its own scope writes no
+/// name; the offset of that place, by which a script places it in its file; the path of
+/// its scope, as [`scopes`] writes it; and the names of its columns, as [`named`] gives
+/// them, none where a `*` leaves them unknown. A step that several pieces hold is equal in
+/// each.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Step {
+    pub kind: &'static str,
+    pub name: Option<Name>,
+    pub place: Option<String>,
+    #[serde(skip)]
+    pub at: Option<usize>,
+    #[serde(skip)]
+    scope: String,
+    #[serde(skip)]
+    columns: Vec<Option<Name>>,
+}
+
+impl Step {
+    /// `steps`, those of one or more pieces of a write, in the order of their places, those
+    /// without one last; each step that several pieces hold, as a `MERGE`'s source, once.
+    pub fn merged(mut steps: Vec<Step>) -> Vec<Step> {
+        steps.sort_by_cached_key(|step| (step.at.is_none(), step.at, step.scope.clone()));
+        steps.dedup();
+        steps
+    }
 }
 
 /// The columns of a piece as its statement names them: a replace write's column list,
@@ -106,6 +148,13 @@ impl Place {
     pub fn at(starts: &[usize], offset: usize) -> Place {
         let line = starts.partition_point(|start| *start <= offset);
         Place { line, column: offset - starts[line - 1] + 1 }
+    }
+
+    /// Where each line of `chars` starts, as [`Place::at`] reads them: a `\n` ends one, so a
+    /// `\r` is its last column.
+    pub fn starts(chars: &[char]) -> Vec<usize> {
+        let ends = chars.iter().enumerate().filter(|(_, char)| **char == '\n');
+        std::iter::once(0).chain(ends.map(|(at, _)| at + 1)).collect()
     }
 }
 
@@ -161,7 +210,8 @@ impl Write {
             if !reading.replaces && columns.is_none() {
                 continue;
             }
-            pieces.push(Piece { text: Write::text(tree.as_ref(), &self.sql, dialect)?, columns, own: reading.own });
+            let text = Write::text(tree.as_ref(), &self.sql, dialect)?;
+            pieces.push(Piece { text, columns, own: reading.own, tree });
         }
         Ok((found, reading.replaces, pieces))
     }
@@ -401,10 +451,9 @@ impl Write {
     ) -> Vec<(String, Option<Holder>)> {
         // A branch that filters an `INTERSECT` or an `EXCEPT`, or a branch of one, decides
         // rows by its select list.
-        let filters = |path: &str| {
-            let filtered = |scope: &Scope| matches!(query_of(scope), Expression::Intersect(_) | Expression::Except(_));
-            let set = |prefix: &str| all.iter().any(|(parent, scope, _)| parent == prefix && filtered(scope));
-            scope_steps(path).filter(|&(_, kind, at)| (kind, at) == ("branches", 1)).any(|(prefix, ..)| set(prefix))
+        let filtered = |path: &str| {
+            let set = |prefix: &str, at| all.iter().any(|(parent, scope, _)| parent == prefix && filters(scope, at));
+            scope_steps(path).any(|(prefix, kind, at)| kind == "branches" && set(prefix, at))
         };
         let mut found = Vec::new();
         for (path, scope, owner) in all {
@@ -415,7 +464,7 @@ impl Write {
             // In the select list, the output column at its place or, in a CTE or a
             // derived table, the column that the list names there.
             let clause = |context| Some(Holder::Clause(context));
-            let filtering = filters(path);
+            let filtering = filtered(path);
             let star = select_list(select).position(|expression| matches!(expression, Expression::Star(_)));
             let listed = select_list(select).enumerate().map(|(at, expression)| {
                 if filtering {
@@ -566,8 +615,10 @@ impl Write {
 /// whether its outermost query does, and whether it holds an `INTERSECT` or an `EXCEPT`;
 /// which CTEs of its outermost `WITH` that query reads, directly or through others of that
 /// `WITH`; the holders of its subqueries; the keys that its joins merge, if their sides are
-/// told; and, once [`Reach::with_lineage`] gives them, the places of its output columns and
-/// the engine's lineage of each, where the write needs it.
+/// told; its steps, in the order of their places; its dialect; and, once
+/// [`Reach::with_lineage`] gives them, the places of its output columns, the engine's
+/// lineage of each, where the write needs it, and the scopes of the query prepared for
+/// paths, where its answer gives them.
 pub struct Reach {
     pub relations: Vec<RelationName>,
     limited: bool,
@@ -577,19 +628,77 @@ pub struct Reach {
     pub order: Vec<usize>,
     holders: Vec<(String, Option<Holder>)>,
     keys: Option<Vec<Key>>,
+    pub steps: Vec<Step>,
+    dialect: Dialect,
     lineage: Vec<Option<LineageNode>>,
+    scoped: Option<Scope>,
 }
 
 impl Reach {
-    /// The reach of the clauses of `query`, parsed from `sql`, before its output columns
+    /// The reach of the clauses of `query`, parsed from `piece`, before its output columns
     /// are known: its relations, as [`Write::relations`] finds them, the holders of its
     /// subqueries, as [`Write::holders`] finds them, and the keys that its joins merge
     /// against `catalog`, as [`Write::keys`] finds them, all three from the one reading of
-    /// its scopes. A CTE is matched by its name under the dialect.
-    pub fn of<'q>(sql: &str, query: &'q Expression, catalog: &Catalog, dialect: Dialect, defaults: &[Name]) -> Reach {
-        let sql: Vec<char> = sql.chars().collect();
-        let root = build_scope(query);
+    /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
+    /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
+    /// path for path, else from its own scopes: each scope but the root, a table function's
+    /// and a branch that is itself a set operation, a CTE placed at its name, any other
+    /// step at the `SELECT` that opens it, the nearest before the first column, alias or
+    /// relation name that its own scope, or its first branch's, writes, not inside
+    /// parentheses that close before that name; each with its columns, as [`named`] gives
+    /// them under the CTEs that its scope sees.
+    pub fn of<'q>(
+        piece: &str,
+        query: &'q Expression,
+        tree: Option<(&str, &Expression)>,
+        catalog: &Catalog,
+        dialect: Dialect,
+        defaults: &[Name],
+    ) -> Reach {
+        let (sql, root) = (piece.chars().collect::<Vec<char>>(), build_scope(query));
         let all = scopes(&root, &sql, dialect);
+        // A piece without a step has no scope but its root: its statement is neither scoped
+        // nor tokenized for steps.
+        let tree = tree.filter(|_| all.len() > 1);
+        let (text, tree) = tree.map_or((piece, None), |(text, tree)| (text, Some(build_scope(tree))));
+        let (statement, tokens) =
+            (text.chars().collect::<Vec<char>>(), LazyCell::new(|| dialect.tokens(text).unwrap_or_default()));
+        let starts = Place::starts(&statement);
+        // The `SELECT` that opens the scope whose first name is at `offset`.
+        let opens = |offset: usize| {
+            let mut depth = 0;
+            let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
+            let mut found = before.filter(|token| {
+                depth += nesting(token);
+                depth >= 0 && token.token_type == TokenType::Select
+            });
+            found.next().map(|token| token.span.start)
+        };
+        let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
+            let kinds =
+                [("ctes", "cte"), ("derived", "derived_table"), ("subqueries", "subquery"), ("branches", "branch")];
+            // A branch that is itself a set operation, as `a union b union c` holds `a union b`,
+            // is no step: its own branches are.
+            let (_, kind) = (kinds.into_iter())
+                .find(|(scoped, _)| Some(*scoped) == scope_steps(&path).last().map(|step| step.1))
+                .filter(|(_, kind)| *kind != "branch" || scope.union_scopes.is_empty())?;
+            let first = std::iter::successors(Some(scope), |scope| scope.union_scopes.first()).last()?;
+            let written = match query_of(first) {
+                Expression::Subquery(subquery) => &subquery.this,
+                query => query,
+            };
+            let at = if kind == "cte" { first_name(&scope.expression) } else { first_name(written).and_then(opens) };
+            let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
+            let ctes = scope.cte_sources.values().filter_map(|source| match &source.expression {
+                Expression::Cte(cte) => Some(&**cte),
+                _ => None,
+            });
+            let columns = named(query_of(scope), &ctes.collect::<Vec<_>>(), &statement, catalog, dialect, defaults);
+            let (place, columns) = (at.map(|at| Place::at(&starts, at).to_string()), columns.unwrap_or_default());
+            Some(Step { kind, name, place, at, scope: path, columns })
+        };
+        let stated = tree.as_ref().map(|root| scopes(root, &statement, dialect));
+        let steps = Step::merged(stated.unwrap_or_else(|| all.clone()).into_iter().filter_map(step).collect());
         let relations = Write::relations(&all, &sql, query, dialect, defaults);
         let limited = |select: &Select| {
             select.limit.is_some() || select.offset.is_some() || select.fetch.is_some() || select.top.is_some()
@@ -630,30 +739,72 @@ impl Reach {
             }
         }
         let limited = query.dfs().any(|node| matches!(node, Expression::Select(select) if limited(select)));
-        let (order, lineage) = (Vec::new(), Vec::new());
-        Reach { relations, limited: limited || outermost, outermost, filtering, read, order, holders, keys, lineage }
+        let (order, lineage, limited, scoped) = (Vec::new(), Vec::new(), limited || outermost, None);
+        Reach { relations, limited, outermost, filtering, read, order, holders, keys, steps, dialect, lineage, scoped }
     }
 
     /// This reach with the places of the output columns, whose projections `order`
-    /// gives, and the engine's lineage of each against `schema`, read from `text`, the
-    /// text that the engine reads for the piece; none where the engine gives none; for a
+    /// gives, and the engine's lineage of each against `schema`, read from the text that
+    /// the engine reads for `sql`, the piece's; none where the engine gives none; for a
     /// query that holds an `INTERSECT` or an `EXCEPT`, a key that a join merges, or a
     /// subquery in a CTE's or a derived table's select list, as its holders say, and for
-    /// no other.
-    pub fn with_lineage(mut self, text: &str, order: &[usize], schema: &ValidationSchema, dialect: Dialect) -> Reach {
+    /// no other. With `paths`, the piece's query, where its answer gives paths, and where
+    /// it has a step: the scopes of the query that the engine reads, the piece's where that
+    /// text is `sql`, prepared once as the engine prepares a query for its lineage, its
+    /// branches in parentheses read without them, which the engine would wrap in a derived
+    /// table of its own; none where the preparation fails.
+    pub fn with_lineage(
+        mut self,
+        sql: &str,
+        paths: Option<&Expression>,
+        order: &[usize],
+        schema: &ValidationSchema,
+        dialect: Dialect,
+    ) -> Reach {
         self.order = order.to_vec();
         let held = self.holders.iter().any(|(_, holder)| matches!(holder, Some(Holder::Column(..))));
-        if !(self.filtering || held || self.keys.as_ref().is_some_and(|keys| !keys.is_empty())) {
+        let gated = self.filtering || held || self.keys.as_ref().is_some_and(|keys| !keys.is_empty());
+        let paths = paths.filter(|_| !self.steps.is_empty());
+        if !gated && paths.is_none() {
             return self;
         }
-        let schema = mapping_schema_from_validation_schema_with_dialect(schema, dialect.polyglot());
-        let read = Write::query(text, dialect).ok();
-        let lineage = |place| {
-            tracing::trace_span!("lineage_at_with_schema").in_scope(|| {
-                lineage_at_with_schema(place, read.as_ref()?, Some(&schema), Some(dialect.polyglot()), false).ok()
-            })
+        let (text, polyglot) = (dialect.polyglot_text(sql), dialect.polyglot());
+        let schema = mapping_schema_from_validation_schema_with_dialect(schema, polyglot);
+        let read = (gated || text != sql).then(|| Write::query(&text, dialect).ok()).flatten();
+        let bare = |branch: &mut Expression| match branch {
+            Expression::Subquery(subquery) if subquery.alias.is_none() => {
+                *branch = std::mem::replace(&mut subquery.this, Expression::Null(Null));
+            }
+            _ => {}
         };
-        self.lineage = order.iter().map(|&at| lineage(at)).collect();
+        let unwrapped = |mut node: Expression| {
+            match &mut node {
+                Expression::Union(set) => [&mut set.left, &mut set.right].map(bare),
+                Expression::Intersect(set) => [&mut set.left, &mut set.right].map(bare),
+                Expression::Except(set) => [&mut set.left, &mut set.right].map(bare),
+                _ => [(), ()],
+            };
+            Ok(node)
+        };
+        // Unaliased tables kept, unaliased subqueries aliased, set operations kept.
+        let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);
+        let tables = tables.with_normalize_set_operation_subqueries(false).with_dialect(polyglot);
+        let columns = QualifyColumnsOptions::new().with_allow_partial(true).with_dialect(polyglot);
+        let prepared = paths.and_then(|query| if text == sql { Some(query) } else { read.as_ref() });
+        self.scoped = prepared.and_then(|query| {
+            let query = transform_all(query.clone(), &unwrapped).ok()?;
+            let query = tracing::trace_span!("qualify_tables").in_scope(|| qualify_tables(query, &tables));
+            let mut query =
+                tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, &schema, &columns)).ok()?;
+            tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(&schema)));
+            Some(build_scope(&query))
+        });
+        let lineage = |place| {
+            tracing::trace_span!("lineage_at_with_schema")
+                .in_scope(|| lineage_at_with_schema(place, read.as_ref()?, Some(&schema), Some(polyglot), false).ok())
+        };
+        // The engine's lineage only where the rules take it.
+        self.lineage = order.iter().filter(|_| gated).map(|&at| lineage(at)).collect();
         self
     }
 
@@ -728,19 +879,6 @@ impl Reach {
             }
             _ => None,
         };
-        // A step copies when its own expression is a column, aliased or not.
-        let expressed = |node: &LineageNode| {
-            let mut expression = &node.expression;
-            loop {
-                expression = match expression {
-                    Expression::Alias(alias) => &alias.this,
-                    Expression::Paren(paren) => &paren.this,
-                    Expression::Annotated(annotated) => &annotated.this,
-                    Expression::Column(_) => return Kind::Copy,
-                    _ => return Kind::Derive,
-                };
-            }
-        };
         // The kinds of the left and right sides of the key merged into the column of
         // `node`, with the right's relation or CTE: the outermost `SELECT`'s, at the root,
         // or those of the CTE or derived table that its step names; none for no key, and
@@ -786,8 +924,9 @@ impl Reach {
             let sides = sides(node, root)?;
             // A merge's own expression holds its `COALESCE`, which its sides' kinds replace;
             // an expression around the key derives.
-            let own = sides
-                .map_or(own.max(expressed(node)), |(_, _, key)| if key.computed { own.max(Kind::Derive) } else { own });
+            let own = sides.map_or(own.max(expressed(&node.expression)), |(_, _, key)| {
+                if key.computed { own.max(Kind::Derive) } else { own }
+            });
             if leaf(node).as_ref() == Some(parent) {
                 let reference = if crossed { own } else { kind };
                 reached.push(through.map_or(reference, |through| through.max(reference)));
@@ -802,6 +941,183 @@ impl Reach {
         }
         Some(reached.into_iter().min().unwrap_or(kind))
     }
+
+    /// The paths through which `parent`, which a reference of the engine reads, reaches the
+    /// output column at `place`, from the scopes of the query prepared for paths: for a
+    /// projection's reference, each route down from that output column, through the
+    /// columns that each select item reads, the first column of a scalar subquery in it,
+    /// and a set operation's branches at its position, to the parent; each path the hops
+    /// of its route from the parent, one per column of a step, of the kind with which the
+    /// column is reached: its item's own, as [`expressed`] reads it, rows from the branch
+    /// that filters an `INTERSECT` or an `EXCEPT`, else copy, or the strongest of those
+    /// through a scope below it that is no step. For a use's reference, `used`
+    /// gives the path of its clause's scope and the offset of the reference: each route down
+    /// from the column that the clause writes there, or, with no offset, from the first
+    /// column of each subquery that the scope holds; then, where the scope is a step, a hop
+    /// `rows` to each of its columns through which the output column's value comes, and the
+    /// rest of that route, else to the step's rows, then those of the scope whose clause
+    /// holds a subquery, in turn. A route visits a column once, and one through no step is
+    /// no path. No path where the query has no step; none where the preparation failed, no
+    /// column is at the reference's offset, no route reaches the parent, or one search
+    /// follows more than [`ROUTES`] reads, each from a column to what it reads, once however
+    /// often its item reads it, or the reference gives more than [`ROUTES`] paths.
+    pub fn paths(&self, place: usize, parent: &End, used: Option<(&str, Option<usize>)>, catalog: &Catalog) -> Paths {
+        // A query is prepared for paths only where it has a step.
+        let Some(root) = self.scoped.as_ref() else { return self.steps.is_empty().then(Vec::new) };
+        // The prepared query's text is not kept: its scopes are known by their paths alone.
+        let all = scopes(root, &[], self.dialect);
+        let scope = |path: &str| all.iter().find(|(other, ..)| other == path).map(|(_, scope, _)| *scope);
+        let step = |path: &str| self.steps.iter().position(|step| step.scope == path);
+        let column = |step: usize, at: usize| self.steps[step].columns.get(at).cloned().flatten();
+        // What `column` of the scope at `path` reads, through the source that qualifies it
+        // there or in a scope that holds it: a scope's column, by its path and its position,
+        // or whether it is the parent, its position by the names of the step that the scope is.
+        let resolve = |path: &str, column: &Column| -> Result<(String, usize), bool> {
+            let (source, column) = (&column.table.as_ref().ok_or(false)?.name, &column.name.name);
+            let mut holders = std::iter::successors(Some(path), |path| Some(path.rsplit_once('.')?.0));
+            let read = holders.find_map(|holder| scope(holder)?.sources.get(source)).ok_or(false)?;
+            let body = match &read.expression {
+                Expression::Table(table) if read.kind == SourceKind::Table => {
+                    let parts = [&table.catalog, &table.schema].into_iter().flatten().chain([&table.name]);
+                    let relation = parts.map(|part| part.name.as_str()).collect::<Vec<_>>().join(".");
+                    let end = End::of(&relation, column, &self.relations, catalog).ok().flatten();
+                    return Err(end.as_ref() == Some(parent));
+                }
+                Expression::Subquery(subquery) => &subquery.this,
+                body => body,
+            };
+            let (path, ..) = all.iter().find(|(_, scope, _)| same(&scope.expression, body)).ok_or(false)?;
+            let columns = step(path).map(|step| &self.steps[step].columns).ok_or(false)?;
+            let at = columns.iter().position(|named| named.as_ref().is_some_and(|named| named.reported_as(column)));
+            at.map(|at| (path.clone(), at)).ok_or(false)
+        };
+        // What the column at `at` of the scope at `path` reads, each with the kind with
+        // which it gives the column, once however often its item reads it.
+        let reads = |path: &str, at: usize| {
+            let Some(found) = scope(path) else { return BTreeSet::new() };
+            let Expression::Select(select) = query_of(found) else {
+                let kind = |branch| if filters(found, branch) { Kind::Rows } else { Kind::Copy };
+                let branches = (0..found.union_scopes.len()).map(|at| format!("{path}.branches[{at}]"));
+                return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect();
+            };
+            let Some(item) = select_list(select).nth(at) else { return BTreeSet::new() };
+            let read = walk_in_scope(item, false).filter_map(|node| match node {
+                Expression::Column(column) => Some(resolve(path, column)),
+                Expression::Subquery(subquery) => {
+                    let at = found.subquery_scopes.iter().position(|scope| same(&scope.expression, &subquery.this))?;
+                    Some(Ok((format!("{path}.subqueries[{at}]"), 0)))
+                }
+                _ => None,
+            });
+            read.map(|read| (read, expressed(item))).collect::<BTreeSet<_>>()
+        };
+        // Each route from what `from` reads, a column or the parent, to the parent, or,
+        // `within` the path of a scope, to one of its columns: its hops from the parent's
+        // side, and the position of the column reached; none past [`ROUTES`] reads, each
+        // from a column to one that it reads.
+        let routes = |from: Result<(String, usize), bool>, within: Option<&str>| {
+            let (mut pending, mut found) = (vec![(from, Vec::new(), Vec::new())], Vec::new());
+            for _ in 0..ROUTES {
+                let Some((read, hops, mut seen)) = pending.pop() else { return Some(found) };
+                match read {
+                    Ok((path, at)) if within == Some(path.as_str()) => found.push((hops, at)),
+                    Ok((path, at)) if !seen.contains(&(path.clone(), at)) => {
+                        seen.push((path.clone(), at));
+                        for (read, kind) in reads(&path, at) {
+                            let mut hops: Vec<Hop> = hops.clone();
+                            hops.splice(0..0, step(&path).map(|step| Hop { step, column: column(step, at), kind }));
+                            // A scope that is no step, a branch that is itself a set operation,
+                            // gives its kind to the hop of the step that holds it.
+                            hops.iter_mut().take(1).for_each(|hop| hop.kind = hop.kind.max(kind));
+                            pending.push((read, hops, seen.clone()));
+                        }
+                    }
+                    Err(true) if within.is_none() => found.push((hops, 0)),
+                    _ => {}
+                }
+            }
+            pending.is_empty().then_some(found)
+        };
+        let child = ("root".to_string(), self.order[place]);
+        // The routes down from the output column, or from the column that a use's clause
+        // writes, else from the first column of each subquery that its scope holds.
+        let starts = match used {
+            None => vec![Ok(child.clone())],
+            Some((path, Some(at))) => {
+                let written = root.expression.dfs().find_map(|node| match node {
+                    Expression::Column(column) if first_name(node) == Some(at) => Some(column),
+                    _ => None,
+                });
+                vec![resolve(path, written?)]
+            }
+            Some((path, None)) => {
+                let subqueries = 0..scope(path).map_or(0, |scope| scope.subquery_scopes.len());
+                subqueries.map(|at| Ok((format!("{path}.subqueries[{at}]"), 0))).collect()
+            }
+        };
+        let below = starts.into_iter().map(|start| routes(start, None)).collect::<Option<Vec<_>>>()?.concat();
+        // Then, where a use's scope is a step, `rows` to each of its columns through which
+        // the output column's value comes, then the rest of that route; else to the step's
+        // rows, and from a subquery's to those of the scope whose clause holds it, in turn.
+        let holders = std::iter::successors(Some(used.map_or("root", |(path, _)| path)), |holder| {
+            scope_steps(holder).last().filter(|(_, kind, _)| *kind == "subqueries").map(|(parent, ..)| parent)
+        });
+        let (mut tail, mut above) = (Vec::new(), None);
+        for (holder, index) in holders.map_while(|holder| Some((holder, step(holder)?))) {
+            let rows =
+                |at: Option<usize>| Hop { step: index, column: at.and_then(|at| column(index, at)), kind: Kind::Rows };
+            let reached = routes(Ok(child.clone()), Some(holder))?;
+            if !reached.is_empty() {
+                above = Some(reached.iter().map(|(up, at)| [&tail[..], &[rows(Some(*at))], up].concat()).collect());
+                break;
+            }
+            tail.push(rows(None));
+        }
+        let above: Vec<Vec<Hop>> = above.unwrap_or_else(|| vec![tail]);
+        let paths = below.iter().flat_map(|(down, _)| above.iter().map(move |up| [&down[..], up].concat()));
+        (1..=ROUTES).contains(&(below.len() * above.len())).then(|| paths.filter(|path| !path.is_empty()).collect())
+    }
+}
+
+/// The kind with which a step's own `expression` gives its column: copy for a column,
+/// aliased or not, derive for anything else.
+fn expressed(mut expression: &Expression) -> Kind {
+    loop {
+        expression = match expression {
+            Expression::Alias(alias) => &alias.this,
+            Expression::Paren(paren) => &paren.this,
+            Expression::Annotated(annotated) => &annotated.this,
+            Expression::Column(_) => return Kind::Copy,
+            _ => return Kind::Derive,
+        };
+    }
+}
+
+/// The offset of the first name, a column, a relation or an alias, a CTE's own included,
+/// that `query` writes in its own scope; none where it writes none.
+fn first_name(query: &Expression) -> Option<usize> {
+    let names = walk_in_scope(query, false).filter_map(|node| match node {
+        Expression::Cte(cte) => cte.alias.span,
+        Expression::Column(column) => column.span.or(column.name.span),
+        Expression::Table(table) => table.name.span,
+        Expression::Alias(alias) => alias.alias.span,
+        _ => None,
+    });
+    names.map(|span| span.start).min()
+}
+
+/// Whether the branch at `branch` of the set operation that is the scope `set` filters
+/// its rows: the second of an `INTERSECT` or an `EXCEPT`.
+fn filters(set: &Scope, branch: usize) -> bool {
+    branch == 1 && matches!(query_of(set), Expression::Intersect(_) | Expression::Except(_))
+}
+
+/// Whether the queries `one` and `other`, of the engine's scopes, are one: equal, an
+/// equality that leaves out where names are written, and with the first name of each of
+/// their nodes at one place, which tells apart two queries written alike: two CTEs by
+/// their names, two set operations by their branches'.
+fn same(one: &Expression, other: &Expression) -> bool {
+    one == other && one.dfs().zip(other.dfs()).all(|(one, other)| first_name(one) == first_name(other))
 }
 
 /// Every scope of `root`, the engine's scopes of a query, with its path as the engine
@@ -817,20 +1133,25 @@ fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &
             ("branches", &scope.union_scopes),
             ("udtfs", &scope.udtf_scopes),
         ];
-        // A derived table's scope keeps its query, which the source that names it holds.
-        let derived = |child: &Scope| {
-            scope.sources.values().find_map(|source| match &source.expression {
-                Expression::Subquery(subquery) if subquery.this == child.expression => {
-                    Name::of(subquery.alias.as_ref()?, sql, dialect)
-                }
+        // A derived table's scope keeps its query, which the source that names it holds,
+        // and the places of its names, which tell apart two equal queries; two that write
+        // none are told apart by their order, their aliases' as their scopes'.
+        let derived = |at: usize, child: &Scope| {
+            let twins =
+                scope.derived_table_scopes[..at].iter().filter(|other| same(&other.expression, &child.expression));
+            let named = scope.sources.values().filter_map(|source| match &source.expression {
+                Expression::Subquery(subquery) if same(&subquery.this, &child.expression) => subquery.alias.as_ref(),
                 _ => None,
-            })
+            });
+            let mut named: Vec<_> = named.collect();
+            named.sort_by_key(|alias| alias.span.map(|span| span.start));
+            Name::of(named.get(twins.count())?, sql, dialect)
         };
         for (kind, children) in kinds {
             pending.extend(children.iter().enumerate().map(|(at, child)| {
                 let owner = match (kind, &child.expression) {
                     ("ctes", Expression::Cte(cte)) => Name::of(&cte.alias, sql, dialect),
-                    ("derived", _) => derived(child),
+                    ("derived", _) => derived(at, child),
                     ("branches", _) => owner.clone(),
                     _ => None,
                 };

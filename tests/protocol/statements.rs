@@ -231,7 +231,13 @@ fn a_view_answers_as_its_bare_query() {
     let bare = &respond(&writes("snowflake", &[("t", query)]))[0];
     let view = &respond(&writes("snowflake", &[("t", &format!("create view t as {query}"))]))[0];
     assert!(!outline(bare).is_empty());
-    assert_eq!(view, bare);
+    // Alike but for the places of their steps, each in its own write's SQL.
+    let unplaced = |answer: &Value| {
+        let mut answer = answer.clone();
+        answer["steps"].as_array_mut().into_iter().flatten().for_each(|step| step["place"] = Value::Null);
+        answer
+    };
+    assert_eq!(unplaced(view), unplaced(bare));
 }
 
 #[test]

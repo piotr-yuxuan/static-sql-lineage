@@ -73,8 +73,8 @@ impl Request {
         if let Some(id) = repeated(self.writes.iter().map(|write| &write.id)) {
             return Err(format!("two writes have the id {id:?}"));
         }
-        let answers = (self.writes.iter().zip(targets))
-            .map(|(write, target)| catalog.answer(write, target, dialect, &defaults))
+        let answers = (self.writes.into_iter().zip(targets))
+            .map(|(write, target)| catalog.answer(&Write { paths: true, ..write }, target, dialect, &defaults))
             .collect();
         Ok(Response { protocol: self.protocol, answers })
     }
