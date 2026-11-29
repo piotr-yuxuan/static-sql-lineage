@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use polyglot_sql::expressions::{Expression, Identifier, TableRef, UseKind};
 use polyglot_sql::optimizer::normalize_identifiers::normalize_identifier;
-use polyglot_sql::parse_one;
+use polyglot_sql::{TokenType, parse_one};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::dialect::Dialect;
@@ -29,6 +29,15 @@ impl Name {
             Ok([name]) => Ok(name.clone()),
             _ => Err(format!("{text:?} is not one identifier")),
         }
+    }
+
+    /// The text of `text` before its last dot under the dialect, and the text after it; none
+    /// for a text with no dot.
+    pub fn split(text: &str, dialect: Dialect) -> Option<(String, String)> {
+        let tokens = dialect.tokens(text).unwrap_or_default();
+        let dot = &tokens[tokens.iter().rposition(|token| token.token_type == TokenType::Dot)?];
+        let chars: Vec<char> = text.chars().collect();
+        Some((chars[..dot.span.start].iter().collect(), chars[dot.span.end..].iter().collect()))
     }
 
     /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it; none for
