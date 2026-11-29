@@ -199,7 +199,7 @@ impl fmt::Display for Place {
 /// defaults that it is read against.
 pub struct Sql<'a> {
     pub chars: Vec<char>,
-    catalog: &'a Catalog,
+    pub catalog: &'a Catalog,
     pub dialect: Dialect,
     defaults: &'a [Name],
 }
@@ -1285,7 +1285,7 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
 
 /// The sources of `select`: those of its `FROM`, then the table of each join, with the
 /// join's place.
-fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
+pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
     let froms = select.from.iter().flat_map(|from| &from.expressions).map(|source| (None, source));
     froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
 }
@@ -1305,7 +1305,7 @@ pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = 
 }
 
 /// The identifier by which `table` is known in its query: its alias, else its name.
-fn known_by(table: &TableRef) -> &Identifier {
+pub fn known_by(table: &TableRef) -> &Identifier {
     table.alias.as_ref().unwrap_or(&table.name)
 }
 
@@ -1318,7 +1318,7 @@ fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
 }
 
 /// The query of `scope`, that of its CTE for a CTE's.
-fn query_of(scope: &Scope) -> &Expression {
+pub fn query_of(scope: &Scope) -> &Expression {
     match &scope.expression {
         Expression::Cte(cte) => &cte.this,
         query => query,
@@ -1344,7 +1344,7 @@ pub fn merges_keys(join: &Join) -> bool {
 }
 
 /// Whether `join` is `NATURAL`, which merges the columns that both its sides have.
-fn natural(join: &Join) -> bool {
+pub fn natural(join: &Join) -> bool {
     matches!(join.kind, JoinKind::Natural | JoinKind::NaturalLeft | JoinKind::NaturalRight | JoinKind::NaturalFull)
 }
 
