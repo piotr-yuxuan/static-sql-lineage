@@ -176,11 +176,11 @@ impl Graph {
     pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
         let (depends, _) = Graph::dependencies(writes.iter());
         let mut next = vec![Vec::new(); writes.len()];
-        for (at, needs) in depends.into_iter().enumerate() {
+        for (at, depended) in depends.into_iter().enumerate() {
             if upstream {
-                next[at] = needs;
+                next[at] = depended;
             } else {
-                needs.into_iter().for_each(|need| next[need].push(at));
+                depended.into_iter().for_each(|other| next[other].push(at));
             }
         }
         let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; writes.len()]);
