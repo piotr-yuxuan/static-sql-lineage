@@ -180,7 +180,7 @@ cases! {
         let sql = "select k from s.t where k in (select k, a from s.t)";
         assert!(checked(Snowflake, KAB, sql).contains(&"E217".into()));
     };
-    #[ignore = "tobilg/polyglot#569: nowhere yet"]
+    #[ignore = "tobilg/polyglot#569: src/workaround.rs keys_a_side_lacks"]
     polyglot_569: for (key, valid) in [("id", true), ("amount", false), ("missing_column", false)] {
         let tables: &[(&str, &[&str])] = &[("orders", &["id", "amount"]), ("buyers", &["id"])];
         let sql = format!("select o.amount from orders o join buyers b using ({key})");

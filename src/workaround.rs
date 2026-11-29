@@ -4,7 +4,7 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier};
 use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
@@ -15,7 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::{blank, nestings, upper_words};
 use crate::write::{
-    Piece, Sql, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources, star_listed,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
+    star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -317,4 +318,35 @@ fn ends_apart_by_case<'a>(
         ends.extend(End::of_columns(known, &apart));
     }
     ends
+}
+
+/// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
+/// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
+/// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
+/// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
+/// unknown to [`named`], but for a relation unknown to the catalog, whose gap says so.
+pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
+    let (root, mut gaps) = (build_scope(query), Vec::new());
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
+            (ctes_in_scope(scope).collect(), Ok(Vec::new()));
+        for (at, source) in sources(select) {
+            let right = named(source, &ctes, sql);
+            // A side lacks a key, or its columns are unknown, its relation known.
+            let lacks = |key: &&Identifier| {
+                let name = Name::of(key, &sql.chars, sql.dialect);
+                [&left, &right]
+                    .into_iter()
+                    .any(|side| side.as_ref().map_or_else(Option::is_none, |columns| !columns.contains(&name)))
+            };
+            let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
+            gaps.extend(keys.iter().filter(lacks).map(|key| {
+                let detail = format!("{} of USING: a side lacks it, or its columns are unknown", key.name);
+                Gap::of(GapReason::UnresolvedReference, None, detail)
+            }));
+            left = [left, right].into_iter().collect::<Result<Vec<_>, _>>().map(|sides| sides.concat());
+        }
+    }
+    gaps
 }
