@@ -201,10 +201,10 @@ impl Command {
         Ok(lineage.walk(&from, upstream)?.printed(self.verb.parts().1.json))
     }
 
-    /// The write of `graph` whose id is `argument`, in brief, answered with every write that it
-    /// depends on, transitively, against `catalog`: as JSON, or one field per line, then its
-    /// answer as it displays, each step at its place in the file, then the words and the place of each of its clauses. Why not:
-    /// no script has that write.
+    /// The write of `graph` whose id is `argument`, in brief, answered with every write that
+    /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
+    /// its answer as it displays, each step at its place in the file, then the words and the
+    /// place of each of its clauses. Why not: no script has that write.
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let at = graph.writes.iter().position(|write| write.id == argument);
         let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
