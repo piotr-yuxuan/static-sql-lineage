@@ -93,8 +93,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   a write in which a derived table's column list renames a `*` while a `*` of the write
   reads such a join, give an `analysis_failed` gap and are not traced, where the Write
   entry maps the `*`'s columns in its order: polyglot-sql expands such a `*` with each
-  key at its first place. So does a CTE's column list over a set operation whose
-  branches are a `*`, in such a write. Class: a defect of the code.
+  key at its first place. A CTE's column list over a set operation whose branches are a
+  `*`, in such a write, gives the same gap. Class: a defect of the code.
 - `select * ilike '<pattern>'` whose pattern matches no column is answered with no column,
   no edge and no gap, since no column is selected; whether Snowflake accepts such a
   write is not checked here: as for the statements below, validating SQL is out of
