@@ -374,14 +374,14 @@ cases! {
         assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
         assert!(found.projections[0].upstream.iter().all(|r| r.path_transform_kind == Some(Transform::Direct)));
     };
-    // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery.
+    // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery: a use
+    // of that `WHERE`, in the outermost scope, reads it.
     #[ignore = "src/write.rs Write::holders, Reach::rows"]
     holding_clause: {
         let sql = "select k from s.t where k in (select x from s.u where s.u.a > 0)";
         let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
-        let outer = found.column_uses.iter().filter(|u| u.context == ColumnUseContext::Filter);
-        let outer = outer.filter(|u| u.scope_path == "root" || u.scope_path.contains("where"));
-        assert!(named(outer.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
+        let top = found.column_uses.iter().filter(|u| u.context == ColumnUseContext::Filter && u.scope_path == "root");
+        assert!(named(top.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
     #[ignore = "src/write.rs Reach::kind"]
@@ -410,7 +410,7 @@ cases! {
         let sql = "select p.[2020] from (select k, y, a from s.t) as src pivot (sum(a) for y in ([2020], [2021])) as p";
         assert_eq!(checked(TSQL, &[("s.t", &["k", "y", "a"])], sql), [""; 0]);
     };
-    // Under Snowflake `"s"` is the relation `s` and `s` the relation `S`: two sources.
+    // Under Snowflake `"s"` is the relation `s` and `s` the relation `S`: two relations.
     #[ignore = "src/answer.rs, a gap"]
     snowflake_quoted_relations_apart: {
         let found = analysis(Snowflake, &[("s", &["a"]), ("S", &["b"])], "select x.a, y.b from \"s\" x, s y");
