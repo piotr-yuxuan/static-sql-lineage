@@ -49,6 +49,9 @@ TIMEOUT_SECONDS = 900
 # The sizes whose times the growth compares.
 GROWTH = (1000, 6000)
 DIALECT = "duckdb"
+# The shapes read in another dialect: `wide` as SQL Server's tools write a layer of views,
+# each in a batch of its own, ended by GO.
+DIALECTS = {"wide": "tsql"}
 # The SQL of sql-server-samples, never its data, at one commit; and what trace, uses and
 # outline are given there, as docs/performance.md pins them.
 SAMPLES = "https://github.com/microsoft/sql-server-samples.git"
@@ -78,6 +81,8 @@ TPCDS = (
 COLUMNS = tuple("abcdefghijklmnopqrst")
 CTES = 4
 BRANCHES = 4
+# The base relations of the shape `wide`, of which each write joins a dozen.
+TABLES = 64
 # The smallest estate: the layers of the shape `mix` need ten writes.
 SMALLEST = 10
 # scripts/commands.py, found by this script's path, whether it runs or its tests load it.
@@ -114,6 +119,30 @@ def ctes(rng: random.Random, parent: str) -> str:
     return f"with {', '.join(links)} {single(rng, f't{CTES}')}"
 
 
+def refused(rng: random.Random, parent: str, refusable: bool) -> str:
+    """A query over `parent` with a key that a join merges and a subquery, which reads, one
+    write in two that are `refusable`, a column that `parent` lacks, so that the validation
+    refuses the write."""
+    column = "u" if refusable and rng.random() < 0.5 else rng.choice(COLUMNS)
+    query = f"select {projection(rng, ('x', 'y'))} from {parent} x join {parent} y using (a)"
+    return f"{query} where x.b in (select z.{column} from {parent} z)"
+
+
+def wide(rng: random.Random, raws: list[str]) -> str:
+    """A star join shaped like the views of the usability report's corpus B: a fact and
+    eleven dimensions, four of them through CTEs that filter by literals, under DISTINCT,
+    with a CASE."""
+    fact, *dims = rng.sample(raws, 12)
+    filtered = ", ".join(f"e{k} as (select a, b, c from {dims[k]} where c = 'k{k}')" for k in range(4))
+    joins = [f"left join {dims[n]} d{n} on d{n}.a = f.b" for n in range(4, 11)]
+    joins += [f"join e{k} on e{k}.a = f.{COLUMNS[3 + k]}" for k in range(4)]
+    items = [f"f.{column}" for column in COLUMNS[:10]] + [f"d{n}.c" for n in range(4, 11)]
+    items += ["case when e0.c = 'a' then d4.d when e1.c = 'b' then d5.e else d6.f end", "e0.c", "e1.c"]
+    projected = ", ".join(f"{item} as {column}" for item, column in zip(items, COLUMNS, strict=True))
+    joined = f"{fact} f {' '.join(joins)}"
+    return f"with {filtered} select distinct {projected} from {joined} where f.s is null and f.t = 1"
+
+
 def mix(rng: random.Random, i: int, names: list[str], raws: list[str]) -> str:
     """The write `i` of an estate shaped like a dbt project: staging, intermediate, marts."""
     staged, joining = 2 * len(names) // 5, 4 * len(names) // 5
@@ -133,6 +162,8 @@ SHAPES = {
         single(rng, rng.choice(raws + names[:i])) for _ in range(BRANCHES)
     ),
     "mix": mix,
+    "refused": lambda rng, i, names, raws: refused(rng, raws[0], names[i] != "last"),
+    "wide": lambda rng, i, names, raws: wide(rng, raws),
 }
 
 
@@ -143,18 +174,20 @@ def estate(shape: str, seed: int, size: int) -> dict[str, str]:
         raise ValueError(message)
     rng = random.Random(f"{shape} {seed}")
     names = [*(f"w{i:05}" for i in range(1, size)), "last"]
-    raws = [f"raw{i:03}" for i in range(size // 10)] if shape == "mix" else ["base"]
+    raws = [f"raw{i:03}" for i in range({"mix": size // 10, "wide": TABLES}.get(shape, 0))] or ["base"]
     written = list(zip(names, (SHAPES[shape](rng, i, names, raws) for i in range(size)), strict=True))
     columns = ", ".join(f"{column} int" for column in COLUMNS)
+    dialect = DIALECTS.get(shape, DIALECT)
+    end = ";\nGO\n" if dialect == "tsql" else ";\n"
     request = {
         "protocol": 1,
-        "dialect": DIALECT,
+        "dialect": dialect,
         "catalog": [{"relation": raw, "columns": list(COLUMNS)} for raw in raws],
         "writes": [{"id": n, "target": n, "sql": q} for n, q in written],
     }
     return {
         "tables.sql": "".join(f"create table {raw} ({columns});\n" for raw in raws),
-        "writes.sql": "".join(f"create view {n} as {q};\n" for n, q in written),
+        "writes.sql": "".join(f"create view {n} as {q}{end}" for n, q in written),
         "request.json": json.dumps(request) + "\n",
     }
 
@@ -278,11 +311,14 @@ def run(sizes: list[int]) -> None:
     rows = []
     for size in sizes:
         for shape in SHAPES:
-            directory = BENCH / str(size) / shape
-            write(directory, estate(shape, SEED, size))
-            label = {"shape": shape, "size": size, "dialect": DIALECT, "version": version}
-            paths, outline = ["tables.sql", "writes.sql"], f"writes.sql:{size}:1"
-            for way, argv, stdin in ways(DIALECT, paths, "last.a", outline, directory / "request.json"):
+            directory, files = BENCH / str(size) / shape, estate(shape, SEED, size)
+            write(directory, files)
+            dialect = DIALECTS.get(shape, DIALECT)
+            label = {"shape": shape, "size": size, "dialect": dialect, "version": version}
+            written = files["writes.sql"]
+            line = written.count("\n", 0, written.rindex("create view last")) + 1
+            paths, outline = ["tables.sql", "writes.sql"], f"writes.sql:{line}:1"
+            for way, argv, stdin in ways(dialect, paths, "last.a", outline, directory / "request.json"):
                 rows.append(measure(label, way, argv, directory, stdin))
     report(rows, BENCH / "results.json")
 
