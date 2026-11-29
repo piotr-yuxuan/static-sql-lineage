@@ -150,38 +150,39 @@ impl Answer {
         if replaces {
             return (answers.next().expect("a replace write is one piece"), true);
         }
-        let (mut edges, mut gaps, mut held) = (Vec::new(), Vec::new(), Vec::<Step>::new());
-        for mut piece in answers {
-            if piece.refusal.is_some() {
-                return (piece, false);
-            }
-            // Each hop's step among those of all the pieces.
-            let hops = piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten());
-            hops.for_each(|hop| hop.step += held.len());
-            edges.extend(piece.edges);
-            gaps.extend(piece.gaps);
-            held.extend(piece.steps);
-        }
-        let steps = Step::merged(held.clone());
-        for hop in edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
-            hop.step = steps.iter().position(|step| *step == held[hop.step]).expect("a step of a piece is merged");
-        }
-        // A contribute write's columns are its target's that its pieces map onto, in the
-        // target's order, or, the target unknown, a gap for it and those that the statement
-        // names; its edges are ordered by them, one per pair of columns, of the first kind.
+        // A contribute write's columns are its target's that its pieces map onto, or, the
+        // target unknown, a gap for it and those that the statement names.
         let known = catalog.get(target).map(|(_, columns)| columns);
-        gaps.extend(known.is_none().then(|| Gap::unknown(&found)));
-        let mapped = pieces.iter().flat_map(|piece| piece.columns.iter().flatten());
-        let columns: Vec<Name> = match known {
-            Some(known) => {
-                known.iter().filter(|column| mapped.clone().any(|other| other == *column)).cloned().collect()
+        let columns = Piece::target_columns(&pieces, known);
+        let (ends, gaps) = (End::of_columns(target, &columns), known.is_none().then(|| Gap::unknown(&found)));
+        let answer = Answer { columns: known.map(|_| columns), ..answer };
+        (answer.merged(answers, &ends, gaps.into_iter().collect()), false)
+    }
+
+    /// This answer, a contribute write's, with the edges, the gaps and the steps of its
+    /// pieces' `answers`, answered in turn, and its own `gaps`: each hop's step, one of its
+    /// piece's, mapped onto the merged steps, and the edges ordered by `ends`, those of the
+    /// target's columns, one per pair of columns, of the first kind; or the first refused
+    /// piece's answer, the pieces after it not answered.
+    pub fn merged(self, answers: impl Iterator<Item = Answer>, ends: &[End], mut gaps: Vec<Gap>) -> Answer {
+        let mut pieces = Vec::new();
+        for answer in answers {
+            if answer.refusal.is_some() {
+                return answer;
             }
-            None => mapped.cloned().collect(),
-        };
-        let ends = End::of_columns(target, &columns);
-        let placed = edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge));
-        let edges = Edge::ordered(placed.collect());
-        (Answer { columns: known.map(|_| columns), steps, edges, ..answer }.ended(gaps), false)
+            pieces.push(answer);
+        }
+        let steps = Step::merged(pieces.iter().flat_map(|piece| piece.steps.clone()).collect());
+        let mut edges = Vec::new();
+        for mut piece in pieces {
+            for hop in piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
+                hop.step =
+                    steps.iter().position(|step| *step == piece.steps[hop.step]).expect("a step of a piece is merged");
+            }
+            edges.extend(piece.edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge)));
+            gaps.extend(piece.gaps);
+        }
+        Answer { steps, edges: Edge::ordered(edges), ..self }.ended(gaps)
     }
 
     /// The answer to `piece`, one of `write`'s, whose target is `target`, which the statement

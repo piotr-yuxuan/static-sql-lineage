@@ -96,6 +96,20 @@ pub struct Piece {
     pub tree: Option<Expression>,
 }
 
+impl Piece {
+    /// The target's columns, `known`, onto which `pieces`, a contribute write's, map, in its
+    /// order; or, for an unknown target, those that the pieces name.
+    pub fn target_columns(pieces: &[Piece], known: Option<&[Name]>) -> Vec<Name> {
+        let mapped = pieces.iter().flat_map(|piece| piece.columns.iter().flatten());
+        match known {
+            Some(known) => {
+                known.iter().filter(|column| mapped.clone().any(|other| other == *column)).cloned().collect()
+            }
+            None => mapped.cloned().collect(),
+        }
+    }
+}
+
 /// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
 /// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
 /// the write spells it; its place in the write's SQL, none where its own scope writes no
