@@ -39,7 +39,8 @@ cases! {
     // holds its own `LIMIT` stays refused, as `docs/differences.md` says.
     a_view_whose_first_branch_is_parenthesised_is_read: {
         let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
-        for query in ["(select k, x from s) union all (select k, z from u)", "(\n  (select k, x from s) union all (select k, z from u)\n)"] {
+        let union = "(select k, x from s) union all (select k, z from u)";
+        for query in [union.to_string(), format!("(\n  {union}\n)")] {
             expect("snowflake", &format!("create or replace view t as {query}"), &expected);
             expect("tsql", &format!("create view t as {query}"), &expected);
         }
@@ -57,15 +58,19 @@ cases! {
             expect("snowflake", sql, &["s.k -> t.k copy", "s.x -> t.x copy"]);
         }
         let path = "tests/scripts/snowflake/06-clauses.sql";
-        let writes = [(1, "v1 <- s, u"), (2, "t2 <- s"), (3, "v3 <- s")].map(|(line, write)| format!("{path}:{line}:1 {write}"));
-        assert_eq!(lines(&["graph", "--dialect", "snowflake", path]), [&writes[..], &["skipped: 0".to_string()]].concat());
+        let writes = [(1, "v1 <- s, u"), (2, "t2 <- s"), (3, "v3 <- s")];
+        let writes = writes.map(|(line, write)| format!("{path}:{line}:1 {write}"));
+        let found = lines(&["graph", "--dialect", "snowflake", path]);
+        assert_eq!(found, [&writes[..], &["skipped: 0".to_string()]].concat());
     };
     // T-SQL's alias before its expression names its output column, as the Write entry does,
     // in a bare query, a view and `SELECT ... INTO`, a subquery's step placed at its `SELECT`.
     tsql_an_alias_before_its_expression_names_the_column: {
         let list = "k, Total = x + 1, [Top] = (select max(z) from u where u.k = s.k)";
-        let expected = ["s.k -> t.k copy", "s.x -> t.Total derive", "s.k -> t.[Top] rows", "u.k -> t.[Top] rows", "u.z -> t.[Top] derive"];
-        for sql in [format!("select {list} from s"), format!("create view t as select {list} from s"), format!("select {list} into t from s")] {
+        let top = ["s.k -> t.[Top] rows", "u.k -> t.[Top] rows", "u.z -> t.[Top] derive"];
+        let expected = [&["s.k -> t.k copy", "s.x -> t.Total derive"][..], &top].concat();
+        let into = format!("select {list} into t from s");
+        for sql in [format!("select {list} from s"), format!("create view t as select {list} from s"), into] {
             expect("tsql", &sql, &expected);
         }
         let answer = &respond(&writes("tsql", &[("t", &format!("select {list} from s"))]))[0];
