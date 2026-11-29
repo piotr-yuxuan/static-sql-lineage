@@ -1368,9 +1368,9 @@ fn name(expression: &Expression, sql: &[char], dialect: Dialect) -> Option<Name>
 }
 
 /// The target's columns that `identifiers`, parsed from `sql`, name, as `known`, the
-/// target's columns, spells them, or as `sql` does when the target is unknown; or, for no
-/// identifier, every column of the target, unknown with it. Refused when one does not
-/// read as a name, is named twice, or the target lacks one.
+/// target's columns, spells them, or as `sql` does when the target is unknown or lacks
+/// one; or, for no identifier, every column of the target, unknown with it. Refused when
+/// one does not read as a name, or is named twice.
 fn columns<'a>(
     identifiers: impl IntoIterator<Item = &'a Identifier>,
     known: Option<&[Name]>,
@@ -1388,11 +1388,8 @@ fn columns<'a>(
         return Ok(known.map(<[Name]>::to_vec));
     }
     let Some(known) = known else { return Ok(Some(named)) };
-    let found = named.iter().map(|name| {
-        let column = known.iter().find(|column| *column == name).cloned();
-        column.ok_or_else(|| refused(format!("the target has no column {name}")))
-    });
-    found.collect::<Result<_, _>>().map(Some)
+    let found = named.into_iter().map(|name| known.iter().find(|column| **column == name).cloned().unwrap_or(name));
+    Ok(Some(found.collect()))
 }
 
 /// The names of `columns`, the column list of the view `view`, read from the tokens of
