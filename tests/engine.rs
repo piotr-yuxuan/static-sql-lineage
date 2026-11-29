@@ -214,7 +214,7 @@ cases! {
         let found = analysis(Snowflake, tables, &format!("{cte} z from \"c\""));
         assert!(found.projections[0].upstream.iter().all(|r| r.source_kind != SourceKind::Cte));
     };
-    #[ignore = "tobilg/polyglot#577"]
+    #[ignore = "tobilg/polyglot#577: src/workaround.rs equals_aliased"]
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
         assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");

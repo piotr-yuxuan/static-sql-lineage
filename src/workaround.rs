@@ -4,6 +4,8 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
+use polyglot_sql::expressions::{Alias, Expression};
+use polyglot_sql::traversal::transform_all;
 use polyglot_sql::{Token, TokenType};
 
 use crate::dialect::Dialect;
@@ -77,4 +79,32 @@ pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], dialect: Di
         let Some(end) = end else { continue };
         blank(chars, tokens[at].span.start..tokens[end].span.end);
     }
+}
+
+/// T-SQL's alias written before its expression, `<name> = <expression>` in a select list,
+/// which polyglot-sql reads as a comparison (tobilg/polyglot#577, row `polyglot_577`):
+/// `tree`, a piece's, or else `statement`, with each such item as `<expression> AS <name>`,
+/// `<name>` a column of one part and no variable, which `@` opens; `tree` itself where no
+/// item is one. A piece so rewritten is read from its generated text, as a view's is.
+pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
+    if dialect != Dialect::Tsql {
+        return tree;
+    }
+    let named = |item: Expression| {
+        let Expression::Eq(comparison) = &item else { return item };
+        let Expression::Column(column) = &comparison.left else { return item };
+        if column.table.is_some() || column.name.name.starts_with('@') {
+            return item;
+        }
+        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
+    };
+    let original = tree.clone().unwrap_or_else(|| statement.clone());
+    let rewritten = transform_all(original.clone(), &|node| match node {
+        Expression::Select(mut select) => {
+            select.expressions = select.expressions.into_iter().map(named).collect();
+            Ok(Expression::Select(select))
+        }
+        node => Ok(node),
+    });
+    rewritten.ok().filter(|rewritten| *rewritten != original).or(tree)
 }

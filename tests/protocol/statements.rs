@@ -60,6 +60,17 @@ cases! {
         let writes = [(1, "v1 <- s, u"), (2, "t2 <- s"), (3, "v3 <- s")].map(|(line, write)| format!("{path}:{line}:1 {write}"));
         assert_eq!(lines(&["graph", "--dialect", "snowflake", path]), [&writes[..], &["skipped: 0".to_string()]].concat());
     };
+    // T-SQL's alias before its expression names its output column, as the Write entry does,
+    // in a bare query, a view and `SELECT ... INTO`, a subquery's step placed at its `SELECT`.
+    tsql_an_alias_before_its_expression_names_the_column: {
+        let list = "k, Total = x + 1, [Top] = (select max(z) from u where u.k = s.k)";
+        let expected = ["s.k -> t.k copy", "s.x -> t.Total derive", "s.k -> t.[Top] rows", "u.k -> t.[Top] rows", "u.z -> t.[Top] derive"];
+        for sql in [format!("select {list} from s"), format!("create view t as select {list} from s"), format!("select {list} into t from s")] {
+            expect("tsql", &sql, &expected);
+        }
+        let answer = &respond(&writes("tsql", &[("t", &format!("select {list} from s"))]))[0];
+        assert_eq!(answer["steps"][0]["place"], "1:35");
+    };
     a_table_column_list_renames_its_outputs: assert_eq!(
         traced("snowflake", &[
             ("t", "create table t (kk int, \"Aa\" int) as select k, x + 1 from s"),
