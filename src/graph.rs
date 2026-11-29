@@ -84,10 +84,8 @@ impl Graph {
     /// The graph of `scripts`, their writes in reading order, and the catalog that their
     /// declarations give, each declared in reading order by [`Catalog::declare`], its finding
     /// among its script's at its place: a relation declared again, or one refused by the
-    /// catalog's rule. A write depends on every
-    /// write of each relation that it reads, other than its own target, and on the writes
-    /// of its own target before it. The strongly connected components of these
-    /// dependencies, found in one pass, come in order: among those whose dependencies are
+    /// catalog's rule. The strongly connected components of the writes' dependencies, as
+    /// [`Graph::dependencies`] finds them, found in one pass, come in order: among those whose dependencies are
     /// all ordered, the one with the earliest write next, its writes in reading order. A
     /// component of more than one write is a cycle, reported with its writes' targets; so
     /// is a relation with more than one replace write, with those writes.
@@ -109,17 +107,7 @@ impl Graph {
             writes.extend(script.writes);
             skipped += script.skipped;
         }
-        let mut by_target: HashMap<&RelationName, Vec<usize>> = HashMap::new();
-        for (at, write) in writes.iter().enumerate() {
-            by_target.entry(&write.target).or_default().push(at);
-        }
-        let writing = |relation: &RelationName| by_target.get(relation).into_iter().flatten().copied();
-        let depends: Vec<Vec<usize>> = (writes.iter().enumerate())
-            .map(|(at, write)| {
-                let read = write.reads.iter().filter(|relation| **relation != write.target).flat_map(writing);
-                read.chain(writing(&write.target).take_while(|&earlier| earlier < at)).collect()
-            })
-            .collect();
+        let (depends, by_target) = Graph::dependencies(writes.iter());
         let (component, components) = Search::components(&depends);
         // The dependencies of each component on the others, which it waits on.
         let mut waiting = vec![0; components.len()];
@@ -159,6 +147,26 @@ impl Graph {
         let order = sequence.iter().flat_map(|&at| &components[at]);
         let writes = order.map(|&at| slots[at].take().expect("each write in one component")).collect();
         (Graph { writes, findings, skipped }, catalog)
+    }
+
+    /// The dependencies of `writes`, each by its index: a write depends on every write of
+    /// each relation that it reads, other than its own target, and on the writes of its own
+    /// target before it; and the writes of each relation, from which they are found.
+    pub fn dependencies<'a>(
+        writes: impl Iterator<Item = &'a Scripted> + Clone,
+    ) -> (Vec<Vec<usize>>, HashMap<&'a RelationName, Vec<usize>>) {
+        let mut by_target: HashMap<&RelationName, Vec<usize>> = HashMap::new();
+        for (at, write) in writes.clone().enumerate() {
+            by_target.entry(&write.target).or_default().push(at);
+        }
+        let writing = |relation: &RelationName| by_target.get(relation).into_iter().flatten().copied();
+        let depends = (writes.enumerate())
+            .map(|(at, write)| {
+                let read = write.reads.iter().filter(|relation| **relation != write.target).flat_map(writing);
+                read.chain(writing(&write.target).take_while(|&earlier| earlier < at)).collect()
+            })
+            .collect();
+        (depends, by_target)
     }
 
     /// The graph as JSON, or as text: one line per write in migration order,
