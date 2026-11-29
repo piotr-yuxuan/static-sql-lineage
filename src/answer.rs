@@ -272,7 +272,7 @@ impl Answer {
                 return answer.ended(gaps);
             }
         };
-        let Some(order) = order(&analysis) else {
+        let Some(order) = workaround::unswapped(order(&analysis), piece, &sql, &query, &analysis) else {
             gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the analysis names other output columns"));
             return answer.ended(gaps);
         };

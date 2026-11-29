@@ -1216,7 +1216,7 @@ fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<(Na
 /// CTE among `ctes`, those in scope, gives its query's, and a relation of the catalog its
 /// columns, as the catalog spells them. A CTE with a list of columns, or a source with
 /// column aliases, leaves them unknown.
-fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
+pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let (mut query, mut ctes) = (query, ctes.to_vec());
     loop {
         let (with, inner) = match query {
