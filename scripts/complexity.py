@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: EUPL-1.2
-"""`complexity.py DIRECTORY`: the functions above McCabe's 10, closures counted, in the JSON
-that `rust-code-analysis-cli -m -O json -p src -o DIRECTORY` writes, as `make complexity` reads them."""
+"""The functions above McCabe's 10, closures counted, in rust-code-analysis-cli's JSON under argv[1]."""
 
 import json
 import re
@@ -9,15 +8,16 @@ from pathlib import Path
 
 
 def walk(space: dict, owner: str, file: str, figures: dict[str, int]) -> None:
-    """Record each function that `space` is or holds, at its larger figure if it is named twice,
-    under `owner`, its type without its generics."""
+    """Record each function that `space` is or holds, under `owner`, its type without generics."""
     kind, name = space.get("kind"), space.get("name") or ""
     inner = re.sub(r"<.*", "", name) if kind in ("impl", "trait") else owner
     for child in space.get("spaces", []):
         walk(child, inner, file, figures)
     if kind == "function" and name != "<anonymous>":
         key = f"{file} {owner}::{name}" if owner else f"{file} {name}"
-        figures[key] = max(figures.get(key, 0), int(space["metrics"]["cyclomatic"]["sum"]))
+        if key in figures:
+            raise ValueError(f"two functions are named {key}, which the list cannot tell apart")
+        figures[key] = int(space["metrics"]["cyclomatic"]["sum"])
 
 
 def listed(directory: Path) -> list[str]:

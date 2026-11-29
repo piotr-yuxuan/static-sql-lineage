@@ -120,18 +120,16 @@ def ctes(rng: random.Random, parent: str) -> str:
 
 
 def refused(rng: random.Random, parent: str, refusable: bool) -> str:
-    """A query over `parent` with a key that a join merges and a subquery, which reads, one
-    write in two that are `refusable`, a column that `parent` lacks, so that the validation
-    refuses the write."""
+    """A query over `parent` with a key that a join merges and a subquery, which reads, one write
+    in two that are `refusable`, a column that `parent` lacks, so that the validation refuses it."""
     column = "u" if refusable and rng.random() < 0.5 else rng.choice(COLUMNS)
     query = f"select {projection(rng, ('x', 'y'))} from {parent} x join {parent} y using (a)"
     return f"{query} where x.b in (select z.{column} from {parent} z)"
 
 
 def wide(rng: random.Random, raws: list[str]) -> str:
-    """A star join shaped like the views of the usability report's corpus B: a fact and
-    eleven dimensions, four of them through CTEs that filter by literals, under DISTINCT,
-    with a CASE."""
+    """A star join shaped like the views of the usability report's corpus B: a fact and eleven
+    dimensions, four of them through CTEs that filter by literals, under DISTINCT, with a CASE."""
     fact, *dims = rng.sample(raws, 12)
     filtered = ", ".join(f"e{k} as (select a, b, c from {dims[k]} where c = 'k{k}')" for k in range(4))
     joins = [f"left join {dims[n]} d{n} on d{n}.a = f.b" for n in range(4, 11)]
