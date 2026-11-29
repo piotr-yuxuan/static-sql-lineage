@@ -112,12 +112,12 @@ impl Catalog {
         // Where each wave starts, and for each write the number of the last wave that holds a
         // write that depends on it.
         let (mut waves, mut wanted) = (vec![0], vec![0; writes.len()]);
-        for (at, needs) in depends.iter().enumerate() {
+        for (at, depended) in depends.iter().enumerate() {
             let start = waves[waves.len() - 1];
-            if wanted[at] == waves.len() || needs.iter().any(|need| (start..at).contains(need)) {
+            if wanted[at] == waves.len() || depended.iter().any(|other| (start..at).contains(other)) {
                 waves.push(at);
             }
-            needs.iter().for_each(|&need| wanted[need] = waves.len());
+            depended.iter().for_each(|&other| wanted[other] = waves.len());
         }
         waves.push(writes.len());
         let mut answers = Vec::with_capacity(writes.len());
