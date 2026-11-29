@@ -36,7 +36,8 @@ cases! {
         expect("tsql", "create view t (kk, [Xx]) as select k, x from s", &["s.k -> t.kk copy", "s.x -> t.[Xx] copy"]);
     };
     // A view's first branch in parentheses is read, after `AS` as after dbt's `(`; one that
-    // holds its own `LIMIT` stays refused, as `docs/differences.md` says.
+    // holds its own `LIMIT`, `ORDER BY`, `WITH` or set operation stays refused, as
+    // `docs/differences.md` says, since without its parentheses it would mean another query.
     a_view_whose_first_branch_is_parenthesised_is_read: {
         let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
         let union = "(select k, x from s) union all (select k, z from u)";
@@ -44,8 +45,15 @@ cases! {
             expect("snowflake", &format!("create or replace view t as {query}"), &expected);
             expect("tsql", &format!("create view t as {query}"), &expected);
         }
-        let limited = "create view t as (select k, x from s limit 1) union all (select k, z from u)";
-        expect("snowflake", limited, &["refused unparsed"]);
+        for first in [
+            "select k, x from s limit 1",
+            "select k, x from s order by k",
+            "with w as (select k, x from s) select k, x from w",
+            "select k, x from s union select k, z from u",
+        ] {
+            let sql = format!("create view t as ({first}) union all (select k, z from u)");
+            expect("snowflake", &sql, &["refused unparsed"]);
+        }
     };
     // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script,
     // whose writes, a parenthesised branch's too, are read and none refused.
