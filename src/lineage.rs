@@ -55,11 +55,15 @@ impl<'w> Lineage<'w> {
         let (writes, declared): (Vec<_>, _) = (needed.iter().map(|&at| &graph.writes[at]).collect(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
-        let (mut answers, mut edges, mut found) = (Vec::new(), Vec::new(), HashMap::new());
-        for scripted in writes.iter().copied() {
-            let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
-            let answer =
-                catalog.answer(&Write { id, target, sql, paths }, scripted.target.clone(), dialect, &scripted.defaults);
+        let given: Vec<_> = (writes.iter())
+            .map(|scripted| {
+                let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
+                (Write { id, target, sql, paths }, scripted.target.clone(), scripted.defaults.as_slice())
+            })
+            .collect();
+        let answers = catalog.answers(&given, &Graph::dependencies(writes.iter().copied()).0, dialect);
+        let (mut edges, mut found) = (Vec::new(), HashMap::new());
+        for (scripted, answer) in writes.iter().zip(&answers) {
             for edge in &answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
                 if at == edges.len() {
@@ -69,7 +73,6 @@ impl<'w> Lineage<'w> {
                 known.kind = known.kind.min(edge.kind);
                 ids.push(scripted.id.clone());
             }
-            answers.push(answer);
         }
         let (refused, not_read) = (refused.collect(), not_read.collect());
         Lineage { writes, refused, not_read, answers, edges, declared, dialect }
