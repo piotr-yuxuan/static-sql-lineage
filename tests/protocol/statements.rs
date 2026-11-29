@@ -35,6 +35,17 @@ cases! {
             &["s.k -> t.kk copy", "s.x -> t.\"Xx\" copy"]);
         expect("tsql", "create view t (kk, [Xx]) as select k, x from s", &["s.k -> t.kk copy", "s.x -> t.[Xx] copy"]);
     };
+    // A view's first branch in parentheses is read, after `AS` as after dbt's `(`; one that
+    // holds its own `LIMIT` stays refused, as `docs/differences.md` says.
+    a_view_whose_first_branch_is_parenthesised_is_read: {
+        let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
+        for query in ["(select k, x from s) union all (select k, z from u)", "(\n  (select k, x from s) union all (select k, z from u)\n)"] {
+            expect("snowflake", &format!("create or replace view t as {query}"), &expected);
+            expect("tsql", &format!("create view t as {query}"), &expected);
+        }
+        let limited = "create view t as (select k, x from s limit 1) union all (select k, z from u)";
+        expect("snowflake", limited, &["refused unparsed"]);
+    };
     a_table_column_list_renames_its_outputs: assert_eq!(
         traced("snowflake", &[
             ("t", "create table t (kk int, \"Aa\" int) as select k, x + 1 from s"),

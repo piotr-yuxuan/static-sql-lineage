@@ -6,7 +6,13 @@
 
 use polyglot_sql::{Token, TokenType};
 
-use crate::script::blank;
+use crate::script::{blank, nestings};
+use crate::write::word;
+
+/// The words that a parenthesised branch of a set operation holds none of outside its own
+/// parentheses, for it to mean the same without them: a set operation's, the first four,
+/// then those of a query's own order, limit and CTEs.
+const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP", "WITH"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -23,4 +29,27 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
         from = token.span.end;
     }
     blank(chars, from..if tokens.is_empty() { 0 } else { chars.len() });
+}
+
+/// A `CREATE VIEW` whose query's first branch of a set operation is in parentheses, right
+/// after the view's `AS` or after a `(` that follows it, as dbt writes
+/// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
+/// in every dialect, taking that branch for the view's whole query (row
+/// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, with that branch's `(`
+/// and `)` as spaces, where a set operation's word follows its `)` and it holds none of
+/// [`HELD`] outside its own parentheses; else as it is, and the view stays refused.
+pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
+    let depths = nestings(tokens);
+    let upper: Vec<String> = tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect();
+    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
+    let Some(r#as) = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)) else { return };
+    let open = r#as + 1 + usize::from(words[r#as + 1..].starts_with(&["(", "("]));
+    let view = words[0] == "CREATE" && words[..r#as].contains(&"VIEW");
+    let branch = view && words[open..].starts_with(&["(", "SELECT"]);
+    let Some(close) = (open + 1..tokens.len()).find(|&at| depths[at] == depths[open]) else { return };
+    let held = (open + 1..close).any(|at| depths[at] == depths[open] + 1 && HELD.contains(&words[at]));
+    if branch && !held && HELD[..4].contains(words.get(close + 1).unwrap_or(&"")) {
+        blank(chars, tokens[open].span.start..tokens[open].span.end);
+        blank(chars, tokens[close].span.start..tokens[close].span.end);
+    }
 }
