@@ -178,8 +178,8 @@ impl Command {
     /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
     /// upstream for `trace`, over the lineage of the writes of `graph` that it needs against
     /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
-    /// column's relation, or the step's write's target, and, for `uses`, those that read it,
-    /// with every write that depends on one of them, transitively.
+    /// column's relation, or the step's write's target, and, for `uses`, those that read it
+    /// and every write that depends on one of them, transitively.
     pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
@@ -193,8 +193,8 @@ impl Command {
             let write = &graph.writes[at];
             write.target == *relation || !upstream && write.reads.contains(relation)
         });
-        let started = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
-        let lineage = Lineage::of(graph, started, catalog, self.dialect, matches!(from, Start::Step(..)));
+        let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
+        let lineage = Lineage::of(graph, from_writes, catalog, self.dialect, matches!(from, Start::Step(..)));
         Ok(lineage.walk(&from, upstream)?.printed(self.verb.parts().1.json))
     }
 

@@ -374,14 +374,14 @@ The writes that the walk needs are answered in migration order, each as protocol
 answers it, with its statement's text and the defaults in force there, against the
 catalog as the scripts' declarations give it and the writes before it change it: for
 `trace`, the writes that fill the column's relation, or, from a step, the writes that
-fill its write's target, and every write that one of them depends on, transitively; for `uses`, the writes that
-fill the column's relation and those that read it, or, from a step, the step's write and
-those that read its target, with every write that depends on one of them, transitively,
-and every write that one of all these writes depends on, transitively. No other write's
-answer could change what the walk prints. The walk follows the edges of these answers,
-one per pair of columns, where several writes give one pair the first of `copy`,
-`derive`, `rows` (R12), with the ids of those writes. Among these edges is every edge of
-the lineage that the walk can reach.
+fill its write's target, and every write that one of them depends on, transitively; for
+`uses`, the writes that fill the column's relation and those that read it, or, from a
+step, the step's write and those that read its target, with every write that depends on
+one of them, transitively, and every write that one of all these writes depends on,
+transitively. No other write's answer could change what the walk prints. The walk follows
+the edges of these answers, one per pair of columns, where several writes give one pair
+the first of `copy`, `derive`, `rows` (R12), with the ids of those writes. Among these
+edges is every edge of the lineage that the walk can reach.
 
 The walk goes from the column, `trace` from children to parents and `uses` from parents to
 children, breadth first: each column once, each edge once, at the depth of its first
