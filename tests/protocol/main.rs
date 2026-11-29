@@ -55,6 +55,18 @@ fn printed_json(arguments: &[&str]) -> Value {
     serde_json::from_str(&lines(arguments).join("\n")).expect("the output is JSON")
 }
 
+/// The lines that the command `name` prints for `argument`, a column or a write, in the
+/// scripts at `paths` in `dialect`.
+fn walked(name: &str, dialect: &str, argument: &str, paths: &[&str]) -> Vec<String> {
+    lines(&[&[name, "--dialect", dialect, argument], paths].concat())
+}
+
+/// What the command `name` gives for `column` in the scripts at `paths` in `dialect`, as
+/// JSON.
+fn traced(name: &str, dialect: &str, column: &str, paths: &[&str]) -> Value {
+    printed_json(&[&[name, "--dialect", dialect, "--json", column], paths].concat())
+}
+
 /// The binary's output for `input` on its standard input.
 fn answers(input: &[u8]) -> Output {
     fed(&mut binary(), input)
@@ -180,6 +192,12 @@ fn assert_refused(output: &Output, naming: &str) {
     assert!(output.stdout.is_empty(), "stdout: {}", String::from_utf8_lossy(&output.stdout));
     assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
     assert!(stderr.contains(naming), "stderr does not name {naming}: {stderr}");
+}
+
+/// Whether the binary refuses `request` as a whole, naming `naming`.
+#[track_caller]
+fn refused(request: &Value, naming: &str) {
+    assert_refused(&answers(request.to_string().as_bytes()), naming);
 }
 
 /// A usage error, in clap's form: status 2, nothing on standard output, and on standard

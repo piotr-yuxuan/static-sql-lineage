@@ -6,8 +6,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    answers, assert_refused, lacks, lines, outline, outlines, printed_json, request, request_in, respond, trace,
-    trace_in, traces, traces_in,
+    answers, lacks, lines, outline, outlines, refused, request, request_in, respond, trace, trace_in, traced, traces,
+    traces_in,
 };
 
 const CTE: &str = "with orders as (select id from raw.orders) select id from orders";
@@ -151,7 +151,7 @@ cases! {
     catalog_refused_contribute_as_unknown: lacks(&kept(), |line| line == "gap unknown_relation t -");
     catalog_unknown_relation: traces(&[], "select a from r", &["gap unknown_relation r -"]);
     catalog_columns_guessed: lacks(&trace(&[], "select a from r"), |line| line.starts_with("r.a "));
-    dialect_not_built: assert_refused(&answers(bigquery().to_string().as_bytes()), "bigquery");
+    dialect_not_built: refused(&bigquery(), "bigquery");
     dialect_generic_fallback: assert!(answers(bigquery().to_string().as_bytes()).stdout.is_empty());
     dialect_tsql_ignores_case: assert_eq!(ignoring_case(), ["[dbo].[Orders].[OrderId] -> t.orderid copy"]);
     dialect_tsql_delimited_as_exact: lacks(&ignoring_case(), |line| line.starts_with("refused"));
@@ -180,17 +180,12 @@ fn answer_unknown_star() {
 }
 
 /// The script of `catalog.declared-by-create-table`, read by the commands.
-const DECLARED: &str = "tests/scripts/snowflake/04-declared.sql";
-
-/// What `trace` gives for `column` in the script of `catalog.declared-by-create-table`.
-fn declared(column: &str) -> Value {
-    printed_json(&["trace", "--dialect", "snowflake", "--json", column, DECLARED])
-}
+pub(super) const DECLARED: &str = "tests/scripts/snowflake/04-declared.sql";
 
 #[test]
 fn catalog_declared_by_create_table() {
     for (column, declared_as) in [("t.a", "a"), ("t.\"B\"", "\"B\"")] {
-        let found = declared(column);
+        let found = traced("trace", "snowflake", column, &[DECLARED]);
         let edge = json!({
             "parent": {"relation": "s", "column": declared_as},
             "child": {"relation": "t", "column": declared_as},
@@ -206,7 +201,7 @@ fn catalog_declared_by_create_table() {
 fn catalog_declaration_as_a_write() {
     let targets = lines(&["graph", "--dialect", "snowflake", DECLARED]);
     assert!(!targets.iter().any(|line| line.split(' ').nth(1) == Some("s")), "{targets:?}");
-    let gaps = declared("t.a")["gaps"].clone();
+    let gaps = traced("trace", "snowflake", "t.a", &[DECLARED])["gaps"].clone();
     let unknown = |gap: &Value| gap["reason"] == "unknown_relation" && gap["relation"] == "s";
     assert!(!gaps.as_array().is_some_and(|gaps| gaps.iter().any(unknown)), "{gaps}");
 }

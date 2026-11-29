@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
-use crate::write::{Place, Reach, Write, nesting, word};
+use crate::write::{Place, Reach, Sql, Write, nesting, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -108,10 +108,10 @@ impl fmt::Display for Finding {
             Finding::NotRead { place, detail } => write!(formatter, "not_read: {place} {}", one_line(detail)),
             Finding::DeclaredTwice { place, relation } => write!(formatter, "declared_twice: {place} {relation}"),
             Finding::Cycle { writes, relations } => {
-                write!(formatter, "cycle: {} ({})", writes.join(", "), listing(relations))
+                write!(formatter, "cycle: {} ({})", listing(writes), listing(relations))
             }
             Finding::ReplacedTwice { relation, writes } => {
-                write!(formatter, "replaced_twice: {relation} ({})", writes.join(", "))
+                write!(formatter, "replaced_twice: {relation} ({})", listing(writes))
             }
         }
     }
@@ -224,15 +224,15 @@ impl Script {
                 });
                 let cut = stop.map(|stop| tokens.partition_point(|token| token.span.start < stop));
                 let cut = cut.filter(|&cut| from < cut && cut < to && opens(&tokens[cut]));
+                // The place in the file of an offset in the statement.
+                let at = |offset: usize| Place::at(&starts, start + offset);
                 // polyglot's message, at the place in the file where it stops, not in the window.
                 let detail = |error| match error {
-                    polyglot_sql::Error::Parse { message, start: at, .. } => {
-                        format!("{message}, at {}", Place::at(&starts, start + at))
+                    polyglot_sql::Error::Parse { message, start: offset, .. } => {
+                        format!("{message}, at {}", at(offset))
                     }
                     error => error.to_string(),
                 };
-                // The place in the file of an offset in the statement.
-                let at = |offset: usize| Place::at(&starts, start + offset);
                 match (cut, parsed) {
                     (Some(cut), _) => {
                         let head: String = chars[start..tokens[cut - 1].span.end].iter().collect();
@@ -321,7 +321,7 @@ impl Script {
                     let piece = Write::text(tree.as_ref(), text, dialect).ok()?;
                     let query = Write::query(&piece, dialect).ok()?;
                     let tree = tree.as_ref().map(|tree| (text, tree));
-                    Some(Reach::of(&piece, &query, tree, &self.catalog, dialect, &defaults))
+                    Some(Reach::of(&Sql::of(&piece, &self.catalog, dialect, &defaults), &query, tree))
                 })
                 .collect();
             let mut seen = HashSet::new();

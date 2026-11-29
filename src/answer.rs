@@ -11,9 +11,9 @@ use serde::Serialize;
 
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::{Edge, End};
-use crate::relation::{Name, RelationName, one_line};
-use crate::write::{Outputs, Piece, Reach, Step, Write};
+use crate::edge::{Edge, End, Hop};
+use crate::relation::{Name, RelationName, listing, one_line};
+use crate::write::{Outputs, Piece, Reach, Sql, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -26,6 +26,31 @@ pub struct Answer {
     pub edges: Vec<Edge>,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
+}
+
+impl fmt::Display for Answer {
+    /// The answer, a line for each of its parts: its columns, `-` for none; each step, its
+    /// kind, its name and its place; each edge, then each of its paths, a hop its step's name,
+    /// or its kind and its place, its column and its kind; each gap; and its refusal.
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
+        let place = |step: &Step| spelled(&step.place);
+        let steps =
+            self.steps.iter().map(|step| format!("step: {} {} {}", step.kind, spelled(&step.name), place(step)));
+        let hop = |hop: &Hop| {
+            let step = &self.steps[hop.step];
+            let named = step.name.as_ref().map_or_else(|| format!("{}@{}", step.kind, place(step)), Name::to_string);
+            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
+        };
+        let edges = self.edges.iter().flat_map(|edge| {
+            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
+            std::iter::once(format!("edge: {edge}")).chain(paths)
+        });
+        let gaps = self.gaps.iter().map(|gap| format!("gap: {gap}"));
+        let refusal = self.refusal.iter().map(|refusal| format!("refused: {refusal}"));
+        let lines = std::iter::once(columns).chain(steps).chain(edges).chain(gaps).chain(refusal);
+        formatter.write_str(&lines.collect::<Vec<_>>().join("\n"))
+    }
 }
 
 /// A place where an edge may be missing, and why.
@@ -125,38 +150,39 @@ impl Answer {
         if replaces {
             return (answers.next().expect("a replace write is one piece"), true);
         }
-        let (mut edges, mut gaps, mut held) = (Vec::new(), Vec::new(), Vec::<Step>::new());
-        for mut piece in answers {
-            if piece.refusal.is_some() {
-                return (piece, false);
-            }
-            // Each hop's step among those of all the pieces.
-            let hops = piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten());
-            hops.for_each(|hop| hop.step += held.len());
-            edges.extend(piece.edges);
-            gaps.extend(piece.gaps);
-            held.extend(piece.steps);
-        }
-        let steps = Step::merged(held.clone());
-        for hop in edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
-            hop.step = steps.iter().position(|step| *step == held[hop.step]).expect("a step of a piece is merged");
-        }
-        // A contribute write's columns are its target's that its pieces map onto, in the
-        // target's order, or, the target unknown, a gap for it and those that the statement
-        // names; its edges are ordered by them, one per pair of columns, of the first kind.
+        // A contribute write's columns are its target's that its pieces map onto, or, the
+        // target unknown, a gap for it and those that the statement names.
         let known = catalog.get(target).map(|(_, columns)| columns);
-        gaps.extend(known.is_none().then(|| Gap::unknown(&found)));
-        let mapped = pieces.iter().flat_map(|piece| piece.columns.iter().flatten());
-        let columns: Vec<Name> = match known {
-            Some(known) => {
-                known.iter().filter(|column| mapped.clone().any(|other| other == *column)).cloned().collect()
+        let columns = Piece::target_columns(&pieces, known);
+        let (ends, gaps) = (End::of_columns(target, &columns), known.is_none().then(|| Gap::unknown(&found)));
+        let answer = Answer { columns: known.map(|_| columns), ..answer };
+        (answer.merged(answers, &ends, gaps.into_iter().collect()), false)
+    }
+
+    /// This answer, a contribute write's, with the edges, the gaps and the steps of its
+    /// pieces' `answers`, answered in turn, and its own `gaps`: each hop's step, one of its
+    /// piece's, mapped onto the merged steps, and the edges ordered by `ends`, those of the
+    /// target's columns, one per pair of columns, of the first kind; or the first refused
+    /// piece's answer, the pieces after it not answered.
+    pub fn merged(self, answers: impl Iterator<Item = Answer>, ends: &[End], mut gaps: Vec<Gap>) -> Answer {
+        let mut pieces = Vec::new();
+        for answer in answers {
+            if answer.refusal.is_some() {
+                return answer;
             }
-            None => mapped.cloned().collect(),
-        };
-        let ends = End::of_columns(target, &columns);
-        let placed = edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge));
-        let edges = Edge::ordered(placed.collect());
-        (Answer { columns: known.map(|_| columns), steps, edges, ..answer }.ended(gaps), false)
+            pieces.push(answer);
+        }
+        let steps = Step::merged(pieces.iter().flat_map(|piece| piece.steps.clone()).collect());
+        let mut edges = Vec::new();
+        for mut piece in pieces {
+            for hop in piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
+                hop.step =
+                    steps.iter().position(|step| *step == piece.steps[hop.step]).expect("a step of a piece is merged");
+            }
+            edges.extend(piece.edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge)));
+            gaps.extend(piece.gaps);
+        }
+        Answer { steps, edges: Edge::ordered(edges), ..self }.ended(gaps)
     }
 
     /// The answer to `piece`, one of `write`'s, whose target is `target`, which the statement
@@ -172,19 +198,19 @@ impl Answer {
         defaults: &[Name],
     ) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
-        let sql = &piece.text;
-        let query = match Write::query(sql, dialect) {
+        let query = match Write::query(&piece.text, dialect) {
             Ok(query) => query,
             Err(refusal) => return answer.refused(refusal),
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
-        let reach = Reach::of(sql, &query, tree, catalog, dialect, defaults);
+        let sql = Sql::of(&piece.text, catalog, dialect, defaults);
+        let reach = Reach::of(&sql, &query, tree);
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
         let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
         let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).collect();
         let schema = catalog.schema(relations);
-        let text = dialect.polyglot_text(sql);
+        let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
         let errors: Vec<String> = (checked.errors.into_iter())
@@ -194,7 +220,7 @@ impl Answer {
         if !errors.is_empty() {
             return answer.refused(Refusal { reason: RefusalReason::Invalid, detail: errors.join("; ") });
         }
-        let outputs = match Write::outputs(sql, &query, piece.columns.as_deref(), catalog, dialect, defaults) {
+        let outputs = match Write::outputs(&sql, &query, piece.columns.as_deref()) {
             Ok(Outputs::Named(outputs)) => outputs,
             Ok(Outputs::Unknown(relation)) => {
                 gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
@@ -266,7 +292,7 @@ impl Answer {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
         let children = End::of_columns(target, &outputs);
-        let reach = reach.with_lineage(sql, write.paths.then_some(&query), &order, &schema, dialect);
+        let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own);
         gaps.extend(found);

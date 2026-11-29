@@ -73,6 +73,8 @@ have. A reject scenario names an answer that must not be given.
   - `RelationName::read`: reads a bare name of one to three parts, completed by the defaults.
   - `RelationName::of`: the name of a table reference parsed from a write's SQL.
   - `RelationName::reported_as`: whether the engine's text for a relation is this one's.
+  - `RelationName::alike`: whether two relations differ although the engine's text for one is the other's.
+  - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Defaults::used`: the defaults after a `USE`.
@@ -131,12 +133,13 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Place`, `Step`.
+- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Place`, `Step`, `Sql`.
 - operations:
   - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, its target and its mode.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
+  - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
   - `Write::relations`: the relations that a piece's query reads, as its text names them.
   - `Write::outputs`: the names of a piece's output columns, as its text names them, unknown, or its refusal.
   - `Write::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
@@ -149,6 +152,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::clauses`: the words and the offset of each clause of a statement, its location part.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
+  - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
   and `s` with the column `x`; two writes in this order,
   `insert into t (a) select x from s` and `create view u as select a, b from t`: the
@@ -269,6 +273,8 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
+  - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
+  - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
