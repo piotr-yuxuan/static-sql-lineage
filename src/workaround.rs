@@ -7,13 +7,13 @@
 use polyglot_sql::expressions::{Alias, Expression};
 use polyglot_sql::scope::build_scope;
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{Token, TokenType};
+use polyglot_sql::{QueryAnalysis, Token, TokenType};
 
 use crate::answer::{Gap, GapReason};
 use crate::dialect::Dialect;
 use crate::relation::{Name, names_cte};
 use crate::script::{blank, nestings};
-use crate::write::{Sql, scopes, word};
+use crate::write::{Piece, Sql, named, scopes, word};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -135,4 +135,29 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
         }
     }
     gaps
+}
+
+/// A `*` over a join that merges keys, which polyglot-sql expands with each key at its
+/// first place in every dialect, where Snowflake, PostgreSQL, Redshift and Databricks list
+/// the keys first (row `star_order_over_using`): `order`, but none for `piece` mapped by
+/// position, a contribute write's or a column list's, where its query's own outputs, as
+/// `sql` names them, keys first by the dialect, are not the projections of `analysis` in
+/// their order by [`Name::reported_as`], an output that the query does not name compared
+/// with none.
+pub fn unswapped(
+    order: Option<Vec<usize>>,
+    piece: &Piece,
+    sql: &Sql,
+    query: &Expression,
+    analysis: &QueryAnalysis,
+) -> Option<Vec<usize>> {
+    if piece.columns.is_none() {
+        return order;
+    }
+    let names = named(query, &[], sql).unwrap_or_default();
+    let projections = &analysis.projections;
+    let alike = names.iter().zip(projections).all(|(name, projection)| {
+        name.as_ref().is_none_or(|name| projection.name.as_deref().is_some_and(|text| name.reported_as(text)))
+    });
+    order.filter(|_| alike && names.len() == projections.len())
 }
