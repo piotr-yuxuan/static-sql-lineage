@@ -47,10 +47,11 @@ pub struct Walk<'l> {
 
 impl<'w> Lineage<'w> {
     /// The lineage of the writes of `graph` that `from` gives by index and of every write
-    /// that one of them depends on, transitively, in migration order, each answered with its text and the defaults in force
-    /// at its statement against `catalog`, as the scripts' declarations give it and the
-    /// writes before it change it, under `dialect`, with the paths of its edges where `paths`
-    /// says so: these writes, their answers and the edges of those answers.
+    /// that one of them depends on, transitively, in migration order, each answered with its
+    /// text and the defaults in force at its statement against `catalog`, as the scripts'
+    /// declarations give it and the writes before it change it, under `dialect`, with the
+    /// paths of its edges where `paths` says so: these writes, their answers and the edges
+    /// of those answers.
     pub fn of(
         graph: &'w Graph,
         from: impl IntoIterator<Item = usize>,
