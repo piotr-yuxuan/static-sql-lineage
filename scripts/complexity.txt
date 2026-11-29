@@ -1,9 +1,9 @@
 44 src/answer.rs Answer::of_piece
-24 src/command.rs Command::run
+25 src/command.rs Command::run
 23 src/edge.rs Edge::of_analysis
 31 src/graph.rs Graph::of
 22 src/lineage.rs Lineage::search
-21 src/lineage.rs Lineage::walk
+22 src/lineage.rs Lineage::walk
 14 src/lineage.rs Start::read
 12 src/lineage.rs Walk::printed
 14 src/main.rs main

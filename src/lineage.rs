@@ -103,7 +103,7 @@ impl<'w> Lineage<'w> {
                 return Ok(self.search(json!(from), vec![(from, 0)], upstream));
             }
         };
-        let at = Scripted::index_of(self.writes, write).expect("a write's id");
+        let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
         let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
         let index = answer.steps.iter().position(|known| known.name.as_ref() == Some(step));
         let hopped = |hop: &Hop| (Some(hop.step), hop.column.as_ref()) == (index, Some(column));
