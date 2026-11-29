@@ -319,4 +319,14 @@ cases! {
             assert!(parse_one(&sql, dialect).is_ok(), "{dialect:?}: {sql}");
         }
     };
+    // Snowflake's CREATE TABLE and CREATE VIEW take `CLUSTER BY (...)`, then `COPY GRANTS`,
+    // and `WITH TAG (...)`, a view's columns too, before `AS`.
+    #[ignore = "src/workaround.rs without_grants_and_tags"]
+    snowflake_grants_and_tags: for sql in [
+        "create or replace transient table t2 cluster by (k) copy grants as select k from s.t",
+        "create or replace view v with tag (t1 = 'x') as select k from s.t",
+        "create view v (k with tag (t1 = 'x')) as select k from s.t",
+    ] {
+        assert!(parse_one(sql, Snowflake).is_ok(), "{sql}");
+    };
 }

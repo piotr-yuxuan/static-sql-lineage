@@ -242,6 +242,7 @@ impl Write {
         let tokens = dialect.tokens(&self.sql).unwrap_or_default();
         workaround::uncommented(&mut sql, &tokens);
         workaround::unparenthesised(&mut sql, &tokens);
+        workaround::without_grants_and_tags(&mut sql, &tokens, dialect);
         let blanked: String = sql.iter().collect();
         let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&blanked, dialect.polyglot())))
             .map_err(|error| refused(RefusalReason::Unparsed, error.to_string()))?;
