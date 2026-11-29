@@ -339,4 +339,10 @@ cases! {
         let found = names(&analysis(dialect, tables, "select * from s.t join s.u using (k)"));
         assert_eq!(found.iter().map(|name| name.to_lowercase()).collect::<Vec<_>>(), ["k", "a", "x"], "{dialect:?}");
     };
+    // SQL's `WITH`: a CTE's column list renames its query's columns by position, a `*`'s too.
+    #[ignore = "src/workaround.rs order_without_cte_lists"]
+    cte_column_list_over_a_star: for dialect in [Snowflake, DuckDB] {
+        let found = analysis(dialect, TU, "with c (p, q) as (select * from s.t) select p, q from c");
+        assert_eq!([upstream(&found, 0), upstream(&found, 1)], [["s.t.k"], ["s.t.a"]], "{dialect:?}");
+    };
 }

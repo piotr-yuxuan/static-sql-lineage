@@ -5,7 +5,7 @@
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
 use polyglot_sql::expressions::{Alias, Expression};
-use polyglot_sql::scope::build_scope;
+use polyglot_sql::scope::{Scope, build_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, Token, TokenType};
 
@@ -179,4 +179,17 @@ pub fn unswapped_by_derived_tables(
         !subquery.column_aliases.is_empty() && subquery.this.as_select().is_some_and(star_listed)
     });
     order.filter(|_| !dialect.keys_first() || !merging || !renamed)
+}
+
+/// A CTE's column list over a `*`, which polyglot-sql reads against the `*` unexpanded, in
+/// every dialect, giving the list's first column no value and the others nothing (row
+/// `cte_column_list_over_a_star`): `order`, but none where such a list renames a `*` at
+/// any level of `query`, in the `WITH` of a set operation too.
+pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, dialect: Dialect) -> Option<Vec<usize>> {
+    let root = build_scope(query);
+    let renamed = |(_, scope, _): &(String, &Scope, Option<Name>)| {
+        let Expression::Cte(cte) = &scope.expression else { return false };
+        !cte.columns.is_empty() && cte.this.as_select().is_some_and(star_listed)
+    };
+    order.filter(|_| !scopes(&root, &[], dialect).iter().any(renamed))
 }
