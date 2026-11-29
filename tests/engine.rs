@@ -206,7 +206,7 @@ cases! {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["k", "x"])];
         assert_eq!(upstream(&analysis(Snowflake, tables, sql), 1), ["s.t.b", "s.u.x"]);
     };
-    #[ignore = "tobilg/polyglot#576"]
+    #[ignore = "tobilg/polyglot#576: src/workaround.rs taken_for_ctes, a gap"]
     polyglot_576: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a"]), ("s.c", &["z"])];
         let cte = "with c as (select a from s.t) select";

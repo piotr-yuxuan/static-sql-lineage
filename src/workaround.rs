@@ -5,12 +5,15 @@
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
 use polyglot_sql::expressions::{Alias, Expression};
-use polyglot_sql::traversal::transform_all;
+use polyglot_sql::scope::build_scope;
+use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{Token, TokenType};
 
+use crate::answer::{Gap, GapReason};
 use crate::dialect::Dialect;
+use crate::relation::{Name, names_cte};
 use crate::script::{blank, nestings};
-use crate::write::word;
+use crate::write::{Sql, scopes, word};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -107,4 +110,29 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
         node => Ok(node),
     });
     rewritten.ok().filter(|rewritten| *rewritten != original).or(tree)
+}
+
+/// Each table of one part in `query`, read from `sql`, that the dialect keeps apart from a
+/// CTE of the query but whose name's text is the CTE's, as `"c"` beside `with c as (...)`
+/// in Snowflake, which polyglot-sql takes for the CTE, its names compared ignoring ASCII
+/// case alone (tobilg/polyglot#576, row `polyglot_576`): a gap, `ambiguous_relation`, so
+/// that the write is not traced. [`Name::reported_as`] ignores more than ASCII case: at
+/// most more gaps.
+pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
+    let root = build_scope(query);
+    let mut gaps = Vec::new();
+    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+        let Expression::Cte(cte) = &scope.expression else { continue };
+        for node in query.dfs() {
+            let Expression::Table(table) = node else { continue };
+            let taken =
+                Name::of(&table.name, &sql.chars, sql.dialect).is_some_and(|name| name.reported_as(&cte.alias.name));
+            let apart = !names_cte(table, &cte.alias, &sql.chars, sql.dialect);
+            if table.schema.is_none() && table.catalog.is_none() && taken && apart {
+                let detail = format!("{} and the CTE {}", table.name.name, cte.alias.name);
+                gaps.push(Gap::of(GapReason::AmbiguousRelation, None, detail));
+            }
+        }
+    }
+    gaps
 }
