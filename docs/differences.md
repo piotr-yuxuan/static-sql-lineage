@@ -172,3 +172,27 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   which prints a shell's completion script, and `-`, which reads a request on standard
   input, both of which `Verb` holds with the four; and clap's own `help`. Class: an
   intended gap.
+- A step whose own scope writes no name, as `(select 1)`, has no place, `null`: it is
+  known by neither its name nor its place, only by its kind and its index among its
+  answer's steps, where the Write entry knows a step without a name by its place.
+  Class: an intended gap.
+- A hop through a key that an inner join's `USING` or `NATURAL` merges takes the kind of
+  the engine's `COALESCE`, `derive`, where the Edge entry gives each key the kind of its
+  join's side, `copy`; an outer join's key is its kept side's column, and a full join's
+  derives either way. Class: an aspiration.
+- A route through a step whose columns a list renames, or a `*` over a source unknown to
+  the catalog, is not followed: the edge's paths are `null`, where the path names that
+  step's column. Class: an aspiration.
+- A use of a key that `USING` or `NATURAL` names, which the prepared query holds as no
+  column, has no known route: the paths of each edge that it gives are `null`, where the
+  path names the steps between its ends. Class: an aspiration.
+- A branch of a set operation that is itself a set operation, as `a union b union c`
+  holds `a union b`, and as parentheses around two branches write one, is no step: its
+  own branches are, each placed at its `SELECT`, and the kind with which it gives its
+  columns, `rows` from a branch that it filters, goes to the hop of the step that holds
+  it, where the Write entry counts every branch as a step. Class: an intended gap.
+- An edge's paths are `null` where a search of one of its references' routes follows
+  more than 1,000 reads, each from a column to what it reads, once however often, along
+  each route, or where the reference gives more than 1,000 paths, as a chain of twelve
+  CTEs does each of whose columns reads both of the one before, where the Edge entry
+  lists every path of every edge. Class: an intended gap.

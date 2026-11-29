@@ -441,6 +441,57 @@ fn trace_reads_its_argument_under_the_dialect() {
     assert_eq!(lines(&["trace", "--dialect", "snowflake", "t.\"B\"", path]), quoted);
     assert_eq!(lines(&["trace", "--dialect", "snowflake", "T.b", path]), quoted);
     assert_refused(&command(&["trace", "--dialect", "snowflake", "t.\"b\"", path]), "t.\"b\"");
+    // Where neither part reads, the relation is refused, then the step.
+    assert_refused(&command(&["trace", "--dialect", "snowflake", "a b.c d", path]), "\"a b\"");
+    assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{path}:2:1/a b.c d"), path]), "\"a b\"");
+}
+
+/// The script of the scenarios' CTEs, `write.steps-of-ctes`, its view at 2:1.
+const STEPS: &str = "tests/scripts/snowflake/05-steps.sql";
+
+#[test]
+fn trace_and_uses_start_at_a_step() {
+    // D9: the view's edges whose paths have a hop at the step's column, then on from them.
+    let view = format!("{STEPS}:2:1");
+    let walked = |verb: &str, column: &str| {
+        let mut found = lines(&[verb, "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]);
+        found.sort();
+        found
+    };
+    let (flag, id) = (format!("s.flag -> t.id rows {view}"), format!("s.id -> t.id copy {view}"));
+    assert_eq!(walked("trace", "b.id"), [flag.clone(), id.clone()]);
+    assert_eq!(walked("trace", "a.flag"), [flag]);
+    assert_eq!(walked("uses", "A.ID"), [id]);
+    let found = printed_json(&["trace", "--dialect", "snowflake", "--json", &format!("{view}/b.id"), STEPS]);
+    assert_eq!(found["column"], json!({"write": view, "step": "b", "column": "id"}));
+    for (column, named) in [("c.id", "c"), ("a.nope", "nope")] {
+        assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]), named);
+    }
+}
+
+#[test]
+fn outline_gives_steps_and_their_paths() {
+    // D10: a line per step after the columns, a line per path after its edge; a step with no
+    // name is known by its kind and its place.
+    let outline = |line: usize| lines(&["outline", "--dialect", "snowflake", &format!("{STEPS}:{line}:1"), STEPS]);
+    let (view, union) = (outline(2), outline(7));
+    let after = |found: &[String]| found.iter().position(|line| line.starts_with("columns: ")).map(|at| at + 1);
+    let view = &view[after(&view).expect("columns")..];
+    let lines = [
+        "step: cte a 3:6",
+        "step: cte b 4:6",
+        "edge: s.flag -> t.id rows",
+        "via: a.flag copy, b.id rows",
+        "edge: s.id -> t.id copy",
+        "via: a.id copy, b.id copy",
+    ];
+    assert_eq!(view[..6], lines);
+    let union = &union[after(&union).expect("columns")..];
+    assert_eq!(union[..2], ["step: branch - 7:18", "step: branch - 7:45"]);
+    assert_eq!(
+        union[2..6],
+        ["edge: s.id -> w.id copy", "via: branch@7:18.id copy", "edge: u.id -> w.id copy", "via: branch@7:45.id copy"]
+    );
 }
 
 #[test]
@@ -512,6 +563,7 @@ fn commands_give_json_on_request() {
     let answer = json!({
         "write": view(5),
         "columns": ["Id"],
+        "steps": [],
         "edges": [],
         "gaps": [{"reason": "unknown_relation", "relation": "dbo.Missing", "column": null, "detail": "unknown to the catalog"}],
         "refusal": null,

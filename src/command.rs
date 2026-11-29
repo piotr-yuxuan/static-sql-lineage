@@ -6,18 +6,18 @@ use std::path::PathBuf;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, Args, Parser, Subcommand};
 use clap_complete::Shell;
-use polyglot_sql::TokenType;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::End;
+use crate::edge::Hop;
 use crate::graph::Graph;
-use crate::lineage::Lineage;
-use crate::relation::{Defaults, Name, RelationName, listing};
+use crate::lineage::{Lineage, Start};
+use crate::relation::{Defaults, Name, listing};
 use crate::script::{Script, Scripted};
+use crate::write::Step;
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -163,29 +163,27 @@ impl Command {
             Verb::Outline(_) => {
                 let at = graph.writes.iter().position(|write| write.id == argument);
                 let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
-                let lineage = Lineage::of(&graph, catalog, self.dialect);
+                let lineage = Lineage::of(&graph, catalog, self.dialect, true);
                 Ok(self.outline(&graph.writes[at], &lineage.answers[at]))
             }
-            Verb::Trace(_) | Verb::Uses(_) => {
-                // The argument's last part is its column, the rest its relation.
-                let tokens = self.dialect.tokens(argument).unwrap_or_default();
-                let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
-                let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
-                let chars: Vec<char> = argument.chars().collect();
-                let (relation, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
-                let defaults = self.defaults.read(self.dialect)?;
-                let relation = RelationName::read(&relation.iter().collect::<String>(), self.dialect, &defaults)?;
-                let from = End { relation, column: Name::read(&column.iter().collect::<String>(), self.dialect)? };
-                let lineage = Lineage::of(&graph, catalog, self.dialect);
-                let walk = lineage.walk(&from, matches!(self.verb, Verb::Trace(_)));
-                Ok(walk.ok_or_else(|| format!("no script knows the column {from}"))?.printed(options.json))
-            }
+            Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
     }
 
+    /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
+    /// upstream for `trace`, over the lineage of `graph` against `catalog`, with paths for
+    /// a walk from a step.
+    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
+        let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
+        let lineage = Lineage::of(graph, catalog, self.dialect, matches!(from, Start::Step(..)));
+        Ok(lineage.walk(&from, matches!(self.verb, Verb::Trace(_)))?.printed(self.verb.parts().1.json))
+    }
+
     /// `write`, whose answer is `answer`, in brief: as JSON, or one field per line, then its
-    /// answer's edges, gaps and refusal, then the words and the place of each of its clauses.
+    /// answer's steps, its edges, each with its paths, its gaps and its refusal, then the
+    /// words and the place of each of its clauses. A hop is its step's name, or its kind and
+    /// its place, its column and its kind.
     pub fn outline(&self, write: &Scripted, answer: &Answer) -> String {
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.verb.parts().1.json {
@@ -205,7 +203,18 @@ impl Command {
             format!("place: {}", write.place),
             format!("columns: {}", answer.columns.as_ref().map_or_else(|| "-".to_string(), listing)),
         ];
-        let edges = answer.edges.iter().map(|edge| format!("edge: {edge}"));
+        let place = |step: &Step| spelled(&step.place);
+        let steps =
+            answer.steps.iter().map(|step| format!("step: {} {} {}", step.kind, spelled(&step.name), place(step)));
+        let hop = |hop: &Hop| {
+            let step = &answer.steps[hop.step];
+            let named = step.name.as_ref().map_or_else(|| format!("{}@{}", step.kind, place(step)), Name::to_string);
+            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
+        };
+        let edges = steps.chain(answer.edges.iter().flat_map(|edge| {
+            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
+            std::iter::once(format!("edge: {edge}")).chain(paths)
+        }));
         let gaps = answer.gaps.iter().map(|gap| format!("gap: {gap}"));
         let refusal = answer.refusal.iter().map(|refusal| format!("refused: {refusal}"));
         let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
