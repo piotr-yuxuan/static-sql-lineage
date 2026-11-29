@@ -95,13 +95,18 @@ cases! {
             trace_in(dialect, catalog, sql).into_iter().filter(|line| !line.ends_with(" rows")).collect()
         };
         let merged = "select * from s join u using (k)";
-        let swapped = [format!("insert into t {merged}"), format!("insert into t select * from ({merged}) d"), format!("create view t (p, q, r) as {merged}")];
+        let swapped = [
+            format!("insert into t {merged}"),
+            format!("insert into t select * from ({merged}) d"),
+            format!("create view t (p, q, r) as {merged}"),
+        ];
         for sql in swapped {
             assert_eq!(values("snowflake", &sql), ["gap analysis_failed - -"], "{sql}");
         }
         let keyed = ["s.k -> t.p copy", "u.k -> t.p copy", "s.a -> t.q copy", "u.x -> t.r copy"];
         assert_eq!(values("snowflake", &format!("insert into t select k, a, x from ({merged}) d")), keyed);
-        assert_eq!(values("snowflake", "insert into t select * from s2 join u using (k)"), keyed.map(|edge| edge.replace("s.", "s2.")));
+        let leading = keyed.map(|edge| edge.replace("s.", "s2."));
+        assert_eq!(values("snowflake", "insert into t select * from s2 join u using (k)"), leading);
         let duckdb = ["s.a -> t.p copy", "s.k -> t.q copy", "u.k -> t.q copy", "u.x -> t.r copy"];
         assert_eq!(values("duckdb", &format!("insert into t {merged}")), duckdb);
     };
