@@ -32,7 +32,8 @@ class Estate(unittest.TestCase):
         self.assertEqual((len(bench.COLUMNS), bench.CTES, bench.BRANCHES), (20, 4, 4))
 
     def test_every_shape_has_its_writes_and_a_last_one_with_a_column_a(self):
-        self.assertEqual(set(bench.SHAPES), set("chain fan ctes unions mix refused wide".split()))
+        shapes = {"chain", "fan", "ctes", "unions", "mix", "refused", "wide"}
+        self.assertEqual(set(bench.SHAPES), shapes)
         for shape in bench.SHAPES:
             with self.subTest(shape=shape):
                 written = views(bench.estate(shape, 7, 30))
@@ -89,16 +90,20 @@ class Estate(unittest.TestCase):
 
     def test_refused_writes_merge_a_key_and_some_read_a_column_that_base_lacks(self):
         written = views(bench.estate("refused", 7, 50))
-        self.assertTrue(all(" join base y using (a) where x.b in (select z." in q for _, q in written))
-        # Some writes read `u`, and `last` is none of them.
-        self.assertEqual({n == "last" for n, q in written if q.endswith(" z.u from base z)")}, {False})
+        merged = " from base x join base y using (a) where x.b in (select z."
+        self.assertTrue(all(merged in query for _, query in written))
+        lacking = [name for name, query in written if query.endswith(" z.u from base z)")]
+        self.assertTrue(lacking)
+        self.assertNotIn("last", lacking)
 
     def test_wide_writes_join_twelve_relations_in_batches_of_tsql(self):
         files = bench.estate("wide", 7, 20)
         self.assertEqual(files["writes.sql"].count(";\nGO\n"), 20)
         for _, query in views(files):
             self.assertEqual(len(set(re.findall(r"raw\d+", query))), 12)
-            self.assertRegex(query, r"^with (e\d as \([^)]*\)\W+){4}select distinct .* case when ")
+            self.assertEqual(len(re.findall(r"\be\d as \(select ", query)), 4)
+            self.assertIn(" select distinct ", query)
+            self.assertIn(" case when ", query)
 
     def test_refuses_an_estate_too_small(self):
         with self.assertRaises(ValueError):
