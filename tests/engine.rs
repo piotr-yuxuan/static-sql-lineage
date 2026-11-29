@@ -329,4 +329,13 @@ cases! {
     ] {
         assert!(parse_one(sql, Snowflake).is_ok(), "{sql}");
     };
+    // A `*` over a join's `USING` lists the merged keys first, then the left side's other
+    // columns, then the right's: SQL's <joined table>, and Snowflake's, PostgreSQL's,
+    // Redshift's and Databricks's documented order.
+    #[ignore = "src/answer.rs order; src/workaround.rs unswapped"]
+    star_order_over_using: for dialect in [Snowflake, PostgreSQL, Redshift, Databricks] {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["a", "k"]), ("s.u", &["x", "k"])];
+        let found = names(&analysis(dialect, tables, "select * from s.t join s.u using (k)"));
+        assert_eq!(found.iter().map(|name| name.to_lowercase()).collect::<Vec<_>>(), ["k", "a", "x"], "{dialect:?}");
+    };
 }
