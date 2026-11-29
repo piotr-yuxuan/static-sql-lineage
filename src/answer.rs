@@ -198,20 +198,19 @@ impl Answer {
         defaults: &[Name],
     ) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
-        let sql = &piece.text;
-        let query = match Write::query(sql, dialect) {
+        let query = match Write::query(&piece.text, dialect) {
             Ok(query) => query,
             Err(refusal) => return answer.refused(refusal),
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
-        let chars = Sql::of(sql, catalog, dialect, defaults);
-        let reach = Reach::of(&chars, &query, tree);
+        let sql = Sql::of(&piece.text, catalog, dialect, defaults);
+        let reach = Reach::of(&sql, &query, tree);
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
         let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
         let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).collect();
         let schema = catalog.schema(relations);
-        let text = dialect.polyglot_text(sql);
+        let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
         let errors: Vec<String> = (checked.errors.into_iter())
@@ -221,7 +220,7 @@ impl Answer {
         if !errors.is_empty() {
             return answer.refused(Refusal { reason: RefusalReason::Invalid, detail: errors.join("; ") });
         }
-        let outputs = match Write::outputs(&chars, &query, piece.columns.as_deref()) {
+        let outputs = match Write::outputs(&sql, &query, piece.columns.as_deref()) {
             Ok(Outputs::Named(outputs)) => outputs,
             Ok(Outputs::Unknown(relation)) => {
                 gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
@@ -293,7 +292,7 @@ impl Answer {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
         let children = End::of_columns(target, &outputs);
-        let reach = reach.with_lineage(sql, write.paths.then_some(&query), &order, &schema, dialect);
+        let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own);
         gaps.extend(found);
