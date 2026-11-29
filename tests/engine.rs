@@ -15,8 +15,8 @@ use polyglot_sql::scope::{SourceKind, build_scope};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{
-    AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, TransformKind as Transform,
-    ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
+    AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, ReferenceConfidence,
+    TransformKind as Transform, ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
 };
 use serde_json::json;
 
@@ -439,6 +439,23 @@ cases! {
     #[ignore = "nowhere yet"]
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
+    // Snowflake resolves an unquoted name in upper case and a quoted one as written, and
+    // PostgreSQL lowers an unquoted one: `amount` names no column of `s.t`, whose one such
+    // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`
+    // join, which merges the columns of one name on its two sides.
+    #[ignore = "src/workaround.rs folded, folded_keys, folded_natural"]
+    columns_apart_by_case: {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["k", "\"Amount\""]), ("s.u", &["k", "amount"])];
+        for (dialect, sql) in [(Snowflake, "select amount as a from s.t"), (PostgreSQL, "select Amount as a from s.t")] {
+            let found = analysis(dialect, tables, sql).projections.remove(0).upstream;
+            assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{dialect:?}");
+        }
+        for sql in ["select t.k from s.t t join s.u u using (amount)", "select t.k from s.t t natural join s.u u"] {
+            let found = analysis(Snowflake, tables, sql);
+            let references = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+            assert!(!named(references).contains(&"s.t.amount".into()), "{sql}");
+        }
+    };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.
     #[ignore = "src/script.rs parse"]
