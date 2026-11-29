@@ -198,9 +198,9 @@ impl fmt::Display for Place {
 /// A piece's or a statement's SQL as characters, with the catalog, the dialect and the
 /// defaults that it is read against.
 pub struct Sql<'a> {
-    chars: Vec<char>,
+    pub chars: Vec<char>,
     catalog: &'a Catalog,
-    dialect: Dialect,
+    pub dialect: Dialect,
     defaults: &'a [Name],
 }
 
@@ -1140,7 +1140,7 @@ fn same(one: &Expression, other: &Expression) -> bool {
 /// Every scope of `root`, the engine's scopes of a query, with its path as the engine
 /// writes it without its steps `expressions[<n>]`, such as `root.ctes[0].subqueries[1]`,
 /// and the name of the CTE or derived table that it is, or is a branch of.
-fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &'a Scope, Option<Name>)> {
+pub fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &'a Scope, Option<Name>)> {
     let (mut pending, mut found) = (vec![("root".to_string(), root, None)], Vec::new());
     while let Some((path, scope, owner)) = pending.pop() {
         let kinds = [
