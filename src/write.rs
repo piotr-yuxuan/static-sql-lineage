@@ -117,6 +117,22 @@ pub struct Step {
 }
 
 impl Step {
+    /// The name of the derived table at `at` among those of `scope`, parsed from `sql`: the
+    /// alias of the source that holds its query. Its scope keeps that query and the places of
+    /// its names, which tell apart two equal queries; two that write none are told apart by
+    /// their order, their aliases' as their scopes'.
+    pub fn alias(scope: &Scope, at: usize, sql: &[char], dialect: Dialect) -> Option<Name> {
+        let query = &scope.derived_table_scopes[at].expression;
+        let twins = scope.derived_table_scopes[..at].iter().filter(|other| same(&other.expression, query));
+        let named = scope.sources.values().filter_map(|source| match &source.expression {
+            Expression::Subquery(subquery) if same(&subquery.this, query) => subquery.alias.as_ref(),
+            _ => None,
+        });
+        let mut named: Vec<_> = named.collect();
+        named.sort_by_key(|alias| alias.span.map(|span| span.start));
+        Name::of(named.get(twins.count())?, sql, dialect)
+    }
+
     /// `steps`, those of one or more pieces of a write, in the order of their places, those
     /// without one last; each step that several pieces hold, as a `MERGE`'s source, once.
     pub fn merged(mut steps: Vec<Step>) -> Vec<Step> {
@@ -1111,25 +1127,11 @@ fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &
             ("branches", &scope.union_scopes),
             ("udtfs", &scope.udtf_scopes),
         ];
-        // A derived table's scope keeps its query, which the source that names it holds,
-        // and the places of its names, which tell apart two equal queries; two that write
-        // none are told apart by their order, their aliases' as their scopes'.
-        let derived = |at: usize, child: &Scope| {
-            let twins =
-                scope.derived_table_scopes[..at].iter().filter(|other| same(&other.expression, &child.expression));
-            let named = scope.sources.values().filter_map(|source| match &source.expression {
-                Expression::Subquery(subquery) if same(&subquery.this, &child.expression) => subquery.alias.as_ref(),
-                _ => None,
-            });
-            let mut named: Vec<_> = named.collect();
-            named.sort_by_key(|alias| alias.span.map(|span| span.start));
-            Name::of(named.get(twins.count())?, sql, dialect)
-        };
         for (kind, children) in kinds {
             pending.extend(children.iter().enumerate().map(|(at, child)| {
                 let owner = match (kind, &child.expression) {
                     ("ctes", Expression::Cte(cte)) => Name::of(&cte.alias, sql, dialect),
-                    ("derived", _) => derived(at, child),
+                    ("derived", _) => Step::alias(scope, at, sql, dialect),
                     ("branches", _) => owner.clone(),
                     _ => None,
                 };
