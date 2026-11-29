@@ -203,7 +203,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   the comment line, the tool reads it so wrapped and names the output columns, but the
   engine's analysis does not expand a qualified `*` so wrapped. A bare `*` there, and a
   qualified one on the line of its `SELECT`, are read. No issue is filed yet, nor a row of
-  `tests/engine.rs`, which R26 asks of plan 032. Class: a defect of the code.
+  `tests/engine.rs`, for plan 032. Class: a defect of the code.
 - A walk from `<write id>/<step>.<column>` where two steps of the write share that name
   takes the first of them alone: over
   `select d.id + e.id as id from (with a as (select id from s) select id from a) d, (with a as (select id from u) select id from a) e`,
