@@ -34,9 +34,8 @@ cases! {
     a_hint_in_an_expression_is_a_comment: {
         let sql = "select a /*+ note */, a + /*+ x */ k as c from s";
         let expected = ["s.a -> t.a copy", "s.a -> t.c derive", "s.k -> t.c derive"];
-        for dialect in ["snowflake", "tsql"] {
-            traces_in(dialect, &[("s", &["a", "k"])], sql, &expected);
-        }
+        traces_in("snowflake", &[("s", &["a", "k"])], sql, &expected);
+        traces_in("tsql", &[("s", &["a", "k"])], sql, &expected);
         let path = "tests/scripts/tsql/26-comments.sql";
         let views = [format!("{path}:1:1 dbo.vHint <- dbo.s"), format!("{path}:3:1 dbo.vStar <- dbo.s")];
         assert_eq!(lines(&["graph", "--dialect", "tsql", path]), [&views[..], &["skipped: 0".to_string()]].concat());

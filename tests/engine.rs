@@ -9,12 +9,14 @@
 //! `Debug` text.
 
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
-use polyglot_sql::expressions::Expression;
-use polyglot_sql::scope::SourceKind;
+use polyglot_sql::expressions::{Expression, Identifier};
+use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
+use polyglot_sql::scope::{SourceKind, build_scope};
+use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{
     AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, TransformKind as Transform,
-    ValidationSchema, ValidationSeverity, analyze_query, generate, parse_one,
+    ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
 };
 use serde_json::json;
 
@@ -361,5 +363,104 @@ cases! {
         for (dialect, function) in [(Snowflake, "array_construct(*)"), (Databricks, "struct(*)")] {
         let found = analysis(dialect, T, &format!("select k, {function} as v from s.t"));
         assert_eq!(upstream(&found, 1), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{dialect:?}: {function}");
+    };
+    // An inner join's `USING` key is equal on both sides, so its value is each side's
+    // (SQL's <named columns join>, the `COALESCE` of equal values).
+    #[ignore = "src/write.rs Reach::kind"]
+    inner_using_key: {
+        let found = analysis(Snowflake, TU, "select k from s.t join s.u using (k)");
+        assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
+        assert!(found.projections[0].upstream.iter().all(|r| r.path_transform_kind == Some(Transform::Direct)));
+    };
+    // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery.
+    #[ignore = "src/write.rs Write::holders, Reach::rows"]
+    holding_clause: {
+        let sql = "select k from s.t where k in (select x from s.u where s.u.a > 0)";
+        let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
+        let outer = found.column_uses.iter().filter(|u| u.context == ColumnUseContext::Filter);
+        let outer = outer.filter(|u| u.scope_path == "root" || u.scope_path.contains("where"));
+        assert!(named(outer.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
+    };
+    // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
+    #[ignore = "src/write.rs Reach::kind"]
+    filtering_branch:
+        assert_eq!(upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
+    // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
+    #[ignore = "src/write.rs view_columns"]
+    view_column_list: {
+        let Ok(Expression::CreateView(v)) = parse_one("create view v (\"a\") as select 1", Snowflake) else { panic!() };
+        assert!(v.columns[0].name.quoted && v.columns[0].name.span.is_some_and(|span| span.start == 15));
+    };
+    // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and 28.
+    #[ignore = "src/write.rs Write::relations"]
+    snowflake_identifier_literal: {
+        let scope = build_scope(&parse_one("select k from identifier('s.t')", Snowflake).expect("it parses"));
+        assert!(["start: 26,", "start: 28,"].iter().all(|place| format!("{:?}", scope.sources).contains(place)));
+    };
+    // `été` names the CTE `[Été]`, as T-SQL compares names, ignoring case.
+    #[ignore = "src/write.rs Write::relations"]
+    tsql_cte_name_by_dialect:
+        assert_eq!(upstream(&analysis(TSQL, TU, "with [Été] as (select k from s.t) select k from été"), 0), ["s.t.k"]);
+    // A pivot's output columns, one per value of its `IN`, are a query's to select (SQL
+    // Server's PIVOT), not columns of its input.
+    #[ignore = "src/answer.rs, a gap"]
+    pivot_output_validation: {
+        let sql = "select p.[2020] from (select k, y, a from s.t) as src pivot (sum(a) for y in ([2020], [2021])) as p";
+        assert_eq!(checked(TSQL, &[("s.t", &["k", "y", "a"])], sql), [""; 0]);
+    };
+    // Under Snowflake `"s"` is the relation `s` and `s` the relation `S`: two sources.
+    #[ignore = "src/answer.rs, a gap"]
+    snowflake_quoted_relations_apart: {
+        let found = analysis(Snowflake, &[("s", &["a"]), ("S", &["b"])], "select x.a, y.b from \"s\" x, s y");
+        assert_ne!(found.projections[0].upstream[0].source_name, found.projections[1].upstream[0].source_name);
+    };
+    // T-SQL's `[X]` and Databricks's `` `X` `` name the alias `x`: their names ignore case.
+    #[ignore = "src/dialect.rs Dialect::polyglot_text"]
+    delimited_qualifier_case: for (dialect, qualifier) in [(TSQL, "[X]"), (Databricks, "`X`")] {
+        let sql = format!("select {qualifier}.k from s.t as x");
+        assert_eq!(upstream(&analysis(dialect, TU, &sql), 0), ["s.t.k"], "{dialect:?}");
+    };
+    // SQL Server's default collation compares names ignoring case, delimited or not.
+    #[ignore = "src/dialect.rs Dialect::strategy"]
+    tsql_ignores_case: {
+        let normalised = |name: Identifier| normalize_identifier(name, get_normalization_strategy(Some(TSQL))).name;
+        assert_eq!(normalised(Identifier::quoted("A")), normalised(Identifier::new("a")));
+    };
+    // Snowflake's `database.schema.object` and SQL Server's three-part names tell `d1.s.t` from
+    // `d2.s.t`: `a` is a column of the first.
+    #[ignore = "src/catalog.rs Catalog::schema"]
+    three_part_names: for dialect in [Snowflake, TSQL] {
+        assert!(checked(dialect, &[("s.t", &["a"]), ("s.t", &["b"])], "select a from d1.s.t").is_empty());
+    };
+    // The derived table of `select x from (select a as x from s.t) d` stands at its `SELECT`,
+    // 1:16, the offset 15.
+    #[ignore = "src/write.rs Reach::of"]
+    step_place: {
+        let scope = build_scope(&parse_one("select x from (select a as x from s.t) d", Snowflake).expect("it parses"));
+        assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
+    };
+    // A derived table's column list renames its `*`'s columns too: `q` is `a`.
+    #[ignore = "nowhere yet"]
+    derived_column_list_validation:
+        assert_eq!(checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
+    // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
+    // `ON` a filegroup before `WITH` its options.
+    #[ignore = "src/script.rs parse"]
+    tsql_storage_clauses: for sql in [
+        "create table t (a int sparse null)",
+        "create table t (a varbinary(max) filestream)",
+        "create table t (a int) filestream_on fg",
+        "create table t (a int) on [primary] with (data_compression = page)",
+    ] {
+        assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
+    };
+    // T-SQL ends a statement with `;` or none (SQL Server's Transact-SQL syntax conventions).
+    #[ignore = "src/script.rs Script::read"]
+    tsql_statement_without_semicolon: assert_eq!(parse("select 1 select 2", TSQL).map(|all| all.len()).ok(), Some(2));
+    // T-SQL's `IF` holds the statement after its condition.
+    #[ignore = "nowhere yet"]
+    tsql_if_reads_its_statement: {
+        let tree = parse_one("if (1 = 1) insert into t select k from u", TSQL).expect("it parses");
+        assert!(tree.dfs().any(|node| matches!(node, Expression::Insert(_))));
     };
 }
