@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
-use crate::write::{Place, Reach, Write, nesting, word};
+use crate::write::{Place, Reach, Sql, Write, nesting, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -321,7 +321,7 @@ impl Script {
                     let piece = Write::text(tree.as_ref(), text, dialect).ok()?;
                     let query = Write::query(&piece, dialect).ok()?;
                     let tree = tree.as_ref().map(|tree| (text, tree));
-                    Some(Reach::of(&piece, &query, tree, &self.catalog, dialect, &defaults))
+                    Some(Reach::of(&Sql::of(&piece, &self.catalog, dialect, &defaults), &query, tree))
                 })
                 .collect();
             let mut seen = HashSet::new();

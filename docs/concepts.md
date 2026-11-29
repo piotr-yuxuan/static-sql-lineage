@@ -131,7 +131,7 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Place`, `Step`.
+- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Place`, `Step`, `Sql`.
 - operations:
   - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, its target and its mode.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
