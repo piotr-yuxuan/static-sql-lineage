@@ -181,9 +181,22 @@ cases! {
         "select id, metric, val from wide unpivot (val for metric in (a, b))", &["gap analysis_failed - -"]);
     a_star_as_an_argument_derives_from_every_column: traces(USERS, "select id, hash(*) as obj from users",
         &["users.id -> t.id copy", "users.id -> t.obj derive", "users.name -> t.obj derive"]);
-    a_star_as_an_argument_in_a_cte_is_a_gap: traces_a_gap_among("snowflake", USERS,
-        "with c as (select id, hash(*) as h from users) select id, h from c",
-        &["users.id -> t.id copy"], &["users.id -> t.h derive", "users.name -> t.h derive"]);
+    a_star_as_an_argument_in_a_cte_derives_from_every_column:
+        for function in ["hash(*)", "object_construct(*)"] {
+        traces(USERS, &format!("with c as (select id, {function} as h from users) select id, h from c"),
+            &["users.id -> t.id copy", "users.id -> t.h derive", "users.name -> t.h derive"]);
+    };
+    // Where the write calls the function again, the engine's path may name the other call:
+    // the gap stays.
+    a_star_as_an_argument_in_a_cte_whose_function_is_called_again_is_a_gap: {
+        let array = "with c as (select id, array_construct(*) as a from users) \
+            select a, array_construct(id) as b from c";
+        let fed = ["users.id -> t.a derive", "users.name -> t.a derive"];
+        traces_a_gap_among("snowflake", USERS, array, &["users.id -> t.b derive"], &fed);
+        let hash = "with c as (select id, hash(*) as h from users) select h, hash(id) as g from c";
+        let fed = ["users.id -> t.h derive", "users.name -> t.h derive"];
+        traces_a_gap_among("snowflake", USERS, hash, &["users.id -> t.g derive"], &fed);
+    };
     a_star_as_an_argument_elsewhere_is_a_gap: {
         let all = ["users.id -> t.id copy", "users.name -> t.name copy"];
         let fed = ["users.id -> t.f derive", "users.name -> t.f derive"];

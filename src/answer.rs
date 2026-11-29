@@ -280,8 +280,8 @@ impl Answer {
         };
         // polyglot gives a `*` as a function's argument no upstream (#556), but where the
         // function of `*` alone is a column of the outermost select list, as Snowflake's
-        // `object_construct(*)`, and its projection reads the columns that the `*` reads;
-        // `count(*)` holds no `*`.
+        // `object_construct(*)`, and its projection reads the columns that the `*` reads, or
+        // one of a CTE's that it traces; `count(*)` holds no `*`.
         let starred = |node: &&Expression| matches!(node, Expression::Function(function) if function.args.iter().any(|arg| matches!(arg, Expression::Star(_))));
         let list = query.as_select().map_or(&[][..], |select| &select.expressions[..]);
         let traced = |&(at, item): &(usize, &Expression)| {
@@ -289,7 +289,9 @@ impl Answer {
                 && !list[..at].iter().any(|before| matches!(before, Expression::Star(_)))
                 && analysis.projections.get(at).is_some_and(|projection| !projection.upstream.is_empty())
         };
-        if query.dfs().filter(starred).count() > list.iter().enumerate().filter(traced).count() {
+        let counted =
+            list.iter().enumerate().filter(traced).count() + workaround::traced_in_ctes(&query, &analysis, &piece.text);
+        if query.dfs().filter(starred).count() > counted {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
         let children = End::of_columns(target, &outputs);
