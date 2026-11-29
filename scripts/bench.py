@@ -3,9 +3,8 @@
 
     generate --seed S --size N --out DIR
              write one synthetic estate of N writes of each shape into DIR/<shape>: its
-             base relations in tables.sql, its writes in writes.sql, one per line, each
-             followed by a line GO in T-SQL, and the request of protocol 1 that gives
-             them, request.json
+             base relations in tables.sql, its writes in writes.sql, one per line, and the
+             request of protocol 1 that gives them, request.json
     run [--sizes N ...]
              time each way in over the estates of each size, written under target/bench,
              with the release build, which it does not build; print each way's figures
