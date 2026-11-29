@@ -99,6 +99,9 @@ cases! {
             format!("insert into t {merged}"),
             format!("insert into t select * from ({merged}) d"),
             format!("create view t (p, q, r) as {merged}"),
+            format!("select d.p from ({merged}) as d (p, q, r)"),
+            format!("select d.p from (select * from ({merged}) e) as d (p, q, r)"),
+            format!("with e as ({merged}) select d.p from (select * from e) as d (p, q, r)"),
         ];
         for sql in swapped {
             assert_eq!(values("snowflake", &sql), ["gap analysis_failed - -"], "{sql}");
@@ -109,6 +112,7 @@ cases! {
         assert_eq!(values("snowflake", "insert into t select * from s2 join u using (k)"), leading);
         let duckdb = ["s.a -> t.p copy", "s.k -> t.q copy", "u.k -> t.q copy", "u.x -> t.r copy"];
         assert_eq!(values("duckdb", &format!("insert into t {merged}")), duckdb);
+        assert_eq!(values("duckdb", &format!("select d.p from ({merged}) as d (p, q, r)")), ["s.a -> t.p copy"]);
     };
     an_unnamed_output_through_a_star_is_a_wildcard_gap:
         traces(&[("s", &["a"])], "with c as (select a + 1 from s) select * from c", &["gap wildcard - -"]);

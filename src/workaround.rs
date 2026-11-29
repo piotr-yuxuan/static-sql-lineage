@@ -13,7 +13,7 @@ use crate::answer::{Gap, GapReason};
 use crate::dialect::Dialect;
 use crate::relation::{Name, names_cte};
 use crate::script::{blank, nestings};
-use crate::write::{Piece, Sql, named, scopes, word};
+use crate::write::{Piece, Sql, merges_keys, named, scopes, star_listed, word};
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four,
@@ -160,4 +160,23 @@ pub fn unswapped(
         name.as_ref().is_none_or(|name| projection.name.as_deref().is_some_and(|text| name.reported_as(text)))
     });
     order.filter(|_| alike && names.len() == projections.len())
+}
+
+/// The same `*` read through a derived table's column list, which polyglot-sql maps by
+/// position in its own order, through every level, where the dialect lists the keys first
+/// (row `star_order_over_using`): `order`, but none in such a dialect where a derived
+/// table's column list renames a `*` and a `SELECT` of `query` holds a `*` over a join that
+/// merges keys, since the projections do not show what the list renames.
+pub fn unswapped_by_derived_tables(
+    order: Option<Vec<usize>>,
+    query: &Expression,
+    dialect: Dialect,
+) -> Option<Vec<usize>> {
+    let mut selects = query.dfs().filter_map(Expression::as_select);
+    let merging = selects.any(|select| select.joins.iter().any(merges_keys) && star_listed(select));
+    let renamed = query.dfs().any(|node| {
+        let Expression::Subquery(subquery) = node else { return false };
+        !subquery.column_aliases.is_empty() && subquery.this.as_select().is_some_and(star_listed)
+    });
+    order.filter(|_| !dialect.keys_first() || !merging || !renamed)
 }
