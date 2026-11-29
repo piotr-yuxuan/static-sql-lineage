@@ -214,8 +214,7 @@ fn replace_statements_are_replace_writes() {
     // polyglot keeps the `INTO` of a set operation on its left branch.
     let union = "select k, x into t from s union all select k, z from u";
     expect("tsql", union, &["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"]);
-    let mut temporary = writes("tsql", &[("#t", "select k, x into #t from s")]);
-    temporary["catalog"] = json!([{"relation": "s", "columns": ["k", "x"]}]);
+    let temporary = request_in("tsql", &[("s", &["k", "x"])], &[("#t", "select k, x into #t from s")]);
     assert_eq!(outline(&respond(&temporary)[0]), ["s.k -> #t.k copy", "s.x -> #t.x copy"]);
 }
 
@@ -241,9 +240,8 @@ fn a_statement_for_another_target_is_refused() {
     // Traced under its request's target before plan 006, a name that its answer got wrong.
     expect("tsql", "select k, x into v from s", &["refused other_target"]);
     // A statement's target is completed by the defaults, as the request's is.
-    let mut request = writes("snowflake", &[("t", "create view db.sch.t as select k from s")]);
+    let mut request = request_in("snowflake", &[("s", &["k"])], &[("t", "create view db.sch.t as select k from s")]);
     request["defaults"] = json!({"database": "db", "schema": "sch"});
-    request["catalog"] = json!([{"relation": "s", "columns": ["k"]}]);
     assert_eq!(outline(&respond(&request)[0]), ["s.k -> t.k copy"]);
 }
 
