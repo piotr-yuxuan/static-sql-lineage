@@ -405,7 +405,8 @@ impl Script {
     }
 }
 
-/// The parse of `text`, a statement, under `dialect`. In T-SQL, a declaration, a
+/// The parse of `text`, a statement, under `dialect`, a view's parenthesised first branch
+/// read as [`workaround::unparenthesised`] reads it. In T-SQL, a declaration, a
 /// `CREATE TABLE` with no `AS` outside parentheses, is read with its storage clauses, which
 /// never bear on lineage, replaced by spaces: in its column list, its first parentheses,
 /// `ROWGUIDCOL`, `SPARSE` and `FILESTREAM` after a column's first token; after it, outside
@@ -423,8 +424,11 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
         && !tokens.iter().zip(&depths).any(|(token, depth)| *depth == 0 && word(token) == "AS");
     let list =
         tokens.iter().zip(&depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
-    let Some(list) = list.filter(|_| declaration) else { return parse_one(text, dialect.polyglot()) };
     let mut chars: Vec<char> = text.chars().collect();
+    workaround::unparenthesised(&mut chars, &tokens);
+    let Some(list) = list.filter(|_| declaration) else {
+        return parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot());
+    };
     let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
     let mut blanked = false;
     for (at, token) in tokens.iter().enumerate() {
