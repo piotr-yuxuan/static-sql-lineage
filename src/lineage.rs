@@ -245,7 +245,7 @@ impl Walk<'_> {
         let edges = self
             .edges
             .iter()
-            .map(|(edge, writes, depth)| format!("{}{edge} {}", "  ".repeat(depth - 1), writes.join(", ")));
+            .map(|(edge, writes, depth)| format!("{}{edge} {}", "  ".repeat(depth - 1), listing(*writes)));
         let gaps = self.gaps.iter().map(|(write, gap)| format!("gap: {write} {gap}"));
         let refusals =
             self.refusals.iter().map(|(write, refusal)| format!("refused: {write} {}", spelled(&refusal.reason)));

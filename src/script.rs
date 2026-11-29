@@ -108,10 +108,10 @@ impl fmt::Display for Finding {
             Finding::NotRead { place, detail } => write!(formatter, "not_read: {place} {}", one_line(detail)),
             Finding::DeclaredTwice { place, relation } => write!(formatter, "declared_twice: {place} {relation}"),
             Finding::Cycle { writes, relations } => {
-                write!(formatter, "cycle: {} ({})", writes.join(", "), listing(relations))
+                write!(formatter, "cycle: {} ({})", listing(writes), listing(relations))
             }
             Finding::ReplacedTwice { relation, writes } => {
-                write!(formatter, "replaced_twice: {relation} ({})", writes.join(", "))
+                write!(formatter, "replaced_twice: {relation} ({})", listing(writes))
             }
         }
     }
