@@ -68,13 +68,6 @@ pub struct Scripted {
     pub steps: Vec<(usize, String)>,
 }
 
-impl Scripted {
-    /// The index in `writes` of the write whose id is `id`, if any.
-    pub fn index_of(writes: &[Scripted], id: &str) -> Option<usize> {
-        writes.iter().position(|write| write.id == id)
-    }
-}
-
 /// What the reading of scripts finds besides their writes: a statement refused, a write or a
 /// declaration, with polyglot's message or the catalog's rule that it breaks, text not read,
 /// or a relation declared again, each with its place; once the writes are ordered, a cycle of
