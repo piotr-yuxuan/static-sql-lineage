@@ -119,9 +119,9 @@ impl fmt::Display for Finding {
 
 /// A file read as a script: its writes, in reading order, its findings, but for those of
 /// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
-/// and the number of statements skipped; its declarations whose names read, in order, each with its place,
-/// its relation, its columns and the number of findings before it; its path, the defaults
-/// as they stand, and whether it reads its writes' steps.
+/// and the number of statements skipped; its declarations whose names read, in order,
+/// each with its place, its relation, its columns and the number of findings before it;
+/// its path, the defaults as they stand, and whether it reads its writes' steps.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
