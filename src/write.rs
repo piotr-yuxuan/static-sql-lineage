@@ -25,6 +25,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Hop, Kind, Paths};
 use crate::relation::{Name, RelationName, names_cte, repeated};
+use crate::workaround;
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
 const CLAUSES: &str =
@@ -237,11 +238,14 @@ impl Write {
         defaults: &[Name],
     ) -> Result<(RelationName, bool, Vec<Piece>), Refusal> {
         let refused = |reason, detail: String| Refusal { reason, detail };
-        let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&self.sql, dialect.polyglot())))
+        let mut sql: Vec<char> = self.sql.chars().collect();
+        let tokens = dialect.tokens(&self.sql).unwrap_or_default();
+        workaround::uncommented(&mut sql, &tokens);
+        let blanked: String = sql.iter().collect();
+        let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&blanked, dialect.polyglot())))
             .map_err(|error| refused(RefusalReason::Unparsed, error.to_string()))?;
-        let sql: Vec<char> = self.sql.chars().collect();
         let known = catalog.get(target).map(|(_, columns)| columns);
-        let reading = Write::read(&statement, &self.sql, dialect, known.map_or(0, <[Name]>::len))?;
+        let reading = Write::read(&statement, &blanked, dialect, known.map_or(0, <[Name]>::len))?;
         let found = match reading.table {
             None => target.clone(),
             Some(table) => (RelationName::of(table, &sql, dialect, defaults).filter(|found| found == target))
@@ -256,7 +260,7 @@ impl Write {
             if !reading.replaces && columns.is_none() {
                 continue;
             }
-            let text = Write::text(tree.as_ref(), &self.sql, dialect)?;
+            let text = Write::text(tree.as_ref(), &blanked, dialect)?;
             pieces.push(Piece { text, columns, own: reading.own, tree });
         }
         Ok((found, reading.replaces, pieces))

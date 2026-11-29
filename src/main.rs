@@ -13,6 +13,7 @@ mod lineage;
 mod relation;
 mod request;
 mod script;
+mod workaround;
 mod write;
 
 use std::io::IsTerminal;
