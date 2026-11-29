@@ -101,6 +101,7 @@ cases! {
             format!("create view t (p, q, r) as {merged}"),
             format!("select d.p from ({merged}) as d (p, q, r)"),
             format!("select d.p from ({merged} union all {merged}) as d (p, q, r)"),
+            format!("with c (p, q, r) as ({merged} union all {merged}) select p from c"),
             format!("select d.p from (select * from ({merged}) e) as d (p, q, r)"),
             format!("with e as ({merged}) select d.p from (select * from e) as d (p, q, r)"),
         ];

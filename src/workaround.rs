@@ -183,13 +183,19 @@ pub fn unswapped_by_derived_tables(
 
 /// A CTE's column list over a `*`, which polyglot-sql reads against the `*` unexpanded, in
 /// every dialect, giving the list's first column no value and the others nothing (row
-/// `cte_column_list_over_a_star`): `order`, but none where such a list renames a `*` at
-/// any level of `query`, in the `WITH` of a set operation too.
+/// `cte_column_list_over_a_star`); and, where the dialect lists the keys first and `query`
+/// holds a `*` over merged keys, one over any `SELECT` of a `*`, as a set operation's
+/// branches, which polyglot-sql maps in its own order (row `star_order_over_using`):
+/// `order`, but none where such a list renames such a `*` at any level of `query`, in the
+/// `WITH` of a set operation too.
 pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, dialect: Dialect) -> Option<Vec<usize>> {
     let root = build_scope(query);
+    let keyed = dialect.keys_first() && holds_merged_star(query);
     let renamed = |(_, scope, _): &(String, &Scope, Option<Name>)| {
         let Expression::Cte(cte) = &scope.expression else { return false };
-        !cte.columns.is_empty() && cte.this.as_select().is_some_and(star_listed)
+        let mut selects = cte.this.dfs().filter_map(Expression::as_select);
+        let starred = cte.this.as_select().is_some_and(star_listed) || keyed && selects.any(star_listed);
+        !cte.columns.is_empty() && starred
     };
     order.filter(|_| !scopes(&root, &[], dialect).iter().any(renamed))
 }
