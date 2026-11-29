@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{outline, request, respond, trace, trace_in, traces};
+use super::{outline, request, respond, trace, trace_in, traces, traces_in};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -61,6 +61,11 @@ cases! {
     // An unaliased derived table is read as an aliased one: its `c` groups the rows of `n`.
     a_group_through_an_unaliased_derived_table_decides_rows: traces(&[("s", &["id"])],
         "select c, count(*) as n from (select id as c from s) group by c", &["s.id -> t.c copy", "s.id -> t.n rows"]);
+    // The Edge entry's *not*: no edge from a column read only by `DISTINCT`.
+    the_forks_distinct_use_changes_no_answer: {
+        traces(&[("s", &["a", "b"])], "select distinct a, b from s", &["s.a -> t.a copy", "s.b -> t.b copy"]);
+        traces_in("duckdb", &[("s", &["k", "a"])], "select distinct on (k) a from s", &["s.a -> t.a copy"]);
+    };
     a_clause_in_a_cte_reaches_every_column: traces(&[("s", &["a", "b"])],
         "with c as (select a from s where b > 0), d as (select a from c) select a from d",
         &["s.a -> t.a copy", "s.b -> t.a rows"]);
