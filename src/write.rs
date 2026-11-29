@@ -25,6 +25,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Hop, Kind, Paths};
 use crate::relation::{Name, RelationName, names_cte, repeated};
+use crate::workaround;
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
 const CLAUSES: &str =
@@ -197,9 +198,9 @@ impl fmt::Display for Place {
 /// A piece's or a statement's SQL as characters, with the catalog, the dialect and the
 /// defaults that it is read against.
 pub struct Sql<'a> {
-    chars: Vec<char>,
+    pub chars: Vec<char>,
     catalog: &'a Catalog,
-    dialect: Dialect,
+    pub dialect: Dialect,
     defaults: &'a [Name],
 }
 
@@ -237,11 +238,16 @@ impl Write {
         defaults: &[Name],
     ) -> Result<(RelationName, bool, Vec<Piece>), Refusal> {
         let refused = |reason, detail: String| Refusal { reason, detail };
-        let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&self.sql, dialect.polyglot())))
+        let mut sql: Vec<char> = self.sql.chars().collect();
+        let tokens = dialect.tokens(&self.sql).unwrap_or_default();
+        workaround::uncommented(&mut sql, &tokens);
+        workaround::unparenthesised(&mut sql, &tokens);
+        workaround::without_grants_and_tags(&mut sql, &tokens, dialect);
+        let blanked: String = sql.iter().collect();
+        let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&blanked, dialect.polyglot())))
             .map_err(|error| refused(RefusalReason::Unparsed, error.to_string()))?;
-        let sql: Vec<char> = self.sql.chars().collect();
         let known = catalog.get(target).map(|(_, columns)| columns);
-        let reading = Write::read(&statement, &self.sql, dialect, known.map_or(0, <[Name]>::len))?;
+        let reading = Write::read(&statement, &blanked, dialect, known.map_or(0, <[Name]>::len))?;
         let found = match reading.table {
             None => target.clone(),
             Some(table) => (RelationName::of(table, &sql, dialect, defaults).filter(|found| found == target))
@@ -256,7 +262,8 @@ impl Write {
             if !reading.replaces && columns.is_none() {
                 continue;
             }
-            let text = Write::text(tree.as_ref(), &self.sql, dialect)?;
+            let tree = workaround::equals_aliased(tree, &statement, dialect);
+            let text = Write::text(tree.as_ref(), &blanked, dialect)?;
             pieces.push(Piece { text, columns, own: reading.own, tree });
         }
         Ok((found, reading.replaces, pieces))
@@ -556,7 +563,7 @@ impl Write {
         let mut keys = Vec::new();
         for (path, scope, owner) in all {
             let Expression::Select(select) = query_of(scope) else { continue };
-            if !select.joins.iter().any(|join| !join.using.is_empty() || natural(join)) {
+            if !select.joins.iter().any(merges_keys) {
                 continue;
             }
             let placed = !scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs", "branches"].contains(&kind));
@@ -854,11 +861,13 @@ impl Reach {
             }
         };
         match context {
-            // The engine counts these in the upstream of the projection that holds them.
+            // The engine counts these in the upstream of the projection that holds them; and no
+            // edge comes from a column read only by `DISTINCT`, as the Edge entry says.
             ColumnUseContext::WindowPartition
             | ColumnUseContext::WindowOrder
             | ColumnUseContext::WindowFrame
-            | ColumnUseContext::AggregateOrder => Some(Vec::new()),
+            | ColumnUseContext::AggregateOrder
+            | ColumnUseContext::Distinct => Some(Vec::new()),
             ColumnUseContext::Order if !self.limited => Some(Vec::new()),
             ColumnUseContext::Order => (self.outermost && path == "root").then(|| (0..self.order.len()).collect()),
             _ => match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
@@ -1131,7 +1140,7 @@ fn same(one: &Expression, other: &Expression) -> bool {
 /// Every scope of `root`, the engine's scopes of a query, with its path as the engine
 /// writes it without its steps `expressions[<n>]`, such as `root.ctes[0].subqueries[1]`,
 /// and the name of the CTE or derived table that it is, or is a branch of.
-fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &'a Scope, Option<Name>)> {
+pub fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &'a Scope, Option<Name>)> {
     let (mut pending, mut found) = (vec![("root".to_string(), root, None)], Vec::new());
     while let Some((path, scope, owner)) = pending.pop() {
         let kinds = [
@@ -1207,7 +1216,7 @@ fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<(Na
 /// CTE among `ctes`, those in scope, gives its query's, and a relation of the catalog its
 /// columns, as the catalog spells them. A CTE with a list of columns, or a source with
 /// column aliases, leaves them unknown.
-fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
+pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let (mut query, mut ctes) = (query, ctes.to_vec());
     loop {
         let (with, inner) = match query {
@@ -1311,6 +1320,24 @@ fn query_of(scope: &Scope) -> &Expression {
         Expression::Cte(cte) => &cte.this,
         query => query,
     }
+}
+
+/// Whether the select list of `select` holds a `*`, qualified or not.
+pub fn star_listed(select: &Select) -> bool {
+    select_list(select).any(|item| matches!(item, Expression::Star(_)))
+}
+
+/// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
+pub fn holds_merged_star(query: &Expression) -> bool {
+    query
+        .dfs()
+        .filter_map(Expression::as_select)
+        .any(|select| select.joins.iter().any(merges_keys) && star_listed(select))
+}
+
+/// Whether `join` merges keys, by its `USING` or as `NATURAL`.
+pub fn merges_keys(join: &Join) -> bool {
+    !join.using.is_empty() || natural(join)
 }
 
 /// Whether `join` is `NATURAL`, which merges the columns that both its sides have.

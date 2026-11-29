@@ -81,6 +81,20 @@ cases! {
     // polyglot stops after the `IF`'s condition, at `INSERT` or `ROLLBACK`: each a statement of
     // its own, the conditions and the `ROLLBACK` skipped. The `INSERT` of `dbo.t` reads `dbo.d`.
     tsql_a_statement_after_an_if_on_its_line_is_read: prints("graph-16-if-on-a-line");
+    // An `IF` whose text ends within its condition or right after it holds no statement: each
+    // is skipped, and the write after it read, past `GO` or on the next line.
+    tsql_a_write_on_the_line_after_an_if_is_read: {
+        let path = "tests/scripts/tsql/25-if-alone.sql";
+        let writes = [format!("{path}:2:1 dbo.t <- dbo.d"), format!("{path}:6:1 dbo.v <- dbo.s")];
+        assert_eq!(tsql(&[path]), [&writes[..], &["skipped: 3".to_string()]].concat());
+    };
+    // SQL Server's `INSERT` without `INTO`, its `SELECT` on the next line, is one write.
+    tsql_an_insert_without_into_is_a_write: {
+        let path = "tests/scripts/tsql/08-refused.sql";
+        let writes = [(1, "dbo.StageA"), (2, "dbo.Source"), (4, "dbo.StageA")]
+            .map(|(line, read)| format!("{path}:{line}:1 dbo.StageA <- {read}"));
+        assert_eq!(tsql(&[path])[..3], writes);
+    };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
     // `USE`, two `SET`s, the existence test and its `DROP VIEW`: four statements skipped, and
@@ -146,10 +160,12 @@ cases! {
         prints("graph-01-tables");
         prints("graph-01-tables-02-views");
     };
-    // The view's `*` reads the declared columns, the column `sparse` and `[Blob]` among them.
+    // The view's `*` reads the declared columns, the column `sparse` and `[Blob]` among them;
+    // another reads a declaration placed `ON PRIMARY`, the keyword.
     declarations_feed_the_catalog: {
         prints("trace-18-storage-vDoc-sparse");
         prints("trace-18-storage-vDoc-Blob");
+        prints("trace-18-storage-vBare-Id");
     };
     // `s` and `u` in a file, then `S`, a refused write and `u` again in another: the
     // findings in reading order, `S` declared twice at its own file's place, before the
@@ -188,18 +204,15 @@ fn statements_split_at_semicolons() {
 
 #[test]
 fn a_refused_write_is_reported_with_its_place() {
-    // SSMS's `INSERT` without `INTO`, refused, is reported; its `SELECT`, read alone, the `IF`
-    // and the `DROP VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are
-    // counted.
+    // An `UPDATE` that T-SQL refuses, its value missing, is reported; the `IF` and the `DROP
+    // VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are counted.
     let path = "tests/scripts/tsql/08-refused.sql";
     let found = tsql(&[path]);
-    let writes = [format!("{path}:1:1 dbo.StageA <- dbo.StageA"), format!("{path}:4:1 dbo.StageA <- dbo.StageA")];
-    assert_eq!(found[..2], writes);
-    assert!(found[2].starts_with(&format!("refused: {path}:2:1 ")), "{found:?}");
-    assert!(found[2].contains("Expected Into"), "{found:?}");
-    // At the place in the file of `dbo`, where polyglot stops, not its place in the statement.
-    assert!(found[2].ends_with(", at 2:8") && !found[2].contains("line 1"), "{found:?}");
-    assert_eq!(found[3..], ["skipped: 4"]);
+    assert!(found[3].starts_with(&format!("refused: {path}:7:1 ")), "{found:?}");
+    // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
+    // the statement.
+    assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
+    assert_eq!(found[4..], ["skipped: 3"]);
 }
 
 #[test]
@@ -290,7 +303,7 @@ fn graph_json_lists_writes_and_findings() {
     let mut graph = printed_json(&["graph", "--dialect", "tsql", "--json", &a, &c, &d, refused, cp1252]);
     // polyglot's message, text for a person.
     let message = graph["findings"][0]["detail"].take();
-    assert!(message.as_str().is_some_and(|message| message.contains("Expected Into")), "{message}");
+    assert!(message.as_str().is_some_and(|message| message.contains(", at 7:")), "{message}");
     let write = |id: String, target: &str, read: &str| json!({"id": id, "target": target, "reads": [read]});
     let writes = [
         write(format!("{a}:1:1"), "dbo.Fact", "dbo.Stage"),
@@ -301,15 +314,16 @@ fn graph_json_lists_writes_and_findings() {
         write(format!("{c}:3:1"), "[dbo].[vA]", "dbo.Stage"),
         write(format!("{d}:1:1"), "dbo.vA", "dbo.Stage2"),
         write(format!("{refused}:1:1"), "dbo.StageA", "dbo.StageA"),
+        write(format!("{refused}:2:1"), "dbo.StageA", "dbo.Source"),
         write(format!("{refused}:4:1"), "dbo.StageA", "dbo.StageA"),
     ];
     let findings = [
-        json!({"kind": "refused", "place": format!("{refused}:2:1"), "detail": null}),
+        json!({"kind": "refused", "place": format!("{refused}:7:1"), "detail": null}),
         json!({"kind": "not_read", "place": cp1252, "detail": "not UTF-8, nor UTF-16 after a byte order mark"}),
         json!({"kind": "cycle", "writes": [format!("{a}:5:1"), format!("{a}:6:1")], "relations": ["dbo.Loop1", "dbo.Loop2"]}),
         json!({"kind": "replaced_twice", "relation": "[dbo].[vA]", "writes": [format!("{c}:3:1"), format!("{d}:1:1")]}),
     ];
-    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 4}));
+    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3}));
 }
 
 #[test]
@@ -329,13 +343,14 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
 #[test]
 fn tsql_storage_clauses_are_ignored() {
     // SSMS's table with `ROWGUIDCOL`, `FILESTREAM` and `SPARSE` in its columns, and `ON`,
-    // `TEXTIMAGE_ON`, `FILESTREAM_ON` and `WITH` after them: declared, not refused, not skipped.
+    // `TEXTIMAGE_ON`, `FILESTREAM_ON` and `WITH` after them, and the tables after it: declared,
+    // not refused, not skipped.
     let path = "tests/scripts/tsql/18-storage.sql";
     let found = tsql(&[path]);
-    assert!(!found.iter().any(|line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:1:1 ")), "{found:?}");
-    assert_eq!(found.last().map(String::as_str), Some("skipped: 0"));
     // `ON ps_Day([Day])` is read as polyglot reads it; blanked, its `([Day])` would not parse.
-    lacks(&found, |line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:10:1 "));
+    // `ON Date`, a keyword to polyglot, and `ON PRIMARY` are blanked, as at the base.
+    lacks(&found, |line| line.starts_with("refused: "));
+    assert_eq!(found.last().map(String::as_str), Some("skipped: 0"));
     // A `CREATE TABLE ... AS`'s join's `ON` stays, whether a column list or `WITH` follows its
     // name.
     assert_eq!(

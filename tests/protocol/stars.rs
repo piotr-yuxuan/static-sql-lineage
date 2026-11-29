@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, request, request_in, respond, traces};
+use super::{answered, outline, request, request_in, respond, trace_in, traces, traces_in};
 
 /// Two relations with the columns `k` and `a` in common, and `w2` with `w`'s columns in
 /// another order.
@@ -77,6 +77,44 @@ cases! {
         traces(&[("s", &["a", "b"])], list, &["s.a -> t.a copy", "s.b -> t.b copy"]);
         let star = format!("with c as ({list}) select * from c");
         traces(&[("s", &["a", "b"])], &star, &["s.a -> t.a copy", "s.b -> t.b copy"]);
+    };
+    // A comment bears on nothing: `x.*` on the line after one copies every column of `x`.
+    a_qualified_star_after_a_comment_copies:
+        for dialect in ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"] {
+            for comment in ["-- all", "/* all */"] {
+                let sql = format!("select\n{comment}\nx.* from s as x");
+                traces_in(dialect, &[("s", &["k", "a"])], &sql, &["s.k -> t.k copy", "s.a -> t.a copy"]);
+            }
+        };
+    // Mapped by position, a `*` over `USING` maps in the dialect's order, keys first but in
+    // DuckDB (the Write entry): a gap where the engine's order is another; else its edges.
+    a_positional_star_over_using_is_a_gap: {
+        let catalog: &[(&str, &[&str])] =
+            &[("s", &["a", "k"]), ("s2", &["k", "a"]), ("u", &["x", "k"]), ("t", &["p", "q", "r"])];
+        let values = |dialect, sql: &str| -> Vec<String> {
+            trace_in(dialect, catalog, sql).into_iter().filter(|line| !line.ends_with(" rows")).collect()
+        };
+        let merged = "select * from s join u using (k)";
+        let swapped = [
+            format!("insert into t {merged}"),
+            format!("insert into t select * from ({merged}) d"),
+            format!("create view t (p, q, r) as {merged}"),
+            format!("select d.p from ({merged}) as d (p, q, r)"),
+            format!("select d.p from ({merged} union all {merged}) as d (p, q, r)"),
+            format!("with c (p, q, r) as ({merged} union all {merged}) select p from c"),
+            format!("select d.p from (select * from ({merged}) e) as d (p, q, r)"),
+            format!("with e as ({merged}) select d.p from (select * from e) as d (p, q, r)"),
+        ];
+        for sql in swapped {
+            assert_eq!(values("snowflake", &sql), ["gap analysis_failed - -"], "{sql}");
+        }
+        let keyed = ["s.k -> t.p copy", "u.k -> t.p copy", "s.a -> t.q copy", "u.x -> t.r copy"];
+        assert_eq!(values("snowflake", &format!("insert into t select k, a, x from ({merged}) d")), keyed);
+        let leading = keyed.map(|edge| edge.replace("s.", "s2."));
+        assert_eq!(values("snowflake", "insert into t select * from s2 join u using (k)"), leading);
+        let duckdb = ["s.a -> t.p copy", "s.k -> t.q copy", "u.k -> t.q copy", "u.x -> t.r copy"];
+        assert_eq!(values("duckdb", &format!("insert into t {merged}")), duckdb);
+        assert_eq!(values("duckdb", &format!("select d.p from ({merged}) as d (p, q, r)")), ["s.a -> t.p copy"]);
     };
     an_unnamed_output_through_a_star_is_a_wildcard_gap:
         traces(&[("s", &["a"])], "with c as (select a + 1 from s) select * from c", &["gap wildcard - -"]);

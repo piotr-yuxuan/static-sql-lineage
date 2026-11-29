@@ -1,0 +1,2 @@
+$ static-sql-lineage trace --dialect tsql dbo.vBare.Id tests/scripts/tsql/18-storage.sql
+dbo.Bare.Id -> dbo.vBare.Id copy tests/scripts/tsql/18-storage.sql:20:1
