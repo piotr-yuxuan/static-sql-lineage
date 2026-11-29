@@ -31,9 +31,10 @@ pub struct Answer {
 }
 
 impl fmt::Display for Answer {
-    /// The answer, a line for each of its parts: its columns, `-` for none; each step, its
-    /// kind, its name and its place; each edge, then each of its paths, a hop its step's name,
-    /// or its kind and its place, its column and its kind; each gap; and its refusal.
+    /// The answer, a line for each of its parts: its columns, `-` when they are unknown, none
+    /// listed when they are known and none; each step, its kind, its name and its place; each
+    /// edge, then each of its paths, a hop its step's name, or its kind and its place, its
+    /// column and its kind; each gap; and its refusal.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
         let place = |step: &Step| spelled(&step.place);
