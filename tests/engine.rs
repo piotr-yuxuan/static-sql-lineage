@@ -264,7 +264,6 @@ cases! {
         assert_eq!(upstream(&found, 1), ["s.t.items"]);
         assert!(!found.relations.iter().any(|relation| relation.name == "o.items"));
     };
-    #[ignore = "tobilg/polyglot#583"]
     polyglot_583: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"])];
         assert_eq!(uses(&analysis(Snowflake, tables, "select distinct a, b from s.t")), ["Distinct: a", "Distinct: b"]);
