@@ -6,7 +6,10 @@
 
 use serde_json::json;
 
-use super::{answered, lines, outline, outlines, refused, request, request_in, respond, trace_in, traces, traces_in};
+use super::{
+    answered, lacks, lines, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces,
+    traces_in,
+};
 
 cases! {
     columns_name_a_write_with_no_edge: answered(&[("s", &["a"])], "select count(*) as n from s", json!(["n"]), &[]);
@@ -41,12 +44,67 @@ cases! {
         assert_eq!(lines(&["graph", "--dialect", "tsql", path]), [&views[..], &["skipped: 0".to_string()]].concat());
     };
     // Under Snowflake `"c"` names another relation than the CTE `c`, which the engine takes it
-    // for: the write is not traced, or it is refused where it reads a column the CTE lacks.
+    // for: the write is not traced.
     a_quoted_name_beside_a_cte_is_ambiguous: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("\"c\"", &["a", "z"])];
         traces(catalog, "with c as (select a from s) select a from \"c\"", &["gap ambiguous_relation - -"]);
-        traces(catalog, "with c as (select a from s) select z from \"c\"", &["refused invalid"]);
+        traces(catalog, "with c as (select a from s) select z from \"c\"", &["gap ambiguous_relation - -"]);
         traces(catalog, "with c as (select a from s) select a from C", &["s.a -> t.a copy"]);
+    };
+    // The Answer entry: a column that a relation lacks gives a gap for each output column
+    // that it reaches, wherever the write reads it, and the rest is traced.
+    a_missing_column_is_a_gap_wherever_it_is_read: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k", "x"])];
+        let (a, nope) = ("gap unresolved_reference - a", "gap unresolved_reference - nope");
+        traces(catalog, "select a, b from s where nope > 0",
+            &["s.a -> t.a copy", "s.b -> t.b copy", a, "gap unresolved_reference - b"]);
+        traces(catalog, "select a, count(*) as n from s group by a, nope",
+            &["s.a -> t.a copy", "s.a -> t.n rows", a, "gap unresolved_reference - n"]);
+        traces(catalog, "select s.a, u.x from s join u on s.a = u.nope",
+            &["s.a -> t.a copy", "s.a -> t.x rows", "u.x -> t.x copy", a, "gap unresolved_reference - x"]);
+        traces(catalog, "with c as (select a, nope from s) select a, nope from c", &["s.a -> t.a copy", nope]);
+        traces(catalog, "select s.nope, a from s", &["s.a -> t.a copy", nope]);
+    };
+    // The Answer entry: a column that the dialect tells from a relation's only by case is one
+    // that the relation lacks, a gap, with no edge from the column that the engine folds it
+    // onto and the other edges kept, read where SQL scopes it; DuckDB ignores case.
+    a_column_matched_by_folding_case_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "\"Amount\""]), ("u", &["k", "x"])];
+        let exists = "select a from s where exists (select 1 from u where";
+        for (case, dialect, sql) in [
+            ("a filter", "snowflake", "select a from s where amount > 0".to_string()),
+            ("exists", "snowflake", format!("{exists} u.k = s.amount)")),
+            ("exists, unqualified", "snowflake", format!("{exists} u.k = amount)")),
+            ("two levels down", "snowflake", format!("{exists} exists (select 1 from u as v where v.k = s.amount))")),
+            ("a CTE's subquery", "snowflake", format!("with c as ({exists} u.k = s.amount)) select a from c")),
+            ("a scalar subquery", "snowflake", "select a, (select max(x) from u where u.k = s.amount) as m from s".into()),
+            ("in", "snowflake", "select a from s where k in (select k from u where u.x = s.amount)".into()),
+            ("lateral", "snowflake", "select s.a, l.k from s, lateral (select u.k from u where u.k = s.amount) l".into()),
+            ("postgresql", "postgresql", format!("{exists} u.k = s.Amount)")),
+            ("postgresql lateral", "postgresql",
+                "select s.a, l.k from s, lateral (select u.k from u where u.k = s.Amount) l".into()),
+        ] {
+            let found = trace_in(dialect, catalog, &sql);
+            assert!(found.contains(&"s.a -> t.a copy".to_string()), "{case}: {found:?}");
+            assert!(found.iter().any(|line| line.starts_with("gap unresolved_reference ")), "{case}: {found:?}");
+            lacks(&found, |line| line.starts_with("s.\"Amount\" "));
+        }
+        assert!(trace(catalog, &format!("{exists} u.k = s.\"Amount\")")).contains(&"s.\"Amount\" -> t.a rows".into()));
+        traces(&[("s", &["\"Amount\"", "b"])], "with c as (select \"Amount\" as x, b from s) select amount, x from c",
+            &["s.\"Amount\" -> t.x copy", "gap unresolved_reference - amount"]);
+        let joined = "select s.a, amount as m from s join u on s.k = u.k";
+        traces(&[("s", &["a", "k"]), ("u", &["k", "\"Amount\""])], joined, &[
+            "s.a -> t.a copy",
+            "s.k -> t.a rows",
+            "u.k -> t.a rows",
+            "s.k -> t.m rows",
+            "u.k -> t.m rows",
+            "gap unresolved_reference - m",
+        ]);
+        let id = "gap unresolved_reference - id";
+        traces(&[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])], "select a.id from a natural join b",
+            &["a.id -> t.id copy", "b.id -> t.id rows", id, id]);
+        traces_in("duckdb", &[("s", &["\"Amount\""])], "select amount as a from s", &["s.\"Amount\" -> t.a copy"]);
     };
     tsql_declarations_alike_but_for_case_are_refused: {
         let catalog: &[(&str, &[&str])] = &[("[dbo].[T]", &["a"]), ("dbo.t", &["b"])];

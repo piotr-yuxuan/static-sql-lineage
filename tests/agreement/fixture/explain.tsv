@@ -1,2 +1,9 @@
 # parent relation	parent column	child relation	child column	dbt	static-sql-lineage	verdict	reason
 # The fixture: dbt's edges and the definition's agree, a seed and a source over one relation being one parent.
+# customers reads customer_id of orders, which lacks it: dbt gives it no edge; the definition gives a gap for it and traces the rest.
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	customer_id	-	copy	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	first_name	-	rows	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	last_name	-	rows	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	order_count	-	rows	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	first_name	"shop"."main"."customers"	first_name	-	copy	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	last_name	"shop"."main"."customers"	last_name	-	copy	meaning	answer.missing-column-is-a-gap
