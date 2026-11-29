@@ -219,8 +219,8 @@ response to the request above:
   statement under the dialect; `not_a_query`, neither a query nor a statement that this
   build reads as a write, such as `INSERT ... VALUES`; `other_target`, a statement
   whose own target is not the write's `target`; `invalid`, not valid against the
-  catalog, such as a column that the target lacks, or a column list of another length
-  than the query's output columns; `unnamed_column`, an output column that its query
+  catalog, such as a column list of another length than the query's output columns;
+  `unnamed_column`, an output column that its query
   does not name; `duplicate_column`, two output columns named alike. A refused answer
   has no edge and no gap.
 
@@ -480,8 +480,9 @@ clause: SELECT 3:26
 clause: FROM 3:53
 ```
 
-`columns` and a step's `name` and `place` are `-` when the answer has none. With `--json`,
-one object, whose `answer` is the write's answer as protocol 1 gives it, its steps placed in
+`columns` is `-` when the answer's columns are `null`, not all known or the write refused,
+and the line `columns: ` lists nothing when they are known and none (`[]`); a step's `name`
+and `place` are `-` when it has none. With `--json`, one object, whose `answer` is the write's answer as protocol 1 gives it, its steps placed in
 the file:
 
 ```json
