@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use polyglot_sql::TokenType;
 use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
@@ -187,16 +188,23 @@ impl Start {
     /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
     /// not: neither, or defaults that do not read.
     pub fn read(argument: &str, writes: &[Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Start, String> {
-        let written = argument.rsplit_once('/').filter(|(write, _)| Scripted::index_of(writes, write).is_some());
+        let written = argument.rsplit_once('/').filter(|(write, _)| writes.iter().any(|known| known.id == *write));
         let named = written.map_or(argument, |(_, named)| named);
-        let unread = || format!("{argument:?} is not <relation>.<column>");
-        let (before, column) = Name::split(named, dialect).ok_or_else(unread)?;
+        let tokens = dialect.tokens(named).unwrap_or_default();
+        let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
+        let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
+        let chars: Vec<char> = named.chars().collect();
+        let (before, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
+        let (before, column) = (before.iter().collect::<String>(), column.iter().collect::<String>());
         // The relation or the step is read before the column, so that it is refused first.
         Ok(match written {
             Some((write, _)) => {
                 Start::Step(write.to_string(), Name::read(&before, dialect)?, Name::read(&column, dialect)?)
             }
-            None => Start::Column(End::read(&before, &column, dialect, defaults)?),
+            None => {
+                let relation = RelationName::read(&before, dialect, &defaults.read(dialect)?)?;
+                Start::Column(End { relation, column: Name::read(&column, dialect)? })
+            }
         })
     }
 }

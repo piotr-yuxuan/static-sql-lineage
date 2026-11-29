@@ -4,6 +4,7 @@
 31 src/graph.rs Graph::of
 22 src/lineage.rs Lineage::search
 21 src/lineage.rs Lineage::walk
+14 src/lineage.rs Start::read
 12 src/lineage.rs Walk::printed
 14 src/main.rs main
 11 src/relation.rs Name::ilike
