@@ -216,7 +216,8 @@ impl Answer {
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
         let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
-        let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).collect();
+        let lacked = workaround::keys_a_side_lacks(&query, &sql);
+        let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).chain(lacked).collect();
         let schema = catalog.schema(relations);
         let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")
