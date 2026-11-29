@@ -126,7 +126,8 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
   approved, and that plan writes it into `concepts.md`.
 - R22. Performance: measured, optional in CI. No plan worsens the time of 6,000
   writes, through protocol 1 or `trace`, by more than 10% without saying why, and that
-  time grows by a factor below 8 from 1,000 to 6,000 writes.
+  time grows by a factor below 8 from 1,000 to 6,000 writes. An `outline` of the last
+  write of a 6,000-write `fan` takes at most twice the time of `graph` over it.
 - R23. Size: lines are counted in the repository as formatted, by `tokei`'s count of
   code, in `make size`. A budget per plan stands beside the check of every three plans,
   both as `AGENTS.md` says.
