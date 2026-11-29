@@ -148,19 +148,18 @@ impl Command {
             files.sort();
             // The bytes of each file, on this thread, up to the first that does not read, which
             // is reported once those before it are read, as they would panic first.
-            let (mut read, mut failed) = (Vec::new(), None);
-            for file in files {
-                match std::fs::read(&file) {
-                    Ok(bytes) => read.push((file.display().to_string(), bytes)),
-                    Err(error) => {
-                        failed = Some(unread(&file, error));
-                        break;
-                    }
+            let mut read = Vec::new();
+            let failed = files.into_iter().find_map(|file| match std::fs::read(&file) {
+                Ok(bytes) => {
+                    read.push((file.display().to_string(), bytes));
+                    None
                 }
-            }
-            let dialect = self.dialect;
-            scripts
-                .extend(in_parallel(&read, |(path, bytes)| Script::read(path, bytes, dialect, self.defaults.clone())));
+                Err(error) => Some(unread(&file, error)),
+            });
+            let (dialect, steps) = (self.dialect, matches!(self.verb, Verb::Outline(_)));
+            scripts.extend(in_parallel(&read, |(path, bytes)| {
+                Script::read(path, bytes, dialect, self.defaults.clone(), steps)
+            }));
             if let Some(reason) = failed {
                 return Err(reason);
             }
@@ -204,15 +203,19 @@ impl Command {
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that it
     /// depends on, transitively, against `catalog`: as JSON, or one field per line, then its
-    /// answer as it displays, then the words and the place of each of its clauses. Why not:
+    /// answer as it displays, each step at its place in the file, then the words and the place of each of its clauses. Why not:
     /// no script has that write.
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let at = graph.writes.iter().position(|write| write.id == argument);
         let at = at.ok_or_else(|| format!("no script has the write {argument}"))?;
         let needed = Graph::transitive(&graph.writes, [at], true);
         let mut lineage = Lineage::of(graph, &needed, catalog, self.dialect, true);
-        let (write, answer) =
+        let (write, mut answer) =
             (&graph.writes[at], lineage.answers.swap_remove(needed.binary_search(&at).expect("needed")));
+        // Each step at its place in the script's file.
+        for step in &mut answer.steps {
+            step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
+        }
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.verb.parts().1.json {
             let clauses =
