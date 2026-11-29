@@ -67,6 +67,7 @@ have. A reject scenario names an answer that must not be given.
 - home: `Name`, `RelationName`, `Defaults`.
 - operations:
   - `Name::read`: reads one identifier, alone, as SQL text under the dialect.
+  - `Name::split`: a text's part before its last dot under the dialect, and its last part.
   - `Name::of`: the name of an identifier parsed from a write's SQL, as it spells it.
   - `Name::reported_as`: whether the engine's text for a name is this one's.
   - `Name::ilike`: whether this name matches a `*`'s `ILIKE` pattern, as the engine matches it.
@@ -210,6 +211,7 @@ have. A reject scenario names an answer that must not be given.
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
   - `End::of`: the end that the engine's names of a relation and of its column resolve to.
   - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.
+  - `End::read`: the end that a relation's text and a column's name under the dialect and the defaults.
   - `Edge::of_reference`: the edge from what a reference of the engine reads.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
