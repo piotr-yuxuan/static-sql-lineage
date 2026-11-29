@@ -6,9 +6,10 @@
 
 use std::process::Output;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{assert_refused, assert_usage_error, command, lacks, lines, printed_json, read, stdout};
+use super::scenarios::DECLARED;
+use super::{assert_refused, assert_usage_error, command, lacks, lines, printed_json, read, stdout, traced, walked};
 
 /// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its
 /// arguments split at spaces, prints from the repository's root what follows it there, byte
@@ -156,7 +157,7 @@ cases! {
         assert_refused(&command(&["uses", "--dialect", "tsql", "dbo.Missing.Id", LINEAGE]), "dbo.Missing.Id");
         assert_refused(&command(&["trace", "--dialect", "tsql", "Total", LINEAGE]), "Total");
         // A known column with no edge downstream gives an empty walk.
-        assert_eq!(walked("uses", "dbo.vTop.Total", &[LINEAGE]), [""]);
+        assert_eq!(walked("uses", "tsql", "dbo.vTop.Total", &[LINEAGE]), [""]);
     };
     an_unknown_write_is_refused: {
         let id = format!("{LINEAGE}/2-load.sql:9:1");
@@ -224,11 +225,6 @@ fn ordered(dialect: &str, options: &[&str], paths: &[&str]) -> Vec<String> {
     ids(&lines).into_iter().map(str::to_string).collect()
 }
 
-/// Where `id` comes among `ids`.
-fn place(ids: &[String], id: &str) -> usize {
-    ids.iter().position(|other| other == id).unwrap_or_else(|| panic!("{id} not among {ids:?}"))
-}
-
 #[test]
 fn a_database_option_without_a_schema_takes_the_usual_one() {
     // `vTop` reads the database's view `vBase`, named without a schema: it comes after it only
@@ -254,7 +250,9 @@ fn a_database_option_without_a_schema_takes_the_usual_one() {
 fn used_before(earlier: usize, later: usize) {
     let path = "tests/scripts/tsql/09-use.sql";
     let found = ordered("tsql", &[], &[path]);
-    assert!(place(&found, &format!("{path}:{earlier}:1")) < place(&found, &format!("{path}:{later}:1")), "{found:?}");
+    // Where the write at `line` comes among those found, if it does.
+    let place = |line| found.iter().position(|id| *id == format!("{path}:{line}:1"));
+    assert!(matches!((place(earlier), place(later)), (Some(earlier), Some(later)) if earlier < later), "{found:?}");
 }
 
 cases! {
@@ -315,44 +313,25 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     let found = tsql(&[path]);
     assert!(found[1].starts_with(&format!("refused: {path}:1:1 ")) && found[1].contains("no column"), "{found:?}");
     assert!(found[2].starts_with(&format!("refused: {path}:3:1 ")) && found[2].contains("twice"), "{found:?}");
-}
-
-#[test]
-fn a_relation_declared_twice_is_reported() {
     // `dbo.Stage`, then `[dbo].[Stage]`: one relation, declared again, the later kept.
-    let path = "tests/scripts/tsql/17-declarations.sql";
-    let found = tsql(&[path]);
     assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- dbo.Stage"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
     let note = format!("[dbo].[Stage].[Note] -> dbo.vStage.[Note] copy {path}:9:1");
-    assert_eq!(walked("trace", "dbo.vStage.Note", &[path]), [note]);
-}
-
-/// The lines that `graph` prints for the script of T-SQL's tables.
-fn tables() -> Vec<String> {
-    tsql(&["tests/scripts/tsql/18-storage.sql"])
+    assert_eq!(walked("trace", "tsql", "dbo.vStage.Note", &[path]), [note]);
 }
 
 #[test]
 fn tsql_storage_clauses_are_ignored() {
     // SSMS's table with `ROWGUIDCOL`, `FILESTREAM` and `SPARSE` in its columns, and `ON`,
     // `TEXTIMAGE_ON`, `FILESTREAM_ON` and `WITH` after them: declared, not refused, not skipped.
-    let found = tables();
+    let path = "tests/scripts/tsql/18-storage.sql";
+    let found = tsql(&[path]);
     assert!(!found.iter().any(|line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:1:1 ")), "{found:?}");
     assert_eq!(found.last().map(String::as_str), Some("skipped: 0"));
-}
-
-cases! {
     // `ON ps_Day([Day])` is read as polyglot reads it; blanked, its `([Day])` would not parse.
-    a_partition_scheme_is_kept:
-        lacks(&tables(), |line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:10:1 "));
-}
-
-#[test]
-fn a_create_table_as_is_not_blanked() {
-    // Its join's `ON` stays, whether a column list or `WITH` follows its name.
-    let path = "tests/scripts/tsql/18-storage.sql";
-    let found = tables();
+    lacks(&found, |line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:10:1 "));
+    // A `CREATE TABLE ... AS`'s join's `ON` stays, whether a column list or `WITH` follows its
+    // name.
     assert_eq!(
         found[..2],
         [
@@ -360,17 +339,6 @@ fn a_create_table_as_is_not_blanked() {
             format!("{path}:14:1 dbo.Spread <- dbo.Other, dbo.Stage")
         ]
     );
-}
-
-/// The lines that the command `name` prints for `argument`, a column or a write, in the
-/// scripts at `paths` in T-SQL.
-fn walked(name: &str, argument: &str, paths: &[&str]) -> Vec<String> {
-    lines(&[&[name, "--dialect", "tsql", argument], paths].concat())
-}
-
-/// What the command `name` gives for `column` in the scripts at `paths` in T-SQL, as JSON.
-fn traced(name: &str, column: &str, paths: &[&str]) -> Value {
-    printed_json(&[&[name, "--dialect", "tsql", "--json", column], paths].concat())
 }
 
 /// The scripts of a load and its views: three tables, four loads of `dbo.Fact`, the last
@@ -390,7 +358,7 @@ fn view(line: usize) -> String {
 #[test]
 fn trace_unites_the_edges_of_several_writes() {
     // The first load copies `Amount`, the second derives it: one edge, a copy, of both (R12).
-    let found = traced("trace", "dbo.Fact.Amount", &[LINEAGE]);
+    let found = traced("trace", "tsql", "dbo.Fact.Amount", &[LINEAGE]);
     let edge = json!({
         "parent": {"relation": "dbo.Stage", "column": "Amount"},
         "child": {"relation": "dbo.Fact", "column": "[Amount]"},
@@ -404,7 +372,7 @@ fn trace_unites_the_edges_of_several_writes() {
 #[test]
 fn trace_meets_a_declaration_spelled_otherwise() {
     // The view reads `[dbo].[Fact]`, as declared; the loads write `dbo.Fact`: one relation.
-    let found = traced("trace", "dbo.vBase.Total", &[LINEAGE]);
+    let found = traced("trace", "tsql", "dbo.vBase.Total", &[LINEAGE]);
     assert_eq!(found["edges"][0]["parent"], json!({"relation": "[dbo].[Fact]", "column": "[Amount]"}));
     assert_eq!(found["edges"][1]["child"], json!({"relation": "dbo.Fact", "column": "[Amount]"}));
     assert_eq!(found["edges"][1]["depth"], 2);
@@ -414,7 +382,7 @@ fn trace_meets_a_declaration_spelled_otherwise() {
 fn trace_gives_gaps_and_refusals_on_the_way() {
     // `vOther` reads a relation that no script declares, which its gap says, so that it is not
     // taken for a base relation; a load of the table that `vBase` reads is refused.
-    let found = walked("trace", "dbo.vBoth.Id", &[LINEAGE]);
+    let found = walked("trace", "tsql", "dbo.vBoth.Id", &[LINEAGE]);
     let met = [format!("gap: {} unknown_relation dbo.Missing -", view(5)), format!("refused: {} invalid", load(4))];
     assert_eq!(found[found.len() - 2..], met);
 }
@@ -423,7 +391,7 @@ fn trace_gives_gaps_and_refusals_on_the_way() {
 fn trace_follows_a_write_after_its_dependencies() {
     // `vTop` is read before `vBase`, which it reads; answered after it, it has its edge, and no
     // gap.
-    let found = walked("trace", "dbo.vTop.Total", &[LINEAGE]);
+    let found = walked("trace", "tsql", "dbo.vTop.Total", &[LINEAGE]);
     let first = format!("dbo.vBase.Total -> dbo.vTop.Total copy {}", view(1));
     assert_eq!(found[..2], [first, format!("  [dbo].[Fact].[Amount] -> dbo.vBase.Total copy {}", view(3))]);
     assert!(!found.iter().any(|line| line.starts_with("gap:")), "{found:?}");
@@ -433,13 +401,13 @@ fn trace_follows_a_write_after_its_dependencies() {
 fn trace_reads_its_argument_under_the_dialect() {
     // T-SQL ignores case, and the command's defaults complete the relation; in Snowflake, `b`
     // means `"B"`, and `"b"` another column.
-    let expected = walked("trace", "dbo.vBase.Total", &[LINEAGE]);
-    assert_eq!(walked("trace", "DBO.VBASE.total", &[LINEAGE]), expected);
+    let expected = walked("trace", "tsql", "dbo.vBase.Total", &[LINEAGE]);
+    assert_eq!(walked("trace", "tsql", "DBO.VBASE.total", &[LINEAGE]), expected);
     assert_eq!(lines(&["trace", "--dialect", "tsql", "--schema", "dbo", "vBase.Total", LINEAGE]), expected);
-    let path = "tests/scripts/snowflake/04-declared.sql";
+    let path = DECLARED;
     let quoted = [format!("s.\"B\" -> t.\"B\" copy {path}:2:1")];
-    assert_eq!(lines(&["trace", "--dialect", "snowflake", "t.\"B\"", path]), quoted);
-    assert_eq!(lines(&["trace", "--dialect", "snowflake", "T.b", path]), quoted);
+    assert_eq!(walked("trace", "snowflake", "t.\"B\"", &[path]), quoted);
+    assert_eq!(walked("trace", "snowflake", "T.b", &[path]), quoted);
     assert_refused(&command(&["trace", "--dialect", "snowflake", "t.\"b\"", path]), "t.\"b\"");
     // Where neither part reads, the relation is refused, then the step.
     assert_refused(&command(&["trace", "--dialect", "snowflake", "a b.c d", path]), "\"a b\"");
@@ -453,16 +421,16 @@ const STEPS: &str = "tests/scripts/snowflake/05-steps.sql";
 fn trace_and_uses_start_at_a_step() {
     // D9: the view's edges whose paths have a hop at the step's column, then on from them.
     let view = format!("{STEPS}:2:1");
-    let walked = |verb: &str, column: &str| {
-        let mut found = lines(&[verb, "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]);
+    let walk = |verb: &str, column: &str| {
+        let mut found = walked(verb, "snowflake", &format!("{view}/{column}"), &[STEPS]);
         found.sort();
         found
     };
     let (flag, id) = (format!("s.flag -> t.id rows {view}"), format!("s.id -> t.id copy {view}"));
-    assert_eq!(walked("trace", "b.id"), [flag.clone(), id.clone()]);
-    assert_eq!(walked("trace", "a.flag"), [flag]);
-    assert_eq!(walked("uses", "A.ID"), [id]);
-    let found = printed_json(&["trace", "--dialect", "snowflake", "--json", &format!("{view}/b.id"), STEPS]);
+    assert_eq!(walk("trace", "b.id"), [flag.clone(), id.clone()]);
+    assert_eq!(walk("trace", "a.flag"), [flag]);
+    assert_eq!(walk("uses", "A.ID"), [id]);
+    let found = traced("trace", "snowflake", &format!("{view}/b.id"), &[STEPS]);
     assert_eq!(found["column"], json!({"write": view, "step": "b", "column": "id"}));
     for (column, named) in [("c.id", "c"), ("a.nope", "nope")] {
         assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]), named);
@@ -473,7 +441,7 @@ fn trace_and_uses_start_at_a_step() {
 fn outline_gives_steps_and_their_paths() {
     // D10: a line per step after the columns, a line per path after its edge; a step with no
     // name is known by its kind and its place.
-    let outline = |line: usize| lines(&["outline", "--dialect", "snowflake", &format!("{STEPS}:{line}:1"), STEPS]);
+    let outline = |line: usize| walked("outline", "snowflake", &format!("{STEPS}:{line}:1"), &[STEPS]);
     let (view, union) = (outline(2), outline(7));
     let after = |found: &[String]| found.iter().position(|line| line.starts_with("columns: ")).map(|at| at + 1);
     let view = &view[after(&view).expect("columns")..];
@@ -498,7 +466,7 @@ fn outline_gives_steps_and_their_paths() {
 fn outline_gives_a_write_in_brief() {
     // A replace write and its answer; a contribute write, refused, its detail text for a person.
     prints("outline-lineage-vBase");
-    let refused = walked("outline", &load(4), &[LINEAGE]);
+    let refused = walked("outline", "tsql", &load(4), &[LINEAGE]);
     let fields = [format!("id: {}", load(4)), "target: dbo.Fact".to_string(), "mode: contribute".to_string()];
     assert_eq!(refused[..3], fields);
     assert_eq!(refused[3..5], ["place: 4:1", "columns: -"]);
@@ -511,7 +479,7 @@ fn outline_places_clauses() {
     // GROUP (ORDER BY ...)`, nor `FROM` in a string; a join at its first word.
     let path = "tests/scripts/tsql/21-clauses.sql";
     let clauses = |id: &str| -> Vec<String> {
-        let found = walked("outline", id, &[path]);
+        let found = walked("outline", "tsql", id, &[path]);
         found.into_iter().filter_map(|line| line.strip_prefix("clause: ").map(str::to_string)).collect()
     };
     let view = ["WITH 3:1", "SELECT 4:1", "FROM 7:1", "LEFT OUTER JOIN 8:1", "ON 8:33", "CROSS APPLY 9:1"];
@@ -529,7 +497,7 @@ fn outline_places_clauses_inside_an_existence_check() {
     let file = read(path);
     let line = file.lines().nth(1).expect("the script's second line");
     let place = |words: &str| format!("clause: {words} 2:{}", line.find(words).expect("the words are on the line") + 1);
-    let found = walked("outline", &format!("{path}:2:1"), &[path]);
+    let found = walked("outline", "tsql", &format!("{path}:2:1"), &[path]);
     assert_eq!(found[3], "place: 2:1");
     let clauses = ["SELECT", "FROM", "WHERE", "GROUP BY"].map(place);
     assert_eq!(found[found.len() - 4..], clauses);
@@ -578,10 +546,10 @@ fn uses_reports_the_scripts_refused_writes() {
     // is known, and the walk, either way, lists the refused write, which may read the column.
     let path = "tests/scripts/tsql/23-refused-reader.sql";
     for name in ["uses", "trace"] {
-        let found = walked(name, "dbo.O.Id", &[path]);
+        let found = walked(name, "tsql", "dbo.O.Id", &[path]);
         assert!(matches!(found.as_slice(), [line] if line.starts_with(&format!("refused: {path}:2:1 "))), "{found:?}");
     }
-    let walk = traced("uses", "dbo.O.Id", &[path]);
+    let walk = traced("uses", "tsql", "dbo.O.Id", &[path]);
     let refused = &walk["refusals"][0];
     assert_eq!((&walk["edges"], &refused["place"]), (&json!([]), &json!(format!("{path}:2:1"))));
     assert!(refused["detail"].is_string() && refused.get("write").is_none(), "{walk}");
@@ -595,7 +563,7 @@ fn walks_report_dynamic_sql_not_read() {
     prints("uses-24-dynamic-writer-O-Id");
     prints("trace-24-dynamic-writer-vO-Id");
     let path = "tests/scripts/tsql/24-dynamic-writer.sql";
-    let walk = traced("uses", "dbo.O.Id", &[path]);
+    let walk = traced("uses", "tsql", "dbo.O.Id", &[path]);
     assert_eq!(walk["not_read"], json!([{"place": format!("{path}:2:1"), "detail": "dynamic SQL"}]));
     assert_eq!(walk["refusals"], json!([]));
 }

@@ -40,9 +40,11 @@ fn case(sql: &str) -> Vec<String> {
     found
 }
 
-/// The edges that `groups` give, sorted, each group as the file writes `rows()`:
-/// `PARENTS>CHILDREN kind`, every parent, `SHORT.COLUMN`, to every child.
-fn edges(groups: &[&str]) -> Vec<String> {
+/// Asserts that the answer to `sql` gives the edges that `groups` give, sorted, each group as
+/// the file writes `rows()`: `PARENTS>CHILDREN kind`, every parent, `SHORT.COLUMN`, to every
+/// child.
+#[track_caller]
+fn expect(sql: &str, groups: &[&str]) {
     let mut edges: Vec<String> = (groups.iter())
         .flat_map(|group| {
             let (ends, kind) = group.rsplit_once(' ').expect("a kind");
@@ -55,13 +57,7 @@ fn edges(groups: &[&str]) -> Vec<String> {
         })
         .collect();
     edges.sort();
-    edges
-}
-
-/// Asserts that the answer to `sql` gives the edges of `groups`.
-#[track_caller]
-fn expect(sql: &str, groups: &[&str]) {
-    assert_eq!(case(sql), edges(groups));
+    assert_eq!(case(sql), edges);
 }
 
 cases! {
@@ -157,16 +153,9 @@ cases! {
     select_ilike: expect("select * ilike '%name%' from db.s.users", &["USERS.NAME>NAME copy"]);
     object_construct: expect("select id, object_construct(*) as obj from db.s.users",
         &["USERS.ID>id copy", "USERS.ID USERS.NAME USERS.SECRET>obj derive"]);
-}
-
-#[test]
-fn unquoted_column_against_a_quoted_one() {
-    assert_eq!(case("select amount from db.s.\"MixedCase\""), ["refused invalid"]);
-}
-
-#[test]
-fn unquoted_relation_against_a_quoted_one() {
-    assert_eq!(case("select id from db.s.mixedcase"), ["gap unknown_relation db.s.mixedcase -"]);
+    unquoted_column_against_a_quoted_one: assert_eq!(case("select amount from db.s.\"MixedCase\""), ["refused invalid"]);
+    unquoted_relation_against_a_quoted_one:
+        assert_eq!(case("select id from db.s.mixedcase"), ["gap unknown_relation db.s.mixedcase -"]);
 }
 
 /// The file's `merge`, outside its scope then, written to its own target: its `ON`

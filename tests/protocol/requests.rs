@@ -4,17 +4,11 @@
 
 use serde_json::{Value, json};
 
-use super::{answers, assert_refused, assert_succeeded, outlines, read, request, respond};
+use super::{answers, assert_refused, assert_succeeded, outlines, read, refused, request, respond};
 
 /// A valid request: the catalog `s` of the column `a`, and the write `t`.
 fn valid() -> Value {
     request(&[("s", &["a"])], &[("t", "select a from s")])
-}
-
-/// Whether the binary refuses `request` as a whole, naming `naming`.
-#[track_caller]
-fn refused(request: &Value, naming: &str) {
-    assert_refused(&answers(request.to_string().as_bytes()), naming);
 }
 
 /// The valid request with its field at the JSON pointer `pointer` set to `value`, or

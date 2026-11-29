@@ -42,8 +42,7 @@ fn precedence() {
     assert!(said(&logged(&[], &[("STATIC_SQL_LINEAGE_LOG", "debug"), ("RUST_LOG", "off")])).contains("DEBUG"));
     assert!(said(&logged(&[], &[("RUST_LOG", "debug")])).contains("DEBUG"));
     for silenced in ["off", ""] {
-        let output = logged(&[], &[("STATIC_SQL_LINEAGE_LOG", silenced), ("RUST_LOG", "trace")]);
-        assert_eq!((output.status.code(), &*String::from_utf8_lossy(&output.stderr)), (Some(0), ""), "{silenced:?}");
+        assert_succeeded(&logged(&[], &[("STATIC_SQL_LINEAGE_LOG", silenced), ("RUST_LOG", "trace")]));
     }
 }
 
