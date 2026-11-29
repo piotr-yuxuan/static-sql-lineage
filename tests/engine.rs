@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The engine's suite: one row per issue of polyglot-sql that bears on the answers, named
-//! after it, which calls the engine, never the binary, with the issue's reproduction and
-//! the behaviour that the issue states as expected; ignored while the issue is open. A
-//! fact that the engine has no variant for yet is read through its `Debug` text.
+//! The engine's suite: a row per fault of polyglot-sql that bears on the answers, filed or
+//! not, each named after its issue where it has one and calling the engine, never the
+//! binary. A row's expectation is a behaviour: one that its issue states, or that SQL's or
+//! the dialect's documented rule gives, cited in its comment, or a place or a spelling that
+//! the SQL text shows; never the engine's output. A fault for which none can be stated has
+//! no row. A row is ignored while the engine of our build fails it, its reason saying where
+//! the fault is handled. A fact that the engine has no variant for yet is read through its
+//! `Debug` text.
 
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::Expression;
@@ -153,7 +157,7 @@ cases! {
         let sql = format!("select k, count(*) from s.t group by {grouping} having a > 0");
         assert!(checked(Snowflake, KAB, &sql).contains(&"E230".into()), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#566"]
+    #[ignore = "tobilg/polyglot#566: src/answer.rs, a gap"]
     polyglot_566: {
         let names_of = |sql| names(&analysis(Snowflake, KABI, sql));
         assert_eq!(names_of("select a * 2, upper(b), a, a from s.t"), ["A * 2", "UPPER(B)", "A", "A_1"]);
@@ -172,13 +176,13 @@ cases! {
         let sql = "select k from s.t where k in (select k, a from s.t)";
         assert!(checked(Snowflake, KAB, sql).contains(&"E217".into()));
     };
-    #[ignore = "tobilg/polyglot#569"]
+    #[ignore = "tobilg/polyglot#569: nowhere yet"]
     polyglot_569: for (key, valid) in [("id", true), ("amount", false), ("missing_column", false)] {
         let tables: &[(&str, &[&str])] = &[("orders", &["id", "amount"]), ("buyers", &["id"])];
         let sql = format!("select o.amount from orders o join buyers b using ({key})");
         assert_eq!(checked(Databricks, tables, &sql).is_empty(), valid, "{sql}");
     };
-    #[ignore = "tobilg/polyglot#573"]
+    #[ignore = "tobilg/polyglot#573: src/dialect.rs, in T-SQL, Redshift and Databricks; elsewhere a gap"]
     polyglot_573: for (dialect, sql) in [
         (Snowflake, "select o.a from s.t as O"),
         (DuckDB, "select o.a from s.t as O"),
@@ -187,14 +191,14 @@ cases! {
     ] {
         assert_eq!(upstream(&analysis(dialect, &[("s.t", &["a"])], sql), 0), ["s.t.a"], "{dialect:?}: {sql}");
     };
-    #[ignore = "tobilg/polyglot#574"]
+    #[ignore = "tobilg/polyglot#574: src/write.rs, a gap"]
     polyglot_574: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a", "b"]), ("s.u", &["x", "c"])];
         let found = analysis(Snowflake, tables, "select a from s.t where (a, b) in (select x, c from s.u)");
         let references = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
         assert!(named(references).contains(&"s.u.c".into()));
     };
-    #[ignore = "tobilg/polyglot#575"]
+    #[ignore = "tobilg/polyglot#575: src/edge.rs, a gap"]
     polyglot_575: {
         let sql = "select a, (select t.b + max(u.x) from s.u u where u.k = t.k) as m from s.t t";
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["k", "x"])];
@@ -237,7 +241,7 @@ cases! {
     ] {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#580"]
+    #[ignore = "tobilg/polyglot#580: nowhere yet"]
     polyglot_580: for (dialect, sql) in [
         (Snowflake, "create table t (a int) cluster by (a) comment = 'x'"),
         (Snowflake, "create table t (a varchar with masking policy p)"),
@@ -251,13 +255,13 @@ cases! {
     ] {
         assert!(parse_one(sql, dialect).is_ok(), "{dialect:?}: {sql}");
     };
-    #[ignore = "tobilg/polyglot#581"]
+    #[ignore = "tobilg/polyglot#581: nowhere yet"]
     polyglot_581: {
         let parsed = parse_one("select N'it''s' as a", TSQL).expect("it parses");
         let generated = generate(&parsed, TSQL).expect("it generates");
         assert!(generated.contains("N'it''s'") && parse_one(&generated, TSQL).is_ok(), "{generated}");
     };
-    #[ignore = "tobilg/polyglot#582"]
+    #[ignore = "tobilg/polyglot#582: src/answer.rs and src/edge.rs, gaps"]
     polyglot_582: {
         let sql = "select o.k, f as item from s.t o, o.items f";
         let found = analysis(Redshift, &[("s.t", &["k", "items SUPER"])], sql);
