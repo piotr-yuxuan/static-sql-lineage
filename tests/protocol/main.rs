@@ -194,6 +194,12 @@ fn assert_refused(output: &Output, naming: &str) {
     assert!(stderr.contains(naming), "stderr does not name {naming}: {stderr}");
 }
 
+/// Whether the binary refuses `request` as a whole, naming `naming`.
+#[track_caller]
+fn refused(request: &Value, naming: &str) {
+    assert_refused(&answers(request.to_string().as_bytes()), naming);
+}
+
 /// A usage error, in clap's form: status 2, nothing on standard output, and on standard
 /// error a first line `error: `, then more, that name `naming`.
 #[track_caller]
