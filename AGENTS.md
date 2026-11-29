@@ -42,11 +42,15 @@ Reuses: <operations and types at the base that the steps call or extend>
   catalogue of clauses carried over from the proof of concept, never from the
   implementation. A scenario's row carries its identifier, and a failing row names it:
   the macro names its test after it, `.` and `-` becoming `_`.
-- The engine's suite, `tests/engine.rs`, takes its expectations from the upstream issue
-  of each row, from the behaviour that the issue states as expected, never from the
-  engine's output nor from `docs/concepts.md`; a row is ignored while its issue is open,
-  and becomes active when its issue is closed and the row passes, a mismatch going to
-  the plan's notes.
+- The engine's suite, `tests/engine.rs`, lists every fault of polyglot-sql that bears on
+  the answers, filed or not (R26): one row per fault, named after its issue where it has
+  one, whose expectation comes from the behaviour that the issue states as expected or,
+  without one, from the dialect's documented behaviour that its comment states, never
+  from the engine's output nor from `docs/concepts.md`. A row is ignored while the
+  engine of our build fails it, its reason saying where the fault is handled: a function
+  of `src/workaround.rs`, the code in place, a patch on the fork, or nowhere yet; it is
+  active once it passes, and a version that passes it removes its workaround or patch,
+  a mismatch going to the plan's notes.
 - The diagrams in `docs/diagrams/` are derived from `docs/concepts.md` and
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.
@@ -67,7 +71,9 @@ Reuses: <operations and types at the base that the steps call or extend>
   found are the next budgets' scale. A budget in Python is scaled by our Python's ratio
   to the same code at ruff's default width, 0.820 at plan 012 (972 lines against
   1,186), taken again at each check; the rule of 0.05 covers `src/` and `tests/` only.
-- `make size` gives the counts, so that no count is taken by hand.
+- `make size` gives the counts, so that no count is taken by hand. It gives
+  `src/workaround.rs` apart, and `src/` without it, which the check of every three plans
+  counts (R26).
 - The review's findings (step 5 of `workflow:plans`) are recorded with
   `coordinator:instrument` in `docs/work/findings/NNN.json`, and its summary is quoted
   in the pre-merge summary.
@@ -159,9 +165,12 @@ src/                 one module per home of `docs/concepts.md`: relation, write,
                      answer, catalog, request, dialect, describe, script (files read
                      as scripts), graph (the migration order), command (the command
                      line and what it prints)
+src/workaround.rs    the workarounds written since R26 for polyglot-sql's faults, a
+                     function each, naming its faults, their issues if any and their
+                     rows of tests/engine.rs; the older ones stay in place
 tests/concepts.rs    the concept check
-tests/engine.rs      the engine's suite: one row per issue of polyglot-sql that bears on
-                     the answers, calling the engine, never the binary
+tests/engine.rs      the engine's suite: one row per fault of polyglot-sql that bears on
+                     the answers, filed or not, calling the engine, never the binary
 tests/protocol/      the binary run as a caller runs it: --describe and the uses it
                      refuses, requests, scenarios, answers, edges, stars, catalogue (of
                      clauses), cases (Snowflake's), agreement (with dbt's lineage),
