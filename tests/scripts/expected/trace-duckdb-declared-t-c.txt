@@ -1,0 +1,2 @@
+$ static-sql-lineage trace --dialect duckdb t.c tests/scripts/duckdb/declared
+S.c -> t.c copy tests/scripts/duckdb/declared/2.sql:3:1

@@ -2,6 +2,7 @@
 //! The log, as `docs/protocol.md`'s section *Logging* gives it: `-v` and where it is read,
 //! and which of it and the two variables wins.
 
+use std::collections::BTreeSet;
 use std::process::Output;
 
 use crate::{assert_succeeded, assert_usage_error, binary, command, fed, request};
@@ -73,6 +74,33 @@ fn levels() {
 fn filter() {
     let stderr = said(&logged(&[], &[("STATIC_SQL_LINEAGE_LOG", "static_sql_lineage::write=trace")]));
     assert!(stderr.lines().all(|line| line.contains("static_sql_lineage::write:")), "{stderr}");
+}
+
+#[test]
+fn a_command_answers_only_the_writes_that_its_question_needs() {
+    // `s` and `r` declared; v1 <- s, v2 <- v1, w <- r, x <- v2, w.
+    let path = "tests/scripts/duckdb/needed/views.sql";
+    let [v1, v2, w, x] = [3, 4, 5, 6].map(|line| format!("{path}:{line}:1"));
+    let views = [v1.as_str(), &v2, &w, &x];
+    let needed: [(&[&str], &[&str]); 8] = [
+        (&["outline", &w], &[&w]),
+        (&["outline", &v2], &[&v1, &v2]),
+        (&["trace", "x.a"], &views),
+        (&["trace", "v1.a"], &[&v1]),
+        (&["trace", "s.a"], &[]),
+        // The writes that fill or read the column's relation, all that depend on them, and
+        // all that these depend on.
+        (&["uses", "v1.a"], &views),
+        (&["uses", "w.a"], &views),
+        (&["uses", "r.a"], &views),
+    ];
+    for (arguments, expected) in needed {
+        let stderr = said(&command(&[arguments, &["-vv", "--dialect", "duckdb", path]].concat()));
+        let answered = stderr.lines().filter(|line| line.contains(" answered"));
+        let ids: BTreeSet<&str> =
+            answered.filter_map(|line| line.split("answer{id=").nth(1)?.split('}').next()).collect();
+        assert_eq!(ids, expected.iter().copied().collect(), "{arguments:?}: {stderr}");
+    }
 }
 
 #[test]
