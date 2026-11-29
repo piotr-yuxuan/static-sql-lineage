@@ -23,13 +23,14 @@ clippy:
 	@cargo clippy --locked -j $(CARGO_JOBS) --all-targets -- -D warnings
 
 # The functions of src/ above McCabe's 10, closures counted, as rust-code-analysis-cli
-# measures them: those of $(COMPLEXITY), at its figures, and no other.
+# measures them: those of $(COMPLEXITY), at its figures, and no other. A limit: two
+# functions of one file and one name, such as two `fmt` of a type, are one line, at the
+# larger figure, so that the other may rise below it unseen.
 COMPLEXITY ?= scripts/complexity.txt
 complexity:
 	@rm -rf target/complexity && mkdir -p target/complexity
 	@rust-code-analysis-cli -m -O json -p src -o target/complexity >/dev/null
-	@python3 scripts/complexity.py target/complexity > target/complexity/listed.txt
-	@diff target/complexity/listed.txt $(COMPLEXITY)
+	@python3 scripts/complexity.py target/complexity | diff - $(COMPLEXITY)
 
 # Each tracked source and build file opens with its SPDX line: after `// ` in
 # Rust, after `# ` elsewhere, and after the shebang of a script that has one.
