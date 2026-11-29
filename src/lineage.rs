@@ -16,12 +16,12 @@ use crate::relation::{Defaults, Name, RelationName, listing};
 use crate::script::{Finding, Scripted};
 use crate::write::Write;
 
-/// The writes of scripts in migration order and their answers; the edges of all the
+/// Writes of scripts in migration order and their answers; the edges of all these
 /// answers, one per pair of ends, of the first kind where several writes give it, each with
 /// the ids of those writes; the scripts' refused writes and what they do not read; and the
 /// catalog as the scripts' declarations give it.
 pub struct Lineage<'w> {
-    writes: &'w [Scripted],
+    writes: Vec<&'w Scripted>,
     refused: Vec<&'w Finding>,
     not_read: Vec<&'w Finding>,
     pub answers: Vec<Answer>,
@@ -46,16 +46,17 @@ pub struct Walk<'l> {
 }
 
 impl<'w> Lineage<'w> {
-    /// The lineage of the writes of `graph`, in migration order, each answered with its text
-    /// and the defaults in force at its statement against `catalog`, as the scripts'
-    /// declarations give it and the writes before it change it, under `dialect`, with the
-    /// paths of its edges where `paths` says so.
-    pub fn of(graph: &'w Graph, mut catalog: Catalog, dialect: Dialect, paths: bool) -> Lineage<'w> {
-        let (writes, declared) = (graph.writes.as_slice(), catalog.clone());
+    /// The lineage of the writes of `graph` that `needed` gives by index, a set closed
+    /// upstream, in migration order, each answered with its text and the defaults in force
+    /// at its statement against `catalog`, as the scripts' declarations give it and the
+    /// writes before it change it, under `dialect`, with the paths of its edges where `paths`
+    /// says so: these writes, their answers and the edges of those answers.
+    pub fn of(graph: &'w Graph, needed: &[usize], mut catalog: Catalog, dialect: Dialect, paths: bool) -> Lineage<'w> {
+        let (writes, declared): (Vec<_>, _) = (needed.iter().map(|&at| &graph.writes[at]).collect(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
         let (mut answers, mut edges, mut found) = (Vec::new(), Vec::new(), HashMap::new());
-        for scripted in writes {
+        for scripted in writes.iter().copied() {
             let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
             let mut answer =
                 catalog.answer(&Write { id, target, sql, paths }, scripted.target.clone(), dialect, &scripted.defaults);
@@ -97,7 +98,7 @@ impl<'w> Lineage<'w> {
                 };
                 let declared = self.declared.get(&from.relation).is_some_and(|(_, known)| known.contains(&from.column));
                 let ended = self.edges.iter().any(|(edge, _)| edge.parent == *from || edge.child == *from);
-                if !(declared || ended || self.writes.iter().zip(&self.answers).any(output)) {
+                if !(declared || ended || self.writes.iter().copied().zip(&self.answers).any(output)) {
                     return Err(format!("no script knows the column {from}"));
                 }
                 return Ok(self.search(json!(from), vec![(from, 0)], upstream));
@@ -161,7 +162,7 @@ impl<'w> Lineage<'w> {
             }
         };
         let (mut gaps, mut refusals) = (Vec::new(), Vec::new());
-        for (write, answer) in self.writes.iter().zip(&self.answers).filter(met) {
+        for (write, answer) in self.writes.iter().copied().zip(&self.answers).filter(met) {
             let followed = |column: &String| {
                 let column = Name::read(column, self.dialect);
                 column.is_ok_and(|column| places.contains_key(&End { relation: write.target.clone(), column }))

@@ -169,6 +169,29 @@ impl Graph {
         (depends, by_target)
     }
 
+    /// The writes `from`, by index among `writes`, and every write that one of them depends
+    /// on, transitively, with `upstream`, or that depends on one of them, transitively,
+    /// without; by index, in migration order. Only a set closed upstream, which
+    /// holds every write that one of its writes depends on, can be answered alone.
+    pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
+        let (depends, _) = Graph::dependencies(writes.iter());
+        let mut next = vec![Vec::new(); writes.len()];
+        for (at, needs) in depends.into_iter().enumerate() {
+            if upstream {
+                next[at] = needs;
+            } else {
+                needs.into_iter().for_each(|need| next[need].push(at));
+            }
+        }
+        let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; writes.len()]);
+        while let Some(at) = pending.pop() {
+            if !std::mem::replace(&mut found[at], true) {
+                pending.extend(&next[at]);
+            }
+        }
+        (0..writes.len()).filter(|&at| found[at]).collect()
+    }
+
     /// The graph as JSON, or as text: one line per write in migration order,
     /// `<id> <target> <- <relation>, ...`; one per finding; then the number of statements
     /// skipped.
