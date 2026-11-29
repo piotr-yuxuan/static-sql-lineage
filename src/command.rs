@@ -13,6 +13,7 @@ use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::graph::Graph;
+use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::Defaults;
 use crate::script::{Script, Scripted};
@@ -119,7 +120,8 @@ impl Command {
 
     /// What the command prints, or why it cannot run: a path that does not read, or an
     /// argument that names no column or write of the scripts. Each path is read in the order
-    /// given, a directory's files ending `.sql`, in any case, sorted by path, into the graph of
+    /// given, a directory's files ending `.sql`, in any case, sorted by path, each file
+    /// alone and in parallel, up to the first whose bytes do not read, into the graph of
     /// their writes and the catalog of their declarations; then `graph` prints the graph,
     /// `trace` and `uses` the walk from the argument's column, upstream or downstream, over the
     /// lineage of the writes, and `outline` the argument's write in brief.
@@ -127,7 +129,7 @@ impl Command {
     pub fn run(&self) -> Result<String, String> {
         let (argument, options) = self.verb.parts();
         let unread = |path: &PathBuf, error: std::io::Error| format!("{} does not read: {error}", path.display());
-        let (mut scripts, mut catalog) = (Vec::new(), Catalog::default());
+        let mut scripts = Vec::new();
         for given in &options.paths {
             // Each path to read, with whether it is a directory: a link to one found under a
             // directory is not, so that a cyclic link ends.
@@ -145,16 +147,27 @@ impl Command {
                 }
             }
             files.sort();
+            // The bytes of each file, on this thread, up to the first that does not read, which
+            // is reported once those before it are read, as they would panic first.
+            let (mut read, mut failed) = (Vec::new(), None);
             for file in files {
-                let bytes = std::fs::read(&file).map_err(|error| unread(&file, error))?;
-                let path = file.display().to_string();
-                let mut script = Script::read(&path, &bytes, self.dialect, self.defaults.clone(), catalog);
-                catalog = std::mem::take(&mut script.catalog);
-                scripts.push(script);
+                match std::fs::read(&file) {
+                    Ok(bytes) => read.push((file.display().to_string(), bytes)),
+                    Err(error) => {
+                        failed = Some(unread(&file, error));
+                        break;
+                    }
+                }
+            }
+            let dialect = self.dialect;
+            scripts
+                .extend(in_parallel(&read, |(path, bytes)| Script::read(path, bytes, dialect, self.defaults.clone())));
+            if let Some(reason) = failed {
+                return Err(reason);
             }
         }
         tracing::Span::current().record("files", scripts.len());
-        let graph = Graph::of(scripts);
+        let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
             Verb::Graph(_) => Ok(graph.printed(options.json)),
