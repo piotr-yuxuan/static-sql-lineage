@@ -1327,6 +1327,14 @@ pub fn star_listed(select: &Select) -> bool {
     select_list(select).any(|item| matches!(item, Expression::Star(_)))
 }
 
+/// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
+pub fn holds_merged_star(query: &Expression) -> bool {
+    query
+        .dfs()
+        .filter_map(Expression::as_select)
+        .any(|select| select.joins.iter().any(merges_keys) && star_listed(select))
+}
+
 /// Whether `join` merges keys, by its `USING` or as `NATURAL`.
 pub fn merges_keys(join: &Join) -> bool {
     !join.using.is_empty() || natural(join)
