@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use polyglot_sql::expressions::Expression;
+use polyglot_sql::expressions::{Expression, Function};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationSeverity, analyze_query};
@@ -284,12 +284,8 @@ impl Answer {
         // `count(*)` holds no `*`.
         let starred = |node: &&Expression| matches!(node, Expression::Function(function) if function.args.iter().any(|arg| matches!(arg, Expression::Star(_))));
         let list = query.as_select().map_or(&[][..], |select| &select.expressions[..]);
-        let alone = |item: &Expression| {
-            matches!(item, Expression::Alias(alias) if matches!(&alias.this,
-                Expression::Function(function) if matches!(function.args.as_slice(), [Expression::Star(_)])))
-        };
         let traced = |&(at, item): &(usize, &Expression)| {
-            alone(item)
+            star_alone(item).is_some()
                 && !list[..at].iter().any(|before| matches!(before, Expression::Star(_)))
                 && analysis.projections.get(at).is_some_and(|projection| !projection.upstream.is_empty())
         };
@@ -316,6 +312,14 @@ impl Answer {
         self.gaps = gaps;
         self
     }
+}
+
+/// The function of `item`, an item of a select list, where it is a function of `*` alone,
+/// aliased, as `hash(*) as h`.
+pub fn star_alone(item: &Expression) -> Option<&Function> {
+    let Expression::Alias(alias) = item else { return None };
+    let Expression::Function(function) = &alias.this else { return None };
+    matches!(function.args.as_slice(), [Expression::Star(_)]).then_some(function)
 }
 
 /// The text of `value`, a part of an answer, as protocol 1 spells it; `-` for none.
