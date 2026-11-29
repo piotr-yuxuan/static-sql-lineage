@@ -272,6 +272,7 @@ cases! {
         assert_eq!(upstream(&found, 1), ["s.t.items"]);
         assert!(!found.relations.iter().any(|relation| relation.name == "o.items"));
     };
+    // Handled by the fork, 9ff061c.
     polyglot_583: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"])];
         assert_eq!(uses(&analysis(Snowflake, tables, "select distinct a, b from s.t")), ["Distinct: a", "Distinct: b"]);
@@ -280,11 +281,13 @@ cases! {
         assert_eq!(uses(&analysis(DuckDB, tables, sql)), ["Distinct: a", "Distinct: b"]);
     };
     // SQL's derived column list renames a derived table's columns by position: `y` is `a`.
+    // Handled by the fork, 9ff061c.
     derived_column_aliases: {
         let found = analysis(Snowflake, TU, "select d.y from (select k, a from s.t) as d (x, y)");
         assert_eq!(upstream(&found, 0), ["s.t.a"]);
     };
     // A derived table without an alias, which Snowflake allows, is read as one with an alias.
+    // Handled by the fork, 9ff061c.
     unaliased_derived_tables: {
         let found = analysis(Snowflake, TU, "select c, count(*) as n from (select k as c from s.t) group by c");
         assert_eq!(upstream(&found, 0), ["s.t.k"]);
@@ -292,7 +295,7 @@ cases! {
         assert_eq!(named(grouped.flat_map(|u| &u.references).map(|r| &r.reference)), ["s.t.k"]);
     };
     // T-SQL's `IF` takes a condition and then a statement (SQL Server's IF...ELSE): text that
-    // ends within the condition or right after it is no statement.
+    // ends within the condition or right after it is no statement. Handled by the fork, c7fa07e.
     tsql_if_without_a_statement: for sql in ["if (1 = 1)", "if (1 = 1", "if ("] {
         assert!(parse_one(sql, TSQL).is_err(), "{sql}");
     };
