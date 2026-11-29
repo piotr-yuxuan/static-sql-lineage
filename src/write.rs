@@ -1113,10 +1113,11 @@ fn filters(set: &Scope, branch: usize) -> bool {
 }
 
 /// Whether the queries `one` and `other`, of the engine's scopes, are one: equal, an
-/// equality that leaves out where names are written, and with their first names at one
-/// place, which tells apart two queries written alike, two CTEs by their names.
+/// equality that leaves out where names are written, and with the first name of each of
+/// their nodes at one place, which tells apart two queries written alike: two CTEs by
+/// their names, two set operations by their branches'.
 fn same(one: &Expression, other: &Expression) -> bool {
-    one == other && first_name(one) == first_name(other)
+    one == other && one.dfs().zip(other.dfs()).all(|(one, other)| first_name(one) == first_name(other))
 }
 
 /// Every scope of `root`, the engine's scopes of a query, with its path as the engine
