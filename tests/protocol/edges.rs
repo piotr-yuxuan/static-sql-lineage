@@ -66,6 +66,19 @@ cases! {
         traces(&[("s", &["a", "b"])], "select distinct a, b from s", &["s.a -> t.a copy", "s.b -> t.b copy"]);
         traces_in("duckdb", &[("s", &["k", "a"])], "select distinct on (k) a from s", &["s.a -> t.a copy"]);
     };
+    // A CTE's column list renames by position (SQL's `WITH`): over a `*`, a gap, as
+    // `docs/differences.md` says; over an explicit list, its edges.
+    a_ctes_column_list_over_a_star_is_a_gap: for dialect in ["snowflake", "duckdb"] {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
+        for sql in [
+            "with c (p, q) as (select * from s) select p from c",
+            "with c (p, q) as (select s.* from s) select q from c",
+            "with c (p, q) as (select * from s) select p from c union all select a from s",
+        ] {
+            traces_in(dialect, catalog, sql, &["gap analysis_failed - -"]);
+        }
+        traces_in(dialect, catalog, "with c (p, q) as (select a, b from s) select q from c", &["s.b -> t.q copy"]);
+    };
     a_clause_in_a_cte_reaches_every_column: traces(&[("s", &["a", "b"])],
         "with c as (select a from s where b > 0), d as (select a from c) select a from d",
         &["s.a -> t.a copy", "s.b -> t.a rows"]);
