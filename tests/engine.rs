@@ -213,7 +213,7 @@ cases! {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
         assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#578"]
+    #[ignore = "tobilg/polyglot#578: the fork, for an INSERT without INTO; nowhere yet, for the others"]
     polyglot_578: for sql in [
         "insert t (k, a) select k, x from u",
         "delete from t from t join u on t.k = u.k",
@@ -282,5 +282,11 @@ cases! {
         assert_eq!(upstream(&found, 0), ["s.t.k"]);
         let grouped = found.column_uses.iter().filter(|u| u.context == ColumnUseContext::Group);
         assert_eq!(named(grouped.flat_map(|u| &u.references).map(|r| &r.reference)), ["s.t.k"]);
+    };
+    // T-SQL's `IF` takes a condition and then a statement (SQL Server's IF...ELSE): text that
+    // ends within the condition or right after it is no statement.
+    #[ignore = "the fork"]
+    tsql_if_without_a_statement: for sql in ["if (1 = 1)", "if (1 = 1", "if ("] {
+        assert!(parse_one(sql, TSQL).is_err(), "{sql}");
     };
 }
