@@ -119,8 +119,14 @@ cases! {
             "buyers.region -> t.region copy",
             lacked,
         ]);
-        let listed = trace(catalog, &format!("with c (id) as (select id from buyers) {joined} c using (id)"));
-        assert!(listed.contains(&lacked.to_string()), "{listed:?}");
+        for (sql, gap) in [
+            (format!("with c (id) as (select id from buyers) {joined} c using (id)"), true),
+            (format!("{joined} (select id from buyers) as b (id) using (id)"), true),
+            (format!("{joined} buyers b using (id) join buyers c using (amount)"), true),
+            (format!("{joined} buyers b using (id) join orders p using (amount)"), false),
+        ] {
+            assert_eq!(trace(catalog, &sql).contains(&lacked.to_string()), gap, "{sql}");
+        }
         let unknown = trace(catalog, &format!("{joined} nowhere n using (id)"));
         assert!(unknown.contains(&"gap unknown_relation nowhere -".to_string()) && !unknown.contains(&lacked.into()));
         let both = ["buyers.id -> t.amount rows", "orders.amount -> t.amount copy", "orders.id -> t.amount rows"];
