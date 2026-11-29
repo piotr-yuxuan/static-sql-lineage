@@ -11,8 +11,8 @@ use serde::Serialize;
 
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::{Edge, End};
-use crate::relation::{Name, RelationName, one_line};
+use crate::edge::{Edge, End, Hop};
+use crate::relation::{Name, RelationName, listing, one_line};
 use crate::write::{Outputs, Piece, Reach, Sql, Step, Write};
 
 /// The answer to one write.
@@ -26,6 +26,31 @@ pub struct Answer {
     pub edges: Vec<Edge>,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
+}
+
+impl fmt::Display for Answer {
+    /// The answer, a line for each of its parts: its columns, `-` for none; each step, its
+    /// kind, its name and its place; each edge, then each of its paths, a hop its step's name,
+    /// or its kind and its place, its column and its kind; each gap; and its refusal.
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
+        let place = |step: &Step| spelled(&step.place);
+        let steps =
+            self.steps.iter().map(|step| format!("step: {} {} {}", step.kind, spelled(&step.name), place(step)));
+        let hop = |hop: &Hop| {
+            let step = &self.steps[hop.step];
+            let named = step.name.as_ref().map_or_else(|| format!("{}@{}", step.kind, place(step)), Name::to_string);
+            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
+        };
+        let edges = self.edges.iter().flat_map(|edge| {
+            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
+            std::iter::once(format!("edge: {edge}")).chain(paths)
+        });
+        let gaps = self.gaps.iter().map(|gap| format!("gap: {gap}"));
+        let refusal = self.refusal.iter().map(|refusal| format!("refused: {refusal}"));
+        let lines = std::iter::once(columns).chain(steps).chain(edges).chain(gaps).chain(refusal);
+        formatter.write_str(&lines.collect::<Vec<_>>().join("\n"))
+    }
 }
 
 /// A place where an edge may be missing, and why.
