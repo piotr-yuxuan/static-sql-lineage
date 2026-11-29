@@ -121,8 +121,8 @@ def ctes(rng: random.Random, parent: str) -> str:
 
 def refused(rng: random.Random, parent: str, refusable: bool) -> str:
     """A query over `parent` with a key that a join merges and a subquery, which reads, one
-    write in two that are `refusable`, a column that `parent` lacks, so that the validation
-    refuses the write."""
+    write in two that are `refusable`, a column that `parent` lacks, which gives a gap since
+    plan 023 and a refusal before."""
     column = "u" if refusable and rng.random() < 0.5 else rng.choice(COLUMNS)
     query = f"select {projection(rng, ('x', 'y'))} from {parent} x join {parent} y using (a)"
     return f"{query} where x.b in (select z.{column} from {parent} z)"

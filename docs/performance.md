@@ -32,7 +32,7 @@ out of the figures, but for `wide`, in `tsql`. Every relation has the same W = 2
 | `ctes` | a chain of K = 4 CTEs over an earlier relation |
 | `unions` | a union of B = 4 branches, each over an earlier relation |
 | `mix` | shaped like a dbt project: the first two fifths, staging, each over one base relation, of a tenth as many as writes; the next two fifths, intermediate, each a join of two staging writes; the rest, marts, each a join of an intermediate write and any earlier one |
-| `refused` | a join of the one base relation to itself `USING` a key, with a subquery in its `WHERE`, which reads, in about one write in two but never in the last, a column that the relation lacks, so that the write is refused |
+| `refused` | a join of the one base relation to itself `USING` a key, with a subquery in its `WHERE`, which reads, in about one write in two but never in the last, a column that the relation lacks, which gives a gap since plan 023 and a refusal before |
 | `wide` | a star join, as the views of a warehouse: a fact and eleven dimensions of 64 base relations, four through CTEs that filter by literals, under `DISTINCT`, with a `CASE` |
 
 An estate is three files: `tables.sql`, the base relations' `CREATE TABLE`, which
