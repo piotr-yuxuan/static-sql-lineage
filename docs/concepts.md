@@ -139,7 +139,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
-  - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map.
+  - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
   - `Write::relations`: the relations that a piece's query reads, as its text names them.
   - `Write::outputs`: the names of a piece's output columns, as its text names them, unknown, or its refusal.
   - `Write::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
