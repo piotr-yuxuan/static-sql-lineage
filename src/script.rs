@@ -411,8 +411,9 @@ impl Script {
 /// never bear on lineage, replaced by spaces: in its column list, its first parentheses,
 /// `ROWGUIDCOL`, `SPARSE` and `FILESTREAM` after a column's first token; after it, outside
 /// parentheses, `TEXTIMAGE_ON` and `FILESTREAM_ON` with their filegroup, `WITH` with its
-/// options and `ON` before the bare keyword `PRIMARY`, each with what follows it, but not
-/// `ON` with another filegroup or a partition scheme, which polyglot-sql reads.
+/// options and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY`
+/// or `Date`, each with what follows it, but not `ON` before a quoted name, an identifier
+/// or a partition scheme, which polyglot-sql reads.
 /// Words in strings and quoted names are no clauses' words; comments, newlines and every
 /// place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
@@ -435,9 +436,11 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
     let mut blanked = false;
     for (at, token) in tokens.iter().enumerate() {
         let word = words[at].as_str();
-        let primary = word == "ON" && words.get(at + 1).map(String::as_str) == Some("PRIMARY");
+        let keyword = word == "ON"
+            && !words.get(at + 1).is_none_or(String::is_empty)
+            && tokens[at + 1].token_type != TokenType::Var;
         blanked |=
-            at > list && depths[at] == 0 && (primary || ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word));
+            at > list && depths[at] == 0 && (keyword || ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word));
         let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word);
         if (at < list && attribute && !opens(&tokens[at - 1])) || (at > list && blanked) {
             blank(&mut chars, token.span.start..token.span.end);

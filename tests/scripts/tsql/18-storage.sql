@@ -19,3 +19,5 @@ CREATE TABLE dbo.Bare (Id int NOT NULL) ON PRIMARY
 GO
 CREATE VIEW dbo.vBare AS SELECT * FROM dbo.Bare
 GO
+CREATE TABLE dbo.Dated (Id int NOT NULL) ON Date
+GO

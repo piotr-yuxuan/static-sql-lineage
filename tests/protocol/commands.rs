@@ -343,13 +343,14 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
 #[test]
 fn tsql_storage_clauses_are_ignored() {
     // SSMS's table with `ROWGUIDCOL`, `FILESTREAM` and `SPARSE` in its columns, and `ON`,
-    // `TEXTIMAGE_ON`, `FILESTREAM_ON` and `WITH` after them: declared, not refused, not skipped.
+    // `TEXTIMAGE_ON`, `FILESTREAM_ON` and `WITH` after them, and the tables after it: declared,
+    // not refused, not skipped.
     let path = "tests/scripts/tsql/18-storage.sql";
     let found = tsql(&[path]);
-    assert!(!found.iter().any(|line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:1:1 ")), "{found:?}");
-    assert_eq!(found.last().map(String::as_str), Some("skipped: 0"));
     // `ON ps_Day([Day])` is read as polyglot reads it; blanked, its `([Day])` would not parse.
-    lacks(&found, |line| line.starts_with("refused: tests/scripts/tsql/18-storage.sql:10:1 "));
+    // `ON Date`, a keyword to polyglot, and `ON PRIMARY` are blanked, as at the base.
+    lacks(&found, |line| line.starts_with("refused: "));
+    assert_eq!(found.last().map(String::as_str), Some("skipped: 0"));
     // A `CREATE TABLE ... AS`'s join's `ON` stays, whether a column list or `WITH` follows its
     // name.
     assert_eq!(
