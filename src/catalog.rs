@@ -89,14 +89,27 @@ impl Catalog {
 
     /// The answer to `write`, whose target is `target`, against the catalog as it stands
     /// just before it, once what the write makes of its target is recorded.
-    #[tracing::instrument(level = "debug", skip_all, fields(id = %write.id))]
     pub fn answer(&mut self, write: &Write, target: RelationName, dialect: Dialect, defaults: &[Name]) -> Answer {
-        let (answer, replaces) = Answer::of(write, &target, self, dialect, defaults);
+        let (answer, replaces) = self.unrecorded_answer(write, &target, dialect, defaults);
+        self.record(target, replaces, answer.columns.clone());
+        answer
+    }
+
+    /// The answer to `write`, whose target is `target`, against the catalog as it stands
+    /// just before it, and whether the write replaces its target; the catalog unchanged.
+    #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %write.id))]
+    fn unrecorded_answer(
+        &self,
+        write: &Write,
+        target: &RelationName,
+        dialect: Dialect,
+        defaults: &[Name],
+    ) -> (Answer, bool) {
+        let (answer, replaces) = Answer::of(write, target, self, dialect, defaults);
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
         // A refused write's mode is not known; the catalog records it by its own rule, as a
         // replace one only when it does not parse.
         tracing::debug!(replaces = (!refused).then_some(replaces), edges, gaps, refused, "answered");
-        self.record(target, replaces, answer.columns.clone());
-        answer
+        (answer, replaces)
     }
 }
