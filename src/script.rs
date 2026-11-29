@@ -118,21 +118,22 @@ impl fmt::Display for Finding {
 }
 
 /// A file read as a script: its writes, in reading order, its findings, and the number of
-/// statements skipped; its path, the defaults as they stand, and the catalog as its
-/// declarations leave it.
+/// statements skipped; its declarations whose names read, in order, each with its place,
+/// its relation, its columns and the number of findings before it; its path, and the
+/// defaults as they stand.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
     pub skipped: usize,
+    pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
     path: String,
     defaults: Defaults,
-    pub catalog: Catalog,
 }
 
 impl Script {
     /// The script that `bytes`, the file at `path`, hold under `dialect`, its names
-    /// completed by `defaults` until a `USE` changes them, its declarations added to
-    /// `catalog`, as the scripts before it leave it. A byte order mark chooses UTF-8,
+    /// completed by `defaults` until a `USE` changes them, read against an empty catalog,
+    /// since nothing that it keeps of a write depends on one. A byte order mark chooses UTF-8,
     /// UTF-16 LE or UTF-16 BE; none, UTF-8. The text, tokenized once, is split at each `;`
     /// at depth 0 and, in T-SQL, into batches at each line of `GO` and each SQLCMD line,
     /// a batch that creates or alters a view or a routine being one statement; the rest of
@@ -140,9 +141,9 @@ impl Script {
     /// parse fails at its last token, or ending where polyglot-sql stops after a complete
     /// statement at a statement's first word; each parsed as [`parse`] reads it. A file that
     /// does not decode or tokenize is not read.
-    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults, catalog: Catalog) -> Script {
-        let (writes, findings, path) = (Vec::new(), Vec::new(), path.to_string());
-        let mut script = Script { writes, findings, skipped: 0, path, defaults, catalog };
+    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults) -> Script {
+        let (writes, findings, declarations, path) = (Vec::new(), Vec::new(), Vec::new(), path.to_string());
+        let mut script = Script { writes, findings, skipped: 0, declarations, path, defaults };
         // UTF-16 after its byte order mark, which gives its order; else UTF-8, after its own or none.
         let utf16 = |mark: [u8; 2], unit: fn([u8; 2]) -> u16| {
             let (pairs, rest) = bytes.strip_prefix(&mark)?.as_chunks::<2>();
@@ -293,8 +294,7 @@ impl Script {
     /// Reads `tree`, the tree of `text`, a statement of the script at `place` whose tokens
     /// are `tokens` and whose offsets are at the places that `at` gives: a write, with the
     /// places of its clauses; a declaration, a `CREATE TABLE` with a column list and no
-    /// query, which goes to the catalog, refused when it breaks the catalog's rule, and
-    /// reported when it declares its relation again; a `USE`, which sets the defaults;
+    /// query, refused when a name that it declares does not read; a `USE`, which sets the defaults;
     /// SSMS's existence check, `sp_executesql` of a national string as `@statement` that
     /// parses, read as that statement, at the places of its characters between the string's
     /// quotes, each doubled quote once; any other dynamic SQL, not read; any other statement,
@@ -321,7 +321,7 @@ impl Script {
                     let piece = Write::text(tree.as_ref(), text, dialect).ok()?;
                     let query = Write::query(&piece, dialect).ok()?;
                     let tree = tree.as_ref().map(|tree| (text, tree));
-                    Some(Reach::of(&Sql::of(&piece, &self.catalog, dialect, &defaults), &query, tree))
+                    Some(Reach::of(&Sql::of(&piece, &Catalog::default(), dialect, &defaults), &query, tree))
                 })
                 .collect();
             let mut seen = HashSet::new();
@@ -385,15 +385,12 @@ impl Script {
                 if create.clone_source.is_none() && !create.constraints.iter().any(like) =>
             {
                 let columns = create.columns.iter().map(|column| Name::of(&column.name, &sql, dialect)).collect();
-                let relation = RelationName::of(&create.name, &sql, dialect, &defaults);
-                let unread = || "a name that it declares does not read".to_string();
-                let declared = (relation.zip(columns).ok_or_else(unread))
-                    .and_then(|(relation, columns)| Ok(self.catalog.declare(&relation, columns)?.then_some(relation)));
-                match declared {
-                    Ok(again) => {
-                        self.findings.extend(again.map(|relation| Finding::DeclaredTwice { place: id, relation }))
+                match RelationName::of(&create.name, &sql, dialect, &defaults).zip(columns) {
+                    Some((relation, columns)) => self.declarations.push((id, relation, columns, self.findings.len())),
+                    None => {
+                        let detail = "a name that it declares does not read".to_string();
+                        self.findings.push(Finding::Refused { place: id, detail, write: false })
                     }
-                    Err(detail) => self.findings.push(Finding::Refused { place: id, detail, write: false }),
                 }
             }
             _ => self.skipped += 1,

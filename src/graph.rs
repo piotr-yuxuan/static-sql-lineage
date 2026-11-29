@@ -7,6 +7,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use serde::Serialize;
 
+use crate::catalog::Catalog;
 use crate::relation::{RelationName, listing};
 use crate::script::{Finding, Script, Scripted};
 
@@ -80,19 +81,34 @@ impl Search<'_> {
 }
 
 impl Graph {
-    /// The graph of `scripts`, their writes in reading order. A write depends on every
+    /// The graph of `scripts`, their writes in reading order, and the catalog that their
+    /// declarations give, each declared in reading order by [`Catalog::declare`], its finding
+    /// among its script's at its place: a relation declared again, or one refused by the
+    /// catalog's rule. A write depends on every
     /// write of each relation that it reads, other than its own target, and on the writes
     /// of its own target before it. The strongly connected components of these
     /// dependencies, found in one pass, come in order: among those whose dependencies are
     /// all ordered, the one with the earliest write next, its writes in reading order. A
     /// component of more than one write is a cycle, reported with its writes' targets; so
     /// is a relation with more than one replace write, with those writes.
-    pub fn of(scripts: Vec<Script>) -> Graph {
-        let skipped = scripts.iter().map(|script| script.skipped).sum();
-        let (writes, findings): (Vec<_>, Vec<_>) =
-            scripts.into_iter().map(|script| (script.writes, script.findings)).unzip();
-        let (writes, mut findings): (Vec<Scripted>, Vec<Finding>) =
-            (writes.into_iter().flatten().collect(), findings.into_iter().flatten().collect());
+    pub fn of(scripts: Vec<Script>) -> (Graph, Catalog) {
+        let (mut writes, mut findings, mut skipped, mut catalog) = (Vec::new(), Vec::new(), 0, Catalog::default());
+        for script in scripts {
+            let (start, mut found) = (findings.len(), 0);
+            findings.extend(script.findings);
+            for (place, relation, columns, before) in script.declarations {
+                let finding = match catalog.declare(&relation, columns) {
+                    Ok(again) => again.then_some(Finding::DeclaredTwice { place, relation }),
+                    Err(detail) => Some(Finding::Refused { place, detail, write: false }),
+                };
+                if let Some(finding) = finding {
+                    findings.insert(start + before + found, finding);
+                    found += 1;
+                }
+            }
+            writes.extend(script.writes);
+            skipped += script.skipped;
+        }
         let mut by_target: HashMap<&RelationName, Vec<usize>> = HashMap::new();
         for (at, write) in writes.iter().enumerate() {
             by_target.entry(&write.target).or_default().push(at);
@@ -142,7 +158,7 @@ impl Graph {
         let mut slots: Vec<Option<Scripted>> = writes.into_iter().map(Some).collect();
         let order = sequence.iter().flat_map(|&at| &components[at]);
         let writes = order.map(|&at| slots[at].take().expect("each write in one component")).collect();
-        Graph { writes, findings, skipped }
+        (Graph { writes, findings, skipped }, catalog)
     }
 
     /// The graph as JSON, or as text: one line per write in migration order,
