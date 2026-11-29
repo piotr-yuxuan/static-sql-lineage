@@ -18,7 +18,7 @@ def space(kind, name, figure, *spaces):
 
 
 class Listed(unittest.TestCase):
-    def test_the_functions_above_ten_by_file_and_name(self):
+    def test_the_functions_above_ten_by_file_and_name_and_none_named_twice(self):
         # A closure counts in its function's sum and is not listed; a type's generics go.
         free = space("function", "free", 11, space("function", "<anonymous>", 12))
         reach = space("impl", "Reach<'q>", 41, space("function", "of", 30), space("function", "at", 10))
@@ -28,4 +28,8 @@ class Listed(unittest.TestCase):
             for at, unit in enumerate(units):
                 (Path(directory) / f"{at}.json").write_text(json.dumps(unit))
             found = complexity.listed(Path(directory))
+            # The unit `b` again: each of its functions is named twice, as two `fmt` of a type may be.
+            (Path(directory) / "again.json").write_text(json.dumps(units[1]))
+            with self.assertRaisesRegex(ValueError, "two functions are named b Step::"):
+                complexity.listed(Path(directory))
         self.assertEqual(found, ["30 a Reach::of", "11 a free", "13 b Step::alias", "12 b Step::inner"])

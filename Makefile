@@ -28,7 +28,8 @@ COMPLEXITY ?= scripts/complexity.txt
 complexity:
 	@rm -rf target/complexity && mkdir -p target/complexity
 	@rust-code-analysis-cli -m -O json -p src -o target/complexity >/dev/null
-	@python3 scripts/complexity.py target/complexity | diff - $(COMPLEXITY)
+	@python3 scripts/complexity.py target/complexity > target/complexity/listed.txt
+	@diff target/complexity/listed.txt $(COMPLEXITY)
 
 # Each tracked source and build file opens with its SPDX line: after `// ` in
 # Rust, after `# ` elsewhere, and after the shebang of a script that has one.
