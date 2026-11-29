@@ -55,6 +55,18 @@ fn printed_json(arguments: &[&str]) -> Value {
     serde_json::from_str(&lines(arguments).join("\n")).expect("the output is JSON")
 }
 
+/// The lines that the command `name` prints for `argument`, a column or a write, in the
+/// scripts at `paths` in `dialect`.
+fn walked(name: &str, dialect: &str, argument: &str, paths: &[&str]) -> Vec<String> {
+    lines(&[&[name, "--dialect", dialect, argument], paths].concat())
+}
+
+/// What the command `name` gives for `column` in the scripts at `paths` in `dialect`, as
+/// JSON.
+fn traced(name: &str, dialect: &str, column: &str, paths: &[&str]) -> Value {
+    printed_json(&[&[name, "--dialect", dialect, "--json", column], paths].concat())
+}
+
 /// The binary's output for `input` on its standard input.
 fn answers(input: &[u8]) -> Output {
     fed(&mut binary(), input)
