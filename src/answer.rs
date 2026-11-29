@@ -13,6 +13,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::relation::{Name, RelationName, listing, one_line};
+use crate::workaround;
 use crate::write::{Outputs, Piece, Reach, Sql, Step, Write};
 
 /// The answer to one write.
@@ -235,6 +236,7 @@ impl Answer {
                 known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other))
             })
             .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
+            .chain(workaround::taken_for_ctes(&query, &sql))
             .collect();
         if !alike.is_empty() {
             return answer.ended(gaps.into_iter().chain(alike).collect());

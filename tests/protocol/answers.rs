@@ -41,6 +41,14 @@ cases! {
         let views = [format!("{path}:1:1 dbo.vHint <- dbo.s"), format!("{path}:3:1 dbo.vStar <- dbo.s")];
         assert_eq!(lines(&["graph", "--dialect", "tsql", path]), [&views[..], &["skipped: 0".to_string()]].concat());
     };
+    // Under Snowflake `"c"` names another relation than the CTE `c`, which the engine takes it
+    // for: the write is not traced, or it is refused where it reads a column the CTE lacks.
+    a_quoted_name_beside_a_cte_is_ambiguous: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("\"c\"", &["a", "z"])];
+        traces(catalog, "with c as (select a from s) select a from \"c\"", &["gap ambiguous_relation - -"]);
+        traces(catalog, "with c as (select a from s) select z from \"c\"", &["refused invalid"]);
+        traces(catalog, "with c as (select a from s) select a from C", &["s.a -> t.a copy"]);
+    };
     tsql_declarations_alike_but_for_case_are_refused: {
         let catalog: &[(&str, &[&str])] = &[("[dbo].[T]", &["a"]), ("dbo.t", &["b"])];
         refused(&request_in("tsql", catalog, &[("u", "select a from dbo.t")]), "dbo.t twice");
