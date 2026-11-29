@@ -458,6 +458,6 @@ cases! {
     #[ignore = "nowhere yet"]
     tsql_if_reads_its_statement: {
         let tree = parse_one("if (1 = 1) insert into t select k from u", TSQL).expect("it parses");
-        assert!(tree.dfs().any(|node| matches!(node, Expression::Insert(_))));
+        assert!(tree.dfs().any(|expression| matches!(expression, Expression::Insert(_))));
     };
 }
