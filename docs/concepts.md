@@ -151,6 +151,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::clauses`: the words and the offset of each clause of a statement, its location part.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
+  - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
   and `s` with the column `x`; two writes in this order,
   `insert into t (a) select x from s` and `create view u as select a, b from t`: the
