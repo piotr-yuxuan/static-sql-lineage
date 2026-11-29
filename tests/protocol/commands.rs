@@ -151,9 +151,9 @@ cases! {
         prints("trace-18-storage-vDoc-sparse");
         prints("trace-18-storage-vDoc-Blob");
     };
-    // `s` and `u` in a file, then a refused write, `S` and `u` again in another: the
-    // findings in reading order, `S` declared twice at its own file's place, after the
-    // refused write, `u` refused in each.
+    // `s` and `u` in a file, then `S`, a refused write and `u` again in another: the
+    // findings in reading order, `S` declared twice at its own file's place, before the
+    // refused write, `u` refused in each, after it.
     graph_finds_a_relation_declared_again_in_another_file: prints("graph-duckdb-declared");
     // The later declaration is kept, under the name as it spells it.
     trace_keeps_the_later_declaration_of_another_file: prints("trace-duckdb-declared-t-c");
