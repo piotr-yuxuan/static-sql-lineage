@@ -11,7 +11,7 @@ use polyglot_sql::{QueryAnalysis, Token, TokenType};
 
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
-use crate::relation::{Name, names_cte};
+use crate::relation::Name;
 use crate::script::{blank, nestings, upper_words};
 use crate::write::{Piece, Sql, holds_merged_star, named, scopes, star_listed};
 
@@ -116,7 +116,7 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
 /// CTE of the query but whose name's text is the CTE's, as `"c"` beside `with c as (...)`
 /// in Snowflake, which polyglot-sql takes for the CTE, its names compared ignoring ASCII
 /// case alone (tobilg/polyglot#576, row `polyglot_576`): a gap, `ambiguous_relation`, so
-/// that the write is not traced. [`Name::reported_as`] ignores more than ASCII case: at
+/// that the write is not traced. [`Name::apart_by_case`] ignores more than ASCII case: at
 /// most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let root = build_scope(query);
@@ -125,10 +125,10 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
         let Expression::Cte(cte) = &scope.expression else { continue };
         for item in query.dfs() {
             let Expression::Table(table) = item else { continue };
-            let taken =
-                Name::of(&table.name, &sql.chars, sql.dialect).is_some_and(|name| name.reported_as(&cte.alias.name));
-            let apart = !names_cte(table, &cte.alias, &sql.chars, sql.dialect);
-            if table.schema.is_none() && table.catalog.is_none() && taken && apart {
+            let (name, alias) =
+                (Name::of(&table.name, &sql.chars, sql.dialect), Name::of(&cte.alias, &sql.chars, sql.dialect));
+            let taken = name.zip(alias).is_some_and(|(name, alias)| name.apart_by_case(&alias));
+            if table.schema.is_none() && table.catalog.is_none() && taken {
                 let detail = format!("{} and the CTE {}", table.name.name, cte.alias.name);
                 gaps.push(Gap::of(GapReason::AmbiguousRelation, None, detail));
             }
