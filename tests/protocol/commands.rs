@@ -81,6 +81,20 @@ cases! {
     // polyglot stops after the `IF`'s condition, at `INSERT` or `ROLLBACK`: each a statement of
     // its own, the conditions and the `ROLLBACK` skipped. The `INSERT` of `dbo.t` reads `dbo.d`.
     tsql_a_statement_after_an_if_on_its_line_is_read: prints("graph-16-if-on-a-line");
+    // An `IF` whose text ends within its condition or right after it holds no statement: each
+    // is skipped, and the write after it read, past `GO` or on the next line.
+    tsql_a_write_on_the_line_after_an_if_is_read: {
+        let path = "tests/scripts/tsql/25-if-alone.sql";
+        let writes = [format!("{path}:2:1 dbo.t <- dbo.d"), format!("{path}:6:1 dbo.v <- dbo.s")];
+        assert_eq!(tsql(&[path]), [&writes[..], &["skipped: 3".to_string()]].concat());
+    };
+    // SQL Server's `INSERT` without `INTO`, its `SELECT` on the next line, is one write.
+    tsql_an_insert_without_into_is_a_write: {
+        let path = "tests/scripts/tsql/08-refused.sql";
+        let writes = [(1, "dbo.StageA"), (2, "dbo.Source"), (4, "dbo.StageA")]
+            .map(|(line, read)| format!("{path}:{line}:1 dbo.StageA <- {read}"));
+        assert_eq!(tsql(&[path])[..3], writes);
+    };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
     // `USE`, two `SET`s, the existence test and its `DROP VIEW`: four statements skipped, and
