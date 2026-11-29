@@ -1308,7 +1308,7 @@ pub fn known_by(table: &TableRef) -> &Identifier {
 }
 
 /// The CTEs that `scope` sees, its own and those of the scopes that hold it.
-fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
+pub fn ctes_in_scope(scope: &Scope) -> impl Iterator<Item = &Cte> {
     scope.cte_sources.values().filter_map(|source| match &source.expression {
         Expression::Cte(cte) => Some(&**cte),
         _ => None,
