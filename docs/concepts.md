@@ -89,7 +89,8 @@ have. A reject scenario names an answer that must not be given.
 - accept `column.declared-bare`: catalog `s` with the column `amount`; query
   `select AMOUNT as a from s`: the edge `s.amount -> t.a`, `copy`; no gap.
 - accept `column.declared-quoted`: catalog `s` with the column `"Amount"`; query
-  `select amount as a from s`: a refusal, since `amount` means `AMOUNT`; no edge.
+  `select amount as a from s`: an `unresolved_reference` gap for `amount`, since it
+  means `AMOUNT`; no edge.
 - reject `column.folded-by-hand`: for that query, the edge `s."Amount" -> t.a`.
 - accept `relation.completed-by-defaults`: defaults `db` and `s`; catalog `db.s.orders`
   with the column `id`; query `select id from orders`: the edge
@@ -101,7 +102,8 @@ have. A reject scenario names an answer that must not be given.
   `create view v as select "Total" as x from u`: the second answer is the edge
   `u."Total" -> v.x`, `copy`; no gap.
 - reject `column.defined-folded`: with `create view v as select total as x from u`
-  second, that edge: the write is refused, as `total` means `TOTAL`.
+  second, that edge: `total` means `TOTAL`, which `u` lacks, so the answer has an
+  `unresolved_reference` gap.
 - accept `column.defined-through-star`: with
   `create view u as with c as (select a as "Total" from s) select * from c` first, the
   same edge.
@@ -193,8 +195,8 @@ have. A reject scenario names an answer that must not be given.
     any function, `coalesce` and `CASE` included, an aggregate, a window function with
     its partition, order and frame, a path into a semi-structured value.
   - `rows`: the parent column decides which rows the child has, or how they group, and
-    its value does not reach the child: `WHERE`, a join's condition, `GROUP BY` towards
-    the other columns, `HAVING`, `QUALIFY`, `ORDER BY` under a limit, `IN` and
+    its value does not reach the child: `WHERE`, a join's condition, `GROUP BY` and
+    `DISTINCT` towards the other columns, `HAVING`, `QUALIFY`, `ORDER BY` under a limit, `IN` and
     `EXISTS`, a lateral table function's input.
 - The whole catalogue of clauses and their kinds, with the reach of a clause inside a
   scalar subquery, is carried over from the proof of concept as tests, which are its
@@ -202,8 +204,8 @@ have. A reject scenario names an answer that must not be given.
 - not: the dependency of one relation on another as a whole, which belongs to the
   graph and holds whether or not a column flows. A step is never an end; an edge's
   paths name the steps between its ends. No edge comes from a column read only by
-  `ORDER BY` without a limit or by `DISTINCT`, nor from a literal, `count(*)` or
-  `current_date`, which have no parent column.
+  `ORDER BY` without a limit, nor from a literal, `count(*)` or `current_date`, which
+  have no parent column.
 - avoid: link, flow, dependency, mapping.
 - home: `Edge`, `End`, `Kind`, `Paths`.
 - operations:
@@ -242,6 +244,16 @@ have. A reject scenario names an answer that must not be given.
   `with a as (select id from s), b as (select id from s) select a.id + b.id as id from a, b`:
   two edges `s.id -> t.id`, one per path, where there is one, `derive`, with the two
   paths `a.id` (`copy`) and `b.id` (`copy`).
+- accept `edge.distinct-as-group-by`: query `select distinct a, b from s`: the edges
+  `s.a -> t.a` and `s.b -> t.b`, `copy`, and `s.b -> t.a` and `s.a -> t.b`, `rows`; no
+  gap.
+- reject `edge.distinct-without-rows`: the two `copy` edges alone.
+- accept `edge.outer-join-condition`: catalog `o` with `id` and `cid`, `c` with `id` and
+  `name`; query `select o.id, c.name from o left join c on o.cid = c.id and c.name = 'x'`:
+  the edges `o.id -> t.id` and `c.name -> t.name`, `copy`; from `o.cid`, `c.id` and
+  `c.name` to `t.id`, and from `o.cid` and `c.id` to `t.name`, `rows`; no gap, since a
+  join's condition decides how many times a row of the preserved side appears.
+- reject `edge.outer-join-preserves`: no edge from `c.id` or `c.name` to `t.id`.
 
 ## Answer
 
@@ -263,8 +275,9 @@ have. A reject scenario names an answer that must not be given.
   the write reaches.
 - part, refusal: the write is not one query or statement that the tool reads, is a
   statement whose target is not the write's, has an output column that its query does
-  not name, or two named alike, or is not valid against the catalog, such as a column
-  that does not exist. Nothing of it is traced.
+  not name, or two named alike, or is not valid against the catalog, such as a
+  contribute write with more or fewer output columns than the target's columns it
+  names. Nothing of it is traced.
 - not: a claim that a column has no upstream, unless the answer has no gap and no
   refusal. Unknown is not none.
 - avoid: result, report, output; response, which carries all the answers to one
@@ -279,11 +292,18 @@ have. A reject scenario names an answer that must not be given.
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
 - accept `answer.refusal-spreads`: catalog `s` and `t`, each with the column `a`; two
-  writes in this order, `create view t as select nope from s` and
+  writes in this order, `create view t as select a + 1 from s` and
   `create view u as select a from t`: the first answer is a refusal; the second has an
   `unknown_relation` gap for `t`, and no edge.
 - reject `answer.stale-shape`: in that second answer, the edge `t.a -> u.a`, taken
   from the catalog's shape of `t`.
+- accept `answer.missing-column-is-a-gap`: catalog `s` with the column `a`; two writes
+  in this order, `create view t as select a, nope from s` and
+  `create view u as select a, nope from t`: the first answer is the edge `s.a -> t.a`,
+  `copy`, and an `unresolved_reference` gap for `nope`; the second is the edges
+  `t.a -> u.a` and `t.nope -> u.nope`, both `copy`; no gap.
+- reject `answer.missing-column-refuses`: a refusal of the first write, or an
+  `unknown_relation` gap for `t` in the second answer.
 
 ## Catalog
 
@@ -316,7 +336,7 @@ have. A reject scenario names an answer that must not be given.
 - reject `catalog.columns-guessed`: for that query, the edge `r.a -> t.a`, as if the
   columns of `r` could be taken from its readers.
 - accept `catalog.refused-contribute-keeps-target`: catalog `t` with `a`, `s` with `x`;
-  writes `insert into t (nope) select x from s`, then `create view u as select a from t`:
+  writes `insert into t (a) select x, x from s`, then `create view u as select a from t`:
   the first refused, the second the edge `t.a -> u.a`, `copy`.
 - reject `catalog.refused-contribute-as-unknown`: an `unknown_relation` gap for `t` in
   the second answer.
