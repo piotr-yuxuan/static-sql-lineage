@@ -359,10 +359,9 @@ cases! {
     };
     // Snowflake's `ARRAY_CONSTRUCT(*)` and Databricks's `struct(*)` read every column of the `*`.
     #[ignore = "src/answer.rs, a gap; src/workaround.rs traced_in_ctes"]
-    star_argument_other_functions:
-        for (dialect, function) in [(Snowflake, "array_construct(*)"), (Databricks, "struct(*)")] {
-        let found = analysis(dialect, T, &format!("select k, {function} as v from s.t"));
-        assert_eq!(upstream(&found, 1), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{dialect:?}: {function}");
+    star_argument_other_functions: for (dialect, call) in [(Snowflake, "array_construct"), (Databricks, "struct")] {
+        let found = analysis(dialect, T, &format!("select k, {call}(*) as v from s.t"));
+        assert_eq!(upstream(&found, 1), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{dialect:?}: {call}");
     };
     // An inner join's `USING` key is equal on both sides, so its value is each side's
     // (SQL's <named columns join>, the `COALESCE` of equal values).
@@ -383,8 +382,8 @@ cases! {
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
     #[ignore = "src/write.rs Reach::kind"]
-    filtering_branch:
-        assert_eq!(upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
+    filtering_branch: assert_eq!(
+        upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
     #[ignore = "src/write.rs view_columns"]
     view_column_list: {
@@ -399,8 +398,8 @@ cases! {
     };
     // `été` names the CTE `[Été]`, as T-SQL compares names, ignoring case.
     #[ignore = "src/write.rs Write::relations"]
-    tsql_cte_name_by_dialect:
-        assert_eq!(upstream(&analysis(TSQL, TU, "with [Été] as (select k from s.t) select k from été"), 0), ["s.t.k"]);
+    tsql_cte_name_by_dialect: assert_eq!(
+        upstream(&analysis(TSQL, TU, "with [Été] as (select k from s.t) select k from été"), 0), ["s.t.k"]);
     // A pivot's output columns, one per value of its `IN`, are a query's to select (SQL
     // Server's PIVOT), not columns of its input.
     #[ignore = "src/answer.rs, a gap"]
@@ -441,8 +440,8 @@ cases! {
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
     #[ignore = "nowhere yet"]
-    derived_column_list_validation:
-        assert_eq!(checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
+    derived_column_list_validation: assert_eq!(
+        checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup before `WITH` its options.
     #[ignore = "src/script.rs parse"]
