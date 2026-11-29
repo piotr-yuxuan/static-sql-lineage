@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request_in, respond, trace_in, traces_in};
+use super::{answered, outline, outlines, request_in, respond, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -20,11 +20,6 @@ fn writes(dialect: &str, writes: &[(&str, &str)]) -> Value {
 /// The outline of each answer to `writes` in `dialect`.
 fn traced(dialect: &str, writes: &[(&str, &str)]) -> Vec<Vec<String>> {
     outlines(&self::writes(dialect, writes))
-}
-
-/// The outline of the answer to `sql`, its target `t`, in `dialect` against `CATALOG`.
-fn trace(dialect: &str, sql: &str) -> Vec<String> {
-    trace_in(dialect, CATALOG, sql)
 }
 
 /// Asserts that the outline of the answer to `sql`, its target `t`, in `dialect` against
@@ -218,7 +213,7 @@ fn replace_statements_are_replace_writes() {
     }
     // polyglot keeps the `INTO` of a set operation on its left branch.
     let union = "select k, x into t from s union all select k, z from u";
-    assert_eq!(trace("tsql", union), ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"]);
+    expect("tsql", union, &["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"]);
     let mut temporary = writes("tsql", &[("#t", "select k, x into #t from s")]);
     temporary["catalog"] = json!([{"relation": "s", "columns": ["k", "x"]}]);
     assert_eq!(outline(&respond(&temporary)[0]), ["s.k -> #t.k copy", "s.x -> #t.x copy"]);
@@ -242,9 +237,9 @@ fn a_view_answers_as_its_bare_query() {
 
 #[test]
 fn a_statement_for_another_target_is_refused() {
-    assert_eq!(trace("snowflake", "create view v as select k, x from s"), ["refused other_target"]);
+    expect("snowflake", "create view v as select k, x from s", &["refused other_target"]);
     // Traced under its request's target before plan 006, a name that its answer got wrong.
-    assert_eq!(trace("tsql", "select k, x into v from s"), ["refused other_target"]);
+    expect("tsql", "select k, x into v from s", &["refused other_target"]);
     // A statement's target is completed by the defaults, as the request's is.
     let mut request = writes("snowflake", &[("t", "create view db.sch.t as select k from s")]);
     request["defaults"] = json!({"database": "db", "schema": "sch"});
@@ -278,12 +273,12 @@ fn a_contribute_write_to_an_unknown_target_is_a_gap() {
 fn set_with_a_qualified_target_is_read() {
     let expected = ["s.k -> t.a rows", "s.x -> t.a copy"];
     for dialect in ["snowflake", "tsql", "duckdb"] {
-        assert_eq!(trace(dialect, "update t set t.a = s.x from s where t.k = s.k"), expected, "{dialect}");
+        expect(dialect, "update t set t.a = s.x from s where t.k = s.k", &expected);
     }
-    assert_eq!(trace("tsql", "update x set x.a = s.x from t as x join s on x.k = s.k"), expected);
-    assert_eq!(trace("snowflake", "update t set t.b = s.y, a = s.x from s"), ["s.x -> t.a copy", "s.y -> t.b copy"]);
+    expect("tsql", "update x set x.a = s.x from t as x join s on x.k = s.k", &expected);
+    expect("snowflake", "update t set t.b = s.y, a = s.x from s", &["s.x -> t.a copy", "s.y -> t.b copy"]);
     // A target that names no column, such as a tuple, is not read.
-    assert_eq!(trace("snowflake", "update t set (a, b) = (select x, y from s)"), ["refused not_a_query"]);
+    expect("snowflake", "update t set (a, b) = (select x, y from s)", &["refused not_a_query"]);
 }
 
 #[test]
@@ -292,6 +287,6 @@ fn tsql_a_quote_in_a_national_string_is_refused_once_generated() {
     // again: a statement, generated into its piece, is refused; the same query, not
     // generated, is not. A defect of the code, in `docs/differences.md`.
     let condition = "where flag <> N'it''s'";
-    assert_eq!(trace("tsql", &format!("create view t as select k from s {condition}")), ["refused unparsed"]);
-    assert_eq!(trace("tsql", &format!("select k from s {condition}")), ["s.flag -> t.k rows", "s.k -> t.k copy"]);
+    expect("tsql", &format!("create view t as select k from s {condition}"), &["refused unparsed"]);
+    expect("tsql", &format!("select k from s {condition}"), &["s.flag -> t.k rows", "s.k -> t.k copy"]);
 }
