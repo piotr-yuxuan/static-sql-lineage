@@ -8,9 +8,12 @@ use serde_json::json;
 
 use super::{answered, trace, traces, traces_in};
 
+/// The relations that the joins of these tests merge on `k`.
+const KEYED: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k", "c"])];
+
 /// The answer to `select k, a, c from s <join> join u using (k)`.
 fn using(join: &str) -> Vec<String> {
-    trace(&[("s", &["k", "a"]), ("u", &["k", "c"])], &format!("select k, a, c from s {join} join u using (k)"))
+    trace(KEYED, &format!("select k, a, c from s {join} join u using (k)"))
 }
 
 /// The edges of `using`'s `a` and `c`, which the join's keys decide the rows of.
@@ -152,7 +155,7 @@ cases! {
             "u.x -> t.x copy",
         ]);
     };
-    a_key_merged_in_a_branch_is_a_gap_for_its_column_alone: traces(&[("s", &["k", "a"]), ("u", &["k", "c"])],
+    a_key_merged_in_a_branch_is_a_gap_for_its_column_alone: traces(KEYED,
         "select k, a from s join u using (k) union all select k, c from u", &[
         "s.k -> t.k rows",
         "u.k -> t.k rows",
@@ -267,7 +270,7 @@ fn a_transformed_key_through_a_cte_derives() {
             format!("with c as ({merged}) select upper(k) as x from c"),
             format!("select upper(k) as x from ({merged}) d"),
         ] {
-            assert_eq!(trace(&[("s", &["k", "a"]), ("u", &["k", "c"])], &sql), expected, "{sql}");
+            assert_eq!(trace(KEYED, &sql), expected, "{sql}");
         }
     }
 }
@@ -279,12 +282,12 @@ fn a_key_transformed_where_it_is_merged_keeps_its_sides() {
             let outermost = format!("select {computed} from s {join} join u using (k)");
             let cte = format!("with f as ({outermost}) select j from f");
             for sql in [outermost, cte] {
-                assert_eq!(trace(&[("s", &["k", "a"]), ("u", &["k", "c"])], &sql), expected, "{sql}");
+                assert_eq!(trace(KEYED, &sql), expected, "{sql}");
             }
         }
     }
     // The key's sides alone: a column of the right side that the expression reads derives.
     let sql = "select concat(k, c) as j from s left join u using (k)";
     let expected = ["s.k -> t.j derive", "u.c -> t.j derive", "u.k -> t.j rows"];
-    assert_eq!(trace(&[("s", &["k", "a"]), ("u", &["k", "c"])], sql), expected);
+    assert_eq!(trace(KEYED, sql), expected);
 }

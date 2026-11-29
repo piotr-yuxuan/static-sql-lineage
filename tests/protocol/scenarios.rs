@@ -180,7 +180,7 @@ fn answer_unknown_star() {
 }
 
 /// The script of `catalog.declared-by-create-table`, read by the commands.
-const DECLARED: &str = "tests/scripts/snowflake/04-declared.sql";
+pub(super) const DECLARED: &str = "tests/scripts/snowflake/04-declared.sql";
 
 #[test]
 fn catalog_declared_by_create_table() {

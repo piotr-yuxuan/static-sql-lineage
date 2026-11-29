@@ -8,6 +8,7 @@ use std::process::Output;
 
 use serde_json::json;
 
+use super::scenarios::DECLARED;
 use super::{assert_refused, assert_usage_error, command, lacks, lines, printed_json, read, stdout, traced, walked};
 
 /// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its
@@ -403,7 +404,7 @@ fn trace_reads_its_argument_under_the_dialect() {
     let expected = walked("trace", "tsql", "dbo.vBase.Total", &[LINEAGE]);
     assert_eq!(walked("trace", "tsql", "DBO.VBASE.total", &[LINEAGE]), expected);
     assert_eq!(lines(&["trace", "--dialect", "tsql", "--schema", "dbo", "vBase.Total", LINEAGE]), expected);
-    let path = "tests/scripts/snowflake/04-declared.sql";
+    let path = DECLARED;
     let quoted = [format!("s.\"B\" -> t.\"B\" copy {path}:2:1")];
     assert_eq!(walked("trace", "snowflake", "t.\"B\"", &[path]), quoted);
     assert_eq!(walked("trace", "snowflake", "T.b", &[path]), quoted);
