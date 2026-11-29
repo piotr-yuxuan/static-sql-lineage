@@ -6,6 +6,7 @@
 
 use polyglot_sql::{Token, TokenType};
 
+use crate::dialect::Dialect;
 use crate::script::{blank, nestings};
 use crate::write::word;
 
@@ -51,5 +52,29 @@ pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
     if branch && !held && HELD[..4].contains(words.get(close + 1).unwrap_or(&"")) {
         blank(chars, tokens[open].span.start..tokens[open].span.end);
         blank(chars, tokens[close].span.start..tokens[close].span.end);
+    }
+}
+
+/// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which
+/// polyglot-sql refuses in a `CREATE` (row `snowflake_grants_and_tags`): `chars`, whose
+/// tokens are `tokens`, with each before the statement's first `AS` outside parentheses as
+/// spaces, a tag's list with it; neither bears on lineage. A CTE named `tag` after that
+/// `AS`, and every other dialect's text, are left as they are.
+pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], dialect: Dialect) {
+    let depths = nestings(tokens);
+    let upper: Vec<String> = tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect();
+    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
+    if dialect != Dialect::Snowflake || words.first() != Some(&"CREATE") {
+        return;
+    }
+    let head = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)).unwrap_or(words.len());
+    for at in 0..head {
+        let end = match &words[at..] {
+            ["COPY", "GRANTS", ..] if words[..at].contains(&"CLUSTER") => Some(at + 1),
+            ["WITH", "TAG", "(", ..] => (at + 3..tokens.len()).find(|&end| depths[end] == depths[at + 2]),
+            _ => None,
+        };
+        let Some(end) = end else { continue };
+        blank(chars, tokens[at].span.start..tokens[end].span.end);
     }
 }

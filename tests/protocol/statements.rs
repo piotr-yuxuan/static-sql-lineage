@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request_in, respond, traces_in};
+use super::{answered, lines, outline, outlines, request_in, respond, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -45,6 +45,20 @@ cases! {
         }
         let limited = "create view t as (select k, x from s limit 1) union all (select k, z from u)";
         expect("snowflake", limited, &["refused unparsed"]);
+    };
+    // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script,
+    // whose writes, a parenthesised branch's too, are read and none refused.
+    snowflake_copy_grants_and_tags_bear_on_nothing: {
+        for sql in [
+            "create or replace transient table t cluster by (k) copy grants as select k, x from s",
+            "create or replace view t with tag (t1 = 'x') as select k, x from s",
+            "create view t (k with tag (t1 = 'x'), x) as select k, x from s",
+        ] {
+            expect("snowflake", sql, &["s.k -> t.k copy", "s.x -> t.x copy"]);
+        }
+        let path = "tests/scripts/snowflake/06-clauses.sql";
+        let writes = [(1, "v1 <- s, u"), (2, "t2 <- s"), (3, "v3 <- s")].map(|(line, write)| format!("{path}:{line}:1 {write}"));
+        assert_eq!(lines(&["graph", "--dialect", "snowflake", path]), [&writes[..], &["skipped: 0".to_string()]].concat());
     };
     a_table_column_list_renames_its_outputs: assert_eq!(
         traced("snowflake", &[
