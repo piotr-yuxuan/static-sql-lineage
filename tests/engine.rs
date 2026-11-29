@@ -314,7 +314,8 @@ cases! {
     // `(select ...) union all (select ...)` is one over the union.
     #[ignore = "src/workaround.rs unparenthesised; nowhere yet, for a branch with its own ORDER BY, LIMIT or WITH"]
     parenthesised_first_branch: for dialect in ALL {
-        for query in ["(select k from s.t) union all (select k from s.u)", "(\n(select k from s.t) union all (select k from s.u)\n)"] {
+        let union = "(select k from s.t) union all (select k from s.u)";
+        for query in [union.to_string(), format!("(\n{union}\n)")] {
             let sql = format!("create view v as {query}");
             assert!(parse_one(&sql, dialect).is_ok(), "{dialect:?}: {sql}");
         }
