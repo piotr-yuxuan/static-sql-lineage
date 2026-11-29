@@ -151,6 +151,12 @@ cases! {
         prints("trace-18-storage-vDoc-sparse");
         prints("trace-18-storage-vDoc-Blob");
     };
+    // `s` and `u` in a file, then `S`, a refused write and `u` again in another: the
+    // findings in reading order, `S` declared twice at its own file's place, before the
+    // refused write, `u` refused in each, after it.
+    graph_finds_a_relation_declared_again_in_another_file: prints("graph-duckdb-declared");
+    // The later declaration is kept, under the name as it spells it.
+    trace_keeps_the_later_declaration_of_another_file: prints("trace-duckdb-declared-t-c");
     // No declaration, edge or output names these; nor does an argument with no relation.
     an_unknown_column_is_refused: {
         assert_refused(&command(&["trace", "--dialect", "tsql", "dbo.vBase.Nope", LINEAGE]), "dbo.vBase.Nope");
@@ -435,6 +441,9 @@ fn trace_and_uses_start_at_a_step() {
     for (column, named) in [("c.id", "c"), ("a.nope", "nope")] {
         assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]), named);
     }
+    // A step over the write's own target: the walk goes on into the target, through each
+    // write that fills it, the later one included.
+    prints("trace-duckdb-incremental-c-a");
 }
 
 #[test]
