@@ -58,12 +58,8 @@ impl<'w> Lineage<'w> {
         let (mut answers, mut edges, mut found) = (Vec::new(), Vec::new(), HashMap::new());
         for scripted in writes.iter().copied() {
             let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
-            let mut answer =
+            let answer =
                 catalog.answer(&Write { id, target, sql, paths }, scripted.target.clone(), dialect, &scripted.defaults);
-            // Each step at its place in the script's file.
-            for step in &mut answer.steps {
-                step.place = scripted.steps.iter().find(|(at, _)| Some(*at) == step.at).map(|(_, place)| place.clone());
-            }
             for edge in &answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
                 if at == edges.len() {

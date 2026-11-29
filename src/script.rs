@@ -119,8 +119,8 @@ impl fmt::Display for Finding {
 
 /// A file read as a script: its writes, in reading order, its findings, and the number of
 /// statements skipped; its declarations whose names read, in order, each with its place,
-/// its relation, its columns and the number of findings before it; its path, and the
-/// defaults as they stand.
+/// its relation, its columns and the number of findings before it; its path, the defaults
+/// as they stand, and whether it reads its writes' steps.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
@@ -128,22 +128,23 @@ pub struct Script {
     pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
     path: String,
     defaults: Defaults,
+    steps: bool,
 }
 
 impl Script {
     /// The script that `bytes`, the file at `path`, hold under `dialect`, its names
     /// completed by `defaults` until a `USE` changes them, read against an empty catalog,
-    /// since nothing that it keeps of a write depends on one. A byte order mark chooses UTF-8,
-    /// UTF-16 LE or UTF-16 BE; none, UTF-8. The text, tokenized once, is split at each `;`
+    /// since nothing that it keeps of a write depends on one, with its writes' steps where
+    /// `steps` says so. A byte order mark chooses UTF-8, UTF-16 LE or UTF-16 BE; none, UTF-8. The text, tokenized once, is split at each `;`
     /// at depth 0 and, in T-SQL, into batches at each line of `GO` and each SQLCMD line,
     /// a batch that creates or alters a view or a routine being one statement; the rest of
     /// T-SQL's into windows, each ending before the next cut and growing over it while its
     /// parse fails at its last token, or ending where polyglot-sql stops after a complete
     /// statement at a statement's first word; each parsed as [`parse`] reads it. A file that
     /// does not decode or tokenize is not read.
-    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults) -> Script {
+    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults, steps: bool) -> Script {
         let (writes, findings, declarations, path) = (Vec::new(), Vec::new(), Vec::new(), path.to_string());
-        let mut script = Script { writes, findings, skipped: 0, declarations, path, defaults };
+        let mut script = Script { writes, findings, skipped: 0, declarations, path, defaults, steps };
         // UTF-16 after its byte order mark, which gives its order; else UTF-8, after its own or none.
         let utf16 = |mark: [u8; 2], unit: fn([u8; 2]) -> u16| {
             let (pairs, rest) = bytes.strip_prefix(&mark)?.as_chunks::<2>();
@@ -320,14 +321,16 @@ impl Script {
                 .filter_map(|(tree, _)| {
                     let piece = Write::text(tree.as_ref(), text, dialect).ok()?;
                     let query = Write::query(&piece, dialect).ok()?;
-                    let tree = tree.as_ref().map(|tree| (text, tree));
+                    // The statement's tree, from which steps are read, only for them.
+                    let tree = tree.as_ref().filter(|_| self.steps).map(|tree| (text, tree));
                     Some(Reach::of(&Sql::of(&piece, &Catalog::default(), dialect, &defaults), &query, tree))
                 })
                 .collect();
             let mut seen = HashSet::new();
             let reads = reaches.iter().flat_map(|reach| &reach.relations);
             let reads = reads.filter(|relation| seen.insert(*relation)).cloned().collect();
-            let steps = reaches.iter().flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
+            let steps =
+                (reaches.iter().filter(|_| self.steps)).flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
             let steps = steps.map(|offset| (offset, at(offset).to_string()));
             let clauses =
                 Write::clauses(text, dialect).into_iter().map(|(words, offset)| (words, at(offset))).collect();
