@@ -333,7 +333,7 @@ cases! {
     // A `*` over a join's `USING` lists the merged keys first, then the left side's other
     // columns, then the right's: SQL's <joined table>, and Snowflake's, PostgreSQL's,
     // Redshift's and Databricks's documented order.
-    #[ignore = "src/answer.rs order; src/workaround.rs unswapped"]
+    #[ignore = "src/answer.rs order; src/workaround.rs unswapped, unswapped_by_derived_tables"]
     star_order_over_using: for dialect in [Snowflake, PostgreSQL, Redshift, Databricks] {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a", "k"]), ("s.u", &["x", "k"])];
         let found = names(&analysis(dialect, tables, "select * from s.t join s.u using (k)"));
