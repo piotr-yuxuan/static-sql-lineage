@@ -224,15 +224,15 @@ impl Script {
                 });
                 let cut = stop.map(|stop| tokens.partition_point(|token| token.span.start < stop));
                 let cut = cut.filter(|&cut| from < cut && cut < to && opens(&tokens[cut]));
+                // The place in the file of an offset in the statement.
+                let at = |offset: usize| Place::at(&starts, start + offset);
                 // polyglot's message, at the place in the file where it stops, not in the window.
                 let detail = |error| match error {
-                    polyglot_sql::Error::Parse { message, start: at, .. } => {
-                        format!("{message}, at {}", Place::at(&starts, start + at))
+                    polyglot_sql::Error::Parse { message, start: offset, .. } => {
+                        format!("{message}, at {}", at(offset))
                     }
                     error => error.to_string(),
                 };
-                // The place in the file of an offset in the statement.
-                let at = |offset: usize| Place::at(&starts, start + offset);
                 match (cut, parsed) {
                     (Some(cut), _) => {
                         let head: String = chars[start..tokens[cut - 1].span.end].iter().collect();
