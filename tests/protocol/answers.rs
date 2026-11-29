@@ -45,13 +45,6 @@ cases! {
         traces_in("tsql", catalog, "with c as (select a 'Total' from s) select TOTAL from c", &capitals);
         traces_in("tsql", catalog, "select x.total from (select a as 'Total' from s) as x", &total);
     };
-    tsql_a_table_alias_of_another_case_is_resolved: {
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
-        let expected = ["s.a -> t.a copy", "s.b -> t.b copy"];
-        traces_in("tsql", catalog, "select o.a, O.b from s as O", &expected);
-        traces_in("tsql", catalog, "select [X].a, x.b from s as x", &expected);
-        traces_in("tsql", catalog, "select q.a, Q.b from (select a, b from s) as [Q]", &expected);
-    };
     // PostgreSQL 17.12 finds no relation `orders` beside `"Orders"`, and reads `"Orders"` exactly.
     postgresql_quoted_names_are_exact: {
         let catalog: &[(&str, &[&str])] = &[("\"Orders\"", &["\"OrderId\""])];
@@ -59,26 +52,26 @@ cases! {
         traces_in("postgresql", catalog, "select \"OrderId\" from \"Orders\"",
             &["\"Orders\".\"OrderId\" -> t.\"OrderId\" copy"]);
     };
-    // A table alias read in another case, or quoted, each quoted as the dialect quotes.
-    aliases_ignore_case_in_redshift_and_databricks: for (dialect, q) in [("redshift", '"'), ("databricks", '`')] {
+    // A table alias read in another case, or quoted, each quoted as the dialect quotes; in
+    // T-SQL, polyglot-sql's lineage of the piece's own text does not follow `x` to `[X]`.
+    aliases_ignore_case_in_tsql_redshift_and_databricks:
+        for (dialect, open, close) in [("tsql", '[', ']'), ("redshift", '"', '"'), ("databricks", '`', '`')] {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
         let expected = ["s.a -> t.a copy", "s.b -> t.b copy"];
         traces_in(dialect, catalog, "select o.a, O.b from s as O", &expected);
-        traces_in(dialect, catalog, &format!("select {q}X{q}.a, x.b from s as x"), &expected);
-        traces_in(dialect, catalog, &format!("select q.a, Q.b from (select a, b from s) as {q}Q{q}"), &expected);
-        let amount = format!("{q}Amount{q}");
+        traces_in(dialect, catalog, &format!("select {open}X{close}.a, x.b from s as x"), &expected);
+        traces_in(dialect, catalog, &format!("select q.a, Q.b from (select a, b from s) as {open}Q{close}"), &expected);
+        let amount = format!("{open}Amount{close}");
         let catalog: &[(&str, &[&str])] = &[("s", &[amount.as_str()]), ("u", &[amount.as_str()])];
         let cte = format!("with c as (select {amount} from s intersect select {amount} from u)");
         let expected = [format!("s.{amount} -> t.amount copy"), format!("u.{amount} -> t.amount rows")];
-        assert_eq!(trace_in(dialect, catalog, &format!("{cte} select x.amount from c as {q}X{q}")), expected);
+        assert_eq!(trace_in(dialect, catalog, &format!("{cte} select x.amount from c as {open}X{close}")), expected);
     };
     tsql_a_filter_branch_in_a_cte_reads_bracketed_names: {
-        // polyglot-sql's lineage of the piece's own text does not follow `x` to `[X]`.
         let catalog: &[(&str, &[&str])] = &[("s", &["[Amount]"]), ("u", &["[Amount]"])];
         let cte = "with c as (select [Amount] from s intersect select [Amount] from u)";
         let expected = ["s.[Amount] -> t.amount copy", "u.[Amount] -> t.amount rows"];
         traces_in("tsql", catalog, &format!("{cte} select amount from c"), &expected);
-        traces_in("tsql", catalog, &format!("{cte} select x.amount from c as [X]"), &expected);
     };
 }
 
