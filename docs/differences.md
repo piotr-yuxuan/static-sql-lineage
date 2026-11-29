@@ -196,3 +196,15 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   each route, or where the reference gives more than 1,000 paths, as a chain of twelve
   CTEs does each of whose columns reads both of the one before, where the Edge entry
   lists every path of every edge. Class: an intended gap.
+- A qualified `*` on a line after a comment, as `users.*` in
+  `select` / `-- all` / `users.* from users`, gives an `analysis_failed` gap, "the analysis
+  names other output columns", and no edge, in every dialect of the build, where the Edge
+  entry copies through `*`: polyglot-sql's parser wraps a select item that a comment line
+  precedes in an `Annotated`, unless it is aliased or a bare `*`. A bare `*` there, and a
+  qualified one on the line of its `SELECT`, are read. Class: a defect of the code.
+- A walk from `<write id>/<step>.<column>` where two steps of the write share that name
+  takes the first of them alone: over
+  `select d.id + e.id as id from (with a as (select id from s) select id from a) d, (with a as (select id from u) select id from a) e`,
+  `trace` of its `a.id` gives `s.id -> t.id` and not `u.id -> t.id`, where the lineage
+  term walks from a step's column, which both CTEs `a` have: `Lineage::walk` finds the
+  step by its name, the first of that name. Class: a defect of the code.
