@@ -188,18 +188,15 @@ fn statements_split_at_semicolons() {
 
 #[test]
 fn a_refused_write_is_reported_with_its_place() {
-    // SSMS's `INSERT` without `INTO`, refused, is reported; its `SELECT`, read alone, the `IF`
-    // and the `DROP VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are
-    // counted.
+    // An `UPDATE` that T-SQL refuses, its value missing, is reported; the `IF` and the `DROP
+    // VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are counted.
     let path = "tests/scripts/tsql/08-refused.sql";
     let found = tsql(&[path]);
-    let writes = [format!("{path}:1:1 dbo.StageA <- dbo.StageA"), format!("{path}:4:1 dbo.StageA <- dbo.StageA")];
-    assert_eq!(found[..2], writes);
-    assert!(found[2].starts_with(&format!("refused: {path}:2:1 ")), "{found:?}");
-    assert!(found[2].contains("Expected Into"), "{found:?}");
-    // At the place in the file of `dbo`, where polyglot stops, not its place in the statement.
-    assert!(found[2].ends_with(", at 2:8") && !found[2].contains("line 1"), "{found:?}");
-    assert_eq!(found[3..], ["skipped: 4"]);
+    assert!(found[3].starts_with(&format!("refused: {path}:7:1 ")), "{found:?}");
+    // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
+    // the statement.
+    assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
+    assert_eq!(found[4..], ["skipped: 3"]);
 }
 
 #[test]
@@ -290,7 +287,7 @@ fn graph_json_lists_writes_and_findings() {
     let mut graph = printed_json(&["graph", "--dialect", "tsql", "--json", &a, &c, &d, refused, cp1252]);
     // polyglot's message, text for a person.
     let message = graph["findings"][0]["detail"].take();
-    assert!(message.as_str().is_some_and(|message| message.contains("Expected Into")), "{message}");
+    assert!(message.as_str().is_some_and(|message| message.contains(", at 7:")), "{message}");
     let write = |id: String, target: &str, read: &str| json!({"id": id, "target": target, "reads": [read]});
     let writes = [
         write(format!("{a}:1:1"), "dbo.Fact", "dbo.Stage"),
@@ -301,15 +298,16 @@ fn graph_json_lists_writes_and_findings() {
         write(format!("{c}:3:1"), "[dbo].[vA]", "dbo.Stage"),
         write(format!("{d}:1:1"), "dbo.vA", "dbo.Stage2"),
         write(format!("{refused}:1:1"), "dbo.StageA", "dbo.StageA"),
+        write(format!("{refused}:2:1"), "dbo.StageA", "dbo.Source"),
         write(format!("{refused}:4:1"), "dbo.StageA", "dbo.StageA"),
     ];
     let findings = [
-        json!({"kind": "refused", "place": format!("{refused}:2:1"), "detail": null}),
+        json!({"kind": "refused", "place": format!("{refused}:7:1"), "detail": null}),
         json!({"kind": "not_read", "place": cp1252, "detail": "not UTF-8, nor UTF-16 after a byte order mark"}),
         json!({"kind": "cycle", "writes": [format!("{a}:5:1"), format!("{a}:6:1")], "relations": ["dbo.Loop1", "dbo.Loop2"]}),
         json!({"kind": "replaced_twice", "relation": "[dbo].[vA]", "writes": [format!("{c}:3:1"), format!("{d}:1:1")]}),
     ];
-    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 4}));
+    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3}));
 }
 
 #[test]

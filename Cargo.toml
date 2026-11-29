@@ -38,4 +38,4 @@ cognitive_complexity = "warn"
 
 # R26: polyglot-sql from its fork, pinned by commit, while the fork carries a patch.
 [patch.crates-io]
-polyglot-sql = { git = "https://github.com/piotr-yuxuan/polyglot", rev = "9ff061c7daa52d0912a2f96b66001df36dfc1be3" }
+polyglot-sql = { git = "https://github.com/piotr-yuxuan/polyglot", rev = "c7fa07e2d5739a5af4b61db9f68c80b4d51528ec" }
