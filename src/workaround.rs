@@ -308,20 +308,16 @@ pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<End> {
 /// that the list does not name through to the query's relations, as if the list renamed
 /// nothing (row `derived_column_list_hides_names`), so that no gap can stand for it: the
 /// messages of the errors of the validation, `errors`, at a column that a relation lacks,
-/// `E201`, whose name no column list of `query`, read from `sql`, gives, where `query`
-/// holds one, which keep refusing the write, as at the base. One that a list gives, as
-/// over a `*` that the validation does not expand, refuses nothing.
-pub fn unlisted(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<String> {
-    let mut listed = Vec::new();
+/// `E201`, where `query` holds a derived table's column list, which keep refusing the
+/// write, as at the base. Which list a column reads is not looked up, so one that its list
+/// names, which the validation does not find over a `*`, keeps refusing too.
+pub fn unlisted(errors: &[ValidationError], query: &Expression) -> Vec<String> {
+    let mut listed = false;
     for item in query.dfs() {
         let Expression::Subquery(subquery) = item else { continue };
-        listed.extend(subquery.column_aliases.iter().map(|alias| Name::of(alias, &sql.chars, sql.dialect)));
+        listed |= !subquery.column_aliases.is_empty();
     }
-    let read = |chars: &[char]| Name::read(&String::from_iter(chars), sql.dialect).ok();
-    let kept = errors.iter().filter(|error| {
-        let name = sql.chars.get(error.start.unwrap_or_default()..error.end.unwrap_or_default()).and_then(read);
-        error.code == "E201" && !listed.is_empty() && !listed.contains(&name)
-    });
+    let kept = errors.iter().filter(|error| listed && error.code == "E201");
     kept.map(|error| error.message.clone()).collect()
 }
 
