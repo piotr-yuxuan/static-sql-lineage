@@ -15,8 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, nestings, query_of, relations_of, scopes,
-    sources, star_listed, upper_words,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
+    star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -49,14 +49,13 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// after the view's `AS` or after a `(` that follows it, as dbt writes
 /// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
 /// in every dialect, taking that branch for the view's whole query (row
-/// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, with that branch's `(`
-/// and `)` as spaces, where a set operation's word follows its `)` and it holds none of
-/// [`HELD`] outside its own parentheses; else as it is, and the view stays refused.
-pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
-    let depths = nestings(tokens);
-    let upper = upper_words(tokens);
-    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
-    let Some(r#as) = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)) else { return };
+/// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, their words `words`
+/// and their depths `depths`, as [`crate::write::upper_words`] and
+/// [`crate::write::nestings`] give them, with that branch's `(` and `)` as spaces, where a
+/// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
+/// parentheses; else as it is, and the view stays refused.
+pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32]) {
+    let Some(r#as) = words.iter().zip(depths).position(|pair| pair == (&"AS", &0)) else { return };
     let open = r#as + 1 + usize::from(words[r#as + 1..].starts_with(&["(", "("]));
     let view = words[0] == "CREATE" && words[..r#as].contains(&"VIEW");
     let branch = view && words[open..].starts_with(&["(", "SELECT"]);
@@ -70,17 +69,16 @@ pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
 
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which
 /// polyglot-sql refuses in a `CREATE` (row `snowflake_grants_and_tags`): `chars`, whose
-/// tokens are `tokens`, with each before the statement's first `AS` outside parentheses as
-/// spaces, a tag's list with it; neither bears on lineage. A CTE named `tag` after that
-/// `AS`, and every other dialect's text, are left as they are.
-pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], dialect: Dialect) {
-    let depths = nestings(tokens);
-    let upper = upper_words(tokens);
-    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
+/// tokens are `tokens`, their words `words` and their depths `depths`, as
+/// [`crate::write::upper_words`] and [`crate::write::nestings`] give them, with each before
+/// the statement's first `AS` outside parentheses as spaces, a tag's list with it; neither
+/// bears on lineage. A CTE named `tag` after that `AS`, and every other dialect's text, are
+/// left as they are.
+pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], dialect: Dialect) {
     if dialect != Dialect::Snowflake || words.first() != Some(&"CREATE") {
         return;
     }
-    let head = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)).unwrap_or(words.len());
+    let head = words.iter().zip(depths).position(|pair| pair == (&"AS", &0)).unwrap_or(words.len());
     for at in 0..head {
         let end = match &words[at..] {
             ["COPY", "GRANTS", ..] if words[..at].contains(&"CLUSTER") => Some(at + 1),

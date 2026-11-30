@@ -418,26 +418,26 @@ impl Script {
 /// place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
     let tokens = dialect.tokens(text).unwrap_or_default();
-    let words = upper_words(&tokens);
-    let depths = nestings(&tokens);
+    let (upper, depths) = (upper_words(&tokens), nestings(&tokens));
+    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
     let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect == Dialect::Tsql
         && first == [TokenType::Create, TokenType::Table]
-        && !words.iter().zip(&depths).any(|(word, depth)| *depth == 0 && word == "AS");
+        && !words.iter().zip(&depths).any(|(word, depth)| *depth == 0 && *word == "AS");
     let list =
         tokens.iter().zip(&depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
     let mut chars: Vec<char> = text.chars().collect();
-    workaround::unparenthesised(&mut chars, &tokens);
-    workaround::without_grants_and_tags(&mut chars, &tokens, dialect);
+    workaround::unparenthesised(&mut chars, &tokens, &words, &depths);
+    workaround::without_grants_and_tags(&mut chars, &tokens, &words, &depths, dialect);
     let Some(list) = list.filter(|_| declaration) else {
         return parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot());
     };
     let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
     let mut blanked = false;
     for (at, token) in tokens.iter().enumerate() {
-        let word = words[at].as_str();
+        let word = words[at];
         let keyword = word == "ON"
-            && !words.get(at + 1).is_none_or(String::is_empty)
+            && !words.get(at + 1).copied().is_none_or(str::is_empty)
             && tokens[at + 1].token_type != TokenType::Var;
         blanked |=
             at > list && depths[at] == 0 && (keyword || ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word));
