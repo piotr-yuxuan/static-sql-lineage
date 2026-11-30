@@ -230,6 +230,15 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   join of its `SELECT` has another column apart from it by case alone: polyglot-sql's
   analysis folds case where the dialect does not, and its edges from that column cannot
   be told apart. Class: a defect of the code.
+- A `*` over a join that merges keys, `NATURAL` or by `USING`, one of whose relations has a
+  column apart by case alone from a column of the other, as `select * from a natural join b`
+  with `a (id, "Amount")` and `b (id, amount)` in Snowflake or PostgreSQL, or
+  `select * from a join b using (id)` with `a (id, x)` and `b ("ID", y)` in PostgreSQL,
+  gives an `analysis_failed` gap and no edge, the latter also the gap of a key of `USING`
+  that a side lacks, where the Edge entry gives the edges of the columns that the `*`
+  selects: polyglot-sql's analysis, folding case, takes the two columns for one key that the
+  join merges, and names fewer output columns than the `*` selects under the dialect. Class:
+  a defect of the code.
 - `DISTINCT ON` with an `ORDER BY` that chooses the row that each value of `k` keeps, as
   `select distinct on (k) a from s order by k, ts`, gives no edge from `ts`, which decides
   which rows the child has, as the Edge entry's `rows` says, but which its *not* leaves
@@ -248,7 +257,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
   columns, `-` for unknown". Class: a defect of the definition.
 - A column that a table's alias with a column list does not name, as `x.a` in
-  `select x.a from s as x (p, q)`, gives the edge `s.a -> t.a`, where the Answer entry gives
-  a missing column's gap: polyglot-sql reads the relation's own columns through the list,
-  and its validation does not flag the column (row `table_column_list_hides_names`).
-  Class: a defect of the code.
+  `select x.a from s as x (p, q)` with `s (a, b)`, gives the edge `s.a -> t.a`, where the
+  Answer entry gives a missing column's gap; and a name that the list gives is read as the
+  relation's own column of that name: a gap, `unresolved_reference`, where the relation has
+  none, as `x.p` there, in place of the edge `s.a -> t.p`, and a wrong edge where it has
+  one, as `x.b` in `select x.b from s as x (b, a)`, which gives `s.b -> t.b` where the Edge
+  entry gives `s.a -> t.b`: polyglot-sql reads the relation's own columns through the list,
+  and its validation does not flag `x.a` (row `table_column_list_hides_names`). Class: a
+  defect of the code.

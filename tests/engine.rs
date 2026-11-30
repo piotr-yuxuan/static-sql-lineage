@@ -301,6 +301,13 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
+    // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
+    // `traced_in_ctes` and `equals_aliased`, rest on `uncommented`, which leaves them no
+    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
+    // statement that `sp_executesql` runs keeps its comments, but is read for its relations
+    // and its steps' places only, and its answer reads it again through `Write::pieces`.
+    // Removing `uncommented` once a version of polyglot-sql passes this row means having those
+    // functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     hint_in_an_expression: for dialect in ALL {
         for sql in ["select a /*+ x */ from s.t", "select a + /*+ x */ k as c from s.t"] {
@@ -308,6 +315,13 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
+    // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
+    // `traced_in_ctes` and `equals_aliased`, rest on `uncommented`, which leaves them no
+    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
+    // statement that `sp_executesql` runs keeps its comments, but is read for its relations
+    // and its steps' places only, and its answer reads it again through `Write::pieces`.
+    // Removing `uncommented` once a version of polyglot-sql passes this row means having those
+    // functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     qualified_star_after_a_comment: for dialect in ALL {
         for comment in ["-- all", "/* all */"] {
@@ -440,11 +454,17 @@ cases! {
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
     // SQL's derived column list renames a table's columns under its alias too: `x` has `p` and
-    // `q` alone, so `a` names no column of it, qualified or not.
-    #[ignore = "nowhere yet"]
-    table_column_list_hides_names: for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
-        let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
-        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    // `q` alone, so `a` names no column of it, qualified or not, and `x.p` is `s.t`'s first
+    // column, `k`, by position, as `x.a` is where the list is `(a, k)`.
+    #[ignore = "nowhere yet; src/edge.rs Edge::of_reference, a gap, for a listed name that the relation lacks"]
+    table_column_list_hides_names: {
+        for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
+            let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
+            assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+        }
+        for sql in ["select x.p from s.t as x (p, q)", "select x.a from s.t as x (a, k)"] {
+            assert_eq!(upstream(&analysis(Snowflake, TU, sql), 0), ["s.t.k"], "{sql}");
+        }
     };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
@@ -459,8 +479,9 @@ cases! {
     // Snowflake resolves an unquoted name in upper case and a quoted one as written, and
     // PostgreSQL lowers an unquoted one: `amount` names no column of `s.t`, whose one such
     // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`
-    // join, which merges the columns of one name on its two sides.
-    #[ignore = "src/workaround.rs folded, folded_keys, folded_natural"]
+    // join, which merges the columns of one name on its two sides: a `*` over the `NATURAL`
+    // join lists `k`, which it merges, then `"Amount"`, then `amount`, three columns.
+    #[ignore = "src/answer.rs order; src/workaround.rs folded, folded_keys, folded_natural"]
     columns_apart_by_case: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "\"Amount\""]), ("s.u", &["k", "amount"])];
         for (dialect, sql) in [(Snowflake, "select amount as a from s.t"), (PostgreSQL, "select Amount as a from s.t")] {
@@ -472,6 +493,8 @@ cases! {
             let references = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
             assert!(!named(references).contains(&"s.t.amount".into()), "{sql}");
         }
+        let found = names(&analysis(Snowflake, tables, "select * from s.t natural join s.u"));
+        assert_eq!(found, ["K", "Amount", "AMOUNT"]);
     };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.

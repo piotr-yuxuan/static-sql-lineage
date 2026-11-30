@@ -112,19 +112,19 @@ impl<'w> Lineage<'w> {
                 return Ok(self.search(json!(from), vec![(from, 0)], upstream));
             }
         };
-        let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
+        let at = self.writes.iter().position(|known| known.id == write.id).expect("a write's id");
         let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
         let index = answer.steps.iter().position(|known| known.name.as_ref() == Some(step));
         let hopped = |hop: &Hop| (Some(hop.step), hop.column.as_ref()) == (index, Some(column));
         let edges = answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
         let edges: Vec<_> = edges.map(|edge| (edge, ids, 1)).collect();
         if edges.is_empty() {
-            return Err(format!("no path of the write {write} has a hop at the column {column} of a step {step}"));
+            return Err(format!("no path of the write {} has a hop at the column {column} of a step {step}", write.id));
         }
         let mut seen = HashSet::new();
         let start = edges.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
         let start = start.filter(|end| seen.insert(*end)).map(|end| (end, 1)).collect();
-        let mut walk = self.search(json!({"write": write, "step": step, "column": column}), start, upstream);
+        let mut walk = self.search(json!({"write": write.id, "step": step, "column": column}), start, upstream);
         walk.edges.splice(0..0, edges);
         Ok(walk)
     }
@@ -185,19 +185,20 @@ impl<'w> Lineage<'w> {
 }
 
 /// Where `trace` and `uses` start: a relation's column, or the column of a step of a write,
-/// by the write's id, the step's name and the column's.
-pub enum Start {
+/// by the write, the step's name and the column's.
+pub enum Start<'w> {
     Column(End),
-    Step(String, Name, Name),
+    Step(&'w Scripted, Name, Name),
 }
 
-impl Start {
+impl<'w> Start<'w> {
     /// The start that `argument` names under `dialect`: after the last `/` whose part
     /// before it is the id of one of `writes`, `<step>.<column>`; else
     /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
     /// not: neither, or defaults that do not read.
-    pub fn read(argument: &str, writes: &[Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Start, String> {
-        let written = argument.rsplit_once('/').filter(|(write, _)| writes.iter().any(|known| known.id == *write));
+    pub fn read(argument: &str, writes: &'w [Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Self, String> {
+        let written = argument.rsplit_once('/');
+        let written = written.and_then(|(write, named)| writes.iter().find(|known| known.id == write).zip(Some(named)));
         let named = written.map_or(argument, |(_, named)| named);
         let tokens = dialect.tokens(named).unwrap_or_default();
         let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
@@ -207,9 +208,7 @@ impl Start {
         let (before, column) = (before.iter().collect::<String>(), column.iter().collect::<String>());
         // The relation or the step is read before the column, so that it is refused first.
         Ok(match written {
-            Some((write, _)) => {
-                Start::Step(write.to_string(), Name::read(&before, dialect)?, Name::read(&column, dialect)?)
-            }
+            Some((write, _)) => Start::Step(write, Name::read(&before, dialect)?, Name::read(&column, dialect)?),
             None => {
                 let relation = RelationName::read(&before, dialect, &defaults.read(dialect)?)?;
                 Start::Column(End { relation, column: Name::read(&column, dialect)? })
