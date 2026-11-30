@@ -15,8 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
-    star_listed,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes,
+    source_columns, sources, star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -348,7 +348,7 @@ fn ends_apart_by_case(
 /// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
 /// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
-/// unknown to [`named`], but for a relation unknown to the catalog, whose gap says so.
+/// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
 pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let (root, mut gaps) = (build_scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
@@ -356,7 +356,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
             (ctes_in_scope(scope).collect(), Ok(Vec::new()));
         for (at, source) in sources(select) {
-            let right = named(source, &ctes, sql);
+            let right = source_columns(source, &ctes, sql);
             // A side lacks a key, or its columns are unknown, its relation known.
             let lacks = |key: &&Identifier| {
                 let name = Name::of(key, &sql.chars, sql.dialect);
