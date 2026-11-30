@@ -68,6 +68,7 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Name::read`: reads one identifier, alone, as SQL text under the dialect.
   - `Name::of`: the name of an identifier parsed from a write's SQL, as it spells it.
+  - `Name::of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it.
   - `Name::reported_as`: whether the engine's text for a name is this one's.
   - `Name::apart_by_case`: whether two names differ under the dialect although the engine, folding case, takes them for one.
   - `Name::ilike`: whether this name matches a `*`'s `ILIKE` pattern, as the engine matches it.
@@ -255,6 +256,18 @@ have. A reject scenario names an answer that must not be given.
   `c.name` to `t.id`, and from `o.cid` and `c.id` to `t.name`, `rows`; no gap, since a
   join's condition decides how many times a row of the preserved side appears.
 - reject `edge.outer-join-preserves`: no edge from `c.id` or `c.name` to `t.id`.
+- accept `edge.pivot-groups-and-derives`: catalog `s` with `region`, `quarter` and
+  `amount`; query `select * from s pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p`:
+  the edge `s.region -> t.region`, `copy`; `s.amount` and `s.quarter` to `t."'Q1'"` and
+  to `t."'Q2'"`, `derive`; `s.region -> t."'Q1'"` and `s.region -> t."'Q2'"`, `rows`; no
+  gap.
+- reject `edge.pivot-for-decides-rows`: for that query, `s.quarter -> t."'Q1'"` as
+  `rows`, or any edge from `s.quarter` to `t.region`.
+- accept `edge.unpivot-copies-values`: catalog `s` with `id`, `a` and `b`; query
+  `select id, metric, val from s unpivot (val for metric in (a, b))`: the edges
+  `s.id -> t.id`, `s.a -> t.val` and `s.b -> t.val`, `copy`; `s.a` and `s.b` to `t.id`
+  and to `t.metric`, `rows`; no gap.
+- reject `edge.unpivot-name-copied`: for that query, `s.a -> t.metric` as `copy`.
 
 ## Answer
 

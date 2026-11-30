@@ -69,9 +69,23 @@ cases! {
         "u.c -> t.c copy",
         "u.k -> t.c rows",
     ]);
-    a_star_over_a_pivot_is_a_wildcard_gap: answered(&[("sales", &["region", "quarter", "amount"])],
-        "select * from (select region, quarter, amount from sales) \
-        pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p", Value::Null, &["gap wildcard - -"]);
+    // `ANY` or a subquery gives a pivot the columns of the values that the data holds; SQL
+    // Server's documentation does not order a pivot's columns; Snowflake's does not name the
+    // column of a string holding a quote, nor state the case of an aggregate's alias, which it
+    // adds to each column's name; and polyglot-sql does not read a pivot or an unpivot that
+    // follows a join.
+    a_star_over_a_pivot_of_unknown_columns_is_a_wildcard_gap: for (dialect, from) in [
+        ("snowflake", "s pivot (sum(x) for q in (any order by q)) as p"),
+        ("snowflake", "s pivot (sum(x) for q in (select q from s)) as p"),
+        ("tsql", "s pivot (sum(x) for q in ([Q1], [Q2])) as p"),
+        ("snowflake", "s pivot (sum(x) for q in ('it''s', 'Q2')) as p"),
+        ("snowflake", "s pivot (sum(x) as total for q in ('Q1')) as p"),
+        ("snowflake", "s join u on s.k = u.j pivot (sum(y) for q in ('Q1', 'Q2'))"),
+        ("snowflake", "s join u on s.k = u.j unpivot (v for n in (x, y))"),
+    ] {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("u", &["j", "y"])];
+        traces_in(dialect, catalog, &format!("select * from {from}"), &["gap wildcard - -"]);
+    };
     a_column_after_a_comment_is_named: {
         let list = "select a,\n  -- the second\n  b\nfrom s";
         traces(&[("s", &["a", "b"])], list, &["s.a -> t.a copy", "s.b -> t.b copy"]);

@@ -4,9 +4,8 @@
 //! which takes them from its `definition.md`, in protocol 1's terms: an edge spells its
 //! parent as the catalog does, and its child as the write's query, or a `*`, does; an
 //! "error" is a refusal and a "gap" a gap and no edge; its one case "outside", a `MERGE`,
-//! is read as plan 006 reads a `MERGE`. Two wait on the reading of `PIVOT` and `UNPIVOT`:
-//! their tests are ignored, each naming the entry of `docs/differences.md` that it waits
-//! on; and the pivot's `FOR` column is a `derive`, as the Edge entry calls `CASE`.
+//! is read as plan 006 reads a `MERGE`. The pivot's `FOR` column is a `derive`, as the Edge
+//! entry calls `CASE`.
 
 use super::{outline, request, respond};
 
@@ -90,14 +89,12 @@ cases! {
         "CUSTOMERS.CUSTOMER_ID>ID CUSTOMER_ID AMOUNT STATUS name rows",
     ]);
     identifier: expect("select id from identifier('db.s.users')", &["USERS.ID>id copy"]);
-    #[ignore = "an aspiration of docs/differences.md: a write that holds a PIVOT"]
     pivot: expect("select * from (select region, quarter, amount from db.s.sales) \
         pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p", &[
         "SALES.REGION>region copy",
         "SALES.AMOUNT SALES.QUARTER>\"'Q1'\" \"'Q2'\" derive",
         "SALES.REGION>\"'Q1'\" \"'Q2'\" rows",
     ]);
-    #[ignore = "an aspiration of docs/differences.md: a write that holds an UNPIVOT"]
     unpivot: expect("select id, metric, val from db.s.wide unpivot (val for metric in (a, b))",
         &["WIDE.ID>id copy", "WIDE.A WIDE.B>val copy", "WIDE.A WIDE.B>id metric rows"]);
     asof_join: expect("select t.id, t.ts, q.price from db.s.trades t asof join db.s.quotes q \
