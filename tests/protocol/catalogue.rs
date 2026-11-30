@@ -174,11 +174,67 @@ cases! {
     within_group_derives: traces(&[("s", &["k", "a", "b"])],
         "select k, listagg(a, ',') within group (order by b) as l from s group by k",
         &["s.k -> t.k copy", "s.a -> t.l derive", "s.b -> t.l derive", "s.k -> t.l rows"]);
-    pivot_is_a_gap: answered(&[("sales", &["region", "quarter", "amount"])],
+    a_pivots_grouping_column_copies: answered(&[("sales", &["region", "quarter", "amount"])],
         "select p.region as region from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p",
-        json!(["region"]), &["gap analysis_failed - -"]);
-    unpivot_is_a_gap: traces(&[("wide", &["id", "a", "b"])],
-        "select id, metric, val from wide unpivot (val for metric in (a, b))", &["gap analysis_failed - -"]);
+        json!(["region"]), &["sales.region -> t.region copy"]);
+    // Snowflake's PIVOT names a value's column by the value's alias.
+    a_value_alias_names_a_pivots_column: answered(&[("s", &["k", "q", "x"])],
+        "select * from s pivot (sum(x) for q in ('Q1' as q1)) as p", json!(["k", "q1"]),
+        &["s.k -> t.k copy", "s.k -> t.q1 rows", "s.q -> t.q1 derive", "s.x -> t.q1 derive"]);
+    // SQL Server names a pivot's columns by the identifiers of its `IN`.
+    tsql_a_pivots_columns_are_named_by_its_in: traces_in("tsql", &[("s.t", &["k", "y", "a"])],
+        "select p.[2020], [2021] as y21 from s.t pivot (sum(a) for y in ([2020], [2021])) as p", &[
+        "s.t.a -> t.[2020] derive", "s.t.k -> t.[2020] rows", "s.t.y -> t.[2020] derive",
+        "s.t.a -> t.y21 derive", "s.t.k -> t.y21 rows", "s.t.y -> t.y21 derive",
+    ]);
+    // `ANY` gives a pivot the columns of the values that the data holds: one named in the
+    // select list may not exist, and the column that the pivot groups by is traced.
+    a_pivoted_column_of_a_dynamic_pivot_is_a_gap: traces(&[("sales", &["region", "quarter", "amount"])],
+        "select region, \"'Q1'\" as q from sales pivot (sum(amount) for quarter in (any order by quarter)) as p",
+        &["sales.region -> t.region copy", "sales.region -> t.q rows", "gap unresolved_reference - q"]);
+    a_pivot_is_a_side_of_using: traces(&[("s", &["k", "q", "x"]), ("r", &["k", "name"])],
+        "select p.k, r.name from s pivot (sum(x) for q in ('Q1', 'Q2')) as p join r using (k)",
+        &["r.k -> t.k rows", "s.k -> t.k copy", "r.k -> t.name rows", "r.name -> t.name copy", "s.k -> t.name rows"]);
+    // A pivot over a join in parentheses, a chain, an aggregate's alias, a list after an alias, a
+    // pivot that follows a join, whose key both sides have, and a name apart by case alone from a
+    // value's column or an unpivot's, which Snowflake names `Q1` and `V`, reading an unquoted name
+    // in upper case: the write keeps the columns that its list names, as the Answer entry keeps
+    // them beside a gap.
+    a_pivot_that_the_engine_misreads_is_a_gap: for (sql, column) in [
+        ("select k from (a join b on a.k = b.j) pivot (sum(x) for q in ('Q1')) as p", "k"),
+        ("select k from s pivot (sum(x) for q in ('Q1')) as p unpivot (v for n in (\"'Q1'\")) as u", "k"),
+        ("select \"'Q1_TOTAL'\" as y from s pivot (sum(x) as total for q in ('Q1')) as p", "y"),
+        ("select r from s pivot (sum(x) for q in ('Q1', 'Q2')) as p (r, a, b)", "r"),
+        ("select m from a join s using (k) pivot (sum(x) for q in ('Q1'))", "m"),
+        ("select p.\"q1\" as y from s pivot (sum(x) for q in ('Q1' as q1)) as p", "y"),
+        ("select \"v\" as y from s unpivot (v for n in (k, x))", "y"),
+    ] {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
+        answered(catalog, sql, json!([column]), &["gap analysis_failed - -"]);
+    };
+    // DuckDB's PIVOT statement in a query.
+    a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
+        "with p as (pivot cities on year in (2000) using sum(population) group by country) select country from p",
+        &["gap analysis_failed - -"]);
+    // Snowflake reads `amount` as `AMOUNT`, which a pivot of `s`, whose column is `"Amount"`, lacks,
+    // or a pivot of a query of it.
+    a_column_through_a_pivot_matched_by_folding_case_is_a_gap: for sql in [
+        "select p.amount from s pivot (sum(x) for quarter in ('Q1')) as p",
+        "select p.amount from (select \"Amount\", quarter, x from s) pivot (sum(x) for quarter in ('Q1')) as p",
+    ] {
+        traces(&[("s", &["\"Amount\"", "quarter", "x"])], sql, &["gap unresolved_reference - amount"]);
+    };
+    // A CTE over that pivot lacks it too; `"Amount"`, which the pivot groups by, decides its rows.
+    a_column_folded_through_a_cte_over_a_pivot_is_a_gap: traces(&[("s", &["\"Amount\"", "quarter", "x"])],
+        "with c as (select * from s pivot (sum(x) for quarter in ('Q1')) as p) select amount from c",
+        &["s.\"Amount\" -> t.amount rows", "gap unresolved_reference - amount"]);
+    // With `INCLUDE NULLS`, every row gives a row for each column that the unpivot lists. Snowflake's
+    // UNPIVOT gives the columns that it does not list, then its name column, then its value column;
+    // an alias in its `IN` names a value of its name column, not a column; a quoted alias of its name
+    // column reads nothing apart by case.
+    an_unpivot_that_includes_nulls_decides_no_rows: answered(&[("wide", &["id", "a", "b"])],
+        "select *, n as \"n\" from wide unpivot include nulls (v for n in (a as x, b))",
+        json!(["id", "n", "v", "\"n\""]), &["wide.id -> t.id copy", "wide.a -> t.v copy", "wide.b -> t.v copy"]);
     a_star_as_an_argument_derives_from_every_column: traces(USERS, "select id, hash(*) as obj from users",
         &["users.id -> t.id copy", "users.id -> t.obj derive", "users.name -> t.obj derive"]);
     a_star_as_an_argument_in_a_cte_derives_from_every_column:

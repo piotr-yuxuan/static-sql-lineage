@@ -40,6 +40,17 @@ fn preserved() -> Vec<String> {
     trace(&[("o", &["id", "cid"]), ("c", &["id", "name"])], query)
 }
 
+/// The answer of `edge.pivot-groups-and-derives`.
+fn pivoted() -> Vec<String> {
+    let query = "select * from s pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p";
+    trace(&[("s", &["region", "quarter", "amount"])], query)
+}
+
+/// The answer of `edge.unpivot-copies-values`.
+fn unpivoted() -> Vec<String> {
+    trace(&[("s", &["id", "a", "b"])], "select id, metric, val from s unpivot (val for metric in (a, b))")
+}
+
 /// The request of `dialect.not-built`.
 fn bigquery() -> Value {
     request_in("bigquery", &[("s", &["a"])], &[("t", "select a from s")])
@@ -177,6 +188,20 @@ cases! {
         let reaches = |parent: &str| found.iter().any(|line| line.starts_with(&format!("{parent} -> t.id ")));
         assert!(reaches("c.id") && reaches("c.name"), "{found:?}");
     };
+    edge_pivot_groups_and_derives: assert_eq!(pivoted(), [
+        "s.region -> t.region copy",
+        "s.amount -> t.\"'Q1'\" derive", "s.quarter -> t.\"'Q1'\" derive", "s.region -> t.\"'Q1'\" rows",
+        "s.amount -> t.\"'Q2'\" derive", "s.quarter -> t.\"'Q2'\" derive", "s.region -> t.\"'Q2'\" rows",
+    ]);
+    edge_pivot_for_decides_rows: lacks(&pivoted(), |line| {
+        line == "s.quarter -> t.\"'Q1'\" rows" || line.starts_with("s.quarter -> t.region ")
+    });
+    edge_unpivot_copies_values: assert_eq!(unpivoted(), [
+        "s.a -> t.id rows", "s.b -> t.id rows", "s.id -> t.id copy",
+        "s.a -> t.metric rows", "s.b -> t.metric rows",
+        "s.a -> t.val copy", "s.b -> t.val copy",
+    ]);
+    edge_unpivot_name_copied: lacks(&unpivoted(), |line| line == "s.a -> t.metric copy");
     answer_silent_none: assert!(!trace(&[], "select * from r").is_empty());
     answer_refusal_spreads: assert_eq!(spread(), [vec!["refused unnamed_column"], vec!["gap unknown_relation t -"]]);
     answer_stale_shape: lacks(&spread()[1], |line| line == "t.a -> u.a copy");

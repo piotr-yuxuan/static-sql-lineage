@@ -15,8 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
-    star_listed,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes,
+    source_columns, sources, star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -344,11 +344,121 @@ fn ends_apart_by_case(
     ends
 }
 
+/// polyglot-sql does not read a pivot or an unpivot that follows a join, which it keeps in
+/// the join with no input (row `pivot_after_a_join`); gives the columns of one over another,
+/// or over a join in parentheses, no relation (row `pivots_over_a_pivot_or_a_join`); reads a
+/// DuckDB `PIVOT` or `UNPIVOT` statement inside a query, or a Redshift `UNPIVOT` of a `SUPER`
+/// value, neither of which has a `FOR`, as nothing (row `duckdb_pivot_statement_in_a_query`;
+/// its validation refuses the second first, row `redshift_super_unpivot`); and reads a name
+/// that a list of columns after the alias of a pivot or an unpivot gives through the list, in
+/// what it reads (row `pivot_column_list_hides_names`). A gap, `analysis_failed`, for each
+/// such pivot or unpivot of `query`, so that the write is not traced.
+pub fn unread_pivots(query: &Expression) -> Vec<Gap> {
+    let unread = |node: &&Expression| {
+        let (input, listed, no_for) = match node {
+            Expression::Pivot(pivot) => (&pivot.this, !pivot.alias_columns.is_empty(), pivot.fields.is_empty()),
+            Expression::Unpivot(unpivot) => (&unpivot.this, !unpivot.alias_columns.is_empty(), false),
+            _ => return false,
+        };
+        let unread_input = matches!(
+            input,
+            Expression::Null(_) | Expression::Pivot(_) | Expression::Unpivot(_) | Expression::JoinedTable(_)
+        );
+        unread_input || listed || no_for
+    };
+    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine does not read this PIVOT or UNPIVOT");
+    query.dfs().filter(unread).map(gap).collect()
+}
+
+/// polyglot-sql names the columns of a pivot whose aggregate has an alias otherwise than
+/// Snowflake, which adds the alias to each value's text inside its quotes (row
+/// `pivot_aggregate_alias`): a gap, `analysis_failed`, for each such pivot of `query`, so that
+/// the write is not traced.
+pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
+    let misnamed = |node: &&Expression| match node {
+        Expression::Pivot(pivot) => pivot.expressions.iter().any(|aggregate| matches!(aggregate, Expression::Alias(_))),
+        _ => false,
+    };
+    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine misnames the columns of this PIVOT");
+    query.dfs().filter(misnamed).map(gap).collect()
+}
+
+/// polyglot-sql's analysis takes a column's name apart by case alone from the column of a
+/// pivot's value, as [`Name::of_pivot_value`] names it, or from an unpivot's name or value
+/// column, for that column, which its validation does not check (row
+/// `pivot_columns_apart_by_case`), as `"q1"` for the column `Q1` of `'Q1' as q1` in Snowflake;
+/// so too under PostgreSQL's dialect, which has no `PIVOT` or `UNPIVOT` but under which
+/// polyglot-sql parses them, as `"Q1"` for `q1`. A gap, `analysis_failed`, where a pivot or an
+/// unpivot of `query`, read from `sql`, has such a column, so that the write is not traced.
+/// Every column that the write reads is matched, not only one read through the pivot, and no
+/// alias, which reads nothing: a gap in place of edges, never a wrong edge.
+pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
+    let column = |node: &Expression| {
+        let Expression::Column(column) = node else { return None };
+        Name::of(&column.name, &sql.chars, sql.dialect)
+    };
+    let named: Vec<Name> = query.dfs().filter_map(column).collect();
+    let folded = |node: &Expression| {
+        let columns = match node {
+            Expression::Pivot(pivot) => {
+                let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else {
+                    return false;
+                };
+                let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+                for_in.expressions.iter().map(of_value).collect()
+            }
+            Expression::Unpivot(unpivot) => vec![
+                Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
+                Name::of(&unpivot.value_column, &sql.chars, sql.dialect),
+            ],
+            _ => return false,
+        };
+        columns.iter().flatten().any(|column| named.iter().any(|other| other.apart_by_case(column)))
+    };
+    let gap = Gap::of(GapReason::AnalysisFailed, None, "the engine takes a name apart by case for a column of a pivot");
+    query.dfs().any(folded).then_some(gap).into_iter().collect()
+}
+
+/// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
+/// its analysis then resolves by folding case, as elsewhere (row
+/// `pivot_columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
+/// relations that a `SELECT` with a pivot or an unpivot among its sources reads, in its scope
+/// or in one that it holds, as the query under a pivot, apart by case alone from a column that
+/// the `SELECT` names, each with that column's name; `Edge::of_reference` gives no edge from
+/// them. A `SELECT` around it, through a CTE or a derived table, needs none: the analysis does
+/// not fold a name there, and `Edge::of_reference` gives a gap. Nor does a subquery that the
+/// `SELECT` holds, for a relation's column (the probe of plan 033, item 34): in its select list
+/// the analysis resolves no column through the pivot, folded or exact, which gets a gap; in a
+/// filter it folds the name to a column that the pivot groups by, which decides every row
+/// already, so that the edge is right and the gap alone is missing. A name apart by case from a
+/// pivot's own column is [`folded_pivot_columns`]'s. Every relation of those scopes is matched,
+/// not only what the pivot reads, so that a column named exactly loses its edges too where
+/// another of them has a column apart from it by case alone: a gap in place of an edge, never a
+/// wrong edge.
+pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
+    let root = build_scope(query);
+    let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
+    for (path, scope, _) in &all {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        if !sources(select).any(|(_, source)| matches!(source, Expression::Pivot(_) | Expression::Unpivot(_))) {
+            continue;
+        }
+        let held = all.iter().filter(|(other, ..)| other.starts_with(path.as_str()));
+        let read: Vec<_> = held.flat_map(|(_, scope, _)| relations_of(scope, sql)).collect();
+        for expression in walk_in_scope(query_of(scope), false) {
+            let Expression::Column(column) = expression else { continue };
+            let Some(name) = Name::of(&column.name, &sql.chars, sql.dialect) else { continue };
+            ends.extend(ends_apart_by_case(read.iter().cloned(), &name, sql));
+        }
+    }
+    ends
+}
+
 /// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
 /// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
 /// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
-/// unknown to [`named`], but for a relation unknown to the catalog, whose gap says so.
+/// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
 pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let (root, mut gaps) = (build_scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
@@ -356,7 +466,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
             (ctes_in_scope(scope).collect(), Ok(Vec::new()));
         for (at, source) in sources(select) {
-            let right = named(source, &ctes, sql);
+            let right = source_columns(source, &ctes, sql);
             // A side lacks a key, or its columns are unknown, its relation known.
             let lacks = |key: &&Identifier| {
                 let name = Name::of(key, &sql.chars, sql.dialect);
