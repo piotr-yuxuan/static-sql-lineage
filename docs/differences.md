@@ -242,3 +242,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   that a list hides through to the derived table's query, which would give it a wrong
   edge, and the tool does not look up which list a column reads. Class: a defect of the
   code.
+- The item of `Answer::fmt` among the Answer entry's operations says that its line of
+  columns is `-` for none, where `-` stands for columns that are unknown (`null`) and the
+  line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
+  means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
+  columns, `-` for unknown". Class: a defect of the definition.
