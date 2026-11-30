@@ -6,4 +6,5 @@ tests/scripts/snowflake/08-pivot.sql:7:1 z <- sales
 tests/scripts/snowflake/08-pivot.sql:6:1 y <- z
 tests/scripts/snowflake/08-pivot.sql:8:1 u <- sales
 tests/scripts/snowflake/08-pivot.sql:9:1 r <- wide, z
+tests/scripts/snowflake/08-pivot.sql:10:1 q <- sales, wide
 skipped: 0
