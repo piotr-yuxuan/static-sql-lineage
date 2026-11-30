@@ -230,6 +230,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   join of its `SELECT` has another column apart from it by case alone: polyglot-sql's
   analysis folds case where the dialect does not, and its edges from that column cannot
   be told apart. Class: a defect of the code.
+- A `*` over a `NATURAL` join one of whose relations has a column apart by case alone from
+  a column of the other, as `select * from a natural join b` with `a (id, "Amount")` and
+  `b (id, amount)` in Snowflake or PostgreSQL, gives an `analysis_failed` gap and no edge,
+  where the Edge entry gives the edges of the columns that the `*` selects: polyglot-sql's
+  analysis, folding case, takes the two columns for one key that the join merges, and names
+  fewer output columns than the `*` selects under the dialect. Class: a defect of the code.
 - `DISTINCT ON` with an `ORDER BY` that chooses the row that each value of `k` keeps, as
   `select distinct on (k) a from s order by k, ts`, gives no edge from `ts`, which decides
   which rows the child has, as the Edge entry's `rows` says, but which its *not* leaves
