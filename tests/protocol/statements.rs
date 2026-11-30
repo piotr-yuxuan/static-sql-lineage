@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, lines, outline, outlines, request_in, respond, traces_in};
+use super::{answered, outline, outlines, request_in, respond, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -55,21 +55,14 @@ cases! {
             expect("snowflake", &sql, &["refused unparsed"]);
         }
     };
-    // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script,
-    // whose writes, a parenthesised branch's too, are read and none refused.
-    snowflake_copy_grants_and_tags_bear_on_nothing: {
-        for sql in [
-            "create or replace transient table t cluster by (k) copy grants as select k, x from s",
-            "create or replace view t with tag (t1 = 'x') as select k, x from s",
-            "create view t (k with tag (t1 = 'x'), x) as select k, x from s",
-        ] {
-            expect("snowflake", sql, &["s.k -> t.k copy", "s.x -> t.x copy"]);
-        }
-        let path = "tests/scripts/snowflake/06-clauses.sql";
-        let writes = [(1, "v1 <- s, u"), (2, "t2 <- s"), (3, "v3 <- s")];
-        let writes = writes.map(|(line, write)| format!("{path}:{line}:1 {write}"));
-        let found = lines(&["graph", "--dialect", "snowflake", path]);
-        assert_eq!(found, [&writes[..], &["skipped: 0".to_string()]].concat());
+    // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script
+    // (`commands::snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing`).
+    snowflake_copy_grants_and_tags_bear_on_nothing: for sql in [
+        "create or replace transient table t cluster by (k) copy grants as select k, x from s",
+        "create or replace view t with tag (t1 = 'x') as select k, x from s",
+        "create view t (k with tag (t1 = 'x'), x) as select k, x from s",
+    ] {
+        expect("snowflake", sql, &["s.k -> t.k copy", "s.x -> t.x copy"]);
     };
     // T-SQL's alias before its expression names its output column, as the Write entry does,
     // in a bare query, a view and `SELECT ... INTO`, a subquery's step placed at its `SELECT`.

@@ -7,8 +7,7 @@
 use serde_json::json;
 
 use super::{
-    answered, lacks, lines, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces,
-    traces_in,
+    answered, lacks, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces, traces_in,
 };
 
 cases! {
@@ -33,15 +32,12 @@ cases! {
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
     };
     // A comment bears on nothing, `/*+ ... */` in an expression too, in a request as in a
-    // script, where the views are read and none refused.
+    // script (`commands::tsql_comments_in_a_script_bear_on_nothing`).
     a_hint_in_an_expression_is_a_comment: {
         let sql = "select a /*+ note */, a + /*+ x */ k as c from s";
         let expected = ["s.a -> t.a copy", "s.a -> t.c derive", "s.k -> t.c derive"];
         traces_in("snowflake", &[("s", &["a", "k"])], sql, &expected);
         traces_in("tsql", &[("s", &["a", "k"])], sql, &expected);
-        let path = "tests/scripts/tsql/26-comments.sql";
-        let views = [format!("{path}:1:1 dbo.vHint <- dbo.s"), format!("{path}:3:1 dbo.vStar <- dbo.s")];
-        assert_eq!(lines(&["graph", "--dialect", "tsql", path]), [&views[..], &["skipped: 0".to_string()]].concat());
     };
     // Under Snowflake `"c"` names another relation than the CTE `c`, which the engine takes it
     // for: the write is not traced.
