@@ -1,0 +1,5 @@
+$ static-sql-lineage trace --dialect snowflake w.q1 tests/scripts/snowflake/08-pivot.sql
+v."'Q1'" -> w.q1 copy tests/scripts/snowflake/08-pivot.sql:3:1
+  sales.amount -> v."'Q1'" derive tests/scripts/snowflake/08-pivot.sql:4:1
+  sales.quarter -> v."'Q1'" derive tests/scripts/snowflake/08-pivot.sql:4:1
+  sales.region -> v."'Q1'" rows tests/scripts/snowflake/08-pivot.sql:4:1

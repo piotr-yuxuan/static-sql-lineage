@@ -224,7 +224,8 @@ impl Answer {
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
         let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
-        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural].concat();
+        let through = workaround::folded_through_pivots(&query, &sql);
+        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural, through].concat();
         let unlisted = workaround::unlisted(&checked.errors, &query);
         // A column that a relation lacks, `E201`, is a gap, which its reference gives, but in a
         // write that holds a derived table's column list.
@@ -245,21 +246,19 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let answer = Answer { columns: Some(outputs.clone()), ..answer };
-        let alike: Vec<Gap> = (known.iter().enumerate())
+        let untraced: Vec<Gap> = (known.iter().enumerate())
             .flat_map(|(at, one)| {
                 known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other))
             })
             .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
             .chain(workaround::taken_for_ctes(&query, &sql))
+            // A write whose pivot the engine misreads is not traced, its columns kept.
+            .chain(workaround::unread_pivots(&query))
+            .chain(workaround::misnamed_pivots(&query))
+            .chain(workaround::folded_pivot_columns(&query, &sql))
             .collect();
-        if !alike.is_empty() {
-            return answer.ended(gaps.into_iter().chain(alike).collect());
-        }
-        // A pivot's sources and the names of its output columns are not read yet, so a write
-        // that holds a `PIVOT` or an `UNPIVOT` is not traced.
-        if query.dfs().any(|node| matches!(node, Expression::Pivot(_) | Expression::Unpivot(_))) {
-            gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the engine does not trace PIVOT and UNPIVOT"));
-            return answer.ended(gaps);
+        if !untraced.is_empty() {
+            return answer.ended(gaps.into_iter().chain(untraced).collect());
         }
         let options =
             AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };

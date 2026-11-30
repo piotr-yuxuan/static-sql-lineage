@@ -1163,11 +1163,11 @@ fn scope_steps(path: &str) -> impl Iterator<Item = (&str, &str, usize)> {
 /// each key at its first place, and T-SQL merges none.
 fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<(Name, Vec<usize>)>, Option<String>> {
     let columns_of = |source| {
-        let columns = named(source, ctes, sql)?;
+        let columns = source_columns(source, ctes, sql)?;
         columns.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)
     };
     let mut columns = Vec::new();
-    for (at, source) in sources(select) {
+    for (at, source) in starred(select) {
         let right = columns_of(source)?;
         let Some(at) = at else {
             columns.extend(right.into_iter().map(|column| (column, Vec::new())));
@@ -1228,6 +1228,56 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
     }
 }
 
+/// The columns of `source`, an item of a `FROM` or a join as [`sources`] gives it, under
+/// `ctes`, read from `sql`: in Snowflake, a pivot's, those of what it reads but the columns
+/// that its aggregate and its `FOR` read, then one for each value of its `IN`, as
+/// [`Name::of_pivot_value`] names it; an unpivot's, those of what it reads but the columns
+/// that its `IN` lists, then its name column and its value column, as Snowflake orders them.
+/// Unknown for a pivot or an unpivot of another form, as one over another or with a list of
+/// columns, for a value that names no column, and in any other dialect. Any other item's as
+/// [`named`] gives them; `listed` names a qualified `*`'s by `named`, which a pivot's alias
+/// never reaches.
+pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
+    let column = |node: &Expression| name(node, &sql.chars, sql.dialect);
+    let (removed, added): (Vec<Option<Name>>, Option<Vec<Name>>) = match (source, sql.dialect) {
+        (Expression::Pivot(pivot), Dialect::Snowflake) => {
+            let read = (&pivot.expressions[..], &pivot.fields[..], &pivot.alias_columns[..], &pivot.group, &pivot.this);
+            let ([aggregate], [Expression::In(for_in)], [], None, Expression::Table(_) | Expression::Subquery(_)) =
+                read
+            else {
+                return Err(None);
+            };
+            let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+            let removed = pivot.expressions.iter().chain([&for_in.this]).flat_map(Expression::dfs).filter_map(column);
+            (removed.map(Some).collect(), for_in.expressions.iter().map(of_value).collect())
+        }
+        (Expression::Unpivot(unpivot), Dialect::Snowflake) => {
+            let read = (&unpivot.alias_columns[..], &unpivot.this);
+            let ([], Expression::Table(_) | Expression::Subquery(_)) = read else { return Err(None) };
+            let name_column = Name::of(&unpivot.name_column, &sql.chars, sql.dialect);
+            let added = [name_column, Name::of(&unpivot.value_column, &sql.chars, sql.dialect)];
+            // An item of its `IN` is a column, which an alias after it does not rename.
+            let removed = unpivot.columns.iter().filter_map(|item| item.dfs().find_map(column));
+            (removed.map(Some).collect(), added.into_iter().collect())
+        }
+        (source, _) => return named(source, ctes, sql),
+    };
+    let mut columns = named(under_pivot(source), ctes, sql)?;
+    columns.retain(|column| !removed.contains(column));
+    columns.extend(added.ok_or(None)?.into_iter().map(Some));
+    Ok(columns)
+}
+
+/// What a pivot or an unpivot reads, through a chain of them, which polyglot-sql scopes as one
+/// derived table; any other expression itself.
+fn under_pivot(expression: &Expression) -> &Expression {
+    match expression {
+        Expression::Pivot(pivot) => under_pivot(&pivot.this),
+        Expression::Unpivot(unpivot) => under_pivot(&unpivot.this),
+        expression => expression,
+    }
+}
+
 /// The names of the columns of `select`'s list: an alias names its column, so does a
 /// column, and a `*` gives those of the one source that its qualifier names, as [`named`]
 /// gives them, or, unqualified, those of all its sources, as [`joined`] joins them, less
@@ -1251,7 +1301,7 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
                         .is_some_and(|alias| Name::same(alias, qualifier, &sql.chars, sql.dialect)),
                     _ => false,
                 };
-                let (_, source) = sources(select).find(called).ok_or(None)?;
+                let (_, source) = starred(select).find(called).ok_or(None)?;
                 named(source, ctes, sql)?
             }
         };
@@ -1283,14 +1333,25 @@ pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Express
     froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
 }
 
-/// The relations that `scope`, read from `sql`, reads, each with the name by which the scope
-/// knows it, as [`known_by`] gives it: its sources that are tables naming no CTE in scope, as
-/// the engine scopes them and as the dialect compares names.
+/// The sources of `select` as a `*` over them reads them: as [`sources`] gives them, but for
+/// a join that a pivot or an unpivot follows, which polyglot-sql keeps in the join with no
+/// input, the last of them, whose columns are unknown.
+fn starred(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
+    sources(select).map(|(at, source)| (at, at.map_or(source, |at| select.joins[at].pivots.last().unwrap_or(source))))
+}
+
+/// The relations that `scope`, read from `sql`, reads, as the engine scopes them and as the
+/// dialect compares names, each naming no CTE in scope, with a name: for its sources that are
+/// tables, the one by which the scope knows them, as [`known_by`] gives it; for the table that
+/// a pivot or an unpivot reads, through a chain of them, the table's own, which the scope does
+/// not know where the pivot has an alias. A caller that matches the name against a qualifier,
+/// as the workarounds of folding case do, may then take that table for one that the qualifier
+/// names: a gap in place of an edge, never a wrong edge.
 pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
     // The engine's scopes match a CTE's name ignoring ASCII case alone.
     let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
-    scope.sources.values().filter_map(move |source| match (&source.kind, &source.expression) {
-        (SourceKind::Table, Expression::Table(table)) if !cte(table) => Some((
+    scope.sources.values().filter_map(move |source| match (&source.kind, under_pivot(&source.expression)) {
+        (SourceKind::Table | SourceKind::DerivedTable, Expression::Table(table)) if !cte(table) => Some((
             Name::of(known_by(table), &sql.chars, sql.dialect)?,
             RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?,
         )),

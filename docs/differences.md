@@ -22,13 +22,71 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `analysis_failed` gap and is not traced, where the Write entry renames the `*`'s
   columns by position: polyglot-sql reads the list against the `*` unexpanded, the first
   column given no value and the others none. Class: a defect of the code.
-- A write that holds a `PIVOT` gives `analysis_failed` and no edge, where the Edge entry
-  says that its grouping columns decide rows: a pivot's sources and the names of its
-  output columns are not read. Class: an aspiration.
-- A write that holds an `UNPIVOT` gives `analysis_failed` and no edge, where the Edge
-  entry copies the columns that it unpivots into its value column and lets them decide
-  the rows of the others: its sources and the names of its output columns are not read.
-  Class: an aspiration.
+- A `*` over a pivot or an unpivot outside Snowflake, a DuckDB `PIVOT` or `UNPIVOT`
+  statement inside a query among them, or in Snowflake over one whose `IN` gives a value
+  as a number, an expression or a string holding a single quote, over one whose aggregate
+  has an alias, over one with a list of columns after its alias, over one over another or
+  over a join in parentheses, or over one that follows a join, and a `*` qualified by a
+  pivot's alias, give a `wildcard` gap, where the Edge entry traces each column that the
+  `*` selects: the tool names the columns of a pivot or an unpivot in Snowflake alone,
+  over a relation or a query, where Snowflake's documentation states their names, which it
+  does not for an aggregate's alias, whose case it leaves unstated; SQL Server's states
+  the order of neither, and the rules that Databricks's and Redshift's state are not
+  followed yet. Class: an aspiration.
+- In a write that has a step, an edge from a column that a pivot or an unpivot reads has
+  `null` paths, where the path names the steps between its ends: the routes through a
+  pivot or an unpivot are not followed. Class: an aspiration.
+- In Snowflake, an unpivot whose `IN` names a value by an alias that a column of what it
+  reads also has, as `a as k` beside `k`, gives an `analysis_failed` gap and no edge,
+  where the Edge entry traces the write: polyglot-sql takes the alias for a column that
+  the unpivot reads, and leaves that column out of its output (row `unpivot_value_alias`).
+  Class: a defect of the code.
+- In Snowflake, a write that names an unpivot's name or value column, unquoted, through a
+  CTE or a derived table over the unpivot gives that column an `unresolved_reference` gap
+  in place of its copies, where the Edge entry traces it: polyglot-sql's analysis keeps
+  those columns as the unpivot writes them, not in the upper case in which Snowflake reads
+  them, and its lineage stops at the CTE or the derived table (row
+  `unpivot_columns_through_a_query`). Class: a defect of the code.
+- In T-SQL, a pivot in a write that holds a derived table's column list is refused
+  `invalid`, where the Edge entry traces it: polyglot-sql's validation looks each
+  identifier of the pivot's `IN` up as a column of what the pivot reads (row
+  `pivot_output_validation`), and in such a write a column that what it reads lacks keeps
+  refusing the write, as the entry on a derived table's column list says. Class: a defect
+  of the code.
+- A write that names a column of a pivot or an unpivot that follows a join with no alias,
+  the unpivot in a bare query, of one over another or over a join in parentheses, of a
+  pivot whose aggregate has an alias, of a pivot or an unpivot with a list of columns
+  after its alias, or of a DuckDB `PIVOT` or `UNPIVOT` statement inside a query, gives an
+  `analysis_failed` gap and no edge, where the Edge entry traces the write: polyglot-sql's
+  analysis reads no pivot that follows a join, gives the columns of one over another or
+  over a join in parentheses no relation, names an aliased aggregate's columns otherwise
+  than Snowflake, reads a listed name through the list, in what the pivot reads, and reads
+  a DuckDB statement inside a query as nothing (rows `pivot_after_a_join`,
+  `pivots_over_a_pivot_or_a_join`, `pivot_aggregate_alias`,
+  `pivot_column_list_hides_names` and `duckdb_pivot_statement_in_a_query`). `graph` lists
+  no relation that such a DuckDB statement reads, its relation parsed as a column. Class:
+  a defect of the code.
+- A write that names, apart by case alone, the column of a pivot's value or an unpivot's
+  name or value column, as `p."q1"` for the column `Q1` of `'Q1' as q1` in Snowflake,
+  gives an `analysis_failed` gap and no edge, where the Answer entry gives that missing
+  column's gap and traces the rest: polyglot-sql's analysis takes the name for that
+  column, which its validation does not check (row `pivot_columns_apart_by_case`). Every
+  column that the write reads is matched, so that one of another relation named so gives
+  the gap too. Class: a defect of the code.
+- In T-SQL, a pivot or an unpivot that follows a join, with the alias that its grammar
+  asks for, and a chain of them over a derived table are refused `unparsed`, where the
+  Write entry reads them: polyglot-sql does not parse them, in Snowflake and Databricks no
+  more than in T-SQL (row `tsql_pivots_parse`). Class: a defect of the code.
+- A statement, as `CREATE VIEW ... AS`, that holds an unpivot that follows a join is
+  refused `unparsed`, through protocol 1 as through the commands, and `graph` lists none
+  of its relations, where the Write entry reads it: polyglot-sql generates its piece with
+  `NULL` before `UNPIVOT`, which does not parse again (row
+  `unpivot_after_a_join_generated`). A bare query, which is not generated, gets a gap, as
+  a pivot that follows a join does. Class: a defect of the code.
+- In Redshift, an `UNPIVOT` of a `SUPER` value, as `unpivot o.items as v at a` after
+  `s.t o` in a `FROM`, is refused `invalid`, where the Write entry reads it: polyglot-sql's
+  validation does not know the alias whose value it unpivots (row
+  `redshift_super_unpivot`). Class: a defect of the code.
 - A `*` as a function's argument gives a `wildcard` gap, where the Edge entry derives the
   output column from every column the `*` reads, but for Snowflake's
   `object_construct(*)`, `object_construct_keep_null(*)` and `hash(*)`, each alone in a
@@ -226,10 +284,14 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A column of a relation that the write reads as declared gives an `unresolved_reference`
   gap in place of its edges, where the Answer entry keeps them, when the write also names
   it elsewhere only by folding case, as `"Amount"` beside `amount` in Snowflake, when a
-  column missing from a CTE's body or a derived table names it so, or when a `NATURAL`
-  join of its `SELECT` has another column apart from it by case alone: polyglot-sql's
-  analysis folds case where the dialect does not, and its edges from that column cannot
-  be told apart. Class: a defect of the code.
+  column missing from a CTE's body or a derived table names it so, when a column that the
+  write names through a pivot or an unpivot does (row `pivot_columns_apart_by_case`), or
+  when a `NATURAL` join of its `SELECT` has another column apart from it by case alone:
+  polyglot-sql's analysis folds case where the dialect does not, and its edges from that
+  column cannot be told apart. Through a pivot, every relation that its `SELECT` reads, in
+  its scope or in one that it holds, is matched, so that a column named exactly loses its
+  edges too where another of those relations has a column apart from it by case alone.
+  Class: a defect of the code.
 - A `*` over a join that merges keys, `NATURAL` or by `USING`, one of whose relations has a
   column apart by case alone from a column of the other, as `select * from a natural join b`
   with `a (id, "Amount")` and `b (id, amount)` in Snowflake or PostgreSQL, or
@@ -261,7 +323,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   Answer entry gives a missing column's gap; and a name that the list gives is read as the
   relation's own column of that name: a gap, `unresolved_reference`, where the relation has
   none, as `x.p` there, in place of the edge `s.a -> t.p`, and a wrong edge where it has
-  one, as `x.b` in `select x.b from s as x (b, a)`, which gives `s.b -> t.b` where the Edge
-  entry gives `s.a -> t.b`: polyglot-sql reads the relation's own columns through the list,
-  and its validation does not flag `x.a` (row `table_column_list_hides_names`). Class: a
-  defect of the code.
+  one at another place, as `x.b` in `select x.b from s as x (b, a)`, which gives
+  `s.b -> t.b` where the Edge entry gives `s.a -> t.b`: polyglot-sql reads the relation's
+  own columns through the list, and its validation does not flag `x.a` (row
+  `table_column_list_hides_names`). Class: a defect of the code.
