@@ -7,8 +7,7 @@
 use serde_json::json;
 
 use super::{
-    answered, lacks, lines, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces,
-    traces_in,
+    answered, lacks, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces, traces_in,
 };
 
 cases! {
@@ -33,15 +32,12 @@ cases! {
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
     };
     // A comment bears on nothing, `/*+ ... */` in an expression too, in a request as in a
-    // script, where the views are read and none refused.
+    // script (`commands::tsql_comments_in_a_script_bear_on_nothing`).
     a_hint_in_an_expression_is_a_comment: {
         let sql = "select a /*+ note */, a + /*+ x */ k as c from s";
         let expected = ["s.a -> t.a copy", "s.a -> t.c derive", "s.k -> t.c derive"];
         traces_in("snowflake", &[("s", &["a", "k"])], sql, &expected);
         traces_in("tsql", &[("s", &["a", "k"])], sql, &expected);
-        let path = "tests/scripts/tsql/26-comments.sql";
-        let views = [format!("{path}:1:1 dbo.vHint <- dbo.s"), format!("{path}:3:1 dbo.vStar <- dbo.s")];
-        assert_eq!(lines(&["graph", "--dialect", "tsql", path]), [&views[..], &["skipped: 0".to_string()]].concat());
     };
     // Under Snowflake `"c"` names another relation than the CTE `c`, which the engine takes it
     // for: the write is not traced.
@@ -128,6 +124,17 @@ cases! {
         traces(&[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])], "select a.id from a natural join b",
             &["a.id -> t.id copy", "b.id -> t.id rows", id, id]);
         traces_in("duckdb", &[("s", &["\"Amount\""])], "select amount as a from s", &["s.\"Amount\" -> t.a copy"]);
+    };
+    // polyglot-sql, folding case, takes two columns apart by case alone for one key that a
+    // `NATURAL` join or a `USING` merges, and names fewer output columns than the `*` selects: an
+    // analysis that failed, a gap, and no edge; the write keeps its columns.
+    a_star_over_columns_apart_by_case_in_a_join_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])];
+        let (sql, gap) = ("select * from a natural join b", "gap analysis_failed - -");
+        answered(catalog, sql, json!(["id", "\"Amount\"", "amount"]), &[gap]);
+        traces_in("postgresql", catalog, sql, &[gap]);
+        let catalog: &[(&str, &[&str])] = &[("a", &["id", "x"]), ("b", &["\"ID\"", "y"])];
+        traces_in("postgresql", catalog, "select * from a join b using (id)", &[gap, "gap unresolved_reference - -"]);
     };
     // The Answer entry: a key of `USING` that a side lacks is a column that it lacks, a gap,
     // as where a side's columns are unknown, its key there or not; a relation unknown to the

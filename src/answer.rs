@@ -277,7 +277,7 @@ impl Answer {
                     _ => None,
                 }
             });
-            found.collect::<Option<Vec<usize>>>().filter(|_| projections.len() == outputs.len())
+            (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
         };
         let analysis = match tracing::trace_span!("analyze_query").in_scope(|| analyze_query(&text, options)) {
             Ok(analysis) => analysis,
