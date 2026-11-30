@@ -59,8 +59,11 @@ impl Name {
             }
             Expression::Literal(literal) => {
                 let Literal::String(text) = literal.as_ref() else { return None };
+                if text.contains("'") {
+                    return None;
+                }
                 let quoted = format!("\"'{}'\"", text.replace("\"", "\"\""));
-                Some(text).filter(|text| !text.contains("'")).and(Name::read(&quoted, dialect).ok())
+                Name::read(&quoted, dialect).ok()
             }
             _ => None,
         }
