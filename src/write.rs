@@ -596,25 +596,25 @@ impl Write {
     /// each word of [`CLAUSES`]. Words in strings and quoted names are none.
     pub fn clauses(sql: &str, dialect: Dialect) -> Vec<(String, usize)> {
         let tokens = dialect.tokens(sql).unwrap_or_default();
-        let word = |at: usize| tokens.get(at).and_then(word).map_or_else(String::new, str::to_uppercase);
+        let upper = upper_words(&tokens);
         let (mut depth, mut cases, mut found) = (0, 0, Vec::new());
         for (at, token) in tokens.iter().enumerate() {
-            let (here, before) = (word(at), at.checked_sub(1).map(word).unwrap_or_default());
+            let (here, before) = (upper[at].as_str(), upper[..at].last().map_or("", String::as_str));
             depth += nesting(token);
             cases += i32::from(here == "CASE") - i32::from(here == "END" && cases > 0);
-            let first = match here.as_str() {
+            let first = match here {
                 "WITH" if at == 0 || before == "AS" => at,
                 "BY" if before == "GROUP" || before == "ORDER" => at - 1,
                 "JOIN" | "APPLY" => {
                     let joined =
-                        (0..at).rev().take_while(|&earlier| JOINS.split(' ').any(|join| join == word(earlier)));
+                        (0..at).rev().take_while(|&earlier| JOINS.split(' ').any(|join| join == upper[earlier]));
                     joined.last().unwrap_or(at)
                 }
                 clause if CLAUSES.split(' ').any(|other| other == clause) => at,
                 _ => continue,
             };
             if depth == 0 && cases == 0 {
-                found.push(((first..=at).map(word).collect::<Vec<_>>().join(" "), tokens[first].span.start));
+                found.push((upper[first..=at].join(" "), tokens[first].span.start));
             }
         }
         found
