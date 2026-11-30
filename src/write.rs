@@ -1288,16 +1288,17 @@ pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Express
     froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
 }
 
-/// The relations that `scope`, read from `sql`, reads, each with the identifier by which the
-/// scope knows it, as [`known_by`] gives it: its sources that are tables naming no CTE in
-/// scope, as the engine scopes them and as the dialect compares names.
-pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (&'s Identifier, RelationName)> {
+/// The relations that `scope`, read from `sql`, reads, each with the name by which the scope
+/// knows it, as [`known_by`] gives it: its sources that are tables naming no CTE in scope, as
+/// the engine scopes them and as the dialect compares names.
+pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
     // The engine's scopes match a CTE's name ignoring ASCII case alone.
     let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
     scope.sources.values().filter_map(move |source| match (&source.kind, &source.expression) {
-        (SourceKind::Table, Expression::Table(table)) if !cte(table) => {
-            Some((known_by(table), RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?))
-        }
+        (SourceKind::Table, Expression::Table(table)) if !cte(table) => Some((
+            Name::of(known_by(table), &sql.chars, sql.dialect)?,
+            RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?,
+        )),
         _ => None,
     })
 }
