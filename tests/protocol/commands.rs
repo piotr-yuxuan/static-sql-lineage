@@ -108,6 +108,13 @@ cases! {
     };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
+    // `outline`'s line `columns: ` lists nothing when the answer's columns are known and none, as
+    // those of an update that sets only a column that its target lacks.
+    an_outline_of_an_update_of_no_column_of_its_target_lists_none: {
+        let path = "tests/scripts/snowflake/07-update.sql";
+        let found = walked("outline", "snowflake", &format!("{path}:3:1"), &[path]);
+        assert!(found.contains(&"columns: ".to_string()), "{found:?}");
+    };
     // `USE`, two `SET`s, the existence test and its `DROP VIEW`: four statements skipped, and
     // `USE`, which sets the defaults.
     tsql_preamble_is_skipped: prints("graph-02-views");
@@ -234,20 +241,6 @@ fn a_link_to_a_directory_is_not_followed() {
     let found = tsql(&[&path]);
     std::fs::remove_dir_all(&scratch).expect("the scratch directory removed");
     assert_eq!(found, [format!("{path}/a.sql:1:1 dbo.vA <- dbo.Orders"), "skipped: 0".to_string()]);
-}
-
-#[test]
-fn an_outline_of_an_update_of_no_column_of_its_target_lists_none() {
-    // `outline`'s line `columns: ` lists nothing when the answer's columns are known and none, as
-    // those of an update that sets only a column that its target lacks.
-    let scratch = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("none-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).expect("a scratch directory");
-    let sql = "create table t (a int);\ncreate table s (x int);\nupdate t set nope = s.x from s;\n";
-    std::fs::write(scratch.join("a.sql"), sql).expect("a script");
-    let path = scratch.join("a.sql").display().to_string();
-    let found = walked("outline", "snowflake", &format!("{path}:3:1"), &[&path]);
-    std::fs::remove_dir_all(&scratch).expect("the scratch directory removed");
-    assert!(found.contains(&"columns: ".to_string()), "{found:?}");
 }
 
 /// The ids of the writes that `graph` prints for `paths` in `dialect`, with `options`.
