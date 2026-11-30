@@ -137,6 +137,8 @@ cases! {
     a_directory_is_read_in_path_order: prints("graph-order");
     // `USE SCHEMA SALES.MART` sets both defaults; `USE SCHEMA STAGE` keeps the database.
     snowflake_use_of_a_qualified_schema: prints("graph-snowflake-02-use");
+    // A pivot and an unpivot read the relation that they turn, through a chain of them.
+    snowflake_a_pivot_reads_its_relation: prints("graph-snowflake-08-pivot");
     // A routine's dollar-quoted body holds `;` and splits nothing; it, `DO` and `SET` are skipped.
     postgresql_dollar_quotes_split_nothing: prints("graph-postgresql-01-dollar");
     redshift_dollar_quotes_split_nothing: prints("graph-redshift-01-dollar");

@@ -1,0 +1,9 @@
+$ static-sql-lineage graph --dialect snowflake tests/scripts/snowflake/08-pivot.sql
+tests/scripts/snowflake/08-pivot.sql:4:1 v <- sales
+tests/scripts/snowflake/08-pivot.sql:3:1 w <- v
+tests/scripts/snowflake/08-pivot.sql:5:1 x <- wide
+tests/scripts/snowflake/08-pivot.sql:7:1 z <- sales
+tests/scripts/snowflake/08-pivot.sql:6:1 y <- z
+tests/scripts/snowflake/08-pivot.sql:8:1 u <- sales
+tests/scripts/snowflake/08-pivot.sql:9:1 r <- wide, z
+skipped: 0
