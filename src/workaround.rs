@@ -15,7 +15,7 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, name, named, natural, query_of, relations_of, scopes,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes,
     source_columns, sources, star_listed,
 };
 
@@ -383,15 +383,21 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
     query.dfs().filter(misnamed).map(gap).collect()
 }
 
-/// polyglot-sql's analysis takes a name apart by case alone from the column of a pivot's value,
-/// as [`Name::of_pivot_value`] names it, or from an unpivot's name or value column, for that
-/// column, which its validation does not check, as `"q1"` for the column `Q1` of `'Q1' as q1` in
-/// Snowflake, or `"Q1"` for `q1` in PostgreSQL (row `pivot_columns_apart_by_case`): a gap,
-/// `analysis_failed`, where a pivot or an unpivot of `query`, read from `sql`, has such a column,
-/// so that the write is not traced. Every name of the write, a column's or an alias, is matched,
-/// not only one read through the pivot: a gap in place of edges, never a wrong edge.
+/// polyglot-sql's analysis takes a column's name apart by case alone from the column of a
+/// pivot's value, as [`Name::of_pivot_value`] names it, or from an unpivot's name or value
+/// column, for that column, which its validation does not check (row
+/// `pivot_columns_apart_by_case`), as `"q1"` for the column `Q1` of `'Q1' as q1` in Snowflake;
+/// so too under PostgreSQL's dialect, which has no `PIVOT` or `UNPIVOT` but under which
+/// polyglot-sql parses them, as `"Q1"` for `q1`. A gap, `analysis_failed`, where a pivot or an
+/// unpivot of `query`, read from `sql`, has such a column, so that the write is not traced.
+/// Every column that the write reads is matched, not only one read through the pivot, and no
+/// alias, which reads nothing: a gap in place of edges, never a wrong edge.
 pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    let named: Vec<Name> = query.dfs().filter_map(|node| name(node, &sql.chars, sql.dialect)).collect();
+    let column = |node: &Expression| {
+        let Expression::Column(column) = node else { return None };
+        Name::of(&column.name, &sql.chars, sql.dialect)
+    };
+    let named: Vec<Name> = query.dfs().filter_map(column).collect();
     let folded = |node: &Expression| {
         let columns = match node {
             Expression::Pivot(pivot) => {

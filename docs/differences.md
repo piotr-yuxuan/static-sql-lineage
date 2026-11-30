@@ -71,8 +71,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   gives an `analysis_failed` gap and no edge, where the Answer entry gives that missing
   column's gap and traces the rest: polyglot-sql's analysis takes the name for that
   column, which its validation does not check (row `pivot_columns_apart_by_case`). Every
-  name of the write, a column's or an alias, is matched, so that one of another relation
-  named so gives the gap too. Class: a defect of the code.
+  column that the write reads is matched, so that one of another relation named so gives
+  the gap too. Class: a defect of the code.
 - In T-SQL, a pivot or an unpivot that follows a join, with the alias that its grammar
   asks for, and a chain of them over a derived table are refused `unparsed`, where the
   Write entry reads them: polyglot-sql does not parse them, in Snowflake and Databricks no
