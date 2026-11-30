@@ -481,8 +481,8 @@ impl Write {
             // derived table, the column that the list names there.
             let clause = |context| Some(Holder::Clause(context));
             let filtering = filtered(path);
-            let star = select_list(select).position(|expression| matches!(expression, Expression::Star(_)));
-            let listed = select_list(select).enumerate().map(|(at, expression)| {
+            let star = select.expressions.iter().position(|expression| matches!(expression, Expression::Star(_)));
+            let listed = select.expressions.iter().enumerate().map(|(at, expression)| {
                 if filtering {
                     return (clause(ColumnUseContext::SetOperationFilter), expression);
                 }
@@ -553,7 +553,7 @@ impl Write {
             let columns = joined(select, ctes, sql).ok()?;
             // Each column of the list with each column of the sources that it reads bare, and
             // whether an expression around it computes the column.
-            let listed = select_list(select).flat_map(|expression| match expression {
+            let listed = select.expressions.iter().flat_map(|expression| match expression {
                 Expression::Star(star) if star.table.is_none() => {
                     columns.iter().map(|(column, _)| (column.clone(), column.clone(), false)).collect()
                 }
@@ -998,7 +998,7 @@ impl Reach {
                 let branches = (0..found.union_scopes.len()).map(|at| format!("{path}.branches[{at}]"));
                 return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect();
             };
-            let Some(item) = select_list(select).nth(at) else { return BTreeSet::new() };
+            let Some(item) = select.expressions.get(at) else { return BTreeSet::new() };
             let read = walk_in_scope(item, false).filter_map(|node| match node {
                 Expression::Column(column) => Some(resolve(path, column)),
                 Expression::Subquery(subquery) => {
@@ -1084,7 +1084,6 @@ fn expressed(mut expression: &Expression) -> Kind {
         expression = match expression {
             Expression::Alias(alias) => &alias.this,
             Expression::Paren(paren) => &paren.this,
-            Expression::Annotated(annotated) => &annotated.this,
             Expression::Column(_) => return Kind::Copy,
             _ => return Kind::Derive,
         };
@@ -1234,7 +1233,7 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
 /// column.
 fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let mut names = Vec::new();
-    for expression in select_list(select) {
+    for expression in &select.expressions {
         let Expression::Star(star) = expression else {
             names.push(name(expression, &sql.chars, sql.dialect));
             continue;
@@ -1320,7 +1319,7 @@ pub fn query_of(scope: &Scope) -> &Expression {
 
 /// Whether the select list of `select` holds a `*`, qualified or not.
 pub fn star_listed(select: &Select) -> bool {
-    select_list(select).any(|item| matches!(item, Expression::Star(_)))
+    select.expressions.iter().any(|item| matches!(item, Expression::Star(_)))
 }
 
 /// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
@@ -1339,15 +1338,6 @@ pub fn merges_keys(join: &Join) -> bool {
 /// Whether `join` is `NATURAL`, which merges the columns that both its sides have.
 pub fn natural(join: &Join) -> bool {
     matches!(join.kind, JoinKind::Natural | JoinKind::NaturalLeft | JoinKind::NaturalRight | JoinKind::NaturalFull)
-}
-
-/// The expressions of the select list of `select`, each out of the `Annotated` that the
-/// engine wraps around a column after a comment.
-fn select_list(select: &Select) -> impl Iterator<Item = &Expression> {
-    select.expressions.iter().map(|expression| match expression {
-        Expression::Annotated(annotated) => &annotated.this,
-        expression => expression,
-    })
 }
 
 /// The name of a select list's `expression`, parsed from `sql`: its alias, or a column's

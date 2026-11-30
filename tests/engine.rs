@@ -301,6 +301,10 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
+    // The functions of `src/write.rs` that read select lists rest on `uncommented`, which
+    // leaves them no `Annotated`, polyglot-sql's wrapping of a column after a comment:
+    // removing `uncommented` once a version of polyglot-sql passes this row means having those
+    // functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     hint_in_an_expression: for dialect in ALL {
         for sql in ["select a /*+ x */ from s.t", "select a + /*+ x */ k as c from s.t"] {
@@ -308,6 +312,10 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
+    // The functions of `src/write.rs` that read select lists rest on `uncommented`, which
+    // leaves them no `Annotated`, polyglot-sql's wrapping of a column after a comment:
+    // removing `uncommented` once a version of polyglot-sql passes this row means having those
+    // functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     qualified_star_after_a_comment: for dialect in ALL {
         for comment in ["-- all", "/* all */"] {

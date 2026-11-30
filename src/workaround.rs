@@ -30,7 +30,11 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// lineage, and two faults go, in every dialect: a `/*+ ... */` in an expression or after
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
-/// (row `qualified_star_after_a_comment`).
+/// (row `qualified_star_after_a_comment`). The functions of `src/write.rs` that read select
+/// lists rest on this function too: polyglot-sql wraps a column after a comment in an
+/// `Annotated`, which those functions no longer unwrap, since no text that they read keeps
+/// a comment. Removing this function once a version of polyglot-sql passes both rows means
+/// having those functions unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     let mut from = 0;
     for token in tokens {
