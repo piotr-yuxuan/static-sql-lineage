@@ -224,10 +224,13 @@ impl Answer {
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
         let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
         let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural].concat();
-        // A column that a relation lacks, `E201`, is a gap, which its reference gives.
+        let unlisted = workaround::unlisted(&checked.errors, &query, &sql);
+        // A column that a relation lacks, `E201`, is a gap, which its reference gives, but one
+        // that a column list hides.
         let errors: Vec<String> = (checked.errors.into_iter())
             .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
             .map(|error| error.message)
+            .chain(unlisted)
             .collect();
         if !errors.is_empty() {
             return answer.refused(Refusal { reason: RefusalReason::Invalid, detail: errors.join("; ") });
