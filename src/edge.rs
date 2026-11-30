@@ -124,20 +124,28 @@ impl Edge {
     /// The edge of `kind` from what `reference` reads to `child`: the column, reported as
     /// the reference's, of the one known relation among `relations` reported as its
     /// source. None for a relation unknown to the catalog, whose gap says it; the
-    /// engine's text for a reference that resolves to no such column, or several.
+    /// engine's text for a reference that resolves to no such column, or several; and, for
+    /// one of `folded`, the columns that the engine reaches by folding case, each with the
+    /// name that reaches it, never an edge but a text that names both (row
+    /// `columns_apart_by_case`).
     pub fn of_reference(
         reference: &ColumnReferenceFact,
         kind: Kind,
         child: End,
         relations: &[RelationName],
         catalog: &Catalog,
+        folded: &[(End, Name)],
     ) -> Result<Option<Edge>, String> {
         let source = reference.source_name.as_deref().unwrap_or_default();
         if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
             return Err(format!("{source}.{}", reference.column));
         }
         let edge = |parent| Edge { parent, child, kind, paths: None };
-        Ok(End::of(source, &reference.column, relations, catalog)?.map(edge))
+        let parent = End::of(source, &reference.column, relations, catalog)?;
+        match parent.as_ref().and_then(|parent| folded.iter().find(|(end, _)| end == parent)) {
+            Some((parent, name)) => Err(format!("{name}, which names {parent} only by folding case")),
+            None => Ok(parent.map(edge)),
+        }
     }
 
     /// The edges to `children`, the ends of a write's output columns in their order, and
@@ -146,13 +154,15 @@ impl Edge {
     /// `reach` says they reach, and each use's references as `rows` to the output columns
     /// that `reach` places it at, each edge with the paths that `reach` gives its
     /// references; one edge per pair of columns, of the first kind. No `rows` edge comes
-    /// from `own`, a target whose own row the query reads (Q4).
+    /// from `own`, a target whose own row the query reads (Q4), and no edge from `folded`,
+    /// as [`Edge::of_reference`] says.
     pub fn of_analysis(
         analysis: &QueryAnalysis,
         reach: &Reach,
         children: &[End],
         catalog: &Catalog,
         own: Option<&RelationName>,
+        folded: &[(End, Name)],
     ) -> (Vec<Edge>, Vec<Gap>) {
         let mut gaps = Vec::new();
         // Each reference with its place and, for a projection's, its kind; a use's is rows,
@@ -181,7 +191,8 @@ impl Edge {
         let mut edges = Vec::new();
         for (place, reference, value, used) in found {
             let child = &children[place];
-            let edge = match Edge::of_reference(reference, Kind::Rows, child.clone(), &reach.relations, catalog) {
+            let read = Edge::of_reference(reference, Kind::Rows, child.clone(), &reach.relations, catalog, folded);
+            let edge = match read {
                 Ok(Some(edge)) => edge,
                 Ok(None) => continue,
                 Err(detail) => {
@@ -206,12 +217,14 @@ impl Edge {
         (Edge::ordered(edges), gaps)
     }
 
-    /// A write's `edges`, each with its child's place among the write's output columns,
-    /// none first: ordered by that place, then by the parent's spelling and the child's,
-    /// as protocol 1 orders edges, then by their kind; the first of each pair of ends, with
-    /// the paths of all of them, each once, ordered by their hops' steps, columns and kinds,
-    /// unknown where those of one are.
+    /// A write's `edges`, placed by their child's place among the write's output columns,
+    /// an edge whose child has no place there being none of the write's: ordered by that
+    /// place, then by the parent's spelling and the child's, as protocol 1 orders edges,
+    /// then by their kind; the first of each pair of ends, with the paths of all of them,
+    /// each once, ordered by their hops' steps, columns and kinds, unknown where those of
+    /// one are.
     pub fn ordered(mut edges: Vec<(Option<usize>, Edge)>) -> Vec<Edge> {
+        edges.retain(|(place, _)| place.is_some());
         edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
             (*place, parent.relation.to_string(), parent.column.to_string(), child.column.to_string(), *kind)
         });

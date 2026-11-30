@@ -15,8 +15,8 @@ use polyglot_sql::scope::{SourceKind, build_scope};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{
-    AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, TransformKind as Transform,
-    ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
+    AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, ReferenceConfidence,
+    TransformKind as Transform, ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
 };
 use serde_json::json;
 
@@ -180,7 +180,7 @@ cases! {
         let sql = "select k from s.t where k in (select k, a from s.t)";
         assert!(checked(Snowflake, KAB, sql).contains(&"E217".into()));
     };
-    #[ignore = "tobilg/polyglot#569: nowhere yet"]
+    #[ignore = "tobilg/polyglot#569: src/workaround.rs keys_a_side_lacks"]
     polyglot_569: for (key, valid) in [("id", true), ("amount", false), ("missing_column", false)] {
         let tables: &[(&str, &[&str])] = &[("orders", &["id", "amount"]), ("buyers", &["id"])];
         let sql = format!("select o.amount from orders o join buyers b using ({key})");
@@ -436,9 +436,43 @@ cases! {
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
-    #[ignore = "nowhere yet"]
+    #[ignore = "src/workaround.rs unlisted, which keeps the base's refusal"]
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
+    // SQL's derived column list renames a table's columns under its alias too: `x` has `p` and
+    // `q` alone, so `a` names no column of it, qualified or not.
+    #[ignore = "nowhere yet"]
+    table_column_list_hides_names: for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
+        let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
+        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
+    // SQL's derived column list renames a derived table's columns (its <derived column list>):
+    // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
+    #[ignore = "src/workaround.rs unlisted"]
+    derived_column_list_hides_names: for sql in [
+        "select a from (select * from s.t) as d (x, y)",
+        "select d.a from (select k, a from s.t) as d (x, y)",
+    ] {
+        let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
+        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
+    // Snowflake resolves an unquoted name in upper case and a quoted one as written, and
+    // PostgreSQL lowers an unquoted one: `amount` names no column of `s.t`, whose one such
+    // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`
+    // join, which merges the columns of one name on its two sides.
+    #[ignore = "src/workaround.rs folded, folded_keys, folded_natural"]
+    columns_apart_by_case: {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["k", "\"Amount\""]), ("s.u", &["k", "amount"])];
+        for (dialect, sql) in [(Snowflake, "select amount as a from s.t"), (PostgreSQL, "select Amount as a from s.t")] {
+            let found = analysis(dialect, tables, sql).projections.remove(0).upstream;
+            assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{dialect:?}");
+        }
+        for sql in ["select t.k from s.t t join s.u u using (amount)", "select t.k from s.t t natural join s.u u"] {
+            let found = analysis(Snowflake, tables, sql);
+            let references = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+            assert!(!named(references).contains(&"s.t.amount".into()), "{sql}");
+        }
+    };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.
     #[ignore = "src/script.rs parse"]

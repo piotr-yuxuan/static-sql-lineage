@@ -109,9 +109,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - Under Snowflake, a quoted name that differs from a CTE's only by case or quotes, as
   `"c"` beside `with c as (...)`, names another relation, but polyglot-sql matches CTE
   names ignoring ASCII case and takes it for the CTE (#576): such a write gives an
-  `ambiguous_relation` gap and is not traced, or is refused `invalid` where it reads a
-  column that the CTE lacks, and `graph` does not list the quoted relation among its
-  reads, where the Write entry reads it. Class: a defect of the code.
+  `ambiguous_relation` gap and is not traced, and `graph` does not list the quoted
+  relation among its reads, where the Write entry reads it. Class: a defect of the code.
 - Dynamic SQL other than SSMS's existence check, such as `EXEC` of a string or of a
   variable, or `sp_executesql` of a variable, is reported by `graph` as not read, where
   the Write entry reads each statement that writes a relation. Class: an aspiration.
@@ -173,10 +172,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   as through the commands, where the Write entry reads it: polyglot-sql generates the
   string as `N'it's'`, which does not parse again (#581). A bare query, which is not
   generated, is read. Class: a defect of the code.
-- A key of `USING` that a side lacks, as `USING (amount)` where one side has no `amount`,
-  or `USING (missing_column)`, is answered, where the Catalog entry refuses an unknown
-  column `invalid`: polyglot-sql's validation accepts it (#569). Class: a defect of the
-  code.
+- A key of `USING` that the relation joined after a comma lacks, as `b` in
+  `select a.k from a, b join c using (k)` where `a` has `k`, gives no gap, where the
+  Answer entry gives a missing column's: the tool checks the key against all that the
+  `FROM` lists before the join, and polyglot-sql accepts it (#569). Class: a defect of
+  the code.
 - The command line has uses that are not commands of lineage, where the command entry
   of the context names `graph`, `trace`, `uses` and `outline` only: `completions`,
   which prints a shell's completion script, and `-`, which reads a request on standard
@@ -223,3 +223,32 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   that the command needs and their edges, where the lineage is the edges of all the
   answers; every edge of the lineage that the command reads, or that its walk can reach,
   is among them. Class: an intended gap.
+- A column of a relation that the write reads as declared gives an `unresolved_reference`
+  gap in place of its edges, where the Answer entry keeps them, when the write also names
+  it elsewhere only by folding case, as `"Amount"` beside `amount` in Snowflake, when a
+  column missing from a CTE's body or a derived table names it so, or when a `NATURAL`
+  join of its `SELECT` has another column apart from it by case alone: polyglot-sql's
+  analysis folds case where the dialect does not, and its edges from that column cannot
+  be told apart. Class: a defect of the code.
+- `DISTINCT ON` with an `ORDER BY` that chooses the row that each value of `k` keeps, as
+  `select distinct on (k) a from s order by k, ts`, gives no edge from `ts`, which decides
+  which rows the child has, as the Edge entry's `rows` says, but which its *not* leaves
+  out, as read only by `ORDER BY` without a limit. Class: a defect of the definition.
+- A column that a relation lacks, in a write that holds a derived table's column list, is
+  refused `invalid`, where the Answer entry gives a missing column's gap: `d.a` in
+  `select d.a from (select a, b from s) as d (p, q)`, whatever other list the write holds,
+  and also `d.q` in `select d.q from (select * from s) as d (p, q)`, which the list names
+  but polyglot-sql's validation does not find over the `*`. polyglot-sql resolves a column
+  that a list hides through to the derived table's query, which would give it a wrong
+  edge, and the tool does not look up which list a column reads. Class: a defect of the
+  code.
+- The item of `Answer::fmt` among the Answer entry's operations says that its line of
+  columns is `-` for none, where `-` stands for columns that are unknown (`null`) and the
+  line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
+  means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
+  columns, `-` for unknown". Class: a defect of the definition.
+- A column that a table's alias with a column list does not name, as `x.a` in
+  `select x.a from s as x (p, q)`, gives the edge `s.a -> t.a`, where the Answer entry gives
+  a missing column's gap: polyglot-sql reads the relation's own columns through the list,
+  and its validation does not flag the column (row `table_column_list_hides_names`).
+  Class: a defect of the code.

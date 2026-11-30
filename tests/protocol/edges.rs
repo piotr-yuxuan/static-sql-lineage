@@ -61,10 +61,11 @@ cases! {
     // An unaliased derived table is read as an aliased one: its `c` groups the rows of `n`.
     a_group_through_an_unaliased_derived_table_decides_rows: traces(&[("s", &["id"])],
         "select c, count(*) as n from (select id as c from s) group by c", &["s.id -> t.c copy", "s.id -> t.n rows"]);
-    // The Edge entry's *not*: no edge from a column read only by `DISTINCT`.
-    the_forks_distinct_use_changes_no_answer: {
-        traces(&[("s", &["a", "b"])], "select distinct a, b from s", &["s.a -> t.a copy", "s.b -> t.b copy"]);
-        traces_in("duckdb", &[("s", &["k", "a"])], "select distinct on (k) a from s", &["s.a -> t.a copy"]);
+    // The Edge entry's `rows`: `DISTINCT ON`, where the dialect has it, decides rows as
+    // `DISTINCT` and `GROUP BY` do.
+    distinct_on_decides_rows: for dialect in ["duckdb", "postgresql"] {
+        let expected = ["s.a -> t.a copy", "s.k -> t.a rows"];
+        traces_in(dialect, &[("s", &["k", "a"])], "select distinct on (k) a from s", &expected);
     };
     // A CTE's column list renames by position (SQL's `WITH`): over a `*`, a gap, as
     // `docs/differences.md` says; over an explicit list, its edges.

@@ -48,6 +48,12 @@ impl Name {
         self.text.to_lowercase() == text.to_lowercase()
     }
 
+    /// Whether `other` is another name under the dialect, although the engine, folding case,
+    /// takes its text for this one's.
+    pub fn apart_by_case(&self, other: &Name) -> bool {
+        apart_by_case(self, other, Name::reported_as, &other.text)
+    }
+
     /// Whether this name's text matches `pattern` as the engine matches a `*`'s `ILIKE`: `%`
     /// any text, `_` one character, `\` the next one as it is, case ignored. It follows
     /// `star_ilike_matches` of polyglot-sql 0.14.4 (MIT), private there, which an upgrade
@@ -169,7 +175,7 @@ impl RelationName {
 
     /// Whether two relations differ although the engine's text for one is the other's.
     pub fn alike(&self, other: &RelationName) -> bool {
-        self != other && self.reported_as(&other.text)
+        apart_by_case(self, other, RelationName::reported_as, &other.text)
     }
 
     /// The parts, completed, each as [`Name::quoted`] gives it.
@@ -226,6 +232,12 @@ impl Defaults {
         }
         [&self.database, &self.schema].into_iter().flatten().map(|text| Name::read(text, dialect)).collect()
     }
+}
+
+/// Whether `one` and `other`, two names of one type, differ under the dialect although
+/// `reported_as`, the engine's rule for that type, takes `text`, `other`'s text, for `one`.
+fn apart_by_case<T: PartialEq>(one: &T, other: &T, reported_as: fn(&T, &str) -> bool, text: &str) -> bool {
+    one != other && reported_as(one, text)
 }
 
 /// The first of `items` that an earlier one equals.

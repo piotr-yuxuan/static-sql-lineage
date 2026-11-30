@@ -31,9 +31,10 @@ pub struct Answer {
 }
 
 impl fmt::Display for Answer {
-    /// The answer, a line for each of its parts: its columns, `-` for none; each step, its
-    /// kind, its name and its place; each edge, then each of its paths, a hop its step's name,
-    /// or its kind and its place, its column and its kind; each gap; and its refusal.
+    /// The answer, a line for each of its parts: its columns, `-` when they are unknown, none
+    /// listed when they are known and none; each step, its kind, its name and its place; each
+    /// edge, then each of its paths, a hop its step's name, or its kind and its place, its
+    /// column and its kind; each gap; and its refusal.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
         let place = |step: &Step| spelled(&step.place);
@@ -156,9 +157,15 @@ impl Answer {
         // target unknown, a gap for it and those that the statement names.
         let known = catalog.get(target).map(|(_, columns)| columns);
         let columns = Piece::target_columns(&pieces, known);
+        // A column that the pieces name and the target lacks is a gap.
+        let named = Piece::target_columns(&pieces, None);
+        let lacked = named.iter().filter(|column| !columns.contains(column)).map(|column| {
+            Gap::of(GapReason::UnresolvedReference, Some(column.to_string()), format!("{found} has no column {column}"))
+        });
         let (ends, gaps) = (End::of_columns(target, &columns), known.is_none().then(|| Gap::unknown(&found)));
+        let gaps = gaps.into_iter().chain(lacked).collect();
         let answer = Answer { columns: known.map(|_| columns), ..answer };
-        (answer.merged(answers, &ends, gaps.into_iter().collect()), false)
+        (answer.merged(answers, &ends, gaps), false)
     }
 
     /// This answer, a contribute write's, with the edges, the gaps and the steps of its
@@ -210,14 +217,21 @@ impl Answer {
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
         let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
-        let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).collect();
+        let lacked = workaround::keys_a_side_lacks(&query, &sql);
+        let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).chain(lacked).collect();
         let schema = catalog.schema(relations);
         let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
+        let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
+        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural].concat();
+        let unlisted = workaround::unlisted(&checked.errors, &query);
+        // A column that a relation lacks, `E201`, is a gap, which its reference gives, but in a
+        // write that holds a derived table's column list.
         let errors: Vec<String> = (checked.errors.into_iter())
-            .filter(|error| error.severity == ValidationSeverity::Error && error.code != "E200")
+            .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
             .map(|error| error.message)
+            .chain(unlisted)
             .collect();
         if !errors.is_empty() {
             return answer.refused(Refusal { reason: RefusalReason::Invalid, detail: errors.join("; ") });
@@ -297,7 +311,7 @@ impl Answer {
         let children = End::of_columns(target, &outputs);
         let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
-        let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own);
+        let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
         gaps.extend(found);
         Answer { edges, ..answer }.ended(gaps)
     }
