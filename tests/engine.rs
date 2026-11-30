@@ -486,8 +486,11 @@ cases! {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "y", "a"]), ("s.u", &["j", "x"])];
         assert_eq!(upstream(&analysis(TSQL, tables, sql), 0), read, "{sql}");
     };
-    // A chain of pivots over a query reads that query's relation, a column that it lacks being an
-    // error, and a pivot over a join reads the join's relations. Handled by the fork, d451918.
+    // A query reads the columns of its FROM, so that a chain of pivots over a query reads that
+    // query's relation, a column that it lacks being an error, as in Snowflake's PIVOT, whose
+    // multidimensional example chains two over one subquery; and a pivot over a join reads the
+    // join's relations, SQL Server's `[ ( ] <joined_table> [ ) ]` being a `table_source`. Handled
+    // by the fork, d451918.
     pivot_input_scopes: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["j", "x"])];
         let chain = "select * from (select a, b as x, b as y, nope from s.t) \
