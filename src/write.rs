@@ -1228,6 +1228,16 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
     }
 }
 
+/// What a pivot or an unpivot reads, through a chain of them, which polyglot-sql scopes as one
+/// derived table; any other expression itself.
+fn under_pivot(expression: &Expression) -> &Expression {
+    match expression {
+        Expression::Pivot(pivot) => under_pivot(&pivot.this),
+        Expression::Unpivot(unpivot) => under_pivot(&unpivot.this),
+        expression => expression,
+    }
+}
+
 /// The names of the columns of `select`'s list: an alias names its column, so does a
 /// column, and a `*` gives those of the one source that its qualifier names, as [`named`]
 /// gives them, or, unqualified, those of all its sources, as [`joined`] joins them, less
@@ -1284,13 +1294,15 @@ pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Express
 }
 
 /// The relations that `scope`, read from `sql`, reads, each with the name by which the scope
-/// knows it, as [`known_by`] gives it: its sources that are tables naming no CTE in scope, as
-/// the engine scopes them and as the dialect compares names.
+/// knows it, as [`known_by`] gives it: its sources that are tables, and the table that a
+/// pivot or an unpivot reads, through a chain of them, named by its own name rather than the
+/// pivot's, each naming no CTE in scope, as the engine scopes them and as the dialect
+/// compares names.
 pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
     // The engine's scopes match a CTE's name ignoring ASCII case alone.
     let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
-    scope.sources.values().filter_map(move |source| match (&source.kind, &source.expression) {
-        (SourceKind::Table, Expression::Table(table)) if !cte(table) => Some((
+    scope.sources.values().filter_map(move |source| match (&source.kind, under_pivot(&source.expression)) {
+        (SourceKind::Table | SourceKind::DerivedTable, Expression::Table(table)) if !cte(table) => Some((
             Name::of(known_by(table), &sql.chars, sql.dialect)?,
             RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?,
         )),
