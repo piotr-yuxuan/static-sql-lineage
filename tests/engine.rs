@@ -439,6 +439,16 @@ cases! {
     #[ignore = "src/answer.rs Answer::of_piece"]
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
+    // SQL's derived column list renames a derived table's columns (its <derived column list>):
+    // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
+    #[ignore = "src/workaround.rs unlisted"]
+    derived_column_list_hides_names: for sql in [
+        "select a from (select * from s.t) as d (x, y)",
+        "select d.a from (select k, a from s.t) as d (x, y)",
+    ] {
+        let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
+        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
     // Snowflake resolves an unquoted name in upper case and a quoted one as written, and
     // PostgreSQL lowers an unquoted one: `amount` names no column of `s.t`, whose one such
     // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`

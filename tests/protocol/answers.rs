@@ -65,6 +65,15 @@ cases! {
         traces(catalog, "with c as (select a, nope from s) select a, nope from c", &["s.a -> t.a copy", nope]);
         traces(catalog, "select s.nope, a from s", &["s.a -> t.a copy", nope]);
     };
+    // A column that a derived table's column list does not name keeps its refusal, where the
+    // Answer entry gives a gap, as `docs/differences.md` says; one that the list names, over a
+    // `*` that the validation does not expand, is traced.
+    a_column_that_a_derived_tables_list_hides_is_refused: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
+        traces(catalog, "select d.a from (select a, b from s) as d (p, q)", &["refused invalid"]);
+        traces(catalog, "select b from (select * from s) as d (p, q)", &["refused invalid"]);
+        traces(catalog, "select d.q from (select * from s) as d (p, q)", &["s.b -> t.q copy"]);
+    };
     // The Answer entry: a column that the dialect tells from a relation's only by case is one
     // that the relation lacks, a gap, with no edge from the column that the engine folds it
     // onto and the other edges kept, read where SQL scopes it; DuckDB ignores case.
