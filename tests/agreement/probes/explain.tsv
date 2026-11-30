@@ -12,3 +12,10 @@
 "shop"."main"."stg_orders"	customer_id	"shop"."main"."p_using_full"	customer_id	copy	derive	error: dbt	a full join's merged key is coalesce(left, right): the right key gives it on the rows that only the right side has
 "shop"."main"."stg_customers"	customer_id	"shop"."main"."p_using_full"	customer_id	rows	derive	error: dbt	the right key gives the merged value on the rows that only the right side has, not only their selection
 "shop"."main"."stg_customers"	customer_id	"shop"."main"."p_using_star_inner"	customer_id	rows	copy	meaning	an inner join's merged key is this key's value on every row too: definition.md copies both keys, dbt the left one alone
+# customers reads customer_id of orders, which lacks it: dbt gives it no edge; the definition gives a gap for it and traces the rest.
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	customer_id	-	copy	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	first_name	-	rows	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	last_name	-	rows	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	customer_id	"shop"."main"."customers"	order_count	-	rows	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	first_name	"shop"."main"."customers"	first_name	-	copy	meaning	answer.missing-column-is-a-gap
+"shop"."main"."stg_customers"	last_name	"shop"."main"."customers"	last_name	-	copy	meaning	answer.missing-column-is-a-gap
