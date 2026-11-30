@@ -65,14 +65,23 @@ cases! {
         traces(catalog, "with c as (select a, nope from s) select a, nope from c", &["s.a -> t.a copy", nope]);
         traces(catalog, "select s.nope, a from s", &["s.a -> t.a copy", nope]);
     };
-    // A column that a derived table's column list does not name keeps its refusal, where the
-    // Answer entry gives a gap, as `docs/differences.md` says; one that the list names, over a
-    // `*` that the validation does not expand, is traced.
+    // A column that a relation lacks keeps its refusal in a write that holds a derived
+    // table's column list, where the Answer entry gives a gap, as `docs/differences.md` says:
+    // one that the list hides, beside another list or not, and one that it names over a `*`.
     a_column_that_a_derived_tables_list_hides_is_refused: {
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
-        traces(catalog, "select d.a from (select a, b from s) as d (p, q)", &["refused invalid"]);
-        traces(catalog, "select b from (select * from s) as d (p, q)", &["refused invalid"]);
-        traces(catalog, "select d.q from (select * from s) as d (p, q)", &["s.b -> t.q copy"]);
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
+        let (hidden, starred) = ("select d.a from (select a, b from s) as d (p, q)", "(select * from s) as d (p, q)");
+        for sql in [
+            hidden.to_string(),
+            format!("select b from {starred}"),
+            format!("select d.q from {starred}"),
+            format!("{hidden} cross join (select k from u) as e (a)"),
+            format!("{hidden} where exists (select 1 from (select k from u) as e (a))"),
+            format!("select d.a from {starred} cross join (select k from u) as e (a)"),
+            "select e.a from (select a from s) as d (a), (select a, b from s) as e (p, q)".to_string(),
+        ] {
+            traces(catalog, &sql, &["refused invalid"]);
+        }
     };
     // The Answer entry: a column that the dialect tells from a relation's only by case is one
     // that the relation lacks, a gap, with no edge from the column that the engine folds it
@@ -84,12 +93,14 @@ cases! {
             ("a filter", "snowflake", "select a from s where amount > 0".to_string()),
             ("exists", "snowflake", format!("{exists} u.k = s.amount)")),
             ("exists, unqualified", "snowflake", format!("{exists} u.k = amount)")),
+            ("a qualifier in another case", "snowflake", format!("{exists} u.k = S.amount)")),
             ("two levels down", "snowflake", format!("{exists} exists (select 1 from u as v where v.k = s.amount))")),
             ("a CTE's subquery", "snowflake", format!("with c as ({exists} u.k = s.amount)) select a from c")),
             ("a scalar subquery", "snowflake", "select a, (select max(x) from u where u.k = s.amount) as m from s".into()),
             ("in", "snowflake", "select a from s where k in (select k from u where u.x = s.amount)".into()),
             ("lateral", "snowflake", "select s.a, l.k from s, lateral (select u.k from u where u.k = s.amount) l".into()),
             ("postgresql", "postgresql", format!("{exists} u.k = s.Amount)")),
+            ("postgresql, a qualifier in another case", "postgresql", format!("{exists} u.k = S.Amount)")),
             ("postgresql lateral", "postgresql",
                 "select s.a, l.k from s, lateral (select u.k from u where u.k = s.Amount) l".into()),
         ] {

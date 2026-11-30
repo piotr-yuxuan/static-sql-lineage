@@ -103,7 +103,7 @@ cases! {
     column_declared_quoted: {
         let answer = &respond(&request(&[("s", &["\"Amount\""])], &[("t", "select amount as a from s")]))[0];
         assert_eq!(outline(answer), ["gap unresolved_reference - a"]);
-        assert!(answer["gaps"][0]["detail"].as_str().is_some_and(|detail| detail.to_lowercase().contains("amount")));
+        assert!(answer["gaps"][0]["detail"].as_str().is_some_and(|detail| detail.contains("amount")));
     };
     column_folded_by_hand: lacks(&trace(&[("s", &["\"Amount\""])], "select amount as a from s"),
         |line| line.starts_with("s.\"Amount\" -> t.a"));
