@@ -101,6 +101,9 @@ cases! {
             ("lateral", "snowflake", "select s.a, l.k from s, lateral (select u.k from u where u.k = s.amount) l".into()),
             ("postgresql", "postgresql", format!("{exists} u.k = s.Amount)")),
             ("postgresql, a qualifier in another case", "postgresql", format!("{exists} u.k = S.Amount)")),
+            ("a quoted qualifier", "snowflake", "select a from s where \"s\".amount > 0".into()),
+            ("a quoted alias", "snowflake", "select a from s as \"x\" where X.amount > 0".into()),
+            ("postgresql, a quoted qualifier", "postgresql", "select a from s where \"S\".Amount > 0".into()),
             ("postgresql lateral", "postgresql",
                 "select s.a, l.k from s, lateral (select u.k from u where u.k = s.Amount) l".into()),
         ] {

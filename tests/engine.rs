@@ -439,6 +439,13 @@ cases! {
     #[ignore = "src/workaround.rs unlisted, which keeps the base's refusal"]
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
+    // SQL's derived column list renames a table's columns under its alias too: `x` has `p` and
+    // `q` alone, so `a` names no column of it, qualified or not.
+    #[ignore = "nowhere yet"]
+    table_column_list_hides_names: for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
+        let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
+        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
     #[ignore = "src/workaround.rs unlisted"]
