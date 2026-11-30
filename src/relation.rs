@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use polyglot_sql::expressions::{Expression, Identifier, TableRef, UseKind};
+use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
 use polyglot_sql::optimizer::normalize_identifiers::normalize_identifier;
 use polyglot_sql::parse_one;
 use serde::{Deserialize, Serialize, Serializer};
@@ -40,6 +40,30 @@ impl Name {
             text: identifier.name.clone(),
             normalised: normalize_identifier(identifier.clone(), dialect.strategy()).name,
         })
+    }
+
+    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
+    /// column, `aggregate` its aggregate, as Snowflake names it: the value's alias, else a
+    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`. None for an aggregate with
+    /// an alias, which Snowflake adds to each value's text inside its quotes in a case that it
+    /// does not state, for a string holding a single quote, whose name no document states, and
+    /// for any other value.
+    pub fn of_pivot_value(value: &Expression, aggregate: &Expression, sql: &[char], dialect: Dialect) -> Option<Name> {
+        if matches!(aggregate, Expression::Alias(_)) {
+            return None;
+        }
+        match value {
+            Expression::PivotAlias(alias) => {
+                let Expression::Column(column) = &alias.alias else { return None };
+                Name::of(&column.name, sql, dialect)
+            }
+            Expression::Literal(literal) => {
+                let Literal::String(text) = literal.as_ref() else { return None };
+                let quoted = format!("\"'{}'\"", text.replace("\"", "\"\""));
+                Some(text).filter(|text| !text.contains("'")).and(Name::read(&quoted, dialect).ok())
+            }
+            _ => None,
+        }
     }
 
     /// Whether the engine's text for a name, which drops quotes, is this name's: the one

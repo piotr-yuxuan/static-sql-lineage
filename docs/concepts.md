@@ -68,6 +68,7 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Name::read`: reads one identifier, alone, as SQL text under the dialect.
   - `Name::of`: the name of an identifier parsed from a write's SQL, as it spells it.
+  - `Name::of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it.
   - `Name::reported_as`: whether the engine's text for a name is this one's.
   - `Name::apart_by_case`: whether two names differ under the dialect although the engine, folding case, takes them for one.
   - `Name::ilike`: whether this name matches a `*`'s `ILIKE` pattern, as the engine matches it.
