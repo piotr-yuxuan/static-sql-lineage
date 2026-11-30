@@ -183,23 +183,18 @@ cases! {
         &["s.k -> t.k copy", "s.k -> t.q1 rows", "s.q -> t.q1 derive", "s.x -> t.q1 derive"]);
     // SQL Server names a pivot's columns by the identifiers of its `IN`.
     tsql_a_pivots_columns_are_named_by_its_in: traces_in("tsql", &[("s.t", &["k", "y", "a"])],
-        "select p.[2020], [2021] as y21 from (select k, y, a from s.t) as src \
-        pivot (sum(a) for y in ([2020], [2021])) as p", &[
+        "select p.[2020], [2021] as y21 from s.t pivot (sum(a) for y in ([2020], [2021])) as p", &[
         "s.t.a -> t.[2020] derive", "s.t.k -> t.[2020] rows", "s.t.y -> t.[2020] derive",
         "s.t.a -> t.y21 derive", "s.t.k -> t.y21 rows", "s.t.y -> t.y21 derive",
     ]);
     // `ANY` gives a pivot the columns of the values that the data holds: one named in the
     // select list may not exist, and the column that the pivot groups by is traced.
     a_pivoted_column_of_a_dynamic_pivot_is_a_gap: traces(&[("sales", &["region", "quarter", "amount"])],
-        "select region, \"'Q1'\" as q from sales pivot (sum(amount) for quarter in (any order by quarter)) \
-        as p",
+        "select region, \"'Q1'\" as q from sales pivot (sum(amount) for quarter in (any order by quarter)) as p",
         &["sales.region -> t.region copy", "sales.region -> t.q rows", "gap unresolved_reference - q"]);
-    a_pivot_is_a_side_of_using: traces(&[("sales", &["region", "quarter", "amount"]), ("r", &["region", "name"])],
-        "select p.region, r.name from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p \
-        join r using (region)", &[
-        "r.region -> t.region rows", "sales.region -> t.region copy",
-        "r.name -> t.name copy", "r.region -> t.name rows", "sales.region -> t.name rows",
-    ]);
+    a_pivot_is_a_side_of_using: traces(&[("s", &["k", "q", "x"]), ("r", &["k", "name"])],
+        "select p.k, r.name from s pivot (sum(x) for q in ('Q1', 'Q2')) as p join r using (k)",
+        &["r.k -> t.k rows", "s.k -> t.k copy", "r.k -> t.name rows", "r.name -> t.name copy", "s.k -> t.name rows"]);
     // A pivot over a join in parentheses, a chain, an aggregate's alias, a list after an alias:
     // the write keeps the columns that its list names, as the Answer entry keeps them beside a
     // gap.
