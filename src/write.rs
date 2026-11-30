@@ -240,9 +240,11 @@ impl Write {
         let refused = |reason, detail: String| Refusal { reason, detail };
         let mut sql: Vec<char> = self.sql.chars().collect();
         let tokens = dialect.tokens(&self.sql).unwrap_or_default();
+        let (upper, depths) = (upper_words(&tokens), nestings(&tokens));
+        let words: Vec<&str> = upper.iter().map(String::as_str).collect();
         workaround::uncommented(&mut sql, &tokens);
-        workaround::unparenthesised(&mut sql, &tokens);
-        workaround::without_grants_and_tags(&mut sql, &tokens, dialect);
+        workaround::unparenthesised(&mut sql, &tokens, &words, &depths);
+        workaround::without_grants_and_tags(&mut sql, &tokens, &words, &depths, dialect);
         let blanked: String = sql.iter().collect();
         let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&blanked, dialect.polyglot())))
             .map_err(|error| refused(RefusalReason::Unparsed, error.to_string()))?;
@@ -366,10 +368,7 @@ impl Write {
             | Expression::Intersect(_)
             | Expression::Except(_)
             | Expression::Subquery(_)) => {
-                let into = query.dfs().find_map(|node| match node {
-                    Expression::Select(select) => select.into.as_ref(),
-                    _ => None,
-                });
+                let into = query.dfs().filter_map(Expression::as_select).find_map(|select| select.into.as_ref());
                 let into = into.map(|into| match &into.this {
                     Expression::Table(table) => Ok(&**table),
                     _ => Err(not_a_write()),
@@ -412,11 +411,8 @@ impl Write {
         let mut relations: Vec<RelationName> =
             all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
         // The engine scopes `IDENTIFIER('<name>')` as a table that the SQL does not spell.
-        let selects = query.dfs().filter_map(|node| match node {
-            Expression::Select(select) => Some(select),
-            _ => None,
-        });
-        relations.extend(selects.flat_map(|select| sources(select)).filter_map(|(_, source)| {
+        let selects = query.dfs().filter_map(Expression::as_select);
+        relations.extend(selects.flat_map(sources).filter_map(|(_, source)| {
             let Expression::Function(function) = (match source {
                 Expression::Alias(alias) => &alias.this,
                 source => source,
@@ -487,8 +483,8 @@ impl Write {
             // derived table, the column that the list names there.
             let clause = |context| Some(Holder::Clause(context));
             let filtering = filtered(path);
-            let star = select_list(select).position(|expression| matches!(expression, Expression::Star(_)));
-            let listed = select_list(select).enumerate().map(|(at, expression)| {
+            let star = select.expressions.iter().position(|expression| matches!(expression, Expression::Star(_)));
+            let listed = select.expressions.iter().enumerate().map(|(at, expression)| {
                 if filtering {
                     return (clause(ColumnUseContext::SetOperationFilter), expression);
                 }
@@ -559,7 +555,7 @@ impl Write {
             let columns = joined(select, ctes, sql).ok()?;
             // Each column of the list with each column of the sources that it reads bare, and
             // whether an expression around it computes the column.
-            let listed = select_list(select).flat_map(|expression| match expression {
+            let listed = select.expressions.iter().flat_map(|expression| match expression {
                 Expression::Star(star) if star.table.is_none() => {
                     columns.iter().map(|(column, _)| (column.clone(), column.clone(), false)).collect()
                 }
@@ -600,25 +596,25 @@ impl Write {
     /// each word of [`CLAUSES`]. Words in strings and quoted names are none.
     pub fn clauses(sql: &str, dialect: Dialect) -> Vec<(String, usize)> {
         let tokens = dialect.tokens(sql).unwrap_or_default();
-        let word = |at: usize| tokens.get(at).and_then(word).map_or_else(String::new, str::to_uppercase);
+        let upper = upper_words(&tokens);
         let (mut depth, mut cases, mut found) = (0, 0, Vec::new());
         for (at, token) in tokens.iter().enumerate() {
-            let (here, before) = (word(at), at.checked_sub(1).map(word).unwrap_or_default());
+            let (here, before) = (upper[at].as_str(), upper[..at].last().map_or("", String::as_str));
             depth += nesting(token);
             cases += i32::from(here == "CASE") - i32::from(here == "END" && cases > 0);
-            let first = match here.as_str() {
+            let first = match here {
                 "WITH" if at == 0 || before == "AS" => at,
                 "BY" if before == "GROUP" || before == "ORDER" => at - 1,
                 "JOIN" | "APPLY" => {
                     let joined =
-                        (0..at).rev().take_while(|&earlier| JOINS.split(' ').any(|join| join == word(earlier)));
+                        (0..at).rev().take_while(|&earlier| JOINS.split(' ').any(|join| join == upper[earlier]));
                     joined.last().unwrap_or(at)
                 }
                 clause if CLAUSES.split(' ').any(|other| other == clause) => at,
                 _ => continue,
             };
             if depth == 0 && cases == 0 {
-                found.push(((first..=at).map(word).collect::<Vec<_>>().join(" "), tokens[first].span.start));
+                found.push((upper[first..=at].join(" "), tokens[first].span.start));
             }
         }
         found
@@ -1004,7 +1000,7 @@ impl Reach {
                 let branches = (0..found.union_scopes.len()).map(|at| format!("{path}.branches[{at}]"));
                 return branches.enumerate().map(|(branch, path)| (Ok((path, at)), kind(branch))).collect();
             };
-            let Some(item) = select_list(select).nth(at) else { return BTreeSet::new() };
+            let Some(item) = select.expressions.get(at) else { return BTreeSet::new() };
             let read = walk_in_scope(item, false).filter_map(|node| match node {
                 Expression::Column(column) => Some(resolve(path, column)),
                 Expression::Subquery(subquery) => {
@@ -1090,7 +1086,6 @@ fn expressed(mut expression: &Expression) -> Kind {
         expression = match expression {
             Expression::Alias(alias) => &alias.this,
             Expression::Paren(paren) => &paren.this,
-            Expression::Annotated(annotated) => &annotated.this,
             Expression::Column(_) => return Kind::Copy,
             _ => return Kind::Derive,
         };
@@ -1240,7 +1235,7 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
 /// column.
 fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let mut names = Vec::new();
-    for expression in select_list(select) {
+    for expression in &select.expressions {
         let Expression::Star(star) = expression else {
             names.push(name(expression, &sql.chars, sql.dialect));
             continue;
@@ -1326,7 +1321,7 @@ pub fn query_of(scope: &Scope) -> &Expression {
 
 /// Whether the select list of `select` holds a `*`, qualified or not.
 pub fn star_listed(select: &Select) -> bool {
-    select_list(select).any(|item| matches!(item, Expression::Star(_)))
+    select.expressions.iter().any(|item| matches!(item, Expression::Star(_)))
 }
 
 /// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
@@ -1345,15 +1340,6 @@ pub fn merges_keys(join: &Join) -> bool {
 /// Whether `join` is `NATURAL`, which merges the columns that both its sides have.
 pub fn natural(join: &Join) -> bool {
     matches!(join.kind, JoinKind::Natural | JoinKind::NaturalLeft | JoinKind::NaturalRight | JoinKind::NaturalFull)
-}
-
-/// The expressions of the select list of `select`, each out of the `Annotated` that the
-/// engine wraps around a column after a comment.
-fn select_list(select: &Select) -> impl Iterator<Item = &Expression> {
-    select.expressions.iter().map(|expression| match expression {
-        Expression::Annotated(annotated) => &annotated.this,
-        expression => expression,
-    })
 }
 
 /// The name of a select list's `expression`, parsed from `sql`: its alias, or a column's
@@ -1523,4 +1509,22 @@ pub fn nesting(token: &Token) -> i32 {
 pub fn word(token: &Token) -> Option<&str> {
     let quoted = [TokenType::QuotedIdentifier, TokenType::String, TokenType::NationalString];
     (!quoted.contains(&token.token_type)).then_some(token.text.as_str())
+}
+
+/// Each of `tokens` as a word of SQL in upper case, `""` for a quoted name or a string,
+/// which [`word`] reads as none.
+pub fn upper_words(tokens: &[Token]) -> Vec<String> {
+    tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect()
+}
+
+/// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
+/// around them.
+pub fn nestings(tokens: &[Token]) -> Vec<i32> {
+    let mut depth = 0;
+    let depths = tokens.iter().map(|token| {
+        let before = depth;
+        depth += nesting(token);
+        before.min(depth)
+    });
+    depths.collect()
 }

@@ -13,7 +13,7 @@ use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
 use crate::edge::End;
 use crate::relation::{Name, RelationName};
-use crate::script::{blank, nestings, upper_words};
+use crate::script::blank;
 use crate::write::{
     Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
     star_listed,
@@ -30,7 +30,14 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// lineage, and two faults go, in every dialect: a `/*+ ... */` in an expression or after
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
-/// (row `qualified_star_after_a_comment`).
+/// (row `qualified_star_after_a_comment`). The functions that read select lists, in
+/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `equals_aliased`, rest on this
+/// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
+/// `Annotated`, which those functions do not unwrap, since every text whose answer they
+/// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
+/// comments, but is read for its relations and its steps' places only, and its answer reads
+/// it again through `Write::pieces`. Removing this function once a version of polyglot-sql
+/// passes both rows means having those functions unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     let mut from = 0;
     for token in tokens {
@@ -45,14 +52,13 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// after the view's `AS` or after a `(` that follows it, as dbt writes
 /// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
 /// in every dialect, taking that branch for the view's whole query (row
-/// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, with that branch's `(`
-/// and `)` as spaces, where a set operation's word follows its `)` and it holds none of
-/// [`HELD`] outside its own parentheses; else as it is, and the view stays refused.
-pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
-    let depths = nestings(tokens);
-    let upper = upper_words(tokens);
-    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
-    let Some(r#as) = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)) else { return };
+/// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, their words `words`
+/// and their depths `depths`, as [`crate::write::upper_words`] and
+/// [`crate::write::nestings`] give them, with that branch's `(` and `)` as spaces, where a
+/// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
+/// parentheses; else as it is, and the view stays refused.
+pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32]) {
+    let Some(r#as) = words.iter().zip(depths).position(|pair| pair == (&"AS", &0)) else { return };
     let open = r#as + 1 + usize::from(words[r#as + 1..].starts_with(&["(", "("]));
     let view = words[0] == "CREATE" && words[..r#as].contains(&"VIEW");
     let branch = view && words[open..].starts_with(&["(", "SELECT"]);
@@ -66,17 +72,16 @@ pub fn unparenthesised(chars: &mut [char], tokens: &[Token]) {
 
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which
 /// polyglot-sql refuses in a `CREATE` (row `snowflake_grants_and_tags`): `chars`, whose
-/// tokens are `tokens`, with each before the statement's first `AS` outside parentheses as
-/// spaces, a tag's list with it; neither bears on lineage. A CTE named `tag` after that
-/// `AS`, and every other dialect's text, are left as they are.
-pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], dialect: Dialect) {
-    let depths = nestings(tokens);
-    let upper = upper_words(tokens);
-    let words: Vec<&str> = upper.iter().map(String::as_str).collect();
+/// tokens are `tokens`, their words `words` and their depths `depths`, as
+/// [`crate::write::upper_words`] and [`crate::write::nestings`] give them, with each before
+/// the statement's first `AS` outside parentheses as spaces, a tag's list with it; neither
+/// bears on lineage. A CTE named `tag` after that `AS`, and every other dialect's text, are
+/// left as they are.
+pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], dialect: Dialect) {
     if dialect != Dialect::Snowflake || words.first() != Some(&"CREATE") {
         return;
     }
-    let head = words.iter().zip(&depths).position(|pair| pair == (&"AS", &0)).unwrap_or(words.len());
+    let head = words.iter().zip(depths).position(|pair| pair == (&"AS", &0)).unwrap_or(words.len());
     for at in 0..head {
         let end = match &words[at..] {
             ["COPY", "GRANTS", ..] if words[..at].contains(&"CLUSTER") => Some(at + 1),
@@ -315,11 +320,10 @@ pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 /// write, as at the base. Which list a column reads is not looked up, so one that its list
 /// names, which the validation does not find over a `*`, keeps refusing too.
 pub fn unlisted(errors: &[ValidationError], query: &Expression) -> Vec<String> {
-    let mut listed = false;
-    for item in query.dfs() {
-        let Expression::Subquery(subquery) = item else { continue };
-        listed |= !subquery.column_aliases.is_empty();
-    }
+    let listed = query.dfs().any(|item| {
+        let Expression::Subquery(subquery) = item else { return false };
+        !subquery.column_aliases.is_empty()
+    });
     let kept = errors.iter().filter(|error| listed && error.code == "E201");
     kept.map(|error| error.message.clone()).collect()
 }

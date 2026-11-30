@@ -1,0 +1,4 @@
+$ static-sql-lineage graph --dialect tsql tests/scripts/tsql/25-if-alone.sql
+tests/scripts/tsql/25-if-alone.sql:2:1 dbo.t <- dbo.d
+tests/scripts/tsql/25-if-alone.sql:6:1 dbo.v <- dbo.s
+skipped: 3

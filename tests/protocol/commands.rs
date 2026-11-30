@@ -83,20 +83,38 @@ cases! {
     tsql_a_statement_after_an_if_on_its_line_is_read: prints("graph-16-if-on-a-line");
     // An `IF` whose text ends within its condition or right after it holds no statement: each
     // is skipped, and the write after it read, past `GO` or on the next line.
-    tsql_a_write_on_the_line_after_an_if_is_read: {
-        let path = "tests/scripts/tsql/25-if-alone.sql";
-        let writes = [format!("{path}:2:1 dbo.t <- dbo.d"), format!("{path}:6:1 dbo.v <- dbo.s")];
-        assert_eq!(tsql(&[path]), [&writes[..], &["skipped: 3".to_string()]].concat());
-    };
-    // SQL Server's `INSERT` without `INTO`, its `SELECT` on the next line, is one write.
-    tsql_an_insert_without_into_is_a_write: {
+    tsql_a_write_on_the_line_after_an_if_is_read: prints("graph-25-if-alone");
+    // Comments bear on nothing, `/*+ ... */` in an expression and a line before `s.*` too: the
+    // writes are read and none refused.
+    tsql_comments_in_a_script_bear_on_nothing: prints("graph-26-comments");
+    // Snowflake's `COPY GRANTS` and tags bear on no lineage: the writes, a parenthesised
+    // branch's too, are read and none refused.
+    snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing: prints("graph-snowflake-06-clauses");
+    // A refused write is reported with its place, and SQL Server's `INSERT` without `INTO`,
+    // its `SELECT` on the next line, is one write.
+    a_refused_write_is_reported_with_its_place: {
         let path = "tests/scripts/tsql/08-refused.sql";
+        let found = tsql(&[path]);
         let writes = [(1, "dbo.StageA"), (2, "dbo.Source"), (4, "dbo.StageA")]
             .map(|(line, read)| format!("{path}:{line}:1 dbo.StageA <- {read}"));
-        assert_eq!(tsql(&[path])[..3], writes);
+        assert_eq!(found[..3], writes);
+        // An `UPDATE` that T-SQL refuses, its value missing, is reported; the `IF` and the `DROP
+        // VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are counted.
+        assert!(found[3].starts_with(&format!("refused: {path}:7:1 ")), "{found:?}");
+        // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
+        // the statement.
+        assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
+        assert_eq!(found[4..], ["skipped: 3"]);
     };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
+    // `outline`'s line `columns: ` lists nothing when the answer's columns are known and none, as
+    // those of an update that sets only a column that its target lacks.
+    an_outline_of_an_update_of_no_column_of_its_target_lists_none: {
+        let path = "tests/scripts/snowflake/07-update.sql";
+        let found = walked("outline", "snowflake", &format!("{path}:3:1"), &[path]);
+        assert!(found.contains(&"columns: ".to_string()), "{found:?}");
+    };
     // `USE`, two `SET`s, the existence test and its `DROP VIEW`: four statements skipped, and
     // `USE`, which sets the defaults.
     tsql_preamble_is_skipped: prints("graph-02-views");
@@ -203,19 +221,6 @@ fn statements_split_at_semicolons() {
 }
 
 #[test]
-fn a_refused_write_is_reported_with_its_place() {
-    // An `UPDATE` that T-SQL refuses, its value missing, is reported; the `IF` and the `DROP
-    // VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are counted.
-    let path = "tests/scripts/tsql/08-refused.sql";
-    let found = tsql(&[path]);
-    assert!(found[3].starts_with(&format!("refused: {path}:7:1 ")), "{found:?}");
-    // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
-    // the statement.
-    assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
-    assert_eq!(found[4..], ["skipped: 3"]);
-}
-
-#[test]
 fn write_ids_are_their_places() {
     // The path as given, then the line and the column of the write's first token, from 1:
     // past an indent.
@@ -236,20 +241,6 @@ fn a_link_to_a_directory_is_not_followed() {
     let found = tsql(&[&path]);
     std::fs::remove_dir_all(&scratch).expect("the scratch directory removed");
     assert_eq!(found, [format!("{path}/a.sql:1:1 dbo.vA <- dbo.Orders"), "skipped: 0".to_string()]);
-}
-
-#[test]
-fn an_outline_of_an_update_of_no_column_of_its_target_lists_none() {
-    // `outline`'s line `columns: ` lists nothing when the answer's columns are known and none, as
-    // those of an update that sets only a column that its target lacks.
-    let scratch = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("none-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).expect("a scratch directory");
-    let sql = "create table t (a int);\ncreate table s (x int);\nupdate t set nope = s.x from s;\n";
-    std::fs::write(scratch.join("a.sql"), sql).expect("a script");
-    let path = scratch.join("a.sql").display().to_string();
-    let found = walked("outline", "snowflake", &format!("{path}:3:1"), &[&path]);
-    std::fs::remove_dir_all(&scratch).expect("the scratch directory removed");
-    assert!(found.contains(&"columns: ".to_string()), "{found:?}");
 }
 
 /// The ids of the writes that `graph` prints for `paths` in `dialect`, with `options`.

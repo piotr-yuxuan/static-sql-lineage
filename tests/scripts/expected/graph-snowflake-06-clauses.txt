@@ -1,0 +1,5 @@
+$ static-sql-lineage graph --dialect snowflake tests/scripts/snowflake/06-clauses.sql
+tests/scripts/snowflake/06-clauses.sql:1:1 v1 <- s, u
+tests/scripts/snowflake/06-clauses.sql:2:1 t2 <- s
+tests/scripts/snowflake/06-clauses.sql:3:1 v3 <- s
+skipped: 0
