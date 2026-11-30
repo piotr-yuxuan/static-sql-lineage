@@ -448,11 +448,15 @@ cases! {
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
     // SQL's derived column list renames a table's columns under its alias too: `x` has `p` and
-    // `q` alone, so `a` names no column of it, qualified or not.
-    #[ignore = "nowhere yet"]
-    table_column_list_hides_names: for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
-        let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
-        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    // `q` alone, so `a` names no column of it, qualified or not, and `x.p` is `s.t`'s first
+    // column, `k`, by position.
+    #[ignore = "nowhere yet, for a name that the list hides; src/edge.rs Edge::of_reference, a gap, for one it names"]
+    table_column_list_hides_names: {
+        for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
+            let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
+            assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+        }
+        assert_eq!(upstream(&analysis(Snowflake, TU, "select x.p from s.t as x (p, q)"), 0), ["s.t.k"]);
     };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
