@@ -252,9 +252,9 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
             // A scope holds another whose path its own begins.
             let held = all.iter().filter(|(other, ..)| path.starts_with(other.as_str()));
             let read = held.flat_map(|(_, scope, _)| relations_of(scope, sql));
-            let qualified = read.filter(|(known, _)| {
-                column.table.as_ref().is_none_or(|table| Name::same(table, known, &sql.chars, sql.dialect))
-            });
+            // A qualifier as the engine folds it.
+            let qualified =
+                read.filter(|(known, _)| column.table.as_ref().is_none_or(|table| known.reported_as(&table.name)));
             ends.extend(ends_apart_by_case(qualified, &name, sql));
         }
     }
@@ -273,7 +273,7 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
         let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
         for (at, source) in sources(select) {
             if let Expression::Table(table) = source {
-                sides.extend(read.iter().filter(|(known, _)| *known == known_by(table)).cloned());
+                sides.extend(read.iter().filter(|(known, _)| known.reported_as(&known_by(table).name)).cloned());
             }
             let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
             for name in keys.iter().filter_map(|key| Name::of(key, &sql.chars, sql.dialect)) {
@@ -326,8 +326,8 @@ pub fn unlisted(errors: &[ValidationError], query: &Expression) -> Vec<String> {
 
 /// The ends of the columns of `relations`, those that the catalog of `sql` knows, apart
 /// from `name` by case alone, each with `name`.
-fn ends_apart_by_case<'a>(
-    relations: impl Iterator<Item = (&'a Identifier, RelationName)>,
+fn ends_apart_by_case(
+    relations: impl Iterator<Item = (Name, RelationName)>,
     name: &Name,
     sql: &Sql,
 ) -> Vec<(End, Name)> {
