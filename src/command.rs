@@ -185,9 +185,7 @@ impl Command {
         let upstream = matches!(self.verb, Verb::Trace(_));
         let relation = match &from {
             Start::Column(end) => &end.relation,
-            Start::Step(write, ..) => {
-                &graph.writes.iter().find(|known| known.id == *write).expect("a write's id").target
-            }
+            Start::Step(write, ..) => &write.target,
         };
         let started = (0..graph.writes.len()).filter(|&at| {
             let write = &graph.writes[at];
