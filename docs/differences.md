@@ -66,6 +66,13 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `pivot_column_list_hides_names` and `duckdb_pivot_statement_in_a_query`). `graph` lists
   no relation that such a DuckDB statement reads, its relation parsed as a column. Class:
   a defect of the code.
+- A write that names, apart by case alone, the column of a pivot's value or an unpivot's
+  name or value column, as `p."q1"` for the column `Q1` of `'Q1' as q1` in Snowflake,
+  gives an `analysis_failed` gap and no edge, where the Answer entry gives that missing
+  column's gap and traces the rest: polyglot-sql's analysis takes the name for that
+  column, which its validation does not check (row `pivot_columns_apart_by_case`). Every
+  name of the write, a column's or an alias, is matched, so that one of another relation
+  named so gives the gap too. Class: a defect of the code.
 - In T-SQL, a pivot or an unpivot that follows a join, with the alias that its grammar
   asks for, and a chain of them over a derived table are refused `unparsed`, where the
   Write entry reads them: polyglot-sql does not parse them, in Snowflake and Databricks no

@@ -15,7 +15,7 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, name, named, natural, query_of, relations_of, scopes,
     source_columns, sources, star_listed,
 };
 
@@ -383,6 +383,36 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
     query.dfs().filter(misnamed).map(gap).collect()
 }
 
+/// polyglot-sql's analysis takes a name apart by case alone from the column of a pivot's value,
+/// as [`Name::of_pivot_value`] names it, or from an unpivot's name or value column, for that
+/// column, which its validation does not check, as `"q1"` for the column `Q1` of `'Q1' as q1` in
+/// Snowflake, or `"Q1"` for `q1` in PostgreSQL (row `pivot_columns_apart_by_case`): a gap,
+/// `analysis_failed`, where a pivot or an unpivot of `query`, read from `sql`, has such a column,
+/// so that the write is not traced. Every name of the write, a column's or an alias, is matched,
+/// not only one read through the pivot: a gap in place of edges, never a wrong edge.
+pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
+    let named: Vec<Name> = query.dfs().filter_map(|node| name(node, &sql.chars, sql.dialect)).collect();
+    let folded = |node: &Expression| {
+        let columns = match node {
+            Expression::Pivot(pivot) => {
+                let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else {
+                    return false;
+                };
+                let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+                for_in.expressions.iter().map(of_value).collect()
+            }
+            Expression::Unpivot(unpivot) => vec![
+                Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
+                Name::of(&unpivot.value_column, &sql.chars, sql.dialect),
+            ],
+            _ => return false,
+        };
+        columns.iter().flatten().any(|column| named.iter().any(|other| other.apart_by_case(column)))
+    };
+    let gap = Gap::of(GapReason::AnalysisFailed, None, "the engine takes a name apart by case for a column of a pivot");
+    query.dfs().any(folded).then_some(gap).into_iter().collect()
+}
+
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
 /// its analysis then resolves by folding case, as elsewhere (row
 /// `pivot_columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
@@ -395,10 +425,10 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
 /// the analysis resolves no column through the pivot, folded or exact, which gets a gap; in a
 /// filter it folds the name to a column that the pivot groups by, which decides every row
 /// already, so that the edge is right and the gap alone is missing. A name apart by case from a
-/// column that a value of a pivot names is not matched. Every relation of those scopes is
-/// matched, not only what the pivot reads, so that a column named exactly loses its edges too
-/// where another of them has a column apart from it by case alone: a gap in place of an edge,
-/// never a wrong edge.
+/// pivot's own column is [`folded_pivot_columns`]'s. Every relation of those scopes is matched,
+/// not only what the pivot reads, so that a column named exactly loses its edges too where
+/// another of them has a column apart from it by case alone: a gap in place of an edge, never a
+/// wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let root = build_scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
