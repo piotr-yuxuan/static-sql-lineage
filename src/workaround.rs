@@ -384,16 +384,21 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
 }
 
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
-/// its analysis then resolves by folding case, as elsewhere (row `pivot_columns_apart_by_case`):
-/// the ends of `query`, read from `sql`, of the columns of the relations that a `SELECT` with
-/// a pivot or an unpivot among its sources reads, in its scope or in one that it holds, as the
-/// query under a pivot, apart by case alone from a column that the `SELECT` names, each with
-/// that column's name; `Edge::of_reference` gives no edge from them. A `SELECT` around it,
-/// through a CTE or a derived table, needs none: the analysis does not fold a name there,
-/// and `Edge::of_reference` gives a gap. Every relation of those scopes is matched, not only
-/// what the pivot reads, so that a column named exactly loses its edges too where another of
-/// them has a column apart from it by case alone: a gap in place of an edge, never a wrong
-/// edge.
+/// its analysis then resolves by folding case, as elsewhere (row
+/// `pivot_columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
+/// relations that a `SELECT` with a pivot or an unpivot among its sources reads, in its scope
+/// or in one that it holds, as the query under a pivot, apart by case alone from a column that
+/// the `SELECT` names, each with that column's name; `Edge::of_reference` gives no edge from
+/// them. A `SELECT` around it, through a CTE or a derived table, needs none: the analysis does
+/// not fold a name there, and `Edge::of_reference` gives a gap. Nor does a subquery that the
+/// `SELECT` holds, for a relation's column (the probe of plan 033, item 34): in its select list
+/// the analysis resolves no column through the pivot, folded or exact, which gets a gap; in a
+/// filter it folds the name to a column that the pivot groups by, which decides every row
+/// already, so that the edge is right and the gap alone is missing. A name apart by case from a
+/// column that a value of a pivot names is not matched. Every relation of those scopes is
+/// matched, not only what the pivot reads, so that a column named exactly loses its edges too
+/// where another of them has a column apart from it by case alone: a gap in place of an edge,
+/// never a wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let root = build_scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
