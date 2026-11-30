@@ -1335,11 +1335,13 @@ pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Express
     froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), join.pivots.last().unwrap_or(&join.this))))
 }
 
-/// The relations that `scope`, read from `sql`, reads, each with the name by which the scope
-/// knows it, as [`known_by`] gives it: its sources that are tables, and the table that a
-/// pivot or an unpivot reads, through a chain of them, named by its own name rather than the
-/// pivot's, each naming no CTE in scope, as the engine scopes them and as the dialect
-/// compares names.
+/// The relations that `scope`, read from `sql`, reads, as the engine scopes them and as the
+/// dialect compares names, each naming no CTE in scope, with a name: for its sources that are
+/// tables, the one by which the scope knows them, as [`known_by`] gives it; for the table that
+/// a pivot or an unpivot reads, through a chain of them, the table's own, which the scope does
+/// not know where the pivot has an alias. A caller that matches the name against a qualifier,
+/// as the workarounds of folding case do, may then take that table for one that the qualifier
+/// names: a gap in place of an edge, never a wrong edge.
 pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
     // The engine's scopes match a CTE's name ignoring ASCII case alone.
     let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
