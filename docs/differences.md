@@ -234,3 +234,9 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `select distinct on (k) a from s order by k, ts`, gives no edge from `ts`, which decides
   which rows the child has, as the Edge entry's `rows` says, but which its *not* leaves
   out, as read only by `ORDER BY` without a limit. Class: a defect of the definition.
+- A column that a derived table's column list does not name, as `d.a` in
+  `select d.a from (select a, b from s) as d (p, q)`, is refused `invalid`, where the
+  Answer entry gives a missing column's gap; so is every column that a relation lacks in a
+  write that holds such a list, unless a list names it: polyglot-sql resolves such a column
+  through the list to the derived table's query, which would give it a wrong edge. Class: a
+  defect of the code.
