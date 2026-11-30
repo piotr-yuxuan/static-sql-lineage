@@ -1163,7 +1163,7 @@ fn scope_steps(path: &str) -> impl Iterator<Item = (&str, &str, usize)> {
 /// each key at its first place, and T-SQL merges none.
 fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<(Name, Vec<usize>)>, Option<String>> {
     let columns_of = |source| {
-        let columns = named(source, ctes, sql)?;
+        let columns = source_columns(source, ctes, sql)?;
         columns.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)
     };
     let mut columns = Vec::new();
@@ -1226,6 +1226,45 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
         ctes.extend(with.iter().flat_map(|with| &with.ctes));
         query = inner;
     }
+}
+
+/// The columns of `source`, an item of a `FROM` or a join as [`sources`] gives it, under
+/// `ctes`, read from `sql`: in Snowflake, a pivot's, those of what it reads but the columns
+/// that its aggregate and its `FOR` read, then one for each value of its `IN`, as
+/// [`Name::of_pivot_value`] names it; an unpivot's, those of what it reads but the columns
+/// that its `IN` lists, then its name column and its value column, as Snowflake orders them.
+/// Unknown for a pivot or an unpivot of another form, as one over another or with a list of
+/// columns, for a value that names no column, and in any other dialect. Any other item's as
+/// [`named`] gives them; `listed` names a qualified `*`'s by `named`, which a pivot's alias
+/// never reaches.
+pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
+    let column = |node: &Expression| name(node, &sql.chars, sql.dialect);
+    let (removed, added): (Vec<Option<Name>>, Option<Vec<Name>>) = match (source, sql.dialect) {
+        (Expression::Pivot(pivot), Dialect::Snowflake) => {
+            let read = (&pivot.expressions[..], &pivot.fields[..], &pivot.alias_columns[..], &pivot.group, &pivot.this);
+            let ([aggregate], [Expression::In(field)], [], None, Expression::Table(_) | Expression::Subquery(_)) = read
+            else {
+                return Err(None);
+            };
+            let named = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+            let removed = pivot.expressions.iter().chain([&field.this]).flat_map(Expression::dfs).filter_map(column);
+            (removed.map(Some).collect(), field.expressions.iter().map(named).collect())
+        }
+        (Expression::Unpivot(unpivot), Dialect::Snowflake) => {
+            let read = (&unpivot.alias_columns[..], &unpivot.this);
+            let ([], Expression::Table(_) | Expression::Subquery(_)) = read else { return Err(None) };
+            let (name, value) = (&unpivot.name_column, &unpivot.value_column);
+            let added = [Name::of(name, &sql.chars, sql.dialect), Name::of(value, &sql.chars, sql.dialect)];
+            // An item of its `IN` is a column, which an alias after it does not rename.
+            let removed = unpivot.columns.iter().filter_map(|item| item.dfs().find_map(column));
+            (removed.map(Some).collect(), added.into_iter().collect())
+        }
+        (source, _) => return named(source, ctes, sql),
+    };
+    let mut columns = named(under_pivot(source), ctes, sql)?;
+    columns.retain(|column| !removed.contains(column));
+    columns.extend(added.ok_or(None)?.into_iter().map(Some));
+    Ok(columns)
 }
 
 /// What a pivot or an unpivot reads, through a chain of them, which polyglot-sql scopes as one

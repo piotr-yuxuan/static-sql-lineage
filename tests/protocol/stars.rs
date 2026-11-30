@@ -69,9 +69,16 @@ cases! {
         "u.c -> t.c copy",
         "u.k -> t.c rows",
     ]);
-    a_star_over_a_pivot_is_a_wildcard_gap: answered(&[("sales", &["region", "quarter", "amount"])],
-        "select * from (select region, quarter, amount from sales) \
-        pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p", Value::Null, &["gap wildcard - -"]);
+    // `ANY` or a subquery gives a pivot the columns of the values that the data holds; SQL
+    // Server's documentation does not order a pivot's columns.
+    a_star_over_a_pivot_of_unknown_columns_is_a_wildcard_gap: for (dialect, values) in [
+        ("snowflake", "any order by quarter"),
+        ("snowflake", "select quarter from sales"),
+        ("tsql", "[Q1], [Q2]"),
+    ] {
+        let sql = format!("select * from sales pivot (sum(amount) for quarter in ({values})) as p");
+        traces_in(dialect, &[("sales", &["region", "quarter", "amount"])], &sql, &["gap wildcard - -"]);
+    };
     a_column_after_a_comment_is_named: {
         let list = "select a,\n  -- the second\n  b\nfrom s";
         traces(&[("s", &["a", "b"])], list, &["s.a -> t.a copy", "s.b -> t.b copy"]);
