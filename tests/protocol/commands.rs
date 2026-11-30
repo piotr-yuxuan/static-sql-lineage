@@ -90,12 +90,21 @@ cases! {
     // Snowflake's `COPY GRANTS` and tags bear on no lineage: the writes, a parenthesised
     // branch's too, are read and none refused.
     snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing: prints("graph-snowflake-06-clauses");
-    // SQL Server's `INSERT` without `INTO`, its `SELECT` on the next line, is one write.
-    tsql_an_insert_without_into_is_a_write: {
+    // A refused write is reported with its place, and SQL Server's `INSERT` without `INTO`,
+    // its `SELECT` on the next line, is one write.
+    a_refused_write_is_reported_with_its_place: {
         let path = "tests/scripts/tsql/08-refused.sql";
+        let found = tsql(&[path]);
         let writes = [(1, "dbo.StageA"), (2, "dbo.Source"), (4, "dbo.StageA")]
             .map(|(line, read)| format!("{path}:{line}:1 dbo.StageA <- {read}"));
-        assert_eq!(tsql(&[path])[..3], writes);
+        assert_eq!(found[..3], writes);
+        // An `UPDATE` that T-SQL refuses, its value missing, is reported; the `IF` and the `DROP
+        // VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are counted.
+        assert!(found[3].starts_with(&format!("refused: {path}:7:1 ")), "{found:?}");
+        // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
+        // the statement.
+        assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
+        assert_eq!(found[4..], ["skipped: 3"]);
     };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
@@ -202,19 +211,6 @@ fn statements_split_at_semicolons() {
     assert_eq!(snowflake[4..], ["skipped: 1"]);
     // The declaration of `raw_orders` is not skipped; its `INSERT ... VALUES` is.
     prints("graph-duckdb-01-fixture");
-}
-
-#[test]
-fn a_refused_write_is_reported_with_its_place() {
-    // An `UPDATE` that T-SQL refuses, its value missing, is reported; the `IF` and the `DROP
-    // VIEW` on one line, and a refused `ALTER TABLE`, which is no write, are counted.
-    let path = "tests/scripts/tsql/08-refused.sql";
-    let found = tsql(&[path]);
-    assert!(found[3].starts_with(&format!("refused: {path}:7:1 ")), "{found:?}");
-    // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
-    // the statement.
-    assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
-    assert_eq!(found[4..], ["skipped: 3"]);
 }
 
 #[test]
