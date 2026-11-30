@@ -1405,7 +1405,7 @@ pub fn natural(join: &Join) -> bool {
 
 /// The name of a select list's `expression`, parsed from `sql`: its alias, or a column's
 /// own name; none for any other expression, which the engine would name.
-pub fn name(expression: &Expression, sql: &[char], dialect: Dialect) -> Option<Name> {
+fn name(expression: &Expression, sql: &[char], dialect: Dialect) -> Option<Name> {
     match expression {
         Expression::Alias(alias) => Name::of(&alias.alias, sql, dialect),
         Expression::Column(column) => Name::of(&column.name, sql, dialect),

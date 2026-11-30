@@ -229,10 +229,11 @@ cases! {
         "with c as (select * from s pivot (sum(x) for quarter in ('Q1')) as p) select amount from c",
         &["s.\"Amount\" -> t.amount rows", "gap unresolved_reference - amount"]);
     // With `INCLUDE NULLS`, every row gives a row for each column that the unpivot lists; an
-    // alias in its `IN` names a value of its name column, not a column (Snowflake's UNPIVOT).
+    // alias in its `IN` names a value of its name column, not a column (Snowflake's UNPIVOT); a
+    // quoted alias of its name column reads nothing apart by case.
     an_unpivot_that_includes_nulls_decides_no_rows: answered(&[("wide", &["id", "a", "b"])],
-        "select * from wide unpivot include nulls (val for metric in (a as x, b))", json!(["id", "metric", "val"]),
-        &["wide.id -> t.id copy", "wide.a -> t.val copy", "wide.b -> t.val copy"]);
+        "select id, metric as \"metric\", val from wide unpivot include nulls (val for metric in (a as x, b))",
+        json!(["id", "\"metric\"", "val"]), &["wide.id -> t.id copy", "wide.a -> t.val copy", "wide.b -> t.val copy"]);
     a_star_as_an_argument_derives_from_every_column: traces(USERS, "select id, hash(*) as obj from users",
         &["users.id -> t.id copy", "users.id -> t.obj derive", "users.name -> t.obj derive"]);
     a_star_as_an_argument_in_a_cte_derives_from_every_column:
