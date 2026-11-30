@@ -4,7 +4,7 @@
 //! subqueries, filtering branches, keys that a join merges, an aggregate's order; and
 //! the gaps or refusals of the clauses that polyglot does not trace.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{answered, trace, traces, traces_in};
 
@@ -174,11 +174,50 @@ cases! {
     within_group_derives: traces(&[("s", &["k", "a", "b"])],
         "select k, listagg(a, ',') within group (order by b) as l from s group by k",
         &["s.k -> t.k copy", "s.a -> t.l derive", "s.b -> t.l derive", "s.k -> t.l rows"]);
-    pivot_is_a_gap: answered(&[("sales", &["region", "quarter", "amount"])],
+    a_pivots_grouping_column_copies: answered(&[("sales", &["region", "quarter", "amount"])],
         "select p.region as region from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p",
-        json!(["region"]), &["gap analysis_failed - -"]);
-    unpivot_is_a_gap: traces(&[("wide", &["id", "a", "b"])],
-        "select id, metric, val from wide unpivot (val for metric in (a, b))", &["gap analysis_failed - -"]);
+        json!(["region"]), &["sales.region -> t.region copy"]);
+    // SQL Server names a pivot's columns by the identifiers of its `IN`.
+    tsql_a_pivots_columns_are_named_by_its_in: traces_in("tsql", &[("s.t", &["k", "y", "a"])],
+        "select p.[2020], [2021] as y21 from (select k, y, a from s.t) as src \
+        pivot (sum(a) for y in ([2020], [2021])) as p", &[
+        "s.t.a -> t.[2020] derive", "s.t.k -> t.[2020] rows", "s.t.y -> t.[2020] derive",
+        "s.t.a -> t.y21 derive", "s.t.k -> t.y21 rows", "s.t.y -> t.y21 derive",
+    ]);
+    // `ANY` gives a pivot the columns of the values that the data holds: one named in the
+    // select list may not exist, and the column that the pivot groups by is traced.
+    a_pivoted_column_of_a_dynamic_pivot_is_a_gap: traces(&[("sales", &["region", "quarter", "amount"])],
+        "select region, \"'Q1'\" as q from sales pivot (sum(amount) for quarter in (any order by quarter)) \
+        as p",
+        &["sales.region -> t.region copy", "sales.region -> t.q rows", "gap unresolved_reference - q"]);
+    a_pivot_is_a_side_of_using: traces(&[("sales", &["region", "quarter", "amount"]), ("r", &["region", "name"])],
+        "select p.region, r.name from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p \
+        join r using (region)", &[
+        "r.region -> t.region rows", "sales.region -> t.region copy",
+        "r.name -> t.name copy", "r.region -> t.name rows", "sales.region -> t.name rows",
+    ]);
+    // A pivot or an unpivot that follows a join, one over a join in parentheses, a chain, an
+    // aggregate's alias, a list after an alias.
+    a_pivot_that_the_engine_misreads_is_a_gap: for sql in [
+        "select * from a join b on a.k = b.j pivot (sum(x) for q in ('Q1', 'Q2'))",
+        "select * from a join b on a.k = b.j unpivot (v for n in (m, x))",
+        "select k from (a join b on a.k = b.j) pivot (sum(x) for q in ('Q1')) as p",
+        "select region from sales pivot (sum(amount) for quarter in ('Q1')) as p unpivot (v for n in (\"'Q1'\")) as u",
+        "select region, \"'Q1_TOTAL'\" as q from sales pivot (sum(amount) as total for quarter in ('Q1')) as p",
+        "select r from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p (r, a, b)",
+    ] {
+        let catalog: &[(&str, &[&str])] =
+            &[("sales", &["region", "quarter", "amount"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
+        answered(catalog, sql, Value::Null, &["gap analysis_failed - -"]);
+    };
+    // DuckDB's PIVOT statement in a query.
+    a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
+        "with p as (pivot cities on year in (2000) using sum(population) group by country) select country from p",
+        &["gap analysis_failed - -"]);
+    // With `INCLUDE NULLS`, every row gives a row for each column that the unpivot lists.
+    an_unpivot_that_includes_nulls_decides_no_rows: answered(&[("wide", &["id", "a", "b"])],
+        "select * from wide unpivot include nulls (val for metric in (a, b))", json!(["id", "metric", "val"]),
+        &["wide.id -> t.id copy", "wide.a -> t.val copy", "wide.b -> t.val copy"]);
     a_star_as_an_argument_derives_from_every_column: traces(USERS, "select id, hash(*) as obj from users",
         &["users.id -> t.id copy", "users.id -> t.obj derive", "users.name -> t.obj derive"]);
     a_star_as_an_argument_in_a_cte_derives_from_every_column:
