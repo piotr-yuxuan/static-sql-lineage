@@ -366,10 +366,7 @@ impl Write {
             | Expression::Intersect(_)
             | Expression::Except(_)
             | Expression::Subquery(_)) => {
-                let into = query.dfs().find_map(|node| match node {
-                    Expression::Select(select) => select.into.as_ref(),
-                    _ => None,
-                });
+                let into = query.dfs().filter_map(Expression::as_select).find_map(|select| select.into.as_ref());
                 let into = into.map(|into| match &into.this {
                     Expression::Table(table) => Ok(&**table),
                     _ => Err(not_a_write()),
@@ -412,11 +409,8 @@ impl Write {
         let mut relations: Vec<RelationName> =
             all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
         // The engine scopes `IDENTIFIER('<name>')` as a table that the SQL does not spell.
-        let selects = query.dfs().filter_map(|node| match node {
-            Expression::Select(select) => Some(select),
-            _ => None,
-        });
-        relations.extend(selects.flat_map(|select| sources(select)).filter_map(|(_, source)| {
+        let selects = query.dfs().filter_map(Expression::as_select);
+        relations.extend(selects.flat_map(sources).filter_map(|(_, source)| {
             let Expression::Function(function) = (match source {
                 Expression::Alias(alias) => &alias.this,
                 source => source,
