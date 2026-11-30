@@ -258,7 +258,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   columns, `-` for unknown". Class: a defect of the definition.
 - A column that a table's alias with a column list does not name, as `x.a` in
   `select x.a from s as x (p, q)` with `s (a, b)`, gives the edge `s.a -> t.a`, where the
-  Answer entry gives a missing column's gap, and one that the list names, as `x.p` there,
-  gives that gap, `unresolved_reference`, in place of the edge `s.a -> t.p`: polyglot-sql
-  reads the relation's own columns through the list, and its validation does not flag
-  `x.a` (row `table_column_list_hides_names`). Class: a defect of the code.
+  Answer entry gives a missing column's gap; and a name that the list gives is read as the
+  relation's own column of that name: a gap, `unresolved_reference`, where the relation has
+  none, as `x.p` there, in place of the edge `s.a -> t.p`, and a wrong edge where it has
+  one, as `x.b` in `select x.b from s as x (b, a)`, which gives `s.b -> t.b` where the Edge
+  entry gives `s.a -> t.b`: polyglot-sql reads the relation's own columns through the list,
+  and its validation does not flag `x.a` (row `table_column_list_hides_names`). Class: a
+  defect of the code.
