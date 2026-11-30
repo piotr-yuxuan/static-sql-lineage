@@ -129,6 +129,15 @@ cases! {
             &["a.id -> t.id copy", "b.id -> t.id rows", id, id]);
         traces_in("duckdb", &[("s", &["\"Amount\""])], "select amount as a from s", &["s.\"Amount\" -> t.a copy"]);
     };
+    // polyglot-sql, folding case, takes two columns apart by case alone for one key that a
+    // `NATURAL` join merges, and names fewer output columns than the `*` selects: an analysis
+    // that failed, a gap, and no edge.
+    a_star_over_columns_apart_by_case_in_a_natural_join_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])];
+        for dialect in ["snowflake", "postgresql"] {
+            traces_in(dialect, catalog, "select * from a natural join b", &["gap analysis_failed - -"]);
+        }
+    };
     // The Answer entry: a key of `USING` that a side lacks is a column that it lacks, a gap,
     // as where a side's columns are unknown, its key there or not; a relation unknown to the
     // catalog has its own gap, and a key of both sides none.
