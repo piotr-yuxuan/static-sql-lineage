@@ -1242,19 +1242,20 @@ pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<V
     let (removed, added): (Vec<Option<Name>>, Option<Vec<Name>>) = match (source, sql.dialect) {
         (Expression::Pivot(pivot), Dialect::Snowflake) => {
             let read = (&pivot.expressions[..], &pivot.fields[..], &pivot.alias_columns[..], &pivot.group, &pivot.this);
-            let ([aggregate], [Expression::In(field)], [], None, Expression::Table(_) | Expression::Subquery(_)) = read
+            let ([aggregate], [Expression::In(for_in)], [], None, Expression::Table(_) | Expression::Subquery(_)) =
+                read
             else {
                 return Err(None);
             };
-            let named = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
-            let removed = pivot.expressions.iter().chain([&field.this]).flat_map(Expression::dfs).filter_map(column);
-            (removed.map(Some).collect(), field.expressions.iter().map(named).collect())
+            let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+            let removed = pivot.expressions.iter().chain([&for_in.this]).flat_map(Expression::dfs).filter_map(column);
+            (removed.map(Some).collect(), for_in.expressions.iter().map(of_value).collect())
         }
         (Expression::Unpivot(unpivot), Dialect::Snowflake) => {
             let read = (&unpivot.alias_columns[..], &unpivot.this);
             let ([], Expression::Table(_) | Expression::Subquery(_)) = read else { return Err(None) };
-            let (name, value) = (&unpivot.name_column, &unpivot.value_column);
-            let added = [Name::of(name, &sql.chars, sql.dialect), Name::of(value, &sql.chars, sql.dialect)];
+            let name_column = Name::of(&unpivot.name_column, &sql.chars, sql.dialect);
+            let added = [name_column, Name::of(&unpivot.value_column, &sql.chars, sql.dialect)];
             // An item of its `IN` is a column, which an alias after it does not rename.
             let removed = unpivot.columns.iter().filter_map(|item| item.dfs().find_map(column));
             (removed.map(Some).collect(), added.into_iter().collect())
