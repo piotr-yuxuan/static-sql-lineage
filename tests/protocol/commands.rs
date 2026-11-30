@@ -83,11 +83,13 @@ cases! {
     tsql_a_statement_after_an_if_on_its_line_is_read: prints("graph-16-if-on-a-line");
     // An `IF` whose text ends within its condition or right after it holds no statement: each
     // is skipped, and the write after it read, past `GO` or on the next line.
-    tsql_a_write_on_the_line_after_an_if_is_read: {
-        let path = "tests/scripts/tsql/25-if-alone.sql";
-        let writes = [format!("{path}:2:1 dbo.t <- dbo.d"), format!("{path}:6:1 dbo.v <- dbo.s")];
-        assert_eq!(tsql(&[path]), [&writes[..], &["skipped: 3".to_string()]].concat());
-    };
+    tsql_a_write_on_the_line_after_an_if_is_read: prints("graph-25-if-alone");
+    // Comments bear on nothing, `/*+ ... */` in an expression and a line before `s.*` too: the
+    // writes are read and none refused.
+    tsql_comments_in_a_script_bear_on_nothing: prints("graph-26-comments");
+    // Snowflake's `COPY GRANTS` and tags bear on no lineage: the writes, a parenthesised
+    // branch's too, are read and none refused.
+    snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing: prints("graph-snowflake-06-clauses");
     // SQL Server's `INSERT` without `INTO`, its `SELECT` on the next line, is one write.
     tsql_an_insert_without_into_is_a_write: {
         let path = "tests/scripts/tsql/08-refused.sql";
