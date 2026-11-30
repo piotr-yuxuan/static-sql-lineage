@@ -467,8 +467,9 @@ cases! {
     // Snowflake resolves an unquoted name in upper case and a quoted one as written, and
     // PostgreSQL lowers an unquoted one: `amount` names no column of `s.t`, whose one such
     // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`
-    // join, which merges the columns of one name on its two sides.
-    #[ignore = "src/workaround.rs folded, folded_keys, folded_natural"]
+    // join, which merges the columns of one name on its two sides: a `*` over the `NATURAL`
+    // join lists `k`, which it merges, then `"Amount"`, then `amount`, three columns.
+    #[ignore = "src/answer.rs order; src/workaround.rs folded, folded_keys, folded_natural"]
     columns_apart_by_case: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "\"Amount\""]), ("s.u", &["k", "amount"])];
         for (dialect, sql) in [(Snowflake, "select amount as a from s.t"), (PostgreSQL, "select Amount as a from s.t")] {
@@ -480,6 +481,8 @@ cases! {
             let references = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
             assert!(!named(references).contains(&"s.t.amount".into()), "{sql}");
         }
+        let found = names(&analysis(Snowflake, tables, "select * from s.t natural join s.u"));
+        assert_eq!(found, ["K", "Amount", "AMOUNT"]);
     };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.
