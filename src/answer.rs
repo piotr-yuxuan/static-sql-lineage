@@ -244,22 +244,20 @@ impl Answer {
             }
             Err(refusal) => return answer.refused(refusal),
         };
-        let answer = Answer { columns: Some(outputs.clone()), ..answer };
-        let alike: Vec<Gap> = (known.iter().enumerate())
+        // A write whose pivot the engine misreads is not traced, its columns unknown.
+        let misread: Vec<Gap> =
+            workaround::unread_pivots(&query).into_iter().chain(workaround::misnamed_pivots(&query)).collect();
+        let answer = Answer { columns: misread.is_empty().then_some(outputs.clone()), ..answer };
+        let untraced: Vec<Gap> = (known.iter().enumerate())
             .flat_map(|(at, one)| {
                 known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other))
             })
             .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
             .chain(workaround::taken_for_ctes(&query, &sql))
+            .chain(misread)
             .collect();
-        if !alike.is_empty() {
-            return answer.ended(gaps.into_iter().chain(alike).collect());
-        }
-        // A pivot's sources and the names of its output columns are not read yet, so a write
-        // that holds a `PIVOT` or an `UNPIVOT` is not traced.
-        if query.dfs().any(|node| matches!(node, Expression::Pivot(_) | Expression::Unpivot(_))) {
-            gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the engine does not trace PIVOT and UNPIVOT"));
-            return answer.ended(gaps);
+        if !untraced.is_empty() {
+            return answer.ended(gaps.into_iter().chain(untraced).collect());
         }
         let options =
             AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };

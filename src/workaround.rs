@@ -344,6 +344,45 @@ fn ends_apart_by_case(
     ends
 }
 
+/// polyglot-sql does not read a pivot or an unpivot that follows a join, which it keeps in
+/// the join with no input (row `pivot_after_a_join`); gives the columns of one over another,
+/// or over a join in parentheses, no relation (row `pivots_over_a_pivot_or_a_join`); reads a
+/// DuckDB `PIVOT` or `UNPIVOT` statement inside a query, or a Redshift `UNPIVOT` of a `SUPER`
+/// value, neither of which has a `FOR`, as nothing (row `duckdb_pivot_statement_in_a_query`;
+/// its validation refuses the second first, row `redshift_super_unpivot`); and reads a name
+/// that a list of columns after the alias of a pivot or an unpivot gives through the list, in
+/// what it reads (row `pivot_column_list_hides_names`). A gap, `analysis_failed`, for each
+/// such pivot or unpivot of `query`, so that the write is not traced.
+pub fn unread_pivots(query: &Expression) -> Vec<Gap> {
+    let unread = |node: &&Expression| {
+        let (input, listed, no_for) = match node {
+            Expression::Pivot(pivot) => (&pivot.this, !pivot.alias_columns.is_empty(), pivot.fields.is_empty()),
+            Expression::Unpivot(unpivot) => (&unpivot.this, !unpivot.alias_columns.is_empty(), false),
+            _ => return false,
+        };
+        let unread_input = matches!(
+            input,
+            Expression::Null(_) | Expression::Pivot(_) | Expression::Unpivot(_) | Expression::JoinedTable(_)
+        );
+        unread_input || listed || no_for
+    };
+    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine does not read this PIVOT or UNPIVOT");
+    query.dfs().filter(unread).map(gap).collect()
+}
+
+/// polyglot-sql names the columns of a pivot whose aggregate has an alias otherwise than
+/// Snowflake, which adds the alias to each value's text inside its quotes (row
+/// `pivot_aggregate_alias`): a gap, `analysis_failed`, for each such pivot of `query`, so that
+/// the write is not traced.
+pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
+    let misnamed = |node: &&Expression| match node {
+        Expression::Pivot(pivot) => pivot.expressions.iter().any(|aggregate| matches!(aggregate, Expression::Alias(_))),
+        _ => false,
+    };
+    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine misnames the columns of this PIVOT");
+    query.dfs().filter(misnamed).map(gap).collect()
+}
+
 /// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
 /// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
