@@ -240,9 +240,11 @@ impl Write {
         let refused = |reason, detail: String| Refusal { reason, detail };
         let mut sql: Vec<char> = self.sql.chars().collect();
         let tokens = dialect.tokens(&self.sql).unwrap_or_default();
+        let (upper, depths) = (upper_words(&tokens), nestings(&tokens));
+        let words: Vec<&str> = upper.iter().map(String::as_str).collect();
         workaround::uncommented(&mut sql, &tokens);
-        workaround::unparenthesised(&mut sql, &tokens);
-        workaround::without_grants_and_tags(&mut sql, &tokens, dialect);
+        workaround::unparenthesised(&mut sql, &tokens, &words, &depths);
+        workaround::without_grants_and_tags(&mut sql, &tokens, &words, &depths, dialect);
         let blanked: String = sql.iter().collect();
         let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&blanked, dialect.polyglot())))
             .map_err(|error| refused(RefusalReason::Unparsed, error.to_string()))?;
