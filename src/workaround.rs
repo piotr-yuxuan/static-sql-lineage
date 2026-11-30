@@ -383,6 +383,36 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
     query.dfs().filter(misnamed).map(gap).collect()
 }
 
+/// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
+/// its analysis then resolves by folding case, as elsewhere (row `pivot_columns_apart_by_case`):
+/// the ends of `query`, read from `sql`, of the columns of the relations that a `SELECT` with
+/// a pivot or an unpivot among its sources reads, in its scope or in one that it holds, as the
+/// query under a pivot, apart by case alone from a column that the `SELECT` names, each with
+/// that column's name; `Edge::of_reference` gives no edge from them. A `SELECT` around it,
+/// through a CTE or a derived table, needs none: the analysis does not fold a name there,
+/// and `Edge::of_reference` gives a gap. Every relation of those scopes is matched, not only
+/// what the pivot reads, so that a column named exactly loses its edges too where another of
+/// them has a column apart from it by case alone: a gap in place of an edge, never a wrong
+/// edge.
+pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
+    let root = build_scope(query);
+    let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
+    for (path, scope, _) in &all {
+        let Expression::Select(select) = query_of(scope) else { continue };
+        if !sources(select).any(|(_, source)| matches!(source, Expression::Pivot(_) | Expression::Unpivot(_))) {
+            continue;
+        }
+        let held = all.iter().filter(|(other, ..)| other.starts_with(path.as_str()));
+        let read: Vec<_> = held.flat_map(|(_, scope, _)| relations_of(scope, sql)).collect();
+        for expression in walk_in_scope(query_of(scope), false) {
+            let Expression::Column(column) = expression else { continue };
+            let Some(name) = Name::of(&column.name, &sql.chars, sql.dialect) else { continue };
+            ends.extend(ends_apart_by_case(read.iter().cloned(), &name, sql));
+        }
+    }
+    ends
+}
+
 /// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
 /// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
