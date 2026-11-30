@@ -436,7 +436,7 @@ cases! {
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
-    #[ignore = "src/answer.rs Answer::of_piece"]
+    #[ignore = "src/workaround.rs unlisted, which keeps the base's refusal"]
     derived_column_list_validation: assert_eq!(
         checked(Snowflake, TU, "select d.q from (select * from s.t) as d (p, q)"), [""; 0]);
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
