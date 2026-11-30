@@ -247,3 +247,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
   means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
   columns, `-` for unknown". Class: a defect of the definition.
+- A column that a table's alias with a column list does not name, as `x.a` in
+  `select x.a from s as x (p, q)`, gives the edge `s.a -> t.a`, where the Answer entry gives
+  a missing column's gap: polyglot-sql reads the relation's own columns through the list,
+  and its validation does not flag the column (row `table_column_list_hides_names`).
+  Class: a defect of the code.
