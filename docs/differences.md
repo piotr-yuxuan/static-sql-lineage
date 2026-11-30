@@ -22,11 +22,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `analysis_failed` gap and is not traced, where the Write entry renames the `*`'s
   columns by position: polyglot-sql reads the list against the `*` unexpanded, the first
   column given no value and the others none. Class: a defect of the code.
-- A `*` over a pivot or an unpivot outside Snowflake, other than one that follows a join,
-  a DuckDB `PIVOT` or `UNPIVOT` statement inside a query among them, or in Snowflake over
-  one whose `IN` gives a value as a number, an expression or a string holding a single
-  quote, over one whose aggregate has an alias, over one with a list of columns after its
-  alias, or over one over another or over a join in parentheses, and a `*` qualified by a
+- A `*` over a pivot or an unpivot outside Snowflake, a DuckDB `PIVOT` or `UNPIVOT`
+  statement inside a query among them, or in Snowflake over one whose `IN` gives a value
+  as a number, an expression or a string holding a single quote, over one whose aggregate
+  has an alias, over one with a list of columns after its alias, over one over another or
+  over a join in parentheses, or over one that follows a join, and a `*` qualified by a
   pivot's alias, give a `wildcard` gap, where the Edge entry traces each column that the
   `*` selects: the tool names the columns of a pivot or an unpivot in Snowflake alone,
   over a relation or a query, where Snowflake's documentation states their names, which it
@@ -53,18 +53,16 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `pivot_output_validation`), and in such a write a column that what it reads lacks keeps
   refusing the write, as the entry on a derived table's column list says. Class: a defect
   of the code.
-- A write that holds a pivot that follows a join with no alias, or a bare query that holds
-  such an unpivot, or a write that names a column of a pivot or an unpivot over another or
-  over a join in parentheses, of a pivot whose aggregate has an alias, of a pivot or an
-  unpivot with a list of columns after its alias, or of a DuckDB `PIVOT` or `UNPIVOT`
-  statement inside a query, gives an `analysis_failed` gap and no edge, and a replace
-  write's target is unknown to the writes after it, where the Edge entry traces the write
-  and the Catalog entry sets that target's columns to the write's output columns:
-  polyglot-sql's analysis reads no pivot that follows a join, gives the columns of one
-  over another or over a join in parentheses no relation, names an aliased aggregate's
-  columns otherwise than Snowflake, reads a listed name through the list, in what the
-  pivot reads, and reads a DuckDB statement inside a query as nothing (rows
-  `pivot_after_a_join`, `pivots_over_a_pivot_or_a_join`, `pivot_aggregate_alias`,
+- A write that names a column of a pivot or an unpivot that follows a join with no alias,
+  the unpivot in a bare query, of one over another or over a join in parentheses, of a
+  pivot whose aggregate has an alias, of a pivot or an unpivot with a list of columns
+  after its alias, or of a DuckDB `PIVOT` or `UNPIVOT` statement inside a query, gives an
+  `analysis_failed` gap and no edge, where the Edge entry traces the write: polyglot-sql's
+  analysis reads no pivot that follows a join, gives the columns of one over another or
+  over a join in parentheses no relation, names an aliased aggregate's columns otherwise
+  than Snowflake, reads a listed name through the list, in what the pivot reads, and reads
+  a DuckDB statement inside a query as nothing (rows `pivot_after_a_join`,
+  `pivots_over_a_pivot_or_a_join`, `pivot_aggregate_alias`,
   `pivot_column_list_hides_names` and `duckdb_pivot_statement_in_a_query`). `graph` lists
   no relation that such a DuckDB statement reads, its relation parsed as a column. Class:
   a defect of the code.
@@ -76,8 +74,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   refused `unparsed`, through protocol 1 as through the commands, and `graph` lists none
   of its relations, where the Write entry reads it: polyglot-sql generates its piece with
   `NULL` before `UNPIVOT`, which does not parse again (row
-  `unpivot_after_a_join_generated`). A bare query, which is not generated, gets the gap of
-  the entry on a pivot that follows a join. Class: a defect of the code.
+  `unpivot_after_a_join_generated`). A bare query, which is not generated, gets a gap, as
+  a pivot that follows a join does. Class: a defect of the code.
 - In Redshift, an `UNPIVOT` of a `SUPER` value, as `unpivot o.items as v at a` after
   `s.t o` in a `FROM`, is refused `invalid`, where the Write entry reads it: polyglot-sql's
   validation does not know the alias whose value it unpivots (row
