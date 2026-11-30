@@ -195,15 +195,17 @@ cases! {
     a_pivot_is_a_side_of_using: traces(&[("s", &["k", "q", "x"]), ("r", &["k", "name"])],
         "select p.k, r.name from s pivot (sum(x) for q in ('Q1', 'Q2')) as p join r using (k)",
         &["r.k -> t.k rows", "s.k -> t.k copy", "r.k -> t.name rows", "r.name -> t.name copy", "s.k -> t.name rows"]);
-    // A pivot over a join in parentheses, a chain, an aggregate's alias, a list after an alias,
-    // and a name apart by case alone from a value's column or an unpivot's, which Snowflake names
-    // `Q1` and `V`, reading an unquoted name in upper case: the write keeps the columns that its
-    // list names, as the Answer entry keeps them beside a gap.
+    // A pivot over a join in parentheses, a chain, an aggregate's alias, a list after an alias, a
+    // pivot that follows a join, whose key both sides have, and a name apart by case alone from a
+    // value's column or an unpivot's, which Snowflake names `Q1` and `V`, reading an unquoted name
+    // in upper case: the write keeps the columns that its list names, as the Answer entry keeps
+    // them beside a gap.
     a_pivot_that_the_engine_misreads_is_a_gap: for (sql, column) in [
         ("select k from (a join b on a.k = b.j) pivot (sum(x) for q in ('Q1')) as p", "k"),
         ("select k from s pivot (sum(x) for q in ('Q1')) as p unpivot (v for n in (\"'Q1'\")) as u", "k"),
         ("select \"'Q1_TOTAL'\" as y from s pivot (sum(x) as total for q in ('Q1')) as p", "y"),
         ("select r from s pivot (sum(x) for q in ('Q1', 'Q2')) as p (r, a, b)", "r"),
+        ("select m from a join s using (k) pivot (sum(x) for q in ('Q1'))", "m"),
         ("select p.\"q1\" as y from s pivot (sum(x) for q in ('Q1' as q1)) as p", "y"),
         ("select \"v\" as y from s unpivot (v for n in (k, x))", "y"),
     ] {

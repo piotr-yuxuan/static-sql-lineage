@@ -137,8 +137,9 @@ cases! {
     a_directory_is_read_in_path_order: prints("graph-order");
     // `USE SCHEMA SALES.MART` sets both defaults; `USE SCHEMA STAGE` keeps the database.
     snowflake_use_of_a_qualified_schema: prints("graph-snowflake-02-use");
-    // A pivot and an unpivot read the relation that they turn, through a chain of them; a trace
-    // goes through a pivot.
+    // A pivot and an unpivot read the relation that they turn, through a chain of them, and a pivot
+    // that follows a join leaves the join's relations read, `IDENTIFIER`'s among them; a trace goes
+    // through a pivot.
     snowflake_a_pivot_reads_its_relation: prints("graph-snowflake-08-pivot");
     snowflake_a_trace_goes_through_a_pivot: prints("trace-snowflake-08-pivot-w-q1");
     // A routine's dollar-quoted body holds `;` and splits nothing; it, `DO` and `SET` are skipped.

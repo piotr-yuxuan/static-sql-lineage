@@ -1167,7 +1167,7 @@ fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<(Na
         columns.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)
     };
     let mut columns = Vec::new();
-    for (at, source) in sources(select) {
+    for (at, source) in starred(select) {
         let right = columns_of(source)?;
         let Some(at) = at else {
             columns.extend(right.into_iter().map(|column| (column, Vec::new())));
@@ -1301,7 +1301,7 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
                         .is_some_and(|alias| Name::same(alias, qualifier, &sql.chars, sql.dialect)),
                     _ => false,
                 };
-                let (_, source) = sources(select).find(called).ok_or(None)?;
+                let (_, source) = starred(select).find(called).ok_or(None)?;
                 named(source, ctes, sql)?
             }
         };
@@ -1327,12 +1327,17 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
 }
 
 /// The sources of `select`: those of its `FROM`, then the table of each join, with the
-/// join's place; or, for a join that a pivot or an unpivot follows, which polyglot-sql keeps
-/// in the join with no input, the last of them, whose columns are unknown, as a `*` over it
-/// is.
+/// join's place.
 pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
     let froms = select.from.iter().flat_map(|from| &from.expressions).map(|source| (None, source));
-    froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), join.pivots.last().unwrap_or(&join.this))))
+    froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
+}
+
+/// The sources of `select` as a `*` over them reads them: as [`sources`] gives them, but for
+/// a join that a pivot or an unpivot follows, which polyglot-sql keeps in the join with no
+/// input, the last of them, whose columns are unknown.
+fn starred(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
+    sources(select).map(|(at, source)| (at, at.map_or(source, |at| select.joins[at].pivots.last().unwrap_or(source))))
 }
 
 /// The relations that `scope`, read from `sql`, reads, as the engine scopes them and as the
