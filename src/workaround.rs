@@ -317,11 +317,10 @@ pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 /// write, as at the base. Which list a column reads is not looked up, so one that its list
 /// names, which the validation does not find over a `*`, keeps refusing too.
 pub fn unlisted(errors: &[ValidationError], query: &Expression) -> Vec<String> {
-    let mut listed = false;
-    for item in query.dfs() {
-        let Expression::Subquery(subquery) = item else { continue };
-        listed |= !subquery.column_aliases.is_empty();
-    }
+    let listed = query.dfs().any(|item| {
+        let Expression::Subquery(subquery) = item else { return false };
+        !subquery.column_aliases.is_empty()
+    });
     let kept = errors.iter().filter(|error| listed && error.code == "E201");
     kept.map(|error| error.message.clone()).collect()
 }
