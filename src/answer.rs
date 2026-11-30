@@ -224,7 +224,8 @@ impl Answer {
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
         let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
-        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural].concat();
+        let through = workaround::folded_through_pivots(&query, &sql);
+        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural, through].concat();
         let unlisted = workaround::unlisted(&checked.errors, &query);
         // A column that a relation lacks, `E201`, is a gap, which its reference gives, but in a
         // write that holds a derived table's column list.

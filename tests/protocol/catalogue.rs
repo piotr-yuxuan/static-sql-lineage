@@ -214,6 +214,18 @@ cases! {
     a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
         "with p as (pivot cities on year in (2000) using sum(population) group by country) select country from p",
         &["gap analysis_failed - -"]);
+    // Snowflake reads `amount` as `AMOUNT`, which a pivot of `s`, whose column is `"Amount"`, lacks,
+    // or a pivot of a query of it.
+    a_column_through_a_pivot_matched_by_folding_case_is_a_gap: for sql in [
+        "select p.amount from s pivot (sum(x) for quarter in ('Q1')) as p",
+        "select p.amount from (select \"Amount\", quarter, x from s) pivot (sum(x) for quarter in ('Q1')) as p",
+    ] {
+        traces(&[("s", &["\"Amount\"", "quarter", "x"])], sql, &["gap unresolved_reference - amount"]);
+    };
+    // A CTE over that pivot lacks it too; `"Amount"`, which the pivot groups by, decides its rows.
+    a_column_folded_through_a_cte_over_a_pivot_is_a_gap: traces(&[("s", &["\"Amount\"", "quarter", "x"])],
+        "with c as (select * from s pivot (sum(x) for quarter in ('Q1')) as p) select amount from c",
+        &["s.\"Amount\" -> t.amount rows", "gap unresolved_reference - amount"]);
     // With `INCLUDE NULLS`, every row gives a row for each column that the unpivot lists.
     an_unpivot_that_includes_nulls_decides_no_rows: answered(&[("wide", &["id", "a", "b"])],
         "select * from wide unpivot include nulls (val for metric in (a, b))", json!(["id", "metric", "val"]),
