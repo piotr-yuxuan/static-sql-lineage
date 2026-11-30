@@ -521,11 +521,14 @@ cases! {
         assert_eq!(checked(Redshift, &[("s.t", &["k", "items SUPER"])], sql), [""; 0]);
     };
     // Snowflake reads an unquoted name in upper case: `amount` names no column of a pivot of
-    // `s.t`, whose one such column is `"Amount"`, nor of one of a query of it.
-    #[ignore = "src/workaround.rs folded_through_pivots"]
+    // `s.t`, whose one such column is `"Amount"`, nor of one of a query of it; nor does `"x1"`
+    // name the column `X1` of `'x' as x1`, nor `"v"` an unpivot's value column `V`.
+    #[ignore = "src/workaround.rs folded_through_pivots, folded_pivot_columns"]
     pivot_columns_apart_by_case: for sql in [
         "select p.amount from s.t pivot (sum(k) for b in ('x')) as p",
         "select p.amount from (select k, b, \"Amount\" from s.t) pivot (sum(k) for b in ('x')) as p",
+        "select p.\"x1\" from s.t pivot (sum(k) for b in ('x' as x1)) as p",
+        "select \"v\" from s.t unpivot (v for n in (k, b))",
     ] {
         let found = analysis(Snowflake, &[("s.t", &["k", "b", "\"Amount\""])], sql).projections.remove(0).upstream;
         assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
