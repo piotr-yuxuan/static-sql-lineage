@@ -177,6 +177,10 @@ cases! {
     a_pivots_grouping_column_copies: answered(&[("sales", &["region", "quarter", "amount"])],
         "select p.region as region from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p",
         json!(["region"]), &["sales.region -> t.region copy"]);
+    // Snowflake's PIVOT names a value's column by the value's alias.
+    a_value_alias_names_a_pivots_column: answered(&[("s", &["k", "q", "x"])],
+        "select * from s pivot (sum(x) for q in ('Q1' as q1)) as p", json!(["k", "q1"]),
+        &["s.k -> t.k copy", "s.k -> t.q1 rows", "s.q -> t.q1 derive", "s.x -> t.q1 derive"]);
     // SQL Server names a pivot's columns by the identifiers of its `IN`.
     tsql_a_pivots_columns_are_named_by_its_in: traces_in("tsql", &[("s.t", &["k", "y", "a"])],
         "select p.[2020], [2021] as y21 from (select k, y, a from s.t) as src \
@@ -224,9 +228,10 @@ cases! {
     a_column_folded_through_a_cte_over_a_pivot_is_a_gap: traces(&[("s", &["\"Amount\"", "quarter", "x"])],
         "with c as (select * from s pivot (sum(x) for quarter in ('Q1')) as p) select amount from c",
         &["s.\"Amount\" -> t.amount rows", "gap unresolved_reference - amount"]);
-    // With `INCLUDE NULLS`, every row gives a row for each column that the unpivot lists.
+    // With `INCLUDE NULLS`, every row gives a row for each column that the unpivot lists; an
+    // alias in its `IN` names a value of its name column, not a column (Snowflake's UNPIVOT).
     an_unpivot_that_includes_nulls_decides_no_rows: answered(&[("wide", &["id", "a", "b"])],
-        "select * from wide unpivot include nulls (val for metric in (a, b))", json!(["id", "metric", "val"]),
+        "select * from wide unpivot include nulls (val for metric in (a as x, b))", json!(["id", "metric", "val"]),
         &["wide.id -> t.id copy", "wide.a -> t.val copy", "wide.b -> t.val copy"]);
     a_star_as_an_argument_derives_from_every_column: traces(USERS, "select id, hash(*) as obj from users",
         &["users.id -> t.id copy", "users.id -> t.obj derive", "users.name -> t.obj derive"]);
