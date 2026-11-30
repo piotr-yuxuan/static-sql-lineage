@@ -14,7 +14,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Place, Reach, Sql, Write, nesting, word};
+use crate::write::{Place, Reach, Sql, Write, nesting, nestings, upper_words, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -447,24 +447,6 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
         }
     }
     parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
-}
-
-/// Each of `tokens` as a word of SQL in upper case, `""` for a quoted name or a string,
-/// which [`word`] reads as none.
-pub fn upper_words(tokens: &[Token]) -> Vec<String> {
-    tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect()
-}
-
-/// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
-/// around them.
-pub fn nestings(tokens: &[Token]) -> Vec<i32> {
-    let mut depth = 0;
-    let depths = tokens.iter().map(|token| {
-        let before = depth;
-        depth += nesting(token);
-        before.min(depth)
-    });
-    depths.collect()
 }
 
 /// The characters of `span` in `chars` as spaces, but its newlines, so that every place

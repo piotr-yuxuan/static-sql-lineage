@@ -1508,3 +1508,21 @@ pub fn word(token: &Token) -> Option<&str> {
     let quoted = [TokenType::QuotedIdentifier, TokenType::String, TokenType::NationalString];
     (!quoted.contains(&token.token_type)).then_some(token.text.as_str())
 }
+
+/// Each of `tokens` as a word of SQL in upper case, `""` for a quoted name or a string,
+/// which [`word`] reads as none.
+pub fn upper_words(tokens: &[Token]) -> Vec<String> {
+    tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect()
+}
+
+/// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
+/// around them.
+pub fn nestings(tokens: &[Token]) -> Vec<i32> {
+    let mut depth = 0;
+    let depths = tokens.iter().map(|token| {
+        let before = depth;
+        depth += nesting(token);
+        before.min(depth)
+    });
+    depths.collect()
+}
