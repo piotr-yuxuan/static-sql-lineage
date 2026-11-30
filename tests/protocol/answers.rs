@@ -126,13 +126,15 @@ cases! {
         traces_in("duckdb", &[("s", &["\"Amount\""])], "select amount as a from s", &["s.\"Amount\" -> t.a copy"]);
     };
     // polyglot-sql, folding case, takes two columns apart by case alone for one key that a
-    // `NATURAL` join merges, and names fewer output columns than the `*` selects: an analysis
-    // that failed, a gap, and no edge.
-    a_star_over_columns_apart_by_case_in_a_natural_join_is_a_gap: {
+    // `NATURAL` join or a `USING` merges, and names fewer output columns than the `*` selects: an
+    // analysis that failed, a gap, and no edge; the write keeps its columns.
+    a_star_over_columns_apart_by_case_in_a_join_is_a_gap: {
         let catalog: &[(&str, &[&str])] = &[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])];
-        for dialect in ["snowflake", "postgresql"] {
-            traces_in(dialect, catalog, "select * from a natural join b", &["gap analysis_failed - -"]);
-        }
+        let (sql, gap) = ("select * from a natural join b", "gap analysis_failed - -");
+        answered(catalog, sql, json!(["id", "\"Amount\"", "amount"]), &[gap]);
+        traces_in("postgresql", catalog, sql, &[gap]);
+        let catalog: &[(&str, &[&str])] = &[("a", &["id", "x"]), ("b", &["\"ID\"", "y"])];
+        traces_in("postgresql", catalog, "select * from a join b using (id)", &[gap, "gap unresolved_reference - -"]);
     };
     // The Answer entry: a key of `USING` that a side lacks is a column that it lacks, a gap,
     // as where a side's columns are unknown, its key there or not; a relation unknown to the
