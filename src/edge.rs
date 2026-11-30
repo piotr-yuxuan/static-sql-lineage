@@ -125,26 +125,26 @@ impl Edge {
     /// the reference's, of the one known relation among `relations` reported as its
     /// source. None for a relation unknown to the catalog, whose gap says it; the
     /// engine's text for a reference that resolves to no such column, or several; and, for
-    /// one of `folded`, the columns that the engine reaches by folding case, never an edge
-    /// but a text that says so (row `columns_apart_by_case`).
+    /// one of `folded`, the columns that the engine reaches by folding case, each with the
+    /// name that reaches it, never an edge but a text that names both (row
+    /// `columns_apart_by_case`).
     pub fn of_reference(
         reference: &ColumnReferenceFact,
         kind: Kind,
         child: End,
         relations: &[RelationName],
         catalog: &Catalog,
-        folded: &[End],
+        folded: &[(End, Name)],
     ) -> Result<Option<Edge>, String> {
         let source = reference.source_name.as_deref().unwrap_or_default();
         if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
             return Err(format!("{source}.{}", reference.column));
         }
         let edge = |parent| Edge { parent, child, kind, paths: None };
-        match End::of(source, &reference.column, relations, catalog)? {
-            Some(parent) if folded.contains(&parent) => {
-                Err(format!("{parent}, which a reference of the write names by folding case"))
-            }
-            parent => Ok(parent.map(edge)),
+        let parent = End::of(source, &reference.column, relations, catalog)?;
+        match parent.as_ref().and_then(|parent| folded.iter().find(|(end, _)| end == parent)) {
+            Some((parent, name)) => Err(format!("{name}, which names {parent} only by folding case")),
+            None => Ok(parent.map(edge)),
         }
     }
 
@@ -162,7 +162,7 @@ impl Edge {
         children: &[End],
         catalog: &Catalog,
         own: Option<&RelationName>,
-        folded: &[End],
+        folded: &[(End, Name)],
     ) -> (Vec<Edge>, Vec<Gap>) {
         let mut gaps = Vec::new();
         // Each reference with its place and, for a projection's, its kind; a use's is rows,

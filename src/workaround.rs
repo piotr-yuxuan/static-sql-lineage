@@ -231,8 +231,9 @@ pub fn traced_in_ctes(query: &Expression, analysis: &QueryAnalysis, text: &str) 
 /// scope and in each that holds it, outwards, as a correlated reference reads an enclosing
 /// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing
 /// query's relations too, which they cannot read: a gap in place of such an edge, never a
-/// wrong edge. `Edge::of_reference` gives no edge from these ends.
-pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<End> {
+/// wrong edge. Each end comes with the column's name; `Edge::of_reference` gives no edge
+/// from these ends.
+pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let starts: Vec<Option<usize>> = errors.iter().map(|error| error.start).collect();
     if starts.is_empty() {
         return Vec::new();
@@ -264,8 +265,8 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
 /// (tobilg/polyglot#569; row `columns_apart_by_case`): the ends of `query`, read from `sql`,
 /// that the engine resolves a key to by folding case: those of the columns, apart from the
 /// key by case alone, of the relations on either side of its join, those that the `SELECT`
-/// reads before the join and the one that it joins.
-pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<End> {
+/// reads before the join and the one that it joins; each with the key's name.
+pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let (root, mut ends) = (build_scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
@@ -287,8 +288,8 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<End> {
 /// sides, and which the engine takes to merge two columns apart by case alone (row
 /// `columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
 /// relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone from
-/// another of them.
-pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<End> {
+/// another of them, each with that one's name.
+pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let (root, mut ends) = (build_scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
@@ -324,17 +325,17 @@ pub fn unlisted(errors: &[ValidationError], query: &Expression) -> Vec<String> {
 }
 
 /// The ends of the columns of `relations`, those that the catalog of `sql` knows, apart
-/// from `name` by case alone.
+/// from `name` by case alone, each with `name`.
 fn ends_apart_by_case<'a>(
     relations: impl Iterator<Item = (&'a Identifier, RelationName)>,
     name: &Name,
     sql: &Sql,
-) -> Vec<End> {
+) -> Vec<(End, Name)> {
     let mut ends = Vec::new();
     for (_, relation) in relations {
         let Some((known, columns)) = sql.catalog.get(&relation) else { continue };
         let apart: Vec<Name> = columns.iter().filter(|other| other.apart_by_case(name)).cloned().collect();
-        ends.extend(End::of_columns(known, &apart));
+        ends.extend(End::of_columns(known, &apart).into_iter().map(|end| (end, name.clone())));
     }
     ends
 }
