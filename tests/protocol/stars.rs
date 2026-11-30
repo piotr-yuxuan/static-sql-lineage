@@ -70,14 +70,17 @@ cases! {
         "u.k -> t.c rows",
     ]);
     // `ANY` or a subquery gives a pivot the columns of the values that the data holds; SQL
-    // Server's documentation does not order a pivot's columns.
-    a_star_over_a_pivot_of_unknown_columns_is_a_wildcard_gap: for (dialect, values) in [
-        ("snowflake", "any order by quarter"),
-        ("snowflake", "select quarter from sales"),
-        ("tsql", "[Q1], [Q2]"),
+    // Server's documentation does not order a pivot's columns; and polyglot-sql does not read a
+    // pivot or an unpivot that follows a join.
+    a_star_over_a_pivot_of_unknown_columns_is_a_wildcard_gap: for (dialect, from) in [
+        ("snowflake", "s pivot (sum(x) for q in (any order by q)) as p"),
+        ("snowflake", "s pivot (sum(x) for q in (select q from s)) as p"),
+        ("tsql", "s pivot (sum(x) for q in ([Q1], [Q2])) as p"),
+        ("snowflake", "s join u on s.k = u.j pivot (sum(y) for q in ('Q1', 'Q2'))"),
+        ("snowflake", "s join u on s.k = u.j unpivot (v for n in (x, y))"),
     ] {
-        let sql = format!("select * from sales pivot (sum(amount) for quarter in ({values})) as p");
-        traces_in(dialect, &[("sales", &["region", "quarter", "amount"])], &sql, &["gap wildcard - -"]);
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("u", &["j", "y"])];
+        traces_in(dialect, catalog, &format!("select * from {from}"), &["gap wildcard - -"]);
     };
     a_column_after_a_comment_is_named: {
         let list = "select a,\n  -- the second\n  b\nfrom s";

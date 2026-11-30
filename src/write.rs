@@ -1326,10 +1326,12 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
 }
 
 /// The sources of `select`: those of its `FROM`, then the table of each join, with the
-/// join's place.
+/// join's place; or, for a join that a pivot or an unpivot follows, which polyglot-sql keeps
+/// in the join with no input, the last of them, whose columns are unknown, as a `*` over it
+/// is.
 pub fn sources(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)> {
     let froms = select.from.iter().flat_map(|from| &from.expressions).map(|source| (None, source));
-    froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), &join.this)))
+    froms.chain(select.joins.iter().enumerate().map(|(at, join)| (Some(at), join.pivots.last().unwrap_or(&join.this))))
 }
 
 /// The relations that `scope`, read from `sql`, reads, each with the name by which the scope

@@ -245,17 +245,16 @@ impl Answer {
             }
             Err(refusal) => return answer.refused(refusal),
         };
-        // A write whose pivot the engine misreads is not traced, its columns unknown.
-        let misread: Vec<Gap> =
-            workaround::unread_pivots(&query).into_iter().chain(workaround::misnamed_pivots(&query)).collect();
-        let answer = Answer { columns: misread.is_empty().then_some(outputs.clone()), ..answer };
+        let answer = Answer { columns: Some(outputs.clone()), ..answer };
         let untraced: Vec<Gap> = (known.iter().enumerate())
             .flat_map(|(at, one)| {
                 known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other))
             })
             .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
             .chain(workaround::taken_for_ctes(&query, &sql))
-            .chain(misread)
+            // A write whose pivot the engine misreads is not traced, its columns kept.
+            .chain(workaround::unread_pivots(&query))
+            .chain(workaround::misnamed_pivots(&query))
             .collect();
         if !untraced.is_empty() {
             return answer.ended(gaps.into_iter().chain(untraced).collect());

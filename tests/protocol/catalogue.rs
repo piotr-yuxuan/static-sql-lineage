@@ -4,7 +4,7 @@
 //! subqueries, filtering branches, keys that a join merges, an aggregate's order; and
 //! the gaps or refusals of the clauses that polyglot does not trace.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{answered, trace, traces, traces_in};
 
@@ -196,19 +196,17 @@ cases! {
         "r.region -> t.region rows", "sales.region -> t.region copy",
         "r.name -> t.name copy", "r.region -> t.name rows", "sales.region -> t.name rows",
     ]);
-    // A pivot or an unpivot that follows a join, one over a join in parentheses, a chain, an
-    // aggregate's alias, a list after an alias.
-    a_pivot_that_the_engine_misreads_is_a_gap: for sql in [
-        "select * from a join b on a.k = b.j pivot (sum(x) for q in ('Q1', 'Q2'))",
-        "select * from a join b on a.k = b.j unpivot (v for n in (m, x))",
-        "select k from (a join b on a.k = b.j) pivot (sum(x) for q in ('Q1')) as p",
-        "select region from sales pivot (sum(amount) for quarter in ('Q1')) as p unpivot (v for n in (\"'Q1'\")) as u",
-        "select region, \"'Q1_TOTAL'\" as q from sales pivot (sum(amount) as total for quarter in ('Q1')) as p",
-        "select r from sales pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p (r, a, b)",
+    // A pivot over a join in parentheses, a chain, an aggregate's alias, a list after an alias:
+    // the write keeps the columns that its list names, as the Answer entry keeps them beside a
+    // gap.
+    a_pivot_that_the_engine_misreads_is_a_gap: for (sql, column) in [
+        ("select k from (a join b on a.k = b.j) pivot (sum(x) for q in ('Q1')) as p", "k"),
+        ("select k from s pivot (sum(x) for q in ('Q1')) as p unpivot (v for n in (\"'Q1'\")) as u", "k"),
+        ("select \"'Q1_TOTAL'\" as y from s pivot (sum(x) as total for q in ('Q1')) as p", "y"),
+        ("select r from s pivot (sum(x) for q in ('Q1', 'Q2')) as p (r, a, b)", "r"),
     ] {
-        let catalog: &[(&str, &[&str])] =
-            &[("sales", &["region", "quarter", "amount"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
-        answered(catalog, sql, Value::Null, &["gap analysis_failed - -"]);
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
+        answered(catalog, sql, json!([column]), &["gap analysis_failed - -"]);
     };
     // DuckDB's PIVOT statement in a query.
     a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
