@@ -161,7 +161,7 @@ cases! {
         let sql = format!("select k, count(*) from s.t group by {grouping} having a > 0");
         assert!(checked(Snowflake, KAB, &sql).contains(&"E230".into()), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#566: src/answer.rs, a gap"]
+    #[ignore = "tobilg/polyglot#566: src/write.rs Write::outputs, which refuses two columns named alike"]
     polyglot_566: {
         let names_of = |sql| names(&analysis(Snowflake, KABI, sql));
         assert_eq!(names_of("select a * 2, upper(b), a, a from s.t"), ["A * 2", "UPPER(B)", "A", "A_1"]);
@@ -419,10 +419,113 @@ cases! {
         upstream(&analysis(TSQL, TU, "with [Été] as (select k from s.t) select k from été"), 0), ["s.t.k"]);
     // A pivot's output columns, one per value of its `IN`, are a query's to select (SQL
     // Server's PIVOT), not columns of its input.
-    #[ignore = "src/answer.rs, a gap"]
+    #[ignore = "src/answer.rs Answer::of_piece; nowhere yet beside a derived table's column list, refused by unlisted"]
     pivot_output_validation: {
         let sql = "select p.[2020] from (select k, y, a from s.t) as src pivot (sum(a) for y in ([2020], [2021])) as p";
         assert_eq!(checked(TSQL, &[("s.t", &["k", "y", "a"])], sql), [""; 0]);
+    };
+    // Snowflake's UNPIVOT: an alias in its `IN` names a value of its name column, as `jan AS
+    // january` gives `JANUARY`, and no column, so a column of that name stays a column.
+    #[ignore = "src/answer.rs Answer::of_piece, a gap"]
+    unpivot_value_alias: {
+        let found = names(&analysis(Snowflake, KAB, "select * from s.t unpivot (v for n in (a as k, b as x))"));
+        assert_eq!(found.iter().map(|name| name.to_lowercase()).collect::<Vec<_>>(), ["k", "n", "v"]);
+    };
+    // Snowflake reads an unquoted name in upper case, an unpivot's value column among them, so
+    // that `v`, read through a CTE over the unpivot, reads the columns that it lists.
+    #[ignore = "src/edge.rs Edge::of_reference, a gap"]
+    unpivot_columns_through_a_query: {
+        let sql = "with c as (select * from s.t unpivot (v for n in (k, a))) select v from c";
+        assert_eq!(upstream(&analysis(Snowflake, TU, sql), 0), ["s.t.a", "s.t.k"]);
+    };
+    // Snowflake's PIVOT adds an underscore and the alias of its aggregate to each value's text,
+    // inside its quotes: its example names `'2023_Q1_TOTAL'` the column of `'2023_Q1'` under
+    // `AS total`.
+    #[ignore = "src/workaround.rs misnamed_pivots, a gap"]
+    pivot_aggregate_alias: {
+        let found = names(&analysis(Snowflake, KAB, "select * from s.t pivot (sum(a) as total for b in ('x', 'y'))"));
+        assert_eq!(found.iter().map(|name| name.to_lowercase()).collect::<Vec<_>>(), ["k", "'x_total'", "'y_total'"]);
+    };
+    // Databricks's PIVOT and UNPIVOT follow a `table_reference`, which may be a join, and name
+    // their columns by an `IN` value's alias and by their name and value columns.
+    #[ignore = "src/workaround.rs unread_pivots, a gap"]
+    pivot_after_a_join: for (operator, columns) in
+        [("pivot (sum(x) for a in ('p' as p, 'q' as q))", ["p", "q"]), ("unpivot (v for n in (k, j))", ["n", "v"])]
+    {
+        let sql = format!("select * from s.t t join s.u u on t.k = u.j {operator}");
+        let found = names(&analysis(Databricks, &[("s.t", &["k", "a"]), ("s.u", &["j", "x"])], &sql));
+        assert!(columns.iter().all(|column| found.contains(&column.to_string())), "{sql}: {found:?}");
+    };
+    // A statement, generated, parses again (tobilg/polyglot#581 asks it of a string), one whose
+    // UNPIVOT follows a join among them, as Databricks's UNPIVOT, after a `table_reference`, may.
+    #[ignore = "nowhere yet: refused unparsed"]
+    unpivot_after_a_join_generated: {
+        let sql = "create view v as select * from s.t t join s.u u on t.k = u.j unpivot (w for n in (k, j))";
+        let generated = generate(&parse_one(sql, Databricks).expect("it parses"), Databricks).expect("it generates");
+        assert!(parse_one(&generated, Databricks).is_ok(), "{generated}");
+    };
+    // SQL Server's FROM: `<pivoted_table> ::= table_source PIVOT ...`, a `<joined_table>` and a
+    // pivoted table each being a `table_source`.
+    #[ignore = "nowhere yet: refused unparsed"]
+    tsql_pivots_parse: for sql in [
+        "select * from s.t t join s.u u on t.k = u.j pivot (sum(x) for a in ([1], [2])) as p",
+        "select * from (select k, y, a from s.t) as d pivot (sum(a) for y in ([1])) as p \
+         unpivot (w for n in ([1])) as u",
+    ] {
+        assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
+    };
+    // A pivot or an unpivot may read another, or a join (SQL Server's `<pivoted_table> ::=
+    // table_source PIVOT ...`, a pivoted and a joined table each being a `table_source`).
+    #[ignore = "src/workaround.rs unread_pivots, a gap"]
+    pivots_over_a_pivot_or_a_join: for (sql, read) in [
+        ("select w from s.t pivot (sum(a) for y in ([1], [2])) as p unpivot (w for n in ([1], [2])) as u",
+            ["s.t.a", "s.t.y"]),
+        ("select [1] as one from (s.t t join s.u u on t.k = u.j) pivot (sum(x) for y in ([1])) as p",
+            ["s.t.y", "s.u.x"]),
+    ] {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["k", "y", "a"]), ("s.u", &["j", "x"])];
+        assert_eq!(upstream(&analysis(TSQL, tables, sql), 0), read, "{sql}");
+    };
+    // A chain of pivots over a query reads that query's relation, a column that it lacks being an
+    // error, and a pivot over a join reads the join's relations. Handled by the fork, d451918.
+    pivot_input_scopes: {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["j", "x"])];
+        let chain = "select * from (select a, b as x, b as y, nope from s.t) \
+                     pivot (sum(a) for x in ('p')) pivot (max(nope) for y in ('p'))";
+        assert!(checked(Snowflake, tables, chain).contains(&"E201".into()));
+        let join = "select * from (s.t t join s.u u on t.k = u.j) pivot (sum(x) for a in ('p')) as p";
+        let read: Vec<String> = analysis(Snowflake, tables, join).relations.into_iter().map(|r| r.name).collect();
+        assert!(["s.t", "s.u"].iter().all(|relation| read.contains(&relation.to_string())), "{read:?}");
+    };
+    // DuckDB's PIVOT statement may stand in a query, as a CTE or a subquery (DuckDB's PIVOT).
+    #[ignore = "src/workaround.rs unread_pivots, a gap"]
+    duckdb_pivot_statement_in_a_query: {
+        let sql = "with p as (pivot s.t on a in (1, 2) using sum(k) group by b) select b from p";
+        assert_eq!(upstream(&analysis(DuckDB, KAB, sql), 0), ["s.t.b"]);
+    };
+    // Redshift's FROM: a table alias's column list names a pivot's columns, as it does those of any
+    // complex table reference; its examples of PIVOT give the columns that it groups by first.
+    #[ignore = "src/workaround.rs unread_pivots, a gap"]
+    pivot_column_list_hides_names: {
+        let sql = "select r from s.t pivot (sum(a) for b in ('x', 'y')) as p (r, x2, y2)";
+        assert_eq!(upstream(&analysis(Redshift, KAB, sql), 0), ["s.t.k"]);
+    };
+    // Redshift's FROM: `UNPIVOT expression AS value_alias [ AT attribute_alias ]`, the expression a
+    // `SUPER` value of a relation that the `FROM` names before it, as `UNPIVOT c.c_orders[0] AS val`.
+    #[ignore = "nowhere yet: refused invalid"]
+    redshift_super_unpivot: {
+        let sql = "select o.k, v from s.t o, unpivot o.items as v at a";
+        assert_eq!(checked(Redshift, &[("s.t", &["k", "items SUPER"])], sql), [""; 0]);
+    };
+    // Snowflake reads an unquoted name in upper case: `amount` names no column of a pivot of
+    // `s.t`, whose one such column is `"Amount"`, nor of one of a query of it.
+    #[ignore = "src/workaround.rs folded_through_pivots"]
+    pivot_columns_apart_by_case: for sql in [
+        "select p.amount from s.t pivot (sum(k) for b in ('x')) as p",
+        "select p.amount from (select k, b, \"Amount\" from s.t) pivot (sum(k) for b in ('x')) as p",
+    ] {
+        let found = analysis(Snowflake, &[("s.t", &["k", "b", "\"Amount\""])], sql).projections.remove(0).upstream;
+        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
     };
     // Under Snowflake `"s"` is the relation `s` and `s` the relation `S`: two relations.
     #[ignore = "src/answer.rs, a gap"]
