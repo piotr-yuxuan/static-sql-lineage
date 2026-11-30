@@ -13,10 +13,10 @@ use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
 use crate::edge::End;
 use crate::relation::{Name, RelationName};
-use crate::script::{blank, nestings, upper_words};
+use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes, sources,
-    star_listed,
+    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, nestings, query_of, relations_of, scopes,
+    sources, star_listed, upper_words,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
