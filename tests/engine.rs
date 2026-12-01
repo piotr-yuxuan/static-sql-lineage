@@ -575,6 +575,26 @@ cases! {
             assert_eq!(upstream(&analysis(Snowflake, TU, sql), 0), ["s.t.k"], "{sql}");
         }
     };
+    // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
+    // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
+    // under it, in the select list and in the `WHERE`. Handled by the fork, 246760c.
+    cte_under_a_pivot_is_no_source: {
+        let sql = "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0";
+        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
+        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
+        assert_eq!(upstream(&found, 0), ["s.t.k"]);
+    };
+    // An unpivot is the one source of the query around it (SQL Server's FROM: an `<unpivoted_table>`
+    // is a `table_source`): `k`, which it does not list, is read once, from the CTE under it, in the
+    // select list and in the `WHERE`. Handled by the fork, 246760c.
+    cte_under_an_unpivot_is_no_source: {
+        let sql = "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0";
+        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
+        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
+        assert_eq!(upstream(&found, 0), ["s.t.k"]);
+    };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
     #[ignore = "src/workaround.rs unlisted"]

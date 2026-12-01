@@ -212,6 +212,32 @@ cases! {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
         answered(catalog, sql, json!([column]), &["gap analysis_failed - -"]);
     };
+    // Over a CTE, a pivot reads the CTE alone, as it reads a relation (`edge.pivot-groups-and-derives`):
+    // the column that it groups by is copied, and decides the rows of the pivoted column, though a
+    // `WHERE`, an `ORDER BY` under `TOP` or a `HAVING` reads it too; a `GROUP BY` decides the rows of
+    // each output column; and a CTE read nowhere is a clause whose reach the analysis cannot place.
+    a_pivot_over_a_cte_copies_what_it_groups_by: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "y", "a"]), ("g", &["k", "z"])];
+        let (cte, pivot) = ("with c as (select k, y, a from s)", "from c pivot (sum(a) for y in ([1])) as p");
+        let copied = ["s.k -> t.k copy", "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive"];
+        traces_in("tsql", catalog, &format!("{cte} select k, [1] {pivot} where k > 0"), &copied);
+        traces_in("tsql", catalog, &format!("{cte} select top 3 k, [1] {pivot} order by k"), &copied);
+        traces_in("tsql", catalog, &format!("{cte} select k, [1] {pivot} group by k, [1] having k > 0"), &[
+            "s.a -> t.k rows", "s.k -> t.k copy", "s.y -> t.k rows",
+            "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive",
+        ]);
+        let beside = "with c as (select k, y, a from s), e as (select z from c join g on c.k = g.k)";
+        let unread = [&copied[..], &["gap unattributed_use - -"][..]].concat();
+        traces_in("tsql", catalog, &format!("{beside} select k, [1] {pivot}"), &unread);
+    };
+    // Over a CTE, an unpivot reads the CTE alone, as it reads a relation (`edge.unpivot-copies-values`):
+    // the column that it keeps is copied, and a `WHERE` on it decides the rows of each output column.
+    an_unpivot_over_a_cte_copies_what_it_keeps: traces_in("tsql", &[("s", &["k", "y", "a"])],
+        "with c as (select k, a, y from s) select k, n, v from c unpivot (v for n in (a, y)) as u where k > 0", &[
+        "s.a -> t.k rows", "s.k -> t.k copy", "s.y -> t.k rows",
+        "s.a -> t.n rows", "s.k -> t.n rows", "s.y -> t.n rows",
+        "s.a -> t.v copy", "s.k -> t.v rows", "s.y -> t.v copy",
+    ]);
     // DuckDB's PIVOT statement in a query.
     a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
         "with p as (pivot cities on year in (2000) using sum(population) group by country) select country from p",
