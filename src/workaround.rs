@@ -15,8 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes,
-    source_columns, sources, star_listed,
+    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scope_steps,
+    scopes, source_columns, sources, star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -634,4 +634,17 @@ pub fn listed_tables(query: &Expression) -> Vec<Gap> {
         Gap::of(GapReason::AnalysisFailed, None, "the engine reads a table's columns through its alias's column list")
     };
     query.dfs().filter(listed).map(gap).collect()
+}
+
+/// polyglot-sql keeps no place of a derived table of `VALUES`, whose query writes no name (row
+/// `values_step_place`): the offset of the last `VALUES` of `tokens` before the alias of the
+/// derived table at `path` among `scopes`, where its query is a `Values`, which opens it; none
+/// for another step, or one without an alias.
+pub fn unplaced_values(scopes: &[(String, &Scope, Option<Name>)], path: &str, tokens: &[Token]) -> Option<usize> {
+    let (parent, "derived", at) = scope_steps(path).last()? else { return None };
+    let (_, parent, _) = scopes.iter().find(|(other, ..)| other == parent)?;
+    let Expression::Values(_) = &parent.derived_table_scopes.get(at)?.expression else { return None };
+    let alias = Step::alias_identifier(parent, at)?.span?.start;
+    let before = &tokens[..tokens.partition_point(|token| token.span.start < alias)];
+    before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
 }

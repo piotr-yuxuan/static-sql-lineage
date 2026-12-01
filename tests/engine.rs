@@ -640,6 +640,14 @@ cases! {
         let found = analysis(TSQL, &[("s.t", &["k", "c VARCHAR"])], "select t.k from s.t t cross apply openjson(t.c) as l");
         assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::TableFunctionInput), "{:?}", uses(&found));
     };
+    // The derived table of `select v.id from (values (1, 'a')) as v (id, name)` stands at its
+    // `VALUES`, 1:19, the offset 18, as one of a `SELECT` stands at its `SELECT` (row `step_place`).
+    #[ignore = "src/workaround.rs unplaced_values"]
+    values_step_place: {
+        let sql = "select v.id from (values (1, 'a')) as v (id, name)";
+        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 18,"));
+    };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
     #[ignore = "src/workaround.rs unlisted"]
