@@ -7,7 +7,7 @@
 use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot};
 use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
+use polyglot_sql::{QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
@@ -485,6 +485,46 @@ pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> 
         }
     }
     ends
+}
+
+/// polyglot-sql drops a column of a pivot's aggregate that what the pivot reads lacks, where it
+/// reads a derived table or a CTE, though its validation reports `E201` at it, among `errors`;
+/// over a relation it gives the column as an unknown reference (row
+/// `pivot_input_lacks_a_column`). A gap, `unresolved_reference`, for each such column of a pivot
+/// of `query`, read from `sql`, on each of `outputs` named as a pivoted column, one that the
+/// pivot's `IN` names, whose projection in `analysis`, at its place in `order`, reads only
+/// resolved references, so that none gets a second gap where the engine gives one; one gap with
+/// no column where no output column is named as a pivoted column.
+pub fn dropped_through_pivots(
+    errors: &[ValidationError],
+    query: &Expression,
+    sql: &Sql,
+    analysis: &QueryAnalysis,
+    order: &[usize],
+    outputs: &[Name],
+) -> Vec<Gap> {
+    let mut gaps = Vec::new();
+    for node in query.dfs() {
+        let Expression::Pivot(pivot) = node else { continue };
+        let Some(pivoted) = pivoted_columns(pivot, sql) else { continue };
+        let lacked = pivot.expressions.iter().flat_map(Expression::dfs).find_map(|item| {
+            let Expression::Column(column) = item else { return None };
+            let start = column.name.span?.start;
+            errors.iter().any(|error| error.code == "E201" && error.start == Some(start)).then_some(&column.name.name)
+        });
+        let Some(lacked) = lacked else { continue };
+        let named: Vec<usize> = (0..outputs.len()).filter(|at| pivoted.contains(&Some(outputs[*at].clone()))).collect();
+        // A column whose projection reads an unresolved reference has the engine's gap already.
+        let columns = named.iter().filter_map(|at| {
+            let upstream = &analysis.projections[order[*at]].upstream;
+            let resolved = upstream.iter().all(|reference| reference.confidence == ReferenceConfidence::Resolved);
+            resolved.then_some(Some(outputs[*at].to_string()))
+        });
+        let none = named.is_empty().then_some(None);
+        let detail = format!("{lacked}, which what the PIVOT reads lacks, of its aggregate");
+        gaps.extend(columns.chain(none).map(|column| Gap::of(GapReason::UnresolvedReference, column, &*detail)));
+    }
+    gaps
 }
 
 /// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
