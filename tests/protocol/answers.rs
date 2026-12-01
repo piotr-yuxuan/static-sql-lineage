@@ -178,6 +178,21 @@ cases! {
         traces_in("tsql", catalog, "with c as (select a 'Total' from s) select TOTAL from c", &capitals);
         traces_in("tsql", catalog, "select x.total from (select a as 'Total' from s) as x", &total);
     };
+    // SQL Server reads `'<name>' = <expression>` in a select list, and `N'<name>'` of the same text,
+    // as `<expression> AS [<name>]` (its deprecated features: "String literals as column aliases"),
+    // and a string compared in a `WHERE` as a comparison.
+    tsql_a_string_before_its_expression_is_a_name: traces_in("tsql", &[("s", &["k", "y", "a"])],
+        "select k, 'Total' = a, N'it''s' = a + 1 from s where 'x' = k", &[
+        "s.k -> t.k copy", "s.a -> t.[Total] copy", "s.k -> t.[Total] rows", "s.a -> t.[it's] derive",
+        "s.k -> t.[it's] rows",
+    ]);
+    // Such a name in a CTE, which a `*` reads, and in a derived table, under a pivot whose aggregate
+    // reads it (the Edge entry's `edge.pivot-groups-and-derives`).
+    tsql_a_string_alias_in_a_cte_under_a_star: traces_in("tsql", &[("s", &["k", "y", "a"])],
+        "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
+    tsql_a_string_alias_under_a_pivot: traces_in("tsql", &[("s", &["k", "y", "a"])],
+        "select k, [1] from (select k, y, 'v' = a from s) as d pivot (sum(v) for y in ([1])) as p",
+        &["s.k -> t.k copy", "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive"]);
     // PostgreSQL 17.12 finds no relation `orders` beside `"Orders"`, and reads `"Orders"` exactly.
     postgresql_quoted_names_are_exact: {
         let catalog: &[(&str, &[&str])] = &[("\"Orders\"", &["\"OrderId\""])];
