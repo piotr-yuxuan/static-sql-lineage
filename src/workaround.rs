@@ -4,7 +4,7 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot};
 use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
@@ -428,11 +428,8 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let folded = |node: &Expression| {
         let columns = match node {
             Expression::Pivot(pivot) => {
-                let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else {
-                    return false;
-                };
-                let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
-                for_in.expressions.iter().map(of_value).collect()
+                let Some(columns) = pivoted_columns(pivot, sql) else { return false };
+                columns
             }
             Expression::Unpivot(unpivot) => vec![
                 Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
@@ -444,6 +441,15 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     };
     let gap = Gap::of(GapReason::AnalysisFailed, None, "the engine takes a name apart by case for a column of a pivot");
     query.dfs().any(folded).then_some(gap).into_iter().collect()
+}
+
+/// The columns that `pivot`, read from `sql`, names by its `IN`, each as
+/// [`Name::of_pivot_value`] names it, where it has one aggregate and one `IN`; none for another
+/// shape.
+fn pivoted_columns(pivot: &Pivot, sql: &Sql) -> Option<Vec<Option<Name>>> {
+    let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else { return None };
+    let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+    Some(for_in.expressions.iter().map(of_value).collect())
 }
 
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
