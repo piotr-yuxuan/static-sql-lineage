@@ -257,6 +257,7 @@ impl Answer {
             // A write whose pivot the engine misreads is not traced, its columns kept.
             .chain(workaround::unread_pivots(&query))
             .chain(workaround::misnamed_pivots(&query))
+            .chain(workaround::listed_tables(&query))
             .chain(workaround::folded_pivot_columns(&query, &sql))
             .collect();
         if !untraced.is_empty() {

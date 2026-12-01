@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::{answered, lacks, trace, trace_in, traces, traces_in};
+use super::{answered, lacks, outline, request_in, respond, trace, trace_in, traces, traces_in};
 
 /// The relations that the joins of these tests merge on `k`.
 const KEYED: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k", "c"])];
@@ -308,6 +308,15 @@ cases! {
             "s.k -> t.m rows", "s.k -> t.n rows", "gap unknown_relation generate_series -",
             "gap unresolved_reference - m", "gap unresolved_reference - n",
         ]);
+    };
+    // SQL's derived column list renames a table's columns under its alias, so that `x.b` is `s.a`,
+    // which the engine reads as `s.b`: a gap in place of a wrong edge, the columns kept beside it,
+    // as the Answer entry keeps them.
+    a_table_alias_with_a_column_list_is_a_gap: for dialect in ["snowflake", "postgresql"] {
+        let request = request_in(dialect, &[("s", &["a", "b"])], &[("t", "select x.b from s as x (b, a)")]);
+        let answer = &respond(&request)[0];
+        assert_eq!(answer["columns"], json!(["b"]), "{dialect}");
+        assert_eq!(outline(answer), ["gap analysis_failed - -"], "{dialect}");
     };
     // DuckDB's PIVOT statement in a query.
     a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
