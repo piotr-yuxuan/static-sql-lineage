@@ -624,3 +624,14 @@ fn table_function_calls(tree: &Expression) -> Vec<(String, Option<&Identifier>)>
     });
     calls.collect()
 }
+
+/// polyglot-sql reads a table through the list of columns after its alias as if the list
+/// renamed none (row `table_column_list_hides_names`): a gap, `analysis_failed`, for each table
+/// of `query` with such a list, so that the write is not traced.
+pub fn listed_tables(query: &Expression) -> Vec<Gap> {
+    let listed = |node: &&Expression| matches!(node, Expression::Table(table) if !table.column_aliases.is_empty());
+    let gap = |_| {
+        Gap::of(GapReason::AnalysisFailed, None, "the engine reads a table's columns through its alias's column list")
+    };
+    query.dfs().filter(listed).map(gap).collect()
+}

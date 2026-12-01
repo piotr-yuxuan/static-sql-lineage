@@ -318,15 +318,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
   means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
   columns, `-` for unknown". Class: a defect of the definition.
-- A column that a table's alias with a column list does not name, as `x.a` in
-  `select x.a from s as x (p, q)` with `s (a, b)`, gives the edge `s.a -> t.a`, where the
-  Answer entry gives a missing column's gap; and a name that the list gives is read as the
-  relation's own column of that name: a gap, `unresolved_reference`, where the relation has
-  none, as `x.p` there, in place of the edge `s.a -> t.p`, and a wrong edge where it has
-  one at another place, as `x.b` in `select x.b from s as x (b, a)`, which gives
-  `s.b -> t.b` where the Edge entry gives `s.a -> t.b`: polyglot-sql reads the relation's
-  own columns through the list, and its validation does not flag `x.a` (row
-  `table_column_list_hides_names`). Class: a defect of the code.
+- A table whose alias has a column list, as `s as x (b, a)`, gives an `analysis_failed` gap
+  and no edge, where the Edge entry traces the write: polyglot-sql reads the relation's own
+  columns through the list, and its validation does not flag a column that the list does
+  not name (row `table_column_list_hides_names`). Class: a defect of the code.
 - A table function in a `FROM` or a join, but one after `LATERAL` and Snowflake's
   `TABLE(...)`, which the engine reads, gives an `unknown_relation` gap that names it as the
   write spells it, and each output column that reads it an `unresolved_reference` gap,
