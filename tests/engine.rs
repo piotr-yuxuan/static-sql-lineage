@@ -565,7 +565,7 @@ cases! {
     // SQL's derived column list renames a table's columns under its alias too: `x` has `p` and
     // `q` alone, so `a` names no column of it, qualified or not, and `x.p` is `s.t`'s first
     // column, `k`, by position, as `x.a` is where the list is `(a, k)`.
-    #[ignore = "nowhere yet; src/edge.rs Edge::of_reference, a gap, for a listed name that the relation lacks"]
+    #[ignore = "src/workaround.rs listed_tables, a gap"]
     table_column_list_hides_names: {
         for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
             let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
