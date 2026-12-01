@@ -575,6 +575,14 @@ cases! {
             assert_eq!(upstream(&analysis(Snowflake, TU, sql), 0), ["s.t.k"], "{sql}");
         }
     };
+    // SQL Server reads a string before `=` in a select list as its column's alias, a form that
+    // its deprecated features list as "String literals as column aliases", `'string_alias' =
+    // expression`; `N'...'` is a national string of the same text.
+    #[ignore = "src/workaround.rs strings_aliased"]
+    tsql_string_alias_before_its_expression: for sql in ["select 'total' = a from t", "select N'total' = a from t"] {
+        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
+        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
+    };
     // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
     // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
     // under it, in the select list and in the `WHERE`. Handled by the fork, 246760c.

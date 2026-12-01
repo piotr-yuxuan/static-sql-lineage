@@ -4,7 +4,7 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal};
 use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
@@ -106,6 +106,22 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
             return item;
         }
         Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
+    };
+    select_items_rewritten(tree, statement, dialect, named)
+}
+
+/// T-SQL's alias written as a string before its expression, `'<name>' = <expression>` or
+/// `N'<name>' = <expression>` in a select list, which SQL Server reads as an alias of the
+/// string's text, a form that its documentation lists among deprecated features, and which
+/// polyglot-sql reads as a comparison (row `tsql_string_alias_before_its_expression`): `tree`,
+/// a piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
+/// itself where no item is one, as [`equals_aliased`] gives it.
+pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
+    let named = |item: Expression| {
+        let Expression::Eq(comparison) = &item else { return item };
+        let Expression::Literal(literal) = &comparison.left else { return item };
+        let (Literal::String(text) | Literal::NationalString(text)) = literal.as_ref() else { return item };
+        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), Identifier::quoted(text))))
     };
     select_items_rewritten(tree, statement, dialect, named)
 }
