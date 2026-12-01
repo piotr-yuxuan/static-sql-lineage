@@ -614,6 +614,32 @@ cases! {
         assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
         assert_eq!(upstream(&found, 0), ["s.t.k"]);
     };
+    // SQL Server's FROM takes `user_defined_function [ [ AS ] table_alias ]` as a table source, and
+    // PostgreSQL's a function call with an alias and its column list: the alias names the
+    // function's rows, so that a column that it qualifies is no unknown alias.
+    #[ignore = "src/workaround.rs unread_functions, without_function_columns, a gap"]
+    table_function_sources: for (dialect, sql) in
+        [(TSQL, "select f.k from dbo.udf() as f"), (PostgreSQL, "select g.n from generate_series(1, 3) as g (n)")]
+    {
+        assert!(!checked(dialect, T, sql).contains(&"E222".to_string()), "{sql}");
+    };
+    // SQL Server's FROM takes `user_defined_function` as `[ schema_name. ] function_name`, each part
+    // an identifier that brackets may delimit, a dot inside one included: the call keeps its name's
+    // parts, `dbo` and `my.udf`, or the span of `[dbo].[my.udf]`, from the offset 16 to 30, exclusive.
+    #[ignore = "src/workaround.rs unread_functions"]
+    function_name_parts: {
+        let found = parse_one("select f.k from [dbo].[my.udf](1) as f", TSQL).expect("it parses");
+        let call = found.dfs().find_map(|e| if let Expression::Function(c) = e { Some(c) } else { None }).expect("a call");
+        let parts: Vec<&str> = call.qualified_name.iter().map(|part| part.name.as_str()).collect();
+        assert!(parts == ["dbo", "my.udf"] || call.span.is_some_and(|span| span.start == 16 && span.end == 30), "{parts:?}");
+    };
+    // SQL Server's OPENJSON is a table-valued function, whose rows come from the JSON text that it
+    // takes: under `CROSS APPLY`, its argument is a table function's input, as `dbo.udf`'s is.
+    #[ignore = "nowhere yet: no rows edge from its argument"]
+    openjson_input: {
+        let found = analysis(TSQL, &[("s.t", &["k", "c VARCHAR"])], "select t.k from s.t t cross apply openjson(t.c) as l");
+        assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::TableFunctionInput), "{:?}", uses(&found));
+    };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.
     #[ignore = "src/workaround.rs unlisted"]
