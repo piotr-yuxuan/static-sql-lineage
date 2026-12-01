@@ -557,3 +557,70 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
     }
     gaps
 }
+
+/// polyglot-sql gives a function called as a source of a `FROM` or a join no source, but
+/// Snowflake's `TABLE` and `IDENTIFIER`, which it reads (row `table_function_sources`): a gap,
+/// `unknown_relation`, for each such function of `tree`, a piece's tree in `text`, the text of
+/// its statement, named as `text` spells it by its tokens under `dialect`, whatever their kind,
+/// whose texts are the engine's name's parts, ignoring case, joined by `.`, then the call's `(`:
+/// the last such run before the function's alias, else the first; by the engine's name where
+/// none is.
+pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> Vec<Gap> {
+    let calls = table_function_calls(tree);
+    let tokens = if calls.is_empty() { Vec::new() } else { dialect.tokens(text).unwrap_or_default() };
+    let chars: Vec<char> = text.chars().collect();
+    let spelled = |(name, alias): (String, Option<&Identifier>)| {
+        let (called, width) = (format!("{}(", name.to_lowercase()), 2 * name.split('.').count());
+        let end = alias.and_then(|alias| alias.span).map_or(chars.len(), |span| span.start);
+        let mut runs = tokens.windows(width).filter(|window| {
+            let spelt: String = window.iter().map(|token| token.text.to_lowercase()).collect();
+            window[width - 1].span.end <= end && spelt == called
+        });
+        let found = if alias.is_some() { runs.next_back() } else { runs.next() };
+        let Some(window) = found else { return name };
+        String::from_iter(&chars[window[0].span.start..window[width - 2].span.end])
+    };
+    let gap = |call| {
+        let mut gap = Gap::of(GapReason::UnknownRelation, None, "a table function, which the tool does not read");
+        gap.relation = Some(spelled(call));
+        gap
+    };
+    calls.into_iter().map(gap).collect()
+}
+
+/// The same fault: `errors`, of `query` read from `sql`, without each `E222` at a column that
+/// the alias of such a function qualifies, which would refuse the write (row
+/// `table_function_sources`).
+pub fn without_function_columns(errors: Vec<ValidationError>, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
+    // Each alias that reads as a name, so that a qualifier that does not matches none.
+    let named = |(_, alias): (String, Option<&Identifier>)| Name::of(alias?, &sql.chars, sql.dialect);
+    let aliases: Vec<Option<Name>> = table_function_calls(query).into_iter().filter_map(named).map(Some).collect();
+    let qualifiers = query.dfs().filter_map(|node| {
+        let Expression::Column(column) = node else { return None };
+        column.table.as_ref()
+    });
+    let qualified: Vec<Option<usize>> = qualifiers
+        .filter(|qualifier| aliases.contains(&Name::of(qualifier, &sql.chars, sql.dialect)))
+        .map(|qualifier| qualifier.span.map(|span| span.start))
+        .collect();
+    errors.into_iter().filter(|error| error.code != "E222" || !qualified.contains(&error.start)).collect()
+}
+
+/// The functions called as sources of a `FROM` or a join of `tree`, but Snowflake's `TABLE` and
+/// `IDENTIFIER`, each with its name as polyglot-sql joins its parts and its alias, if any.
+fn table_function_calls(tree: &Expression) -> Vec<(String, Option<&Identifier>)> {
+    let selects = tree.dfs().filter_map(Expression::as_select);
+    let calls = selects.flat_map(sources).filter_map(|(_, source)| {
+        let (call, alias) = match source {
+            Expression::Alias(alias) => (&alias.this, Some(&alias.alias)),
+            source => (source, None),
+        };
+        let name = match call {
+            Expression::Function(function) => function.name.clone(),
+            Expression::OpenJSON(_) => "OPENJSON".to_string(),
+            _ => return None,
+        };
+        (!["TABLE", "IDENTIFIER"].contains(&&*name.to_uppercase())).then_some((name, alias))
+    });
+    calls.collect()
+}

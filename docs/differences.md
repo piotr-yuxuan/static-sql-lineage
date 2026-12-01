@@ -327,6 +327,23 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `s.b -> t.b` where the Edge entry gives `s.a -> t.b`: polyglot-sql reads the relation's
   own columns through the list, and its validation does not flag `x.a` (row
   `table_column_list_hides_names`). Class: a defect of the code.
+- A table function in a `FROM` or a join, but one after `LATERAL` and Snowflake's
+  `TABLE(...)`, which the engine reads, gives an `unknown_relation` gap that names it as the
+  write spells it, and each output column that reads it an `unresolved_reference` gap,
+  where the Answer entry's `unknown_relation` speaks of a relation: the kernel models no
+  table function yet, and the tool reads neither its parameters, nor its body, nor the
+  columns that it returns; its arguments are read as the query's other expressions (row
+  `table_function_sources`). Class: an aspiration.
+- A table function whose name the tokens of the write before the call's `(` do not give
+  part by part, as `[dbo].[my.udf]`, whose quoted part holds a dot, is named by
+  polyglot-sql's joined name, its parts unquoted, and a function without an alias that the
+  statement writes twice is spelt as it first writes it, where `docs/protocol.md` gives a
+  gap's relation as the write's SQL spells it: polyglot-sql keeps no span of a function's
+  name, which the tool finds among the statement's tokens, the last run before the
+  function's alias, else the first. Class: a defect of the code.
+- Under `CROSS APPLY`, the argument of `OPENJSON` gives no `rows` edge, where the Edge
+  entry gives a lateral table function's input `rows`: polyglot-sql reports no use of it
+  (row `openjson_input`). Class: a defect of the code.
 - A pivot whose aggregate reads a column that what it reads lacks, over a derived table or
   a CTE, gives an `unresolved_reference` gap on each output column named as a pivoted
   column, one that its `IN` names, or one gap with no column where none is so named, where
