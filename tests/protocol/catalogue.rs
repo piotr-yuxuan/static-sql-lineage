@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::{answered, trace, traces, traces_in};
+use super::{answered, lacks, trace, trace_in, traces, traces_in};
 
 /// The relations that the joins of these tests merge on `k`.
 const KEYED: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k", "c"])];
@@ -265,6 +265,50 @@ cases! {
         "s.a -> t.n rows", "s.k -> t.n rows", "s.y -> t.n rows",
         "s.a -> t.v copy", "s.k -> t.v rows", "s.y -> t.v copy",
     ]);
+    // A table function in a `FROM` or a join (SQL Server's `user_defined_function [ [ AS ] table_alias ]`,
+    // its OPENJSON, DuckDB's and PostgreSQL's functions) is a relation that the catalog does not know:
+    // a gap that names it as the write spells it (`docs/protocol.md`), each column that reads it
+    // unresolved, the other columns' edges kept; under `CROSS APPLY` its argument decides the rows,
+    // as the Edge entry gives a lateral table function's input, but OPENJSON's (`docs/differences.md`).
+    a_table_function_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"])];
+        traces_in("tsql", catalog, "select s.k, f.k as v from s join [dbo].[udf](1) as f on f.k = s.k", &[
+            "s.k -> t.k copy", "s.k -> t.v rows", "gap unknown_relation [dbo].[udf] -",
+            "gap unresolved_reference - k", "gap unresolved_reference - v",
+        ]);
+        traces_in("tsql", catalog, "select s.k, f.v from s cross apply dbo.udf(s.x) as f", &[
+            "s.k -> t.k copy", "s.x -> t.k rows", "s.x -> t.v rows", "gap unknown_relation dbo.udf -",
+            "gap unresolved_reference - v",
+        ]);
+        traces_in("tsql", catalog, "select s.k from s cross apply [dbo].[udf](s.x)",
+            &["s.k -> t.k copy", "s.x -> t.k rows", "gap unknown_relation [dbo].[udf] -"]);
+        let openjson = "select s.k, l.id from s cross apply openjson(s.x) with (id int '$.id') as l";
+        let found = trace_in("tsql", catalog, openjson);
+        assert!(found.contains(&"gap unknown_relation openjson -".into()), "{found:?}");
+        lacks(&found, |line| line.starts_with("refused "));
+        for (dialect, sql, function, column) in [
+            ("duckdb", "select s.k, r.range from s join range(3) r on r.range = s.k", "range", "range"),
+            ("duckdb", "select s.k, r.range from s join range (3) r on r.range = s.k", "range", "range"),
+            ("postgresql", "select s.k, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k",
+                "generate_series", "n"),
+        ] {
+            assert_eq!(trace_in(dialect, catalog, sql), [
+                "s.k -> t.k copy".to_string(), format!("s.k -> t.{column} rows"),
+                format!("gap unknown_relation {function} -"), "gap unresolved_reference - k".to_string(),
+                format!("gap unresolved_reference - {column}"),
+            ], "{sql}");
+        }
+        traces_in("tsql", catalog,
+            "select s.k from s cross apply dbo.udf(s.x) as a cross apply [dbo].[udf](a.k) as b", &[
+            "s.k -> t.k copy", "s.x -> t.k rows", "gap unknown_relation [dbo].[udf] -",
+            "gap unknown_relation dbo.udf -", "gap unresolved_reference - k",
+        ]);
+        traces_in("postgresql", catalog,
+            "select GENERATE_SERIES(1, 2) as m, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k", &[
+            "s.k -> t.m rows", "s.k -> t.n rows", "gap unknown_relation generate_series -",
+            "gap unresolved_reference - m", "gap unresolved_reference - n",
+        ]);
+    };
     // DuckDB's PIVOT statement in a query.
     a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
         "with p as (pivot cities on year in (2000) using sum(population) group by country) select country from p",
