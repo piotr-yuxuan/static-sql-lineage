@@ -185,8 +185,9 @@ response to the request above:
   write's query, in the order of their places, those without one last; each a `kind`,
   `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
   as the write spells it, else `null`; and a `place`, `<line>:<column>` in the write's
-  `sql`: a CTE's name, else the `SELECT` that opens the step, or `null` where its own
-  scope writes no name, as `(select 1)`. A refused answer has none.
+  `sql`: a CTE's name, else the `SELECT` that opens the step, or the `VALUES` that opens a
+  derived table of `VALUES` with an alias, or `null` where its own scope writes no name, as
+  `(select 1)`. A refused answer has none.
 - `edges`: each a `parent` and a `child`, a `relation` and a `column` spelled as the
   catalog or the write that made them known spells them, the child's relation as the
   write's `target`; a `kind`, `copy`, `derive` or `rows`; and its `paths`, the routes

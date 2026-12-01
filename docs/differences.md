@@ -240,10 +240,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   which prints a shell's completion script, and `-`, which reads a request on standard
   input, both of which `Verb` holds with the four; and clap's own `help`. Class: an
   intended gap.
-- A step whose own scope writes no name, as `(select 1)`, has no place, `null`: it is
-  known by neither its name nor its place, only by its kind and its index among its
-  answer's steps, where the Write entry knows a step without a name by its place.
-  Class: an intended gap.
+- A step whose own scope writes no name, as `(select 1)`, but a derived table of `VALUES`
+  with an alias, placed at its `VALUES`, has no place, `null`: it is known by neither its
+  name nor its place, only by its kind and its index among its answer's steps, where the
+  Write entry knows a step without a name by its place. Class: an intended gap.
 - A hop through a key that an inner join's `USING` or `NATURAL` merges takes the kind of
   the engine's `COALESCE`, `derive`, where the Edge entry gives each key the kind of its
   join's side, `copy`; an outer join's key is its kept side's column, and a full join's
@@ -349,6 +349,15 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   it where no output column is so named. Over a derived table or a CTE, polyglot-sql drops
   the lacking column from its analysis of what the pivot reads (row
   `pivot_input_lacks_a_column`). Class: a defect of the code.
+- A derived table of `VALUES` whose rows hold another, as
+  `(values ((select max(n) from (values (1)) as z (n)))) as v (m)`, is placed at the inner
+  one's `VALUES`, where the Write entry gives each step its own place: the tool takes the
+  last `VALUES` before the alias (row `values_step_place`). Class: a defect of the code.
+- A derived table of `VALUES` without an alias whose rows read a column, as
+  `lateral (values (s.a))` in PostgreSQL, is placed at the `SELECT` around it, which does
+  not open it, where the Write entry gives each step its own place: the tool looks for the
+  `VALUES` back from the alias, and without one for a `SELECT` back from the first name
+  that the rows read (row `values_step_place`). Class: a defect of the code.
 - The item of `Name::of_pivot_value` among the Relation entry's operations says that it
   names a pivot's column as Snowflake does, where it also names a T-SQL pivot's column by
   its identifier, as SQL Server does. Proposed for the owner: "`Name::of_pivot_value`: the
