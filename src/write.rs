@@ -137,6 +137,12 @@ impl Step {
     /// its names, which tell apart two equal queries; two that write none are told apart by
     /// their order, their aliases' as their scopes'.
     pub fn alias(scope: &Scope, at: usize, sql: &[char], dialect: Dialect) -> Option<Name> {
+        Name::of(Step::alias_identifier(scope, at)?, sql, dialect)
+    }
+
+    /// The identifier of the alias of the derived table at `at` among those of `scope`, as
+    /// [`Step::alias`] finds it, with its offset in the SQL.
+    pub fn alias_identifier(scope: &Scope, at: usize) -> Option<&Identifier> {
         let query = &scope.derived_table_scopes[at].expression;
         let twins = scope.derived_table_scopes[..at].iter().filter(|other| same(&other.expression, query));
         let named = scope.sources.values().filter_map(|source| match &source.expression {
@@ -145,7 +151,7 @@ impl Step {
         });
         let mut named: Vec<_> = named.collect();
         named.sort_by_key(|alias| alias.span.map(|span| span.start));
-        Name::of(named.get(twins.count())?, sql, dialect)
+        named.get(twins.count()).copied()
     }
 
     /// `steps`, those of one or more pieces of a write, in the order of their places, those
