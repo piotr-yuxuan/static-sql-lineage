@@ -114,10 +114,10 @@ impl Piece {
 /// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
 /// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
 /// the write spells it; its place in the write's SQL, none where its own scope writes no
-/// name; the offset of that place, by which a script places it in its file; the path of
-/// its scope, as [`scopes`] writes it; and the names of its columns, as [`named`] gives
-/// them, none where a `*` leaves them unknown. A step that several pieces hold is equal in
-/// each.
+/// name, but a derived table of `VALUES` with an alias, placed at its `VALUES`; the offset of
+/// that place, by which a script places it in its file; the path of its scope, as [`scopes`]
+/// writes it; and the names of its columns, as [`named`] gives them, none where a `*` leaves
+/// them unknown. A step that several pieces hold is equal in each.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Step {
     pub kind: &'static str,
@@ -663,7 +663,8 @@ impl Reach {
     /// and a branch that is itself a set operation, a CTE placed at its name, any other
     /// step at the `SELECT` that opens it, the nearest before the first column, alias or
     /// relation name that its own scope, or its first branch's, writes, not inside
-    /// parentheses that close before that name; each with its columns, as [`named`] gives
+    /// parentheses that close before that name, else, a derived table of `VALUES`, as
+    /// [`workaround::unplaced_values`] places it; each with its columns, as [`named`] gives
     /// them under the CTEs that its scope sees.
     pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>) -> Reach {
         let (chars, dialect, root) = (&sql.chars[..], sql.dialect, build_scope(query));
@@ -685,6 +686,8 @@ impl Reach {
             });
             found.next().map(|token| token.span.start)
         };
+        let stated = tree.as_ref().map(|(statement, root)| scopes(root, &statement.chars, dialect));
+        let listed = stated.unwrap_or_else(|| all.clone());
         let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
             let kinds =
                 [("ctes", "cte"), ("derived", "derived_table"), ("subqueries", "subquery"), ("branches", "branch")];
@@ -698,14 +701,17 @@ impl Reach {
                 Expression::Subquery(subquery) => &subquery.this,
                 query => query,
             };
-            let at = if kind == "cte" { first_name(&scope.expression) } else { first_name(written).and_then(opens) };
+            let at = if kind == "cte" {
+                first_name(&scope.expression)
+            } else {
+                first_name(written).and_then(opens).or(workaround::unplaced_values(&listed, &path, &tokens))
+            };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
             let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), statement);
             let (place, columns) = (at.map(|at| Place::at(&starts, at).to_string()), columns.unwrap_or_default());
             Some(Step { kind, name, place, at, scope: path, columns })
         };
-        let stated = tree.as_ref().map(|(statement, root)| scopes(root, &statement.chars, dialect));
-        let steps = Step::merged(stated.unwrap_or_else(|| all.clone()).into_iter().filter_map(step).collect());
+        let steps = Step::merged(listed.iter().cloned().filter_map(step).collect());
         let relations = Write::relations(&all, sql, query);
         let limited = |select: &Select| {
             select.limit.is_some() || select.offset.is_some() || select.fetch.is_some() || select.top.is_some()
@@ -1157,7 +1163,7 @@ pub fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(Strin
 
 /// The steps of `path`, a scope's path as [`scopes`] writes it, each its kind and its
 /// index, after the path up to it.
-fn scope_steps(path: &str) -> impl Iterator<Item = (&str, &str, usize)> {
+pub fn scope_steps(path: &str) -> impl Iterator<Item = (&str, &str, usize)> {
     let steps = path.match_indices('.').map(move |(at, _)| (&path[..at], path[at + 1..].split(['[', ']'])));
     steps.filter_map(|(prefix, mut step)| Some((prefix, step.next()?, step.next()?.parse().ok()?)))
 }
