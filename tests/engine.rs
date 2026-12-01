@@ -583,6 +583,17 @@ cases! {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
         assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
     };
+    // A pivot reads only its input (SQL Server's PIVOT: its aggregate's column is a column of the
+    // table source): a column that a derived table or a CTE lacks names nothing, as one that a
+    // relation lacks.
+    #[ignore = "src/workaround.rs dropped_through_pivots, a gap"]
+    pivot_input_lacks_a_column: for sql in [
+        "select k, [1] from (select k, y from s.t) as d pivot (sum(a) for y in ([1])) as p",
+        "with c as (select k, y from s.t) select k, [1] from c pivot (sum(a) for y in ([1])) as p",
+    ] {
+        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql).projections.remove(1).upstream;
+        assert!(found.iter().any(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
     // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
     // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
     // under it, in the select list and in the `WHERE`. Handled by the fork, 246760c.

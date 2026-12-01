@@ -212,6 +212,33 @@ cases! {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
         answered(catalog, sql, json!([column]), &["gap analysis_failed - -"]);
     };
+    // A pivot reads its input alone (SQL Server's PIVOT): a column of its aggregate that a derived
+    // table, a CTE, through a renamed or a computed `FOR` column, or a relation lacks resolves to
+    // nothing known, a gap on the pivoted column (the Answer entry), its other edges kept.
+    a_pivot_whose_input_lacks_its_aggregates_column_is_a_gap: {
+        let lacked = ["s.k -> t.k copy", "s.k -> t.[1] rows", "s.y -> t.[1] derive", "gap unresolved_reference - [1]"];
+        for sql in [
+            "select k, [1] from (select k, y from s) as d pivot (sum(a) for y in ([1])) as p",
+            "with d as (select k, y from s) select k, [1] from d pivot (sum(a) for y in ([1])) as p",
+            "select k, [1] from (select k, y as w from s) as d pivot (sum(a) for w in ([1])) as p",
+            "with d as (select k, y + 0 as w from s) select k, [1] from d pivot (sum(a) for w in ([1])) as p",
+            "select k, [1] from s pivot (sum(a) for y in ([1])) as p",
+        ] {
+            traces_in("tsql", &[("s", &["k", "y"])], sql, &lacked);
+        }
+        let lacked = lacked.map(|line| line.replace("[1]", "\"'x'\""));
+        for sql in [
+            "select k, \"'x'\" from (select k, y from s) d pivot (sum(a) for y in ('x')) p",
+            "with d as (select k, y from s) select k, \"'x'\" from d pivot (sum(a) for y in ('x')) p",
+        ] {
+            traces(&[("s", &["k", "y"])], sql, &lacked.each_ref().map(String::as_str));
+        }
+    };
+    // Where the pivoted column is renamed in the output, no output column bears its name: one gap
+    // with no column (`docs/differences.md`).
+    a_pivoted_column_renamed_in_the_output_is_a_gap_without_a_column: traces_in("tsql", &[("s", &["k", "y"])],
+        "select k, [1] as one from (select k, y from s) as d pivot (sum(a) for y in ([1])) as p",
+        &["s.k -> t.k copy", "s.k -> t.one rows", "s.y -> t.one derive", "gap unresolved_reference - -"]);
     // Over a CTE, a pivot reads the CTE alone, as it reads a relation (`edge.pivot-groups-and-derives`):
     // the column that it groups by is copied, and decides the rows of the pivoted column, though a
     // `WHERE`, an `ORDER BY` under `TOP` or a `HAVING` reads it too; a `GROUP BY` decides the rows of

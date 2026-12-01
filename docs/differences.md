@@ -327,3 +327,18 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `s.b -> t.b` where the Edge entry gives `s.a -> t.b`: polyglot-sql reads the relation's
   own columns through the list, and its validation does not flag `x.a` (row
   `table_column_list_hides_names`). Class: a defect of the code.
+- A pivot whose aggregate reads a column that what it reads lacks, over a derived table or
+  a CTE, gives an `unresolved_reference` gap on each output column named as a pivoted
+  column, one that its `IN` names, or one gap with no column where none is so named, where
+  the Answer entry gives the gap to each output column that reads the lacking column: one
+  that reads a pivoted column under another name, beside one so named, gets none of its
+  own; one so named that reads another relation's column of that name gets one too many;
+  and over a relation, where the engine gives the gap, one gap with no column comes beside
+  it where no output column is so named. Over a derived table or a CTE, polyglot-sql drops
+  the lacking column from its analysis of what the pivot reads (row
+  `pivot_input_lacks_a_column`). Class: a defect of the code.
+- The item of `Name::of_pivot_value` among the Relation entry's operations says that it
+  names a pivot's column as Snowflake does, where it also names a T-SQL pivot's column by
+  its identifier, as SQL Server does. Proposed for the owner: "`Name::of_pivot_value`: the
+  name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
+  by its identifier in T-SQL." Class: a defect of the definition.
