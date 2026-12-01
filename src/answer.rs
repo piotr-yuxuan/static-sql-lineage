@@ -229,9 +229,9 @@ impl Answer {
         let unlisted = workaround::unlisted(&checked.errors, &query);
         // A column that a relation lacks, `E201`, is a gap, which its reference gives, but in a
         // write that holds a derived table's column list.
-        let errors: Vec<String> = (checked.errors.into_iter())
+        let errors: Vec<String> = (checked.errors.iter())
             .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
-            .map(|error| error.message)
+            .map(|error| error.message.clone())
             .chain(unlisted)
             .collect();
         if !errors.is_empty() {
@@ -307,6 +307,7 @@ impl Answer {
         if query.dfs().filter(starred).count() > counted {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
+        gaps.extend(workaround::dropped_through_pivots(&checked.errors, &query, &sql, &analysis, &order, &outputs));
         let children = End::of_columns(target, &outputs);
         let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
