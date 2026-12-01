@@ -99,9 +99,6 @@ pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&s
 /// `<name>` a column of one part and no variable, which `@` opens; `tree` itself where no
 /// item is one. A piece so rewritten is read from its generated text, as a view's is.
 pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
-    if dialect != Dialect::Tsql {
-        return tree;
-    }
     let named = |item: Expression| {
         let Expression::Eq(comparison) = &item else { return item };
         let Expression::Column(column) = &comparison.left else { return item };
@@ -110,10 +107,24 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
         }
         Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
     };
+    select_items_rewritten(tree, statement, dialect, named)
+}
+
+/// `tree`, a piece's, or else `statement`, with each item of each select list as `rewrite`
+/// gives it, in T-SQL; `tree` itself where no item changes, and in any other dialect.
+fn select_items_rewritten(
+    tree: Option<Expression>,
+    statement: &Expression,
+    dialect: Dialect,
+    rewrite: impl Fn(Expression) -> Expression,
+) -> Option<Expression> {
+    if dialect != Dialect::Tsql {
+        return tree;
+    }
     let original = tree.clone().unwrap_or_else(|| statement.clone());
     let rewritten = transform_all(original.clone(), &|expression| match expression {
         Expression::Select(mut select) => {
-            select.expressions = select.expressions.into_iter().map(named).collect();
+            select.expressions = select.expressions.into_iter().map(&rewrite).collect();
             Ok(Expression::Select(select))
         }
         expression => Ok(expression),
