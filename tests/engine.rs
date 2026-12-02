@@ -565,7 +565,7 @@ cases! {
     // SQL's derived column list renames a table's columns under its alias too: `x` has `p` and
     // `q` alone, so `a` names no column of it, qualified or not, and `x.p` is `s.t`'s first
     // column, `k`, by position, as `x.a` is where the list is `(a, k)`.
-    #[ignore = "nowhere yet; src/edge.rs Edge::of_reference, a gap, for a listed name that the relation lacks"]
+    #[ignore = "src/workaround.rs listed_tables, a gap"]
     table_column_list_hides_names: {
         for sql in ["select x.a from s.t as x (p, q)", "select a from s.t as x (p, q)"] {
             let found = analysis(Snowflake, TU, sql).projections.remove(0).upstream;
@@ -574,6 +574,79 @@ cases! {
         for sql in ["select x.p from s.t as x (p, q)", "select x.a from s.t as x (a, k)"] {
             assert_eq!(upstream(&analysis(Snowflake, TU, sql), 0), ["s.t.k"], "{sql}");
         }
+    };
+    // SQL Server reads a string before `=` in a select list as its column's alias, a form that
+    // its deprecated features list as "String literals as column aliases", `'string_alias' =
+    // expression`; `N'...'` is a national string of the same text.
+    #[ignore = "src/workaround.rs strings_aliased"]
+    tsql_string_alias_before_its_expression: for sql in ["select 'total' = a from t", "select N'total' = a from t"] {
+        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
+        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
+    };
+    // A pivot reads only its input (SQL Server's PIVOT: its aggregate's column is a column of the
+    // table source): a column that a derived table or a CTE lacks names nothing, as one that a
+    // relation lacks.
+    #[ignore = "src/workaround.rs dropped_through_pivots, a gap"]
+    pivot_input_lacks_a_column: for sql in [
+        "select k, [1] from (select k, y from s.t) as d pivot (sum(a) for y in ([1])) as p",
+        "with c as (select k, y from s.t) select k, [1] from c pivot (sum(a) for y in ([1])) as p",
+    ] {
+        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql).projections.remove(1).upstream;
+        assert!(found.iter().any(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
+    // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
+    // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
+    // under it, in the select list and in the `WHERE`. Handled by the fork, 246760c.
+    cte_under_a_pivot_is_no_source: {
+        let sql = "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0";
+        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
+        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
+        assert_eq!(upstream(&found, 0), ["s.t.k"]);
+    };
+    // An unpivot is the one source of the query around it (SQL Server's FROM: an `<unpivoted_table>`
+    // is a `table_source`): `k`, which it does not list, is read once, from the CTE under it, in the
+    // select list and in the `WHERE`. Handled by the fork, 246760c.
+    cte_under_an_unpivot_is_no_source: {
+        let sql = "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0";
+        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
+        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
+        assert_eq!(upstream(&found, 0), ["s.t.k"]);
+    };
+    // SQL Server's FROM takes `user_defined_function [ [ AS ] table_alias ]` as a table source, and
+    // PostgreSQL's a function call with an alias and its column list: the alias names the
+    // function's rows, so that a column that it qualifies is no unknown alias.
+    #[ignore = "src/workaround.rs unread_functions, without_function_columns, a gap"]
+    table_function_sources: for (dialect, sql) in
+        [(TSQL, "select f.k from dbo.udf() as f"), (PostgreSQL, "select g.n from generate_series(1, 3) as g (n)")]
+    {
+        assert!(!checked(dialect, T, sql).contains(&"E222".to_string()), "{sql}");
+    };
+    // SQL Server's FROM takes `user_defined_function` as `[ schema_name. ] function_name`, each part
+    // an identifier that brackets may delimit, a dot inside one included: the call keeps its name's
+    // parts, `dbo` and `my.udf`, or the span of `[dbo].[my.udf]`, from the offset 16 to 30, exclusive.
+    #[ignore = "src/workaround.rs unread_functions"]
+    function_name_parts: {
+        let found = parse_one("select f.k from [dbo].[my.udf](1) as f", TSQL).expect("it parses");
+        let call = found.dfs().find_map(|e| if let Expression::Function(c) = e { Some(c) } else { None }).expect("a call");
+        let parts: Vec<&str> = call.qualified_name.iter().map(|part| part.name.as_str()).collect();
+        assert!(parts == ["dbo", "my.udf"] || call.span.is_some_and(|span| span.start == 16 && span.end == 30), "{parts:?}");
+    };
+    // SQL Server's OPENJSON is a table-valued function, whose rows come from the JSON text that it
+    // takes: under `CROSS APPLY`, its argument is a table function's input, as `dbo.udf`'s is.
+    #[ignore = "nowhere yet: no rows edge from its argument"]
+    openjson_input: {
+        let found = analysis(TSQL, &[("s.t", &["k", "c VARCHAR"])], "select t.k from s.t t cross apply openjson(t.c) as l");
+        assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::TableFunctionInput), "{:?}", uses(&found));
+    };
+    // The derived table of `select v.id from (values (1, 'a')) as v (id, name)` stands at its
+    // `VALUES`, 1:19, the offset 18, as one of a `SELECT` stands at its `SELECT` (row `step_place`).
+    #[ignore = "src/workaround.rs unplaced_values"]
+    values_step_place: {
+        let sql = "select v.id from (values (1, 'a')) as v (id, name)";
+        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 18,"));
     };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
     // `d` has `x` and `y` alone, so `a` names no column of it, qualified or not.

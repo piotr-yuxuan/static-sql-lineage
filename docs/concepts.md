@@ -157,6 +157,7 @@ have. A reject scenario names an answer that must not be given.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
   - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
+  - `Step::alias_identifier`: the identifier of a derived table's alias, a step's, with its offset in the SQL.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
   and `s` with the column `x`; two writes in this order,
   `insert into t (a) select x from s` and `create view u as select a, b from t`: the
@@ -484,6 +485,11 @@ why. Only the owner adds a line, through a plan.
   written, a line each, where a function that both call would add three.
 - The catalogs of `case` and `merge` in `tests/protocol/cases.rs`, each built from
   `RELATIONS`: one line each, shorter than a function.
+- `Write::relations`'s reading of `IDENTIFIER` and `workaround::table_function_calls`:
+  both walk the items of a select's `FROM` and joins (`sources`) for a function under its
+  alias, but the first names a relation by its one string and stays, where the second
+  leaves `IDENTIFIER` and `TABLE` out, takes `OPENJSON`, keeps the alias, and goes once
+  polyglot-sql resolves a table function (R26).
 
 ## Not yet modelled
 

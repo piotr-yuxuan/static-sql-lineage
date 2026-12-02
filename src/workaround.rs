@@ -4,10 +4,10 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot, Select};
 use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{QueryAnalysis, Token, TokenType, ValidationError};
+use polyglot_sql::{QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
@@ -15,8 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scopes,
-    source_columns, sources, star_listed,
+    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scope_steps,
+    scopes, source_columns, sources, star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -99,9 +99,6 @@ pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&s
 /// `<name>` a column of one part and no variable, which `@` opens; `tree` itself where no
 /// item is one. A piece so rewritten is read from its generated text, as a view's is.
 pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
-    if dialect != Dialect::Tsql {
-        return tree;
-    }
     let named = |item: Expression| {
         let Expression::Eq(comparison) = &item else { return item };
         let Expression::Column(column) = &comparison.left else { return item };
@@ -110,10 +107,40 @@ pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect:
         }
         Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
     };
+    select_items_rewritten(tree, statement, dialect, named)
+}
+
+/// T-SQL's alias written as a string before its expression, `'<name>' = <expression>` or
+/// `N'<name>' = <expression>` in a select list, which SQL Server reads as an alias of the
+/// string's text, a form that its documentation lists among deprecated features, and which
+/// polyglot-sql reads as a comparison (row `tsql_string_alias_before_its_expression`): `tree`,
+/// a piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
+/// itself where no item is one, as [`equals_aliased`] gives it.
+pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
+    let named = |item: Expression| {
+        let Expression::Eq(comparison) = &item else { return item };
+        let Expression::Literal(literal) = &comparison.left else { return item };
+        let (Literal::String(text) | Literal::NationalString(text)) = literal.as_ref() else { return item };
+        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), Identifier::quoted(text))))
+    };
+    select_items_rewritten(tree, statement, dialect, named)
+}
+
+/// `tree`, a piece's, or else `statement`, with each item of each select list as `rewrite`
+/// gives it, in T-SQL; `tree` itself where no item changes, and in any other dialect.
+fn select_items_rewritten(
+    tree: Option<Expression>,
+    statement: &Expression,
+    dialect: Dialect,
+    rewrite: impl Fn(Expression) -> Expression,
+) -> Option<Expression> {
+    if dialect != Dialect::Tsql {
+        return tree;
+    }
     let original = tree.clone().unwrap_or_else(|| statement.clone());
     let rewritten = transform_all(original.clone(), &|expression| match expression {
         Expression::Select(mut select) => {
-            select.expressions = select.expressions.into_iter().map(named).collect();
+            select.expressions = select.expressions.into_iter().map(&rewrite).collect();
             Ok(Expression::Select(select))
         }
         expression => Ok(expression),
@@ -401,11 +428,8 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let folded = |node: &Expression| {
         let columns = match node {
             Expression::Pivot(pivot) => {
-                let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else {
-                    return false;
-                };
-                let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
-                for_in.expressions.iter().map(of_value).collect()
+                let Some(columns) = pivoted_columns(pivot, sql) else { return false };
+                columns
             }
             Expression::Unpivot(unpivot) => vec![
                 Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
@@ -417,6 +441,15 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     };
     let gap = Gap::of(GapReason::AnalysisFailed, None, "the engine takes a name apart by case for a column of a pivot");
     query.dfs().any(folded).then_some(gap).into_iter().collect()
+}
+
+/// The columns that `pivot`, read from `sql`, names by its `IN`, each as
+/// [`Name::of_pivot_value`] names it, where it has one aggregate and one `IN`; none for another
+/// shape.
+fn pivoted_columns(pivot: &Pivot, sql: &Sql) -> Option<Vec<Option<Name>>> {
+    let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else { return None };
+    let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+    Some(for_in.expressions.iter().map(of_value).collect())
 }
 
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
@@ -454,6 +487,46 @@ pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> 
     ends
 }
 
+/// polyglot-sql drops a column of a pivot's aggregate that what the pivot reads lacks, where it
+/// reads a derived table or a CTE, though its validation reports `E201` at it, among `errors`;
+/// over a relation it gives the column as an unknown reference (row
+/// `pivot_input_lacks_a_column`). A gap, `unresolved_reference`, for each such column of a pivot
+/// of `query`, read from `sql`, on each of `outputs` named as a pivoted column, one that the
+/// pivot's `IN` names, whose projection in `analysis`, at its place in `order`, reads only
+/// resolved references, so that none gets a second gap where the engine gives one; one gap with
+/// no column where no output column is named as a pivoted column.
+pub fn dropped_through_pivots(
+    errors: &[ValidationError],
+    query: &Expression,
+    sql: &Sql,
+    analysis: &QueryAnalysis,
+    order: &[usize],
+    outputs: &[Name],
+) -> Vec<Gap> {
+    let mut gaps = Vec::new();
+    for expression in query.dfs() {
+        let Expression::Pivot(pivot) = expression else { continue };
+        let Some(pivoted) = pivoted_columns(pivot, sql) else { continue };
+        let lacked = pivot.expressions.iter().flat_map(Expression::dfs).find_map(|item| {
+            let Expression::Column(column) = item else { return None };
+            let start = column.name.span?.start;
+            errors.iter().any(|error| error.code == "E201" && error.start == Some(start)).then_some(&column.name.name)
+        });
+        let Some(lacked) = lacked else { continue };
+        let named: Vec<usize> = (0..outputs.len()).filter(|at| pivoted.contains(&Some(outputs[*at].clone()))).collect();
+        // A column whose projection reads an unresolved reference has the engine's gap already.
+        let columns = named.iter().filter_map(|at| {
+            let upstream = &analysis.projections[order[*at]].upstream;
+            let resolved = upstream.iter().all(|reference| reference.confidence == ReferenceConfidence::Resolved);
+            resolved.then_some(Some(outputs[*at].to_string()))
+        });
+        let none = named.is_empty().then_some(None);
+        let detail = format!("{lacked}, which what the PIVOT reads lacks, of its aggregate");
+        gaps.extend(columns.chain(none).map(|column| Gap::of(GapReason::UnresolvedReference, column, &*detail)));
+    }
+    gaps
+}
+
 /// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
 /// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
@@ -483,4 +556,104 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
         }
     }
     gaps
+}
+
+/// polyglot-sql resolves nothing for a function called as an item of a `FROM` or a join, but
+/// Snowflake's `TABLE` and `IDENTIFIER`, which it reads (row `table_function_sources`): a gap,
+/// `unknown_relation`, for each such function of `tree`, a piece's tree in `text`, the text of
+/// its statement, named as `text` spells it by its tokens under `dialect`, whatever their kind,
+/// whose texts are the engine's name's parts, ignoring case, joined by `.`, then the call's `(`:
+/// the last such run before the function's alias, else the first; by the engine's name where
+/// none is.
+pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> Vec<Gap> {
+    let calls: Vec<_> = tree.dfs().filter_map(Expression::as_select).flat_map(table_function_calls).collect();
+    let tokens = if calls.is_empty() { Vec::new() } else { dialect.tokens(text).unwrap_or_default() };
+    let chars: Vec<char> = text.chars().collect();
+    let spelled = |(name, alias): (String, Option<&Identifier>)| {
+        let (called, width) = (format!("{}(", name.to_lowercase()), 2 * name.split('.').count());
+        let end = alias.and_then(|alias| alias.span).map_or(chars.len(), |span| span.start);
+        let mut runs = tokens.windows(width).filter(|window| {
+            let spelt: String = window.iter().map(|token| token.text.to_lowercase()).collect();
+            window[width - 1].span.end <= end && spelt == called
+        });
+        let found = if alias.is_some() { runs.next_back() } else { runs.next() };
+        let Some(window) = found else { return name };
+        String::from_iter(&chars[window[0].span.start..window[width - 2].span.end])
+    };
+    let gap = |call| {
+        let mut gap = Gap::of(GapReason::UnknownRelation, None, "a table function, which the tool does not read");
+        gap.relation = Some(spelled(call));
+        gap
+    };
+    calls.into_iter().map(gap).collect()
+}
+
+/// The same fault: `errors`, of `query` read from `sql`, without each `E222` at a column that
+/// the alias of such a function qualifies, the function a source of the column's own query or
+/// of a query that holds it but a CTE, which would refuse the write (row
+/// `table_function_sources`).
+pub fn without_function_columns(errors: Vec<ValidationError>, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
+    // Each alias that reads as a name, so that a qualifier that does not matches none.
+    let named = |(_, alias): (String, Option<&Identifier>)| Name::of(alias?, &sql.chars, sql.dialect);
+    let mut qualified = Vec::new();
+    for holder in query.dfs() {
+        let Some(select) = holder.as_select() else { continue };
+        let aliases: Vec<_> = table_function_calls(select).into_iter().filter_map(named).map(Some).collect();
+        if aliases.is_empty() {
+            continue;
+        }
+        // The columns of the query whose sources the functions are, and of the queries that it
+        // holds, but its CTEs, which are the statement's and do not see its sources.
+        let seeing = Expression::Select(Box::new(Select { with: None, ..select.clone() }));
+        for expression in seeing.dfs() {
+            let Expression::Column(column) = expression else { continue };
+            let Some(qualifier) = &column.table else { continue };
+            if aliases.contains(&Name::of(qualifier, &sql.chars, sql.dialect)) {
+                qualified.push(qualifier.span.map(|span| span.start));
+            }
+        }
+    }
+    errors.into_iter().filter(|error| error.code != "E222" || !qualified.contains(&error.start)).collect()
+}
+
+/// The functions called as sources of a `FROM` or a join of `select`, but Snowflake's `TABLE`
+/// and `IDENTIFIER`, each with its name as polyglot-sql joins its parts and its alias, if any.
+fn table_function_calls(select: &Select) -> Vec<(String, Option<&Identifier>)> {
+    let calls = sources(select).filter_map(|(_, source)| {
+        let (call, alias) = match source {
+            Expression::Alias(alias) => (&alias.this, Some(&alias.alias)),
+            source => (source, None),
+        };
+        let name = match call {
+            Expression::Function(function) => function.name.clone(),
+            Expression::OpenJSON(_) => "OPENJSON".to_string(),
+            _ => return None,
+        };
+        (!["TABLE", "IDENTIFIER"].contains(&&*name.to_uppercase())).then_some((name, alias))
+    });
+    calls.collect()
+}
+
+/// polyglot-sql reads a table through the list of columns after its alias as if the list
+/// renamed none (row `table_column_list_hides_names`): a gap, `analysis_failed`, for each table
+/// of `query` with such a list, so that the write is not traced.
+pub fn listed_tables(query: &Expression) -> Vec<Gap> {
+    let listed = |item: &&Expression| matches!(item, Expression::Table(table) if !table.column_aliases.is_empty());
+    let gap = |_| {
+        Gap::of(GapReason::AnalysisFailed, None, "the engine reads a table's columns through its alias's column list")
+    };
+    query.dfs().filter(listed).map(gap).collect()
+}
+
+/// polyglot-sql keeps no place of a derived table of `VALUES` (row `values_step_place`), and a
+/// name that its rows read lies inside the `SELECT` around it: the offset of the last `VALUES`
+/// of `tokens` before the alias of the derived table at `path` among `scopes`, where its query
+/// is a `Values`, which opens it; none for another step, or one without an alias.
+pub fn unplaced_values(scopes: &[(String, &Scope, Option<Name>)], path: &str, tokens: &[Token]) -> Option<usize> {
+    let (parent, "derived", at) = scope_steps(path).last()? else { return None };
+    let (_, parent, _) = scopes.iter().find(|(other, ..)| other == parent)?;
+    let Expression::Values(_) = &parent.derived_table_scopes.get(at)?.expression else { return None };
+    let alias = Step::alias_identifier(parent, at)?.span?.start;
+    let before = &tokens[..tokens.partition_point(|token| token.span.start < alias)];
+    before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
 }

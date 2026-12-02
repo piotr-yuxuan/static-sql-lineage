@@ -227,9 +227,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   statement is skipped. Class: an aspiration.
 - In T-SQL, a statement that holds a national string with a quote in it, such as
   `N'it''s'`, is refused `unparsed` once it is generated into a piece, through protocol 1
-  as through the commands, where the Write entry reads it: polyglot-sql generates the
-  string as `N'it's'`, which does not parse again (#581). A bare query, which is not
-  generated, is read. Class: a defect of the code.
+  as through the commands, where the Write entry reads it, but one before `=` in a select
+  list, which names its column: polyglot-sql generates the string as `N'it's'`, which does
+  not parse again (#581). A bare query is read, but one that an alias before `=` rewrites,
+  which is generated. Class: a defect of the code.
 - A key of `USING` that the relation joined after a comma lacks, as `b` in
   `select a.k from a, b join c using (k)` where `a` has `k`, gives no gap, where the
   Answer entry gives a missing column's: the tool checks the key against all that the
@@ -240,10 +241,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   which prints a shell's completion script, and `-`, which reads a request on standard
   input, both of which `Verb` holds with the four; and clap's own `help`. Class: an
   intended gap.
-- A step whose own scope writes no name, as `(select 1)`, has no place, `null`: it is
-  known by neither its name nor its place, only by its kind and its index among its
-  answer's steps, where the Write entry knows a step without a name by its place.
-  Class: an intended gap.
+- A step whose own scope writes no name, as `(select 1)`, but a derived table of `VALUES`
+  with an alias, placed at its `VALUES`, has no place, `null`: it is known by neither its
+  name nor its place, only by its kind and its index among its answer's steps, where the
+  Write entry knows a step without a name by its place. Class: an intended gap.
 - A hop through a key that an inner join's `USING` or `NATURAL` merges takes the kind of
   the engine's `COALESCE`, `derive`, where the Edge entry gives each key the kind of its
   join's side, `copy`; an outer join's key is its kept side's column, and a full join's
@@ -318,12 +319,63 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
   means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
   columns, `-` for unknown". Class: a defect of the definition.
-- A column that a table's alias with a column list does not name, as `x.a` in
-  `select x.a from s as x (p, q)` with `s (a, b)`, gives the edge `s.a -> t.a`, where the
-  Answer entry gives a missing column's gap; and a name that the list gives is read as the
-  relation's own column of that name: a gap, `unresolved_reference`, where the relation has
-  none, as `x.p` there, in place of the edge `s.a -> t.p`, and a wrong edge where it has
-  one at another place, as `x.b` in `select x.b from s as x (b, a)`, which gives
-  `s.b -> t.b` where the Edge entry gives `s.a -> t.b`: polyglot-sql reads the relation's
-  own columns through the list, and its validation does not flag `x.a` (row
-  `table_column_list_hides_names`). Class: a defect of the code.
+- A table whose alias has a column list, as `s as x (b, a)`, gives an `analysis_failed` gap
+  and no edge, where the Edge entry traces the write: polyglot-sql reads the relation's own
+  columns through the list, and its validation does not flag a column that the list does
+  not name (row `table_column_list_hides_names`). Class: a defect of the code.
+- A table function in a `FROM` or a join, but one after `LATERAL` and Snowflake's
+  `TABLE(...)`, which the engine reads, gives an `unknown_relation` gap that names it as the
+  write spells it, and each output column that reads it an `unresolved_reference` gap,
+  where the Answer entry's `unknown_relation` speaks of a relation: the kernel models no
+  table function yet, and the tool reads neither its parameters, nor its body, nor the
+  columns that it returns; its arguments are read as the query's other expressions (row
+  `table_function_sources`). Class: an aspiration.
+- A column that a table function's alias qualifies in a derived table beside the function
+  among the sources of its query that no `APPLY` or `LATERAL` joins after it, as `f.k` in
+  `select d.k from (select f.k as k from s) as d cross apply dbo.udf(d.k) as f`, is taken
+  as a column of the function, and the write is answered, where the Answer entry refuses a
+  write not valid against the catalog: SQL shows the alias to the query whose `FROM` holds
+  the function, to its subqueries and to what `APPLY` or `LATERAL` joins after it, and the
+  tool drops the engine's error at each column that the alias qualifies in that query or
+  in a query that it holds, but its CTEs (row `table_function_sources`). Class: a defect
+  of the code.
+- A table function whose name the tokens of the write before the call's `(` do not give
+  part by part, as `[dbo].[my.udf]`, whose quoted part holds a dot, is named by
+  polyglot-sql's joined name, its parts unquoted, and a function without an alias that the
+  statement writes twice is spelt as it first writes it, where `docs/protocol.md` gives a
+  gap's relation as the write's SQL spells it: polyglot-sql keeps no span of a function's
+  name, which the tool finds among the statement's tokens, the last run before the
+  function's alias, else the first. Class: a defect of the code.
+- Under `CROSS APPLY`, the argument of `OPENJSON` gives no `rows` edge, where the Edge
+  entry gives a lateral table function's input `rows`: polyglot-sql reports no use of it
+  (row `openjson_input`). Class: a defect of the code.
+- A pivot whose aggregate reads a column that what it reads lacks, over a derived table or
+  a CTE, gives an `unresolved_reference` gap on each output column named as a pivoted
+  column, one that its `IN` names, or one gap with no column where none is so named, where
+  the Answer entry gives the gap to each output column that reads the lacking column: one
+  that reads a pivoted column under another name, beside one so named, gets none of its
+  own; one so named that reads another relation's column of that name gets one too many;
+  and over a relation, where the engine gives the gap, one gap with no column comes beside
+  it where no output column is so named. Over a derived table or a CTE, polyglot-sql drops
+  the lacking column from its analysis of what the pivot reads (row
+  `pivot_input_lacks_a_column`). Class: a defect of the code.
+- A derived table of `VALUES` whose rows hold another, as
+  `(values ((select max(n) from (values (1)) as z (n)))) as v (m)`, is placed at the inner
+  one's `VALUES`, where the Write entry gives each step its own place: the tool takes the
+  last `VALUES` before the alias (row `values_step_place`). Class: a defect of the code.
+- A derived table of `VALUES` without an alias whose rows read a column, as
+  `lateral (values (s.a))` in PostgreSQL, is placed at the `SELECT` around it, which does
+  not open it, where the Write entry gives each step its own place: the tool looks for the
+  `VALUES` back from the alias, and without one for a `SELECT` back from the first name
+  that the rows read (row `values_step_place`). Class: a defect of the code.
+- The item of `Name::of_pivot_value` among the Relation entry's operations says that it
+  names a pivot's column as Snowflake does, where it also names a T-SQL pivot's column by
+  its identifier, as SQL Server does. Proposed for the owner: "`Name::of_pivot_value`: the
+  name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
+  by its identifier in T-SQL." Class: a defect of the definition.
+- In T-SQL, the column that a string before `=` names in a select list, as `'Total' = a`,
+  is spelt as the dialect quotes an identifier, `[Total]`, a `]` in the string doubled,
+  where the Relation entry names a column that a write defines as its query writes it,
+  and `docs/protocol.md` spells an edge's column as the write that made it known spells
+  it: a string is no name, and SQL Server names the column by the string's text. Class:
+  an intended gap.
