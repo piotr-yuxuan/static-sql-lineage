@@ -485,6 +485,11 @@ why. Only the owner adds a line, through a plan.
   written, a line each, where a function that both call would add three.
 - The catalogs of `case` and `merge` in `tests/protocol/cases.rs`, each built from
   `RELATIONS`: one line each, shorter than a function.
+- `Write::relations`'s reading of `IDENTIFIER` and `workaround::table_function_calls`:
+  both walk the items of a select's `FROM` and joins (`sources`) for a function under its
+  alias, but the first names a relation by its one string and stays, where the second
+  leaves `IDENTIFIER` and `TABLE` out, takes `OPENJSON`, keeps the alias, and goes once
+  polyglot-sql resolves a table function (R26).
 
 ## Not yet modelled
 
