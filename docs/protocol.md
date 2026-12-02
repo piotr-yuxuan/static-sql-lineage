@@ -185,8 +185,9 @@ response to the request above:
   write's query, in the order of their places, those without one last; each a `kind`,
   `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
   as the write spells it, else `null`; and a `place`, `<line>:<column>` in the write's
-  `sql`: a CTE's name, else the `SELECT` that opens the step, or `null` where its own
-  scope writes no name, as `(select 1)`. A refused answer has none.
+  `sql`: a CTE's name, else the `SELECT` that opens the step, or the `VALUES` that opens a
+  derived table of `VALUES` with an alias, or `null` where its own scope writes no name, as
+  `(select 1)`. A refused answer has none.
 - `edges`: each a `parent` and a `child`, a `relation` and a `column` spelled as the
   catalog or the write that made them known spells them, the child's relation as the
   write's `target`; a `kind`, `copy`, `derive` or `rows`; and its `paths`, the routes
@@ -212,10 +213,12 @@ response to the request above:
   ```
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
-  `unattributed_use` or `analysis_failed`; the `relation` it concerns, as the write's
-  SQL spells it, or `null`; the output `column` it concerns, or a column that a
-  contribute statement names and its target lacks, or `null`; and a `detail`, text for a
-  person, which this contract does not fix. Ordered by these four fields.
+  `unattributed_use` or `analysis_failed`; the `relation` it concerns, or the table
+  function that an `unknown_relation` gap names, as the write's SQL spells it, a table
+  function by the engine's name where `docs/differences.md` says so, or `null`; the
+  output `column` it concerns, or a column that a contribute statement names and its
+  target lacks, or `null`; and a `detail`, text for a person, which this contract does
+  not fix. Ordered by these four fields.
 - `refusal`: `null`, or a `reason` and a `detail`. The reasons: `unparsed`, not one
   statement under the dialect; `not_a_query`, neither a query nor a statement that this
   build reads as a write, such as `INSERT ... VALUES`; `other_target`, a statement

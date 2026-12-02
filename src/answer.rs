@@ -60,7 +60,8 @@ impl fmt::Display for Answer {
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Gap {
     pub reason: GapReason,
-    /// The relation it concerns, as the write's SQL spells it.
+    /// The relation it concerns, or the table function that an `unknown_relation` gap names, as
+    /// the write's SQL spells it.
     pub relation: Option<String>,
     /// The output column it concerns, as the write's SQL spells it.
     pub column: Option<String>,
@@ -223,15 +224,17 @@ impl Answer {
         let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")
             .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
+        let checked = workaround::without_function_columns(checked.errors, &query, &sql);
+        gaps.extend(workaround::unread_functions(tree.unwrap_or((piece.text.as_str(), &query)), dialect));
         let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
         let through = workaround::folded_through_pivots(&query, &sql);
-        let folded = [workaround::folded(&checked.errors, &query, &sql), keys, natural, through].concat();
-        let unlisted = workaround::unlisted(&checked.errors, &query);
+        let folded = [workaround::folded(&checked, &query, &sql), keys, natural, through].concat();
+        let unlisted = workaround::unlisted(&checked, &query);
         // A column that a relation lacks, `E201`, is a gap, which its reference gives, but in a
         // write that holds a derived table's column list.
-        let errors: Vec<String> = (checked.errors.into_iter())
+        let errors: Vec<String> = (checked.iter())
             .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
-            .map(|error| error.message)
+            .map(|error| error.message.clone())
             .chain(unlisted)
             .collect();
         if !errors.is_empty() {
@@ -255,6 +258,7 @@ impl Answer {
             // A write whose pivot the engine misreads is not traced, its columns kept.
             .chain(workaround::unread_pivots(&query))
             .chain(workaround::misnamed_pivots(&query))
+            .chain(workaround::listed_tables(&query))
             .chain(workaround::folded_pivot_columns(&query, &sql))
             .collect();
         if !untraced.is_empty() {
@@ -307,6 +311,7 @@ impl Answer {
         if query.dfs().filter(starred).count() > counted {
             gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
         }
+        gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
         let children = End::of_columns(target, &outputs);
         let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);

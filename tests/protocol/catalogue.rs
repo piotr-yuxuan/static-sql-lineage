@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::{answered, trace, traces, traces_in};
+use super::{answered, lacks, outline, request_in, respond, trace, trace_in, traces, traces_in};
 
 /// The relations that the joins of these tests merge on `k`.
 const KEYED: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k", "c"])];
@@ -211,6 +211,129 @@ cases! {
     ] {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
         answered(catalog, sql, json!([column]), &["gap analysis_failed - -"]);
+    };
+    // A pivot reads its input alone (SQL Server's PIVOT): a column of its aggregate that a derived
+    // table, a CTE, through a renamed or a computed `FOR` column, or a relation lacks resolves to
+    // nothing known, a gap on the pivoted column (the Answer entry), its other edges kept.
+    a_pivot_whose_input_lacks_its_aggregates_column_is_a_gap: {
+        let lacked = ["s.k -> t.k copy", "s.k -> t.[1] rows", "s.y -> t.[1] derive", "gap unresolved_reference - [1]"];
+        for sql in [
+            "select k, [1] from (select k, y from s) as d pivot (sum(a) for y in ([1])) as p",
+            "with d as (select k, y from s) select k, [1] from d pivot (sum(a) for y in ([1])) as p",
+            "select k, [1] from (select k, y as w from s) as d pivot (sum(a) for w in ([1])) as p",
+            "with d as (select k, y + 0 as w from s) select k, [1] from d pivot (sum(a) for w in ([1])) as p",
+            "select k, [1] from s pivot (sum(a) for y in ([1])) as p",
+        ] {
+            traces_in("tsql", &[("s", &["k", "y"])], sql, &lacked);
+        }
+        let lacked = lacked.map(|line| line.replace("[1]", "\"'x'\""));
+        for sql in [
+            "select k, \"'x'\" from (select k, y from s) d pivot (sum(a) for y in ('x')) p",
+            "with d as (select k, y from s) select k, \"'x'\" from d pivot (sum(a) for y in ('x')) p",
+        ] {
+            traces(&[("s", &["k", "y"])], sql, &lacked.each_ref().map(String::as_str));
+        }
+    };
+    // Where the pivoted column is renamed in the output, no output column bears its name: one gap
+    // with no column (`docs/differences.md`).
+    a_pivoted_column_renamed_in_the_output_is_a_gap_without_a_column: traces_in("tsql", &[("s", &["k", "y"])],
+        "select k, [1] as one from (select k, y from s) as d pivot (sum(a) for y in ([1])) as p",
+        &["s.k -> t.k copy", "s.k -> t.one rows", "s.y -> t.one derive", "gap unresolved_reference - -"]);
+    // Over a CTE, a pivot reads the CTE alone, as it reads a relation (`edge.pivot-groups-and-derives`):
+    // the column that it groups by is copied, and decides the rows of the pivoted column, though a
+    // `WHERE`, an `ORDER BY` under `TOP` or a `HAVING` reads it too; a `GROUP BY` decides the rows of
+    // each output column; and a clause of a CTE read nowhere is a clause whose reach the analysis
+    // cannot place.
+    a_pivot_over_a_cte_copies_what_it_groups_by: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "y", "a"]), ("g", &["k", "z"])];
+        let (cte, pivot) = ("with c as (select k, y, a from s)", "from c pivot (sum(a) for y in ([1])) as p");
+        let copied = ["s.k -> t.k copy", "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive"];
+        traces_in("tsql", catalog, &format!("{cte} select k, [1] {pivot} where k > 0"), &copied);
+        traces_in("tsql", catalog, &format!("{cte} select top 3 k, [1] {pivot} order by k"), &copied);
+        traces_in("tsql", catalog, &format!("{cte} select k, [1] {pivot} group by k, [1] having k > 0"), &[
+            "s.a -> t.k rows", "s.k -> t.k copy", "s.y -> t.k rows",
+            "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive",
+        ]);
+        let beside = "with c as (select k, y, a from s), e as (select z from c join g on c.k = g.k)";
+        let unread = [&copied[..], &["gap unattributed_use - -"][..]].concat();
+        traces_in("tsql", catalog, &format!("{beside} select k, [1] {pivot}"), &unread);
+    };
+    // Over a CTE, an unpivot reads the CTE alone, as it reads a relation (`edge.unpivot-copies-values`):
+    // the column that it keeps is copied, and a `WHERE` on it decides the rows of each output column.
+    an_unpivot_over_a_cte_copies_what_it_keeps: traces_in("tsql", &[("s", &["k", "y", "a"])],
+        "with c as (select k, a, y from s) select k, n, v from c unpivot (v for n in (a, y)) as u where k > 0", &[
+        "s.a -> t.k rows", "s.k -> t.k copy", "s.y -> t.k rows",
+        "s.a -> t.n rows", "s.k -> t.n rows", "s.y -> t.n rows",
+        "s.a -> t.v copy", "s.k -> t.v rows", "s.y -> t.v copy",
+    ]);
+    // A table function in a `FROM` or a join (SQL Server's `user_defined_function [ [ AS ] table_alias ]`,
+    // its OPENJSON, DuckDB's and PostgreSQL's functions) is a gap, `unknown_relation`, as for a relation
+    // that the catalog lacks, which names it as the write spells it (`docs/protocol.md`; Q12 (a) of
+    // 2026-12-01), each column that reads it unresolved, the other columns' edges kept; under `CROSS APPLY`
+    // its argument decides the rows, as the Edge entry gives a lateral table function's input, but
+    // OPENJSON's (`docs/differences.md`).
+    a_table_function_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"])];
+        traces_in("tsql", catalog, "select s.k, f.k as v from s join [dbo].[udf](1) as f on f.k = s.k", &[
+            "s.k -> t.k copy", "s.k -> t.v rows", "gap unknown_relation [dbo].[udf] -",
+            "gap unresolved_reference - k", "gap unresolved_reference - v",
+        ]);
+        traces_in("tsql", catalog, "select s.k, f.v from s cross apply dbo.udf(s.x) as f", &[
+            "s.k -> t.k copy", "s.x -> t.k rows", "s.x -> t.v rows", "gap unknown_relation dbo.udf -",
+            "gap unresolved_reference - v",
+        ]);
+        traces_in("tsql", catalog, "select s.k from s cross apply [dbo].[udf](s.x)",
+            &["s.k -> t.k copy", "s.x -> t.k rows", "gap unknown_relation [dbo].[udf] -"]);
+        let openjson = "select s.k, l.id from s cross apply openjson(s.x) with (id int '$.id') as l";
+        let found = trace_in("tsql", catalog, openjson);
+        assert!(found.contains(&"gap unknown_relation openjson -".into()), "{found:?}");
+        lacks(&found, |line| line.starts_with("refused "));
+        for (dialect, sql, function, column) in [
+            ("duckdb", "select s.k, r.range from s join range(3) r on r.range = s.k", "range", "range"),
+            ("duckdb", "select s.k, r.range from s join range (3) r on r.range = s.k", "range", "range"),
+            ("postgresql", "select s.k, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k",
+                "generate_series", "n"),
+        ] {
+            assert_eq!(trace_in(dialect, catalog, sql), [
+                "s.k -> t.k copy".to_string(), format!("s.k -> t.{column} rows"),
+                format!("gap unknown_relation {function} -"), "gap unresolved_reference - k".to_string(),
+                format!("gap unresolved_reference - {column}"),
+            ], "{sql}");
+        }
+        traces_in("tsql", catalog,
+            "select s.k from s cross apply dbo.udf(s.x) as a cross apply [dbo].[udf](a.k) as b", &[
+            "s.k -> t.k copy", "s.x -> t.k rows", "gap unknown_relation [dbo].[udf] -",
+            "gap unknown_relation dbo.udf -", "gap unresolved_reference - k",
+        ]);
+        traces_in("postgresql", catalog,
+            "select GENERATE_SERIES(1, 2) as m, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k", &[
+            "s.k -> t.m rows", "s.k -> t.n rows", "gap unknown_relation generate_series -",
+            "gap unresolved_reference - m", "gap unresolved_reference - n",
+        ]);
+        // SQL shows a function's alias to the query whose `FROM` holds the function, to its subqueries
+        // and to what `APPLY` or `LATERAL` joins after it: a column that the alias qualifies elsewhere,
+        // as in a query around it or in a CTE of its statement, is not valid against the catalog, the
+        // Answer entry's refusal `invalid`.
+        for (dialect, sql) in [
+            ("tsql", "select f.k from (select s.k from s cross apply dbo.udf(s.x) as f) as d"),
+            ("tsql", "with c as (select s.k from s cross apply dbo.udf(s.x) as f) select f.k from c"),
+            ("postgresql", "select g.n from (select s.k from s join generate_series(1, 3) as g (n) on true) as d"),
+            ("tsql", "with c as (select f.k as k from s) select c.k from c cross apply dbo.udf(c.k) as f"),
+            ("tsql", "with c as (select f.k as k from s) select s.k from s cross apply dbo.udf(s.x) as f"),
+            ("postgresql", "with c as (select g.n as n from s) select c.n from c join generate_series(1, 3) as g (n) on true"),
+            ("postgresql", "with c as (select g.n from s) select s.k from s join generate_series(1, 3) as g (n) on true"),
+        ] {
+            traces_in(dialect, catalog, sql, &["refused invalid"]);
+        }
+    };
+    // SQL's derived column list renames a table's columns under its alias, so that `x.b` is `s.a`,
+    // which the engine reads as `s.b`: a gap in place of a wrong edge, the columns kept beside it,
+    // as the Answer entry keeps them.
+    a_table_alias_with_a_column_list_is_a_gap: for dialect in ["snowflake", "postgresql"] {
+        let request = request_in(dialect, &[("s", &["a", "b"])], &[("t", "select x.b from s as x (b, a)")]);
+        let answer = &respond(&request)[0];
+        assert_eq!(answer["columns"], json!(["b"]), "{dialect}");
+        assert_eq!(outline(answer), ["gap analysis_failed - -"], "{dialect}");
     };
     // DuckDB's PIVOT statement in a query.
     a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
