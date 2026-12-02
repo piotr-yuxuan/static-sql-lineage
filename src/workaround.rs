@@ -645,10 +645,10 @@ pub fn listed_tables(query: &Expression) -> Vec<Gap> {
     query.dfs().filter(listed).map(gap).collect()
 }
 
-/// polyglot-sql keeps no place of a derived table of `VALUES`, whose query writes no name (row
-/// `values_step_place`): the offset of the last `VALUES` of `tokens` before the alias of the
-/// derived table at `path` among `scopes`, where its query is a `Values`, which opens it; none
-/// for another step, or one without an alias.
+/// polyglot-sql keeps no place of a derived table of `VALUES` (row `values_step_place`), and a
+/// name that its rows read lies inside the `SELECT` around it: the offset of the last `VALUES`
+/// of `tokens` before the alias of the derived table at `path` among `scopes`, where its query
+/// is a `Values`, which opens it; none for another step, or one without an alias.
 pub fn unplaced_values(scopes: &[(String, &Scope, Option<Name>)], path: &str, tokens: &[Token]) -> Option<usize> {
     let (parent, "derived", at) = scope_steps(path).last()? else { return None };
     let (_, parent, _) = scopes.iter().find(|(other, ..)| other == parent)?;

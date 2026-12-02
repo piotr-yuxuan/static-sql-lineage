@@ -660,12 +660,12 @@ impl Reach {
     /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
     /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
     /// path for path, else from its own scopes: each scope but the root, a table function's
-    /// and a branch that is itself a set operation, a CTE placed at its name, any other
-    /// step at the `SELECT` that opens it, the nearest before the first column, alias or
-    /// relation name that its own scope, or its first branch's, writes, not inside
-    /// parentheses that close before that name, else, a derived table of `VALUES`, as
-    /// [`workaround::unplaced_values`] places it; each with its columns, as [`named`] gives
-    /// them under the CTEs that its scope sees.
+    /// and a branch that is itself a set operation, a CTE placed at its name, a derived table
+    /// of `VALUES` with an alias as [`workaround::unplaced_values`] places it, any other step
+    /// at the `SELECT` that opens it, the nearest before the first column, alias or relation
+    /// name that its own scope, or its first branch's, writes, not inside parentheses that
+    /// close before that name; each with its columns, as [`named`] gives them under the CTEs
+    /// that its scope sees.
     pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>) -> Reach {
         let (chars, dialect, root) = (&sql.chars[..], sql.dialect, build_scope(query));
         let all = scopes(&root, chars, dialect);
@@ -704,7 +704,7 @@ impl Reach {
             let at = if kind == "cte" {
                 first_name(&scope.expression)
             } else {
-                first_name(written).and_then(opens).or(workaround::unplaced_values(&listed, &path, &tokens))
+                workaround::unplaced_values(&listed, &path, &tokens).or(first_name(written).and_then(opens))
             };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
             let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), statement);
