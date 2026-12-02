@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{outline, request, respond, trace, trace_in, traces, traces_in};
+use super::{outline, request, request_in, respond, trace, trace_in, traces, traces_in};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -102,13 +102,17 @@ cases! {
         ["derived_table x -", "derived_table y -"]);
     // A derived table of `VALUES` with an alias stands at its `VALUES`, as one of a `SELECT` at its
     // `SELECT` (`docs/protocol.md`, `steps`), and twins each at its own, as the Write entry places each
-    // step; the view's query starts at the offset 17.
+    // step, whether its rows read a column, as T-SQL's `CROSS APPLY` of one does, or not; the view's
+    // query starts at the offset 17.
     a_derived_table_of_values_is_placed: {
         let placed = |query| stepped(&[("s", &["id"])], query).remove(0);
         assert_eq!(placed("select v.id from (values (1, 'a')) as v (id, name)"), ["derived_table v 1:36"]);
         assert_eq!(placed("select s.id from s, (values (1)) x, (values (1)) y"), [
             "derived_table x 1:39", "derived_table y 1:55",
         ]);
+        let applied = "create view t as select v.x from s cross apply (values (s.a), (s.b)) as v (x)";
+        let step = &respond(&request_in("tsql", &[("s", &["a", "b"])], &[("t", applied)]))[0]["steps"];
+        assert_eq!(step, &json!([{"kind": "derived_table", "name": "v", "place": "1:49"}]));
     };
     twin_subqueries_of_two_columns_are_two_steps: assert_eq!(
         stepped(&[("s", &["a"]), ("u", &["k"])],
