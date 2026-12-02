@@ -574,6 +574,141 @@ fn commands_give_json_on_request() {
     assert_eq!(outline, expected);
 }
 
+/// The items of a command's JSON, as *The commands' formats* of `docs/protocol.md` lists
+/// them: each element of each field that holds a list, and the value of each other field
+/// that is not `null`, the fields in the order of their names, each as `{"<name>": <value>}`,
+/// its name the field's less a final `s`.
+fn items(json: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut fields: Vec<_> = json.as_object().expect("a command's JSON is an object").iter().collect();
+    fields.sort_by_key(|(name, _)| name.as_str());
+    let mut found = Vec::new();
+    for (name, field) in fields.into_iter().filter(|(_, field)| !field.is_null()) {
+        let name = name.strip_suffix('s').unwrap_or(name);
+        let elements = field.as_array().cloned().unwrap_or_else(|| vec![field.clone()]);
+        found.extend(elements.into_iter().map(|element| json!({ name: element })));
+    }
+    found
+}
+
+/// The headings of a walk's CSV, as *The commands' formats* gives them.
+const WALK_HEADINGS: &str = "item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,value";
+
+/// A script of tables alone: no write, so that `lineage` lists nothing.
+const TABLES: &str = "tests/scripts/tsql/01-tables.sql";
+
+#[test]
+fn json_is_a_format() {
+    let (vtop, id) = (["--dialect", "tsql", "dbo.vTop.Total"], view(5));
+    let commands: [&[&str]; 5] = [
+        &["graph", "--dialect", "tsql"],
+        &[&["trace"], &vtop[..]].concat(),
+        &[&["uses"], &vtop[..]].concat(),
+        &["outline", "--dialect", "tsql", &id],
+        &["lineage", "--dialect", "tsql"],
+    ];
+    for arguments in commands {
+        let given = |format: &[&str]| stdout(&[arguments, format, &[LINEAGE]].concat());
+        assert_eq!(given(&["--json"]), given(&["--format", "json"]), "{arguments:?}");
+        assert_usage_error(&command(&[arguments, &["--json", "--format", "json", LINEAGE]].concat()), "--format");
+    }
+}
+
+#[test]
+fn json_lines_are_the_items_of_the_json() {
+    // The walk's `column` comes first; `graph`'s count skipped, with no finding here, first too.
+    let (trace, graph) = (["trace", "--dialect", "tsql", "dbo.vTop.Total"], ["graph", "--dialect", "tsql"]);
+    for (arguments, first) in [(&trace[..], "column"), (&graph[..], "skipped")] {
+        let given = |format: &str| stdout(&[arguments, &["--format", format, LINEAGE]].concat());
+        let json: serde_json::Value = serde_json::from_str(&given("json")).expect("the output is JSON");
+        let printed = given("jsonl");
+        assert!(printed.ends_with('\n') && !printed.ends_with("\n\n"), "{printed:?}");
+        let found: Vec<serde_json::Value> =
+            (printed.lines()).map(|line| serde_json::from_str(line).expect("a line of JSON")).collect();
+        assert_eq!(found, items(&json), "{arguments:?}");
+        assert_eq!(found[0], json!({ first: json[first] }));
+    }
+    assert_eq!(stdout(&["lineage", "--dialect", "tsql", "--format", "jsonl", TABLES]), "\n");
+}
+
+#[test]
+fn csv_has_the_protocols_headings() {
+    let graph = stdout(&["graph", "--dialect", "tsql", "--format", "csv", LINEAGE]);
+    assert_eq!(graph.lines().next(), Some("item,id,target,reads,kind,place,detail,relation,writes,relations,value"));
+    // The ids of a write, a JSON list, in quotes, each `"` doubled.
+    prints("trace-lineage-vTop-Total-csv");
+    assert_eq!(stdout(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), format!("{WALK_HEADINGS}\n"));
+    // A refused write's detail, as its text gives it, holds `,`: in quotes, as RFC 4180 says.
+    let path = "tests/scripts/tsql/23-refused-reader.sql";
+    let text = lines(&["lineage", "--dialect", "tsql", path]);
+    let detail = text[0].strip_prefix(&format!("refused: {path}:2:1 ")).expect("the refused write's line");
+    let csv = stdout(&["lineage", "--dialect", "tsql", "--format", "csv", path]);
+    let record = format!(r#"refusal{}{path}:2:1,"{}","#, ",".repeat(13), detail.replace("\"", "\"\""));
+    assert!(detail.contains(',') && csv.lines().any(|line| line == record), "{csv}");
+    // A finding and a write of graph-duckdb-declared.txt, by graph's headings.
+    let declared = "tests/scripts/duckdb/declared";
+    let graph = lines(&["graph", "--dialect", "duckdb", "--format", "csv", declared]);
+    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,");
+    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""s""]",,,,,,,"#);
+    assert!(graph.contains(&finding) && graph.contains(&write), "{graph:?}");
+}
+
+#[test]
+fn outline_prints_text_or_json() {
+    for format in ["jsonl", "csv"] {
+        let output = command(&["outline", "--dialect", "tsql", "--format", format, &view(5), LINEAGE]);
+        assert_refused(&output, "outline prints text or json");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "static-sql-lineage: outline prints text or json\n");
+    }
+}
+
+#[test]
+fn lineage_says_every_refusal() {
+    // R12: the first two loads both give `Amount`, the first a copy, the second a derive.
+    prints("lineage-lineage");
+    let path = "tests/scripts/tsql/23-refused-reader.sql";
+    let found = lines(&["lineage", "--dialect", "tsql", path]);
+    assert!(found.iter().any(|line| line.starts_with(&format!("refused: {path}:2:1 "))), "{found:?}");
+    // A refused write is listed, and neither refused declaration, which `graph` gives.
+    let declared = "tests/scripts/duckdb/declared";
+    let found = lines(&["lineage", "--dialect", "duckdb", declared]);
+    let refused = |place: &str| found.iter().any(|line| line.starts_with(&format!("refused: {declared}/{place} ")));
+    assert_eq!((refused("2.sql:2:1"), refused("1.sql:2:1"), refused("2.sql:3:1")), (true, false, false), "{found:?}");
+}
+
+#[test]
+fn lineage_json_is_a_walk_from_every_child() {
+    // `t` reads a column that `s` lacks, and `r` names no column: no walk from a column
+    // meets either, since no edge reaches `t.nope` or `r`.
+    let path = "tests/scripts/snowflake/09-lineage.sql";
+    let walk = printed_json(&["lineage", "--dialect", "snowflake", "--json", path]);
+    let end = |relation: &str, column: &str| json!({"relation": relation, "column": column});
+    let (t, r) = (format!("{path}:2:1"), format!("{path}:3:1"));
+    let edge = json!({"parent": end("s", "a"), "child": end("t", "a"), "kind": "copy", "writes": [&t], "depth": 1});
+    assert_eq!((&walk["column"], &walk["edges"]), (&json!(null), &json!([edge])));
+    assert_eq!(
+        walk["gaps"],
+        json!([{"write": t, "reason": "unresolved_reference", "relation": null, "column": "nope"}])
+    );
+    assert_eq!(walk["refusals"], json!([{"write": r, "reason": "unnamed_column"}]));
+}
+
+#[test]
+fn lineage_fails_on_refusal_on_request() {
+    let cases = [
+        ("tsql", LINEAGE, 1),
+        ("tsql", "tests/scripts/tsql/23-refused-reader.sql", 1),
+        ("snowflake", "tests/scripts/snowflake/05-steps.sql", 0),
+        // A finding not read, dynamic SQL, is no refusal.
+        ("tsql", "tests/scripts/tsql/24-dynamic-writer.sql", 0),
+    ];
+    for (dialect, path, status) in cases {
+        let plain = command(&["lineage", "--dialect", dialect, path]);
+        let asked = command(&["lineage", "--dialect", dialect, "--fail-on-refusal", path]);
+        assert_eq!((plain.status.code(), asked.status.code()), (Some(0), Some(status)), "{path}");
+        assert_eq!((&asked.stdout, &*asked.stderr), (&plain.stdout, &b""[..]), "{path}");
+    }
+}
+
 #[test]
 fn uses_reports_the_scripts_refused_writes() {
     // `dbo.Bad` reads `dbo.O` but does not parse, and takes the views after it with it: no edge
@@ -615,7 +750,7 @@ fn readme_shows_what_the_binary_prints() {
         assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{command}");
         shown.extend(arguments.first().copied());
     }
-    for verb in ["graph", "trace", "uses", "outline"] {
+    for verb in ["graph", "trace", "uses", "outline", "lineage"] {
         assert!(shown.contains(&verb), "the README shows no {verb}");
     }
 }
