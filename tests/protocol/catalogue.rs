@@ -308,6 +308,21 @@ cases! {
             "s.k -> t.m rows", "s.k -> t.n rows", "gap unknown_relation generate_series -",
             "gap unresolved_reference - m", "gap unresolved_reference - n",
         ]);
+        // SQL shows a function's alias to the query whose `FROM` holds the function, to its subqueries
+        // and to what `APPLY` or `LATERAL` joins after it: a column that the alias qualifies elsewhere,
+        // as in a query around it or in a CTE of its statement, is not valid against the catalog, the
+        // Answer entry's refusal `invalid`.
+        for (dialect, sql) in [
+            ("tsql", "select f.k from (select s.k from s cross apply dbo.udf(s.x) as f) as d"),
+            ("tsql", "with c as (select s.k from s cross apply dbo.udf(s.x) as f) select f.k from c"),
+            ("postgresql", "select g.n from (select s.k from s join generate_series(1, 3) as g (n) on true) as d"),
+            ("tsql", "with c as (select f.k as k from s) select c.k from c cross apply dbo.udf(c.k) as f"),
+            ("tsql", "with c as (select f.k as k from s) select s.k from s cross apply dbo.udf(s.x) as f"),
+            ("postgresql", "with c as (select g.n as n from s) select c.n from c join generate_series(1, 3) as g (n) on true"),
+            ("postgresql", "with c as (select g.n from s) select s.k from s join generate_series(1, 3) as g (n) on true"),
+        ] {
+            traces_in(dialect, catalog, sql, &["refused invalid"]);
+        }
     };
     // SQL's derived column list renames a table's columns under its alias, so that `x.b` is `s.a`,
     // which the engine reads as `s.b`: a gap in place of a wrong edge, the columns kept beside it,
