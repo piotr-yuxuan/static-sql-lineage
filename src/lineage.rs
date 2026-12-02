@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
+use crate::command::Format;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::graph::{Graph, Search};
@@ -217,13 +218,35 @@ impl<'w> Start<'w> {
     }
 }
 
+/// The headings of a walk's CSV after `item`, each with the JSON pointer that it reads in an
+/// item's value: an edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
+/// those of the column or step that the walk is from, and `value`, a cycle's list.
+const HEADINGS: &[(&str, &str)] = &[
+    ("parent_relation", "/parent/relation"),
+    ("parent_column", "/parent/column"),
+    ("child_relation", "/child/relation"),
+    ("child_column", "/child/column"),
+    ("kind", "/kind"),
+    ("writes", "/writes"),
+    ("depth", "/depth"),
+    ("write", "/write"),
+    ("step", "/step"),
+    ("relation", "/relation"),
+    ("column", "/column"),
+    ("reason", "/reason"),
+    ("place", "/place"),
+    ("detail", "/detail"),
+    ("value", "/value"),
+];
+
 impl Walk<'_> {
-    /// The walk as JSON, or as text: one line per edge, indented by two spaces for each depth
-    /// after the first, with the ids of its writes; then one line per gap, per refusal, of the
+    /// The walk in `format`: as JSON, or as JSON Lines or CSV by [`Format::rendered`] under its
+    /// headings; or as text: one line per edge, indented by two spaces for each depth after
+    /// the first, with the ids of its writes; then one line per gap, per refusal, of the
     /// writes met then of the scripts, per finding not read, and per cycle, after its kind and
     /// a colon.
-    pub fn printed(&self, json: bool) -> String {
-        if json {
+    pub fn printed(&self, format: Format) -> String {
+        if format != Format::Text {
             let edges = self.edges.iter().map(|(edge, writes, depth)| {
                 let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);
                 json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
@@ -245,10 +268,10 @@ impl Walk<'_> {
                 (edges.collect(), gaps.collect(), refusals.chain(self.refused.iter().filter_map(placed)).collect());
             let not_read: Vec<_> = self.not_read.iter().filter_map(placed).collect();
             let (from, cycles) = (&self.from, &self.cycles);
-            return json!({
+            let value = json!({
                 "column": from, "edges": edges, "gaps": gaps, "refusals": refusals, "not_read": not_read, "cycles": cycles,
-            })
-            .to_string();
+            });
+            return format.rendered(value, HEADINGS);
         }
         let edges = self
             .edges
