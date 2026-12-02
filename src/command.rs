@@ -193,15 +193,15 @@ impl Command {
         Ok(Command { verb, dialect, defaults, format })
     }
 
-    /// What the command prints and its status, or why it cannot run: a path that does not read, or an
-    /// argument that names no column or write of the scripts. Each path is read in the order
-    /// given, a directory's files ending `.sql`, in any case, sorted by path, each file
-    /// alone and in parallel, up to the first whose bytes do not read, into the graph of
-    /// their writes and the catalog of their declarations; then `graph` prints the graph,
-    /// `lineage` the whole lineage of every write, its status 1 where `--fail-on-refusal`
-    /// holds and it lists a refusal, `trace` and `uses` the walk from the argument's column,
-    /// upstream or downstream, over the lineage of the writes, and `outline` the argument's
-    /// write in brief.
+    /// What the command prints and its status, or why it cannot run: a path that does not
+    /// read, or an argument that names no column or write of the scripts. Each path is read
+    /// in the order given, a directory's files ending `.sql`, in any case, sorted by path,
+    /// each file alone and in parallel, up to the first whose bytes do not read, into the
+    /// graph of their writes and the catalog of their declarations; then `graph` prints the
+    /// graph, `lineage` the whole lineage of every write, its status 1 where
+    /// `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk from the
+    /// argument's column, upstream or downstream, over the lineage of the writes, and
+    /// `outline` the argument's write in brief.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
     pub fn run(&self) -> Result<(String, ExitCode), String> {
         let (argument, options) = self.verb.parts();
