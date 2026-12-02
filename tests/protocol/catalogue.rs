@@ -242,7 +242,8 @@ cases! {
     // Over a CTE, a pivot reads the CTE alone, as it reads a relation (`edge.pivot-groups-and-derives`):
     // the column that it groups by is copied, and decides the rows of the pivoted column, though a
     // `WHERE`, an `ORDER BY` under `TOP` or a `HAVING` reads it too; a `GROUP BY` decides the rows of
-    // each output column; and a CTE read nowhere is a clause whose reach the analysis cannot place.
+    // each output column; and a clause of a CTE read nowhere is a clause whose reach the analysis
+    // cannot place.
     a_pivot_over_a_cte_copies_what_it_groups_by: {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "y", "a"]), ("g", &["k", "z"])];
         let (cte, pivot) = ("with c as (select k, y, a from s)", "from c pivot (sum(a) for y in ([1])) as p");
@@ -266,10 +267,11 @@ cases! {
         "s.a -> t.v copy", "s.k -> t.v rows", "s.y -> t.v copy",
     ]);
     // A table function in a `FROM` or a join (SQL Server's `user_defined_function [ [ AS ] table_alias ]`,
-    // its OPENJSON, DuckDB's and PostgreSQL's functions) is a relation that the catalog does not know:
-    // a gap that names it as the write spells it (`docs/protocol.md`), each column that reads it
-    // unresolved, the other columns' edges kept; under `CROSS APPLY` its argument decides the rows,
-    // as the Edge entry gives a lateral table function's input, but OPENJSON's (`docs/differences.md`).
+    // its OPENJSON, DuckDB's and PostgreSQL's functions) is a gap, `unknown_relation`, as for a relation
+    // that the catalog lacks, which names it as the write spells it (`docs/protocol.md`; Q12 (a) of
+    // 2026-12-01), each column that reads it unresolved, the other columns' edges kept; under `CROSS APPLY`
+    // its argument decides the rows, as the Edge entry gives a lateral table function's input, but
+    // OPENJSON's (`docs/differences.md`).
     a_table_function_is_a_gap: {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"])];
         traces_in("tsql", catalog, "select s.k, f.k as v from s join [dbo].[udf](1) as f on f.k = s.k", &[
