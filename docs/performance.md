@@ -47,6 +47,7 @@ as its catalog. The last write is `last`, with a column `a`.
 |---|---|
 | `protocol1` | the binary, `request.json` on standard input |
 | `graph` | `graph --json` over the scripts |
+| `lineage` | `lineage` over the scripts |
 | `trace`, `uses` | of `last.a` |
 | `outline` | of `last`, `writes.sql:<line>:1`, at its line |
 
@@ -107,7 +108,7 @@ is the ratio of the two times.
 Neither is committed or redistributed (R5).
 
 Before a corpus is measured, `graph` reads each of its scripts alone. A script that the
-binary crashes on, with a status other than the protocol's 0 and 2, is a figure rather
+binary crashes on, with a status that the protocol does not give, is a figure rather
 than a failure: it is printed, kept in each of the corpus's objects under `crashes`, its
 status by script, and left out of what the corpus is then measured over.
 

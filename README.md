@@ -135,15 +135,35 @@ clause: GROUP BY 11:1
 The statement is named by the id that `graph` printed. `mode: replace` says that it
 replaces whatever was there, as a `CREATE VIEW` does; an `INSERT` would say
 `contribute`, since it changes the rows of a table that is already there. Each `clause`
-gives the line and the column where a keyword starts. Add `--json` to any of these
-commands for output that a program can read.
+gives the line and the column where a keyword starts.
+
+What does the tool refuse, and what does it miss? `lineage` answers every write at once,
+with every gap and every refusal:
+
+```console
+$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
+nation_revenue.region -> region_report.region copy examples/tpch/reports.sql:8:1
+nation_revenue.region -> region_report.revenue rows examples/tpch/reports.sql:8:1
+nation_revenue.revenue -> region_report.revenue derive examples/tpch/reports.sql:8:1
+nation_revenue.orders -> region_report.average_order derive examples/tpch/reports.sql:8:1
+nation_revenue.region -> region_report.average_order rows examples/tpch/reports.sql:8:1
+nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
+gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -
+gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -
+```
+
+`reports.sql` read alone, `customer_revenue` is unknown, so each view that reads it has
+a gap: the tool says what it does not know rather than guess. With
+`--fail-on-refusal`, `lineage` exits with status 1 when it lists a refusal. Add
+`--format json`, `jsonl` or `csv` to any of these commands for output that a program
+can read; `outline` takes `json` alone.
 
 ## Who it is for
 
 **Porting a SQL Server estate to Snowflake.** Whether a person or an agent does the
-port, the four commands above answer the questions that come up again and again: what
-to port first, where a column comes from, what a change would reach, and what one
-statement does. They read T-SQL as SQL Server's tools script it: `GO` batches,
+port, the five commands above answer the questions that come up again and again: what
+to port first, where a column comes from, what a change would reach, what one statement
+does, and what the tool refuses or misses. They read T-SQL as SQL Server's tools script it: `GO` batches,
 bracketed names, statements without semicolons, UTF-16 files.
 [`examples/legacy-estate/`](examples/legacy-estate/) is a small estate in T-SQL:
 

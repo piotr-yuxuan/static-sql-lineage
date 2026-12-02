@@ -422,6 +422,11 @@ have. A reject scenario names an answer that must not be given.
 | migration order | an order of the writes in which each comes after every write of each relation that it reads, other than its own target, and after the writes of its own target that precede it in reading order; among the strongly connected components of these dependencies whose dependencies are all ordered, the one with the earliest write in reading order comes next, its writes in reading order; a component of more than one write is a cycle, reported with its writes and the relations that they write, and a relation with more than one replace write is reported with those writes | |
 | outline | a short form of one write's answer, with its locations, text or JSON | |
 
+The derived term *lineage*:
+
+- operations:
+  - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
+
 ## Context
 
 | Term | Defined as | Home |
@@ -432,7 +437,12 @@ have. A reject scenario names an answer that must not be given.
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
 | script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Finding` |
-| command | `graph`, `trace`, `uses` or `outline`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument` |
+| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format` |
+
+The context term *command*:
+
+- operations:
+  - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
 
 ## Kept apart
 
@@ -490,6 +500,9 @@ why. Only the owner adds a line, through a plan.
   alias, but the first names a relation by its one string and stays, where the second
   leaves `IDENTIFIER` and `TABLE` out, takes `OPENJSON`, keeps the alias, and goes once
   polyglot-sql resolves a table function (R26).
+- `Lineage::whole` and `Lineage::search`: both pair each gap and refusal with its
+  write's id, by two rules of selection: `whole` takes every answer's, `search` those
+  of the writes that a walk meets, on the columns that it follows.
 
 ## Not yet modelled
 
