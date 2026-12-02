@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
-use clap::{ArgAction, Args, Parser, Subcommand};
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use clap_complete::Shell;
-use serde_json::json;
+use serde_json::{Value, json};
 use tracing::field::Empty;
 
 use crate::catalog::Catalog;
@@ -46,12 +46,71 @@ pub struct Options {
     /// the dialect's usual one.
     #[arg(long)]
     schema: Option<String>,
-    /// Print JSON rather than text.
-    #[arg(long)]
+    /// Print as text, json, jsonl (JSON Lines) or csv; outline prints text or json.
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    format: Format,
+    /// As --format json.
+    #[arg(long, conflicts_with = "format")]
     json: bool,
     /// A file, or a directory whose files ending `.sql` are read, sorted by path.
     #[arg(required = true)]
     paths: Vec<PathBuf>,
+}
+
+/// How a command prints what it finds: text for a person; JSON, one object; JSON Lines, a
+/// line per item; CSV, a record per item.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    Text,
+    Json,
+    Jsonl,
+    Csv,
+}
+
+impl Format {
+    /// `value`, a command's JSON object, in this format, JSON Lines and CSV listing its
+    /// items: each element of each field that holds a list, and the value of each other
+    /// field that is not `null`, the fields in the order of their names, each item named
+    /// after its field less a final `s`; JSON Lines, a line per item, `{"<name>": <value>}`;
+    /// CSV, by [`Format::comma_separated`] under `headings`.
+    pub fn rendered(self, value: Value, headings: &[(&str, &str)]) -> String {
+        let fields = value.as_object().into_iter().flatten().filter(|(_, field)| !field.is_null());
+        let items = fields.flat_map(|(name, field)| {
+            let name = name.strip_suffix('s').unwrap_or(name);
+            let elements = field.as_array().map_or(std::slice::from_ref(field), Vec::as_slice);
+            elements.iter().map(move |element| (name, element))
+        });
+        match self {
+            Format::Json => value.to_string(),
+            Format::Jsonl => {
+                items.map(|(name, element)| json!({ name: element }).to_string()).collect::<Vec<_>>().join("\n")
+            }
+            Format::Csv => Format::comma_separated(items.collect(), headings),
+            Format::Text => unreachable!("each command prints its own text"),
+        }
+    }
+
+    /// The items that `Format::rendered` draws from a command's JSON, as CSV: a line of
+    /// headings, then a record per item, each cell read by its heading's JSON pointer,
+    /// nothing for `null`.
+    pub fn comma_separated(items: Vec<(&str, &Value)>, headings: &[(&str, &str)]) -> String {
+        // A cell as RFC 4180 quotes it.
+        let quoted = |text: String| {
+            if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
+        };
+        let names = std::iter::once("item").chain(headings.iter().map(|(heading, _)| *heading));
+        let mut lines = vec![names.collect::<Vec<_>>().join(",")];
+        for (name, element) in items {
+            let element = if element.is_object() { element.clone() } else { json!({ "value": element }) };
+            let cell = |pointer: &str| {
+                let found = element.pointer(pointer).filter(|value| !value.is_null());
+                found.map_or(String::new(), |value| value.as_str().map_or_else(|| value.to_string(), str::to_string))
+            };
+            let cells = std::iter::once(name.to_string()).chain(headings.iter().map(|(_, pointer)| cell(pointer)));
+            lines.push(cells.map(quoted).collect::<Vec<_>>().join(","));
+        }
+        lines.join("\n")
+    }
 }
 
 /// A command's argument, a column or a write, then its options and its paths.
@@ -97,24 +156,30 @@ impl Verb {
     }
 }
 
-/// A command to run: its verb, as the command line gives it, then its dialect and its
-/// defaults, as its options give them.
+/// A command to run: its verb, as the command line gives it, then its dialect, its
+/// defaults and its format, as its options give them.
 pub struct Command {
     verb: Verb,
     dialect: Dialect,
     defaults: Defaults,
+    format: Format,
 }
 
 impl Command {
     /// The command that `verb` gives: `--dialect`, a dialect of the build; `--database` and
     /// `--schema`, the defaults, a database without a schema taking the dialect's usual one.
-    /// Refused for a default that is not one identifier.
+    /// `--format`, or JSON for `--json`. Refused for a default that is not one identifier,
+    /// and for `outline` with JSON Lines or CSV.
     pub fn read(verb: Verb) -> Result<Command, String> {
         let (_, options) = verb.parts();
         let dialect = options.dialect;
+        let format = if options.json { Format::Json } else { options.format };
+        if matches!(verb, Verb::Outline(_)) && matches!(format, Format::Jsonl | Format::Csv) {
+            return Err("outline prints text or json".to_string());
+        }
         let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect);
         defaults.read(dialect)?;
-        Ok(Command { verb, dialect, defaults })
+        Ok(Command { verb, dialect, defaults, format })
     }
 
     /// What the command prints, or why it cannot run: a path that does not read, or an
@@ -168,7 +233,7 @@ impl Command {
         let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
-            Verb::Graph(_) => Ok(graph.printed(options.json)),
+            Verb::Graph(_) => Ok(graph.printed(self.format)),
             Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
@@ -193,7 +258,7 @@ impl Command {
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
         let lineage = Lineage::of(graph, from_writes, catalog, self.dialect, matches!(from, Start::Step(..)));
-        Ok(lineage.walk(&from, upstream)?.printed(self.verb.parts().1.json))
+        Ok(lineage.walk(&from, upstream)?.printed(self.format))
     }
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
@@ -213,7 +278,7 @@ impl Command {
             step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
         }
         let mode = if write.replaces { "replace" } else { "contribute" };
-        if self.verb.parts().1.json {
+        if self.format == Format::Json {
             let clauses =
                 write.clauses.iter().map(|(words, place)| json!({"keyword": words, "place": place.to_string()}));
             let clauses: Vec<_> = clauses.collect();
