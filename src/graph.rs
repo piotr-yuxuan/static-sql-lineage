@@ -21,21 +21,11 @@ pub struct Graph {
     pub skipped: usize,
 }
 
-/// The headings of the graph's CSV after `item`, each with the JSON pointer that it reads in
-/// an item's value: a write's fields, a finding's, and `value`, the count of statements
+/// The headings of the graph's CSV after `item`, as the JSON pointers that they read in an
+/// item's value: a write's fields, a finding's, and `value`, the count of statements
 /// skipped.
-const HEADINGS: &[(&str, &str)] = &[
-    ("id", "/id"),
-    ("target", "/target"),
-    ("reads", "/reads"),
-    ("kind", "/kind"),
-    ("place", "/place"),
-    ("detail", "/detail"),
-    ("relation", "/relation"),
-    ("writes", "/writes"),
-    ("relations", "/relations"),
-    ("value", "/value"),
-];
+const HEADINGS: &[&str] =
+    &["/id", "/target", "/reads", "/kind", "/place", "/detail", "/relation", "/writes", "/relations", "/value"];
 
 /// Tarjan's search for the strongly connected components of nodes, such as writes, by
 /// `depends`, the nodes that each depends on.
