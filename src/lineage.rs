@@ -218,25 +218,25 @@ impl<'w> Start<'w> {
     }
 }
 
-/// The headings of a walk's CSV after `item`, each with the JSON pointer that it reads in an
+/// The headings of a walk's CSV after `item`, as the JSON pointers that they read in an
 /// item's value: an edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
 /// those of the column or step that the walk is from, and `value`, a cycle's list.
-const HEADINGS: &[(&str, &str)] = &[
-    ("parent_relation", "/parent/relation"),
-    ("parent_column", "/parent/column"),
-    ("child_relation", "/child/relation"),
-    ("child_column", "/child/column"),
-    ("kind", "/kind"),
-    ("writes", "/writes"),
-    ("depth", "/depth"),
-    ("write", "/write"),
-    ("step", "/step"),
-    ("relation", "/relation"),
-    ("column", "/column"),
-    ("reason", "/reason"),
-    ("place", "/place"),
-    ("detail", "/detail"),
-    ("value", "/value"),
+const HEADINGS: &[&str] = &[
+    "/parent/relation",
+    "/parent/column",
+    "/child/relation",
+    "/child/column",
+    "/kind",
+    "/writes",
+    "/depth",
+    "/write",
+    "/step",
+    "/relation",
+    "/column",
+    "/reason",
+    "/place",
+    "/detail",
+    "/value",
 ];
 
 impl Walk<'_> {

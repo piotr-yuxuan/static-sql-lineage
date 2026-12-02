@@ -72,8 +72,8 @@ impl Format {
     /// items: each element of each field that holds a list, and the value of each other
     /// field that is not `null`, the fields in the order of their names, each item named
     /// after its field less a final `s`; JSON Lines, a line per item, `{"<name>": <value>}`;
-    /// CSV, by [`Format::comma_separated`] under `headings`.
-    pub fn rendered(self, value: Value, headings: &[(&str, &str)]) -> String {
+    /// CSV, by [`Format::comma_separated`] under `pointers`.
+    pub fn rendered(self, value: Value, pointers: &[&str]) -> String {
         let fields = value.as_object().into_iter().flatten().filter(|(_, field)| !field.is_null());
         let items = fields.flat_map(|(name, field)| {
             let name = name.strip_suffix('s').unwrap_or(name);
@@ -85,28 +85,30 @@ impl Format {
             Format::Jsonl => {
                 items.map(|(name, element)| json!({ name: element }).to_string()).collect::<Vec<_>>().join("\n")
             }
-            Format::Csv => Format::comma_separated(items.collect(), headings),
+            Format::Csv => Format::comma_separated(items.collect(), pointers),
             Format::Text => unreachable!("each command prints its own text"),
         }
     }
 
     /// The items that `Format::rendered` draws from a command's JSON, as CSV: a line of
     /// headings, then a record per item, each cell read by its heading's JSON pointer,
-    /// nothing for `null`.
-    pub fn comma_separated(items: Vec<(&str, &Value)>, headings: &[(&str, &str)]) -> String {
+    /// nothing for `null`. Each heading after `item` is its pointer in `pointers` less its
+    /// first `/`, every other `/` read as `_`.
+    pub fn comma_separated(items: Vec<(&str, &Value)>, pointers: &[&str]) -> String {
         // A cell as RFC 4180 quotes it.
         let quoted = |text: String| {
             if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
         };
-        let names = std::iter::once("item").chain(headings.iter().map(|(heading, _)| *heading));
-        let mut lines = vec![names.collect::<Vec<_>>().join(",")];
+        let names = pointers.iter().map(|pointer| pointer[1..].replace('/', "_"));
+        let names: Vec<String> = std::iter::once("item".to_string()).chain(names).collect();
+        let mut lines = vec![names.join(",")];
         for (name, element) in items {
             let element = if element.is_object() { element.clone() } else { json!({ "value": element }) };
             let cell = |pointer: &str| {
                 let found = element.pointer(pointer).filter(|value| !value.is_null());
                 found.map_or(String::new(), |value| value.as_str().map_or_else(|| value.to_string(), str::to_string))
             };
-            let cells = std::iter::once(name.to_string()).chain(headings.iter().map(|(_, pointer)| cell(pointer)));
+            let cells = std::iter::once(name.to_string()).chain(pointers.iter().copied().map(cell));
             lines.push(cells.map(quoted).collect::<Vec<_>>().join(","));
         }
         lines.join("\n")
