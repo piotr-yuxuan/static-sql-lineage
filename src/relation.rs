@@ -44,15 +44,17 @@ impl Name {
 
     /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
     /// column, `aggregate` its aggregate, as Snowflake names it: the value's alias, else a
-    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`. None for an aggregate with
-    /// an alias, which Snowflake adds to each value's text inside its quotes in a case that it
-    /// does not state, for a string holding a single quote, whose name no document states, and
-    /// for any other value.
+    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`; and in T-SQL as SQL Server
+    /// names it, by its identifier, as `[2020]`. None for an aggregate with an alias, which
+    /// Snowflake adds to each value's text inside its quotes in a case that it does not state,
+    /// for a string holding a single quote, whose name no document states, and for any other
+    /// value.
     pub fn of_pivot_value(value: &Expression, aggregate: &Expression, sql: &[char], dialect: Dialect) -> Option<Name> {
         if matches!(aggregate, Expression::Alias(_)) {
             return None;
         }
         match value {
+            Expression::Column(column) if dialect == Dialect::Tsql => Name::of(&column.name, sql, dialect),
             Expression::PivotAlias(alias) => {
                 let Expression::Column(column) = &alias.alias else { return None };
                 Name::of(&column.name, sql, dialect)
