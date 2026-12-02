@@ -329,6 +329,15 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   table function yet, and the tool reads neither its parameters, nor its body, nor the
   columns that it returns; its arguments are read as the query's other expressions (row
   `table_function_sources`). Class: an aspiration.
+- A column that a table function's alias qualifies in a derived table beside the function
+  among the sources of its query that no `APPLY` or `LATERAL` joins after it, as `f.k` in
+  `select d.k from (select f.k as k from s) as d cross apply dbo.udf(d.k) as f`, is taken
+  as a column of the function, and the write is answered, where the Answer entry refuses a
+  write not valid against the catalog: SQL shows the alias to the query whose `FROM` holds
+  the function, to its subqueries and to what `APPLY` or `LATERAL` joins after it, and the
+  tool drops the engine's error at each column that the alias qualifies in that query or
+  in a query that it holds, but its CTEs (row `table_function_sources`). Class: a defect
+  of the code.
 - A table function whose name the tokens of the write before the call's `(` do not give
   part by part, as `[dbo].[my.udf]`, whose quoted part holds a dot, is named by
   polyglot-sql's joined name, its parts unquoted, and a function without an alias that the

@@ -4,7 +4,7 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot, Select};
 use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
@@ -566,7 +566,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// the last such run before the function's alias, else the first; by the engine's name where
 /// none is.
 pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> Vec<Gap> {
-    let calls = table_function_calls(tree);
+    let calls: Vec<_> = tree.dfs().filter_map(Expression::as_select).flat_map(table_function_calls).collect();
     let tokens = if calls.is_empty() { Vec::new() } else { dialect.tokens(text).unwrap_or_default() };
     let chars: Vec<char> = text.chars().collect();
     let spelled = |(name, alias): (String, Option<&Identifier>)| {
@@ -589,28 +589,37 @@ pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> 
 }
 
 /// The same fault: `errors`, of `query` read from `sql`, without each `E222` at a column that
-/// the alias of such a function qualifies, which would refuse the write (row
+/// the alias of such a function qualifies, the function a source of the column's own query or
+/// of a query that holds it but a CTE, which would refuse the write (row
 /// `table_function_sources`).
 pub fn without_function_columns(errors: Vec<ValidationError>, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
     // Each alias that reads as a name, so that a qualifier that does not matches none.
     let named = |(_, alias): (String, Option<&Identifier>)| Name::of(alias?, &sql.chars, sql.dialect);
-    let aliases: Vec<Option<Name>> = table_function_calls(query).into_iter().filter_map(named).map(Some).collect();
-    let qualifiers = query.dfs().filter_map(|node| {
-        let Expression::Column(column) = node else { return None };
-        column.table.as_ref()
-    });
-    let qualified: Vec<Option<usize>> = qualifiers
-        .filter(|qualifier| aliases.contains(&Name::of(qualifier, &sql.chars, sql.dialect)))
-        .map(|qualifier| qualifier.span.map(|span| span.start))
-        .collect();
+    let mut qualified = Vec::new();
+    for holder in query.dfs() {
+        let Some(select) = holder.as_select() else { continue };
+        let aliases: Vec<_> = table_function_calls(select).into_iter().filter_map(named).map(Some).collect();
+        if aliases.is_empty() {
+            continue;
+        }
+        // The columns of the query whose sources the functions are, and of the queries that it
+        // holds, but its CTEs, which are the statement's and do not see its sources.
+        let seeing = Expression::Select(Box::new(Select { with: None, ..select.clone() }));
+        for expression in seeing.dfs() {
+            let Expression::Column(column) = expression else { continue };
+            let Some(qualifier) = &column.table else { continue };
+            if aliases.contains(&Name::of(qualifier, &sql.chars, sql.dialect)) {
+                qualified.push(qualifier.span.map(|span| span.start));
+            }
+        }
+    }
     errors.into_iter().filter(|error| error.code != "E222" || !qualified.contains(&error.start)).collect()
 }
 
-/// The functions called as sources of a `FROM` or a join of `tree`, but Snowflake's `TABLE` and
-/// `IDENTIFIER`, each with its name as polyglot-sql joins its parts and its alias, if any.
-fn table_function_calls(tree: &Expression) -> Vec<(String, Option<&Identifier>)> {
-    let selects = tree.dfs().filter_map(Expression::as_select);
-    let calls = selects.flat_map(sources).filter_map(|(_, source)| {
+/// The functions called as sources of a `FROM` or a join of `select`, but Snowflake's `TABLE`
+/// and `IDENTIFIER`, each with its name as polyglot-sql joins its parts and its alias, if any.
+fn table_function_calls(select: &Select) -> Vec<(String, Option<&Identifier>)> {
+    let calls = sources(select).filter_map(|(_, source)| {
         let (call, alias) = match source {
             Expression::Alias(alias) => (&alias.this, Some(&alias.alias)),
             source => (source, None),
