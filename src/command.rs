@@ -2,6 +2,7 @@
 //! The commands, as the command line names them, and what they print.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
@@ -137,6 +138,14 @@ pub enum Verb {
     /// One write in brief, by its id as `graph` prints it.
     #[command(mut_args(|arg| if arg.get_id() == "argument" { arg.value_name("ID") } else { arg }))]
     Outline(Argument),
+    /// Every write's edges, as one lineage, with every gap and every refusal of the scripts.
+    Lineage {
+        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused write.
+        #[arg(long)]
+        fail_on_refusal: bool,
+        #[command(flatten)]
+        options: Options,
+    },
     /// A script that completes the command line in a shell.
     Completions {
         #[arg(value_parser = PossibleValuesParser::new(["bash", "zsh", "fish"]).try_map(|name: String| name.parse::<Shell>()))]
@@ -148,10 +157,10 @@ pub enum Verb {
 }
 
 impl Verb {
-    /// The command's argument, empty for `graph`, and its options.
+    /// The command's argument, empty for `graph` and `lineage`, and its options.
     fn parts(&self) -> (&str, &Options) {
         match self {
-            Verb::Graph(options) => ("", options),
+            Verb::Graph(options) | Verb::Lineage { options, .. } => ("", options),
             Verb::Trace(given) | Verb::Uses(given) | Verb::Outline(given) => (&given.argument, &given.options),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
@@ -184,15 +193,17 @@ impl Command {
         Ok(Command { verb, dialect, defaults, format })
     }
 
-    /// What the command prints, or why it cannot run: a path that does not read, or an
+    /// What the command prints and its status, or why it cannot run: a path that does not read, or an
     /// argument that names no column or write of the scripts. Each path is read in the order
     /// given, a directory's files ending `.sql`, in any case, sorted by path, each file
     /// alone and in parallel, up to the first whose bytes do not read, into the graph of
     /// their writes and the catalog of their declarations; then `graph` prints the graph,
-    /// `trace` and `uses` the walk from the argument's column, upstream or downstream, over the
-    /// lineage of the writes, and `outline` the argument's write in brief.
+    /// `lineage` the whole lineage of every write, its status 1 where `--fail-on-refusal`
+    /// holds and it lists a refusal, `trace` and `uses` the walk from the argument's column,
+    /// upstream or downstream, over the lineage of the writes, and `outline` the argument's
+    /// write in brief.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
-    pub fn run(&self) -> Result<String, String> {
+    pub fn run(&self) -> Result<(String, ExitCode), String> {
         let (argument, options) = self.verb.parts();
         let unread = |path: &PathBuf, error: std::io::Error| format!("{} does not read: {error}", path.display());
         let mut scripts = Vec::new();
@@ -235,7 +246,12 @@ impl Command {
         let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
-            Verb::Graph(_) => Ok(graph.printed(self.format)),
+            Verb::Graph(_) => Ok((graph.printed(self.format), ExitCode::SUCCESS)),
+            Verb::Lineage { fail_on_refusal, .. } => {
+                let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, self.dialect, false);
+                let (walk, refused) = lineage.whole(fail_on_refusal);
+                Ok((walk.printed(self.format), ExitCode::from(u8::from(refused))))
+            }
             Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
@@ -247,7 +263,7 @@ impl Command {
     /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
     /// column's relation, or the step's write's target, and, for `uses`, those that read it
     /// and every write that depends on one of them, transitively.
-    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
+    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
         let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
         let relation = match &from {
@@ -260,14 +276,14 @@ impl Command {
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
         let lineage = Lineage::of(graph, from_writes, catalog, self.dialect, matches!(from, Start::Step(..)));
-        Ok(lineage.walk(&from, upstream)?.printed(self.format))
+        Ok((lineage.walk(&from, upstream)?.printed(self.format), ExitCode::SUCCESS))
     }
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
     /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
     /// its answer as it displays, each step at its place in the file, then the words and the
     /// place of each of its clauses. Why not: no script has that write.
-    pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
+    pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
         let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
             return Err(format!("no script has the write {argument}"));
         };
@@ -285,10 +301,10 @@ impl Command {
                 write.clauses.iter().map(|(words, place)| json!({"keyword": words, "place": place.to_string()}));
             let clauses: Vec<_> = clauses.collect();
             let (id, target, place) = (&write.id, &write.target, write.place.to_string());
-            return Ok(json!({
+            let value = json!({
                 "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
-            })
-            .to_string());
+            });
+            return Ok((value.to_string(), ExitCode::SUCCESS));
         }
         let fields = [
             format!("id: {}", write.id),
@@ -298,6 +314,6 @@ impl Command {
             answer.to_string(),
         ];
         let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
-        Ok(fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n"))
+        Ok((fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
     }
 }
