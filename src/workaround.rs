@@ -504,8 +504,8 @@ pub fn dropped_through_pivots(
     outputs: &[Name],
 ) -> Vec<Gap> {
     let mut gaps = Vec::new();
-    for node in query.dfs() {
-        let Expression::Pivot(pivot) = node else { continue };
+    for expression in query.dfs() {
+        let Expression::Pivot(pivot) = expression else { continue };
         let Some(pivoted) = pivoted_columns(pivot, sql) else { continue };
         let lacked = pivot.expressions.iter().flat_map(Expression::dfs).find_map(|item| {
             let Expression::Column(column) = item else { return None };
@@ -558,7 +558,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
     gaps
 }
 
-/// polyglot-sql gives a function called as a source of a `FROM` or a join no source, but
+/// polyglot-sql resolves nothing for a function called as an item of a `FROM` or a join, but
 /// Snowflake's `TABLE` and `IDENTIFIER`, which it reads (row `table_function_sources`): a gap,
 /// `unknown_relation`, for each such function of `tree`, a piece's tree in `text`, the text of
 /// its statement, named as `text` spells it by its tokens under `dialect`, whatever their kind,
@@ -638,7 +638,7 @@ fn table_function_calls(select: &Select) -> Vec<(String, Option<&Identifier>)> {
 /// renamed none (row `table_column_list_hides_names`): a gap, `analysis_failed`, for each table
 /// of `query` with such a list, so that the write is not traced.
 pub fn listed_tables(query: &Expression) -> Vec<Gap> {
-    let listed = |node: &&Expression| matches!(node, Expression::Table(table) if !table.column_aliases.is_empty());
+    let listed = |item: &&Expression| matches!(item, Expression::Table(table) if !table.column_aliases.is_empty());
     let gap = |_| {
         Gap::of(GapReason::AnalysisFailed, None, "the engine reads a table's columns through its alias's column list")
     };

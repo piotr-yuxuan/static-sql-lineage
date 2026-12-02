@@ -60,7 +60,8 @@ impl fmt::Display for Answer {
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Gap {
     pub reason: GapReason,
-    /// The relation it concerns, as the write's SQL spells it.
+    /// The relation it concerns, or the table function that an `unknown_relation` gap names, as
+    /// the write's SQL spells it.
     pub relation: Option<String>,
     /// The output column it concerns, as the write's SQL spells it.
     pub column: Option<String>,
