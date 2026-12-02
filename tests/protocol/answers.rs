@@ -179,8 +179,9 @@ cases! {
         traces_in("tsql", catalog, "select x.total from (select a as 'Total' from s) as x", &total);
     };
     // SQL Server reads `'<name>' = <expression>` in a select list, and `N'<name>'` of the same text,
-    // as `<expression> AS [<name>]` (its deprecated features: "String literals as column aliases"),
-    // and a string compared in a `WHERE` as a comparison.
+    // as an alias of the string's text (its deprecated features: "String literals as column aliases"),
+    // its column spelt as T-SQL quotes an identifier (`docs/differences.md`), and a string compared in
+    // a `WHERE` as a comparison.
     tsql_a_string_before_its_expression_is_a_name: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, 'Total' = a, N'it''s' = a + 1 from s where 'x' = k", &[
         "s.k -> t.k copy", "s.a -> t.[Total] copy", "s.k -> t.[Total] rows", "s.a -> t.[it's] derive",

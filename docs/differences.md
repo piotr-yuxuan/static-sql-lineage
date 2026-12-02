@@ -227,9 +227,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   statement is skipped. Class: an aspiration.
 - In T-SQL, a statement that holds a national string with a quote in it, such as
   `N'it''s'`, is refused `unparsed` once it is generated into a piece, through protocol 1
-  as through the commands, where the Write entry reads it: polyglot-sql generates the
-  string as `N'it's'`, which does not parse again (#581). A bare query, which is not
-  generated, is read. Class: a defect of the code.
+  as through the commands, where the Write entry reads it, but one before `=` in a select
+  list, which names its column: polyglot-sql generates the string as `N'it's'`, which does
+  not parse again (#581). A bare query is read, but one that an alias before `=` rewrites,
+  which is generated. Class: a defect of the code.
 - A key of `USING` that the relation joined after a comma lacks, as `b` in
   `select a.k from a, b join c using (k)` where `a` has `k`, gives no gap, where the
   Answer entry gives a missing column's: the tool checks the key against all that the
@@ -372,3 +373,9 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   its identifier, as SQL Server does. Proposed for the owner: "`Name::of_pivot_value`: the
   name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
   by its identifier in T-SQL." Class: a defect of the definition.
+- In T-SQL, the column that a string before `=` names in a select list, as `'Total' = a`,
+  is spelt as the dialect quotes an identifier, `[Total]`, a `]` in the string doubled,
+  where the Relation entry names a column that a write defines as its query writes it,
+  and `docs/protocol.md` spells an edge's column as the write that made it known spells
+  it: a string is no name, and SQL Server names the column by the string's text. Class:
+  an intended gap.
