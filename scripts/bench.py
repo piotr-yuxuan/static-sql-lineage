@@ -246,7 +246,8 @@ def call(*command: str) -> bytes:
 def ways(dialect: str, paths: list[str], column: str, write: str, request: Path | None) -> list:
     """Each way in to time, its arguments and its standard input: protocol 1, if `request`
     is given, then the commands over the scripts at `paths`."""
-    options = {"graph": ["--json"], "trace": [column], "uses": [column], "outline": [write]}
+    options = {"graph": ["--json"], "lineage": [], "trace": [column], "uses": [column],
+               "outline": [write]}
     found = [("protocol1", [BINARY], request)] if request else []
     for way, rest in options.items():
         found.append((way, [BINARY, way, "--dialect", dialect, *rest, *paths], None))

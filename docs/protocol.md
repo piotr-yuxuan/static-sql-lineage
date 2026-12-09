@@ -17,9 +17,11 @@ or refusal, in the terms of `docs/concepts.md`.
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
 | `static-sql-lineage completions bash`, `zsh` or `fish` | 0 | the shell's completion script | nothing |
-| `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text or JSON | nothing |
-| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text or JSON | nothing |
+| `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, JSON, JSON Lines or CSV | nothing |
+| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, JSON, JSON Lines or CSV | nothing |
 | `static-sql-lineage outline`, its options, a write's id and paths | 0 | the write in brief, as text or JSON | nothing |
+| `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, JSON, JSON Lines or CSV | nothing |
+| the same, with `--fail-on-refusal`, a refusal listed | 1 | the same | nothing |
 | any of these commands, unable to run | 2 | nothing | one line, naming the reason |
 | any other argument | 2 | nothing | a usage error |
 
@@ -244,7 +246,7 @@ Redshift and Databricks write them, in the order to migrate them in. Which relat
 write reads needs no catalog.
 
 ```
-static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--json] <path>...
+static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <path>...
 ```
 
 - `--dialect`: required; one of this build's, as `--describe` spells them.
@@ -252,7 +254,8 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   as a request's `defaults` do; a database given without a schema takes the dialect's
   usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in
   PostgreSQL and Redshift, `default` in Databricks.
-- `--json`: JSON rather than text.
+- `--format`: `text`, by default, `json`, `jsonl` or `csv`, as *The commands' formats* says;
+  `--json` is `--format json`, and the two together a usage error.
 - a path: a file, whatever its name, or a directory, whose files ending `.sql`, at any
   depth, are read sorted by path; at least one, read in the order given.
 
@@ -358,9 +361,9 @@ A column's edges, followed upstream through the writes that fill its relation to
 that no write fills, or downstream through the writes that read it.
 
 ```
-static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--json] <relation>.<column> <path>...
-static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--json] <relation>.<column> <path>...
-static-sql-lineage trace --dialect <name> [--json] <write id>/<step>.<column> <path>...
+static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <relation>.<column> <path>...
+static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <relation>.<column> <path>...
+static-sql-lineage trace --dialect <name> [--format <format>] [--json] <write id>/<step>.<column> <path>...
 ```
 
 - The options and the paths are `graph`'s, and the scripts are read as `graph` reads them.
@@ -442,16 +445,57 @@ edge of protocol 1 spells them; a refused write of the scripts is in `refusals` 
 }
 ```
 
+## `lineage`
+
+```
+static-sql-lineage lineage --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] [--fail-on-refusal] <path>...
+```
+
+Every write of the scripts is answered, in migration order, as `trace` answers a write.
+`lineage` prints the walk of the whole lineage, from every child of its edges, upstream:
+each edge once, at depth 1, with the ids of its writes, where several writes give one pair
+of columns the first of `copy`, `derive`, `rows` (R12); every gap of every write and every
+answer's refusal, each with its write's id; every refused write of the scripts, with its
+place and detail; every finding not read; every cycle of columns. Its text and JSON are a
+walk's, its JSON's `column` `null`. A refusal is an element of `refusals`: an answer's
+refusal or a script's refused write. With `--fail-on-refusal`, the status is 1 when it
+lists one, and standard output is the same.
+
+Its edges come in this order: the children in the order of their first edge, the answers in
+migration order and each answer's edges in its own order; each child's edges in that same
+order. Two relations spelt alike that are not the same, as a name under `USE` and the same
+name without it, give edges that print alike, told apart by their writes' ids.
+
+```console
+$ static-sql-lineage lineage --dialect tsql tests/scripts/tsql/lineage
+dbo.Stage.Id -> dbo.Fact.[Id] copy tests/scripts/tsql/lineage/2-load.sql:1:1, tests/scripts/tsql/lineage/2-load.sql:2:1
+dbo.Stage2.Id -> dbo.Fact.[Id] copy tests/scripts/tsql/lineage/2-load.sql:3:1
+dbo.Stage.Amount -> dbo.Fact.[Amount] copy tests/scripts/tsql/lineage/2-load.sql:1:1, tests/scripts/tsql/lineage/2-load.sql:2:1
+dbo.Stage2.Amount -> dbo.Fact.[Amount] copy tests/scripts/tsql/lineage/2-load.sql:3:1
+[dbo].[Fact].[Id] -> dbo.vBase.id copy tests/scripts/tsql/lineage/3-views.sql:3:1
+[dbo].[Fact].[Amount] -> dbo.vBase.Total copy tests/scripts/tsql/lineage/3-views.sql:3:1
+dbo.vBase.Total -> dbo.vTop.Total copy tests/scripts/tsql/lineage/3-views.sql:1:1
+dbo.vBase.Total -> dbo.vBoth.Total copy tests/scripts/tsql/lineage/3-views.sql:7:1
+dbo.vBase.id -> dbo.vBoth.Total rows tests/scripts/tsql/lineage/3-views.sql:7:1
+dbo.vOther.Id -> dbo.vBoth.Total rows tests/scripts/tsql/lineage/3-views.sql:7:1
+dbo.vBase.id -> dbo.vBoth.Id rows tests/scripts/tsql/lineage/3-views.sql:7:1
+dbo.vOther.Id -> dbo.vBoth.Id copy tests/scripts/tsql/lineage/3-views.sql:7:1
+gap: tests/scripts/tsql/lineage/3-views.sql:5:1 unknown_relation dbo.Missing -
+refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
+```
+
 ## `outline`
 
 One write in brief: its target, its mode, its place, its answer and the places of its
 clauses.
 
 ```
-static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--json] <id> <path>...
+static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <id> <path>...
 ```
 
 - The options and the paths are `graph`'s; `<id>`, a write's id as `graph` prints it.
+- `--format` takes `text` or `json`; with `jsonl` or `csv`, it cannot run: "outline prints
+  text or json".
 - The answer is the write's, as `trace` answers it: the write and every write that it
   depends on, transitively, are answered in migration order.
 - A clause is placed at its first word, among the statement's words outside parentheses and
@@ -498,6 +542,59 @@ write's answer as protocol 1 gives it, its steps placed in the file:
                       {"parent": {"relation": "[dbo].[Fact]", "column": "[Amount]"},
                        "child": {"relation": "dbo.vBase", "column": "Total"}, "kind": "copy", "paths": []}],
             "gaps": [], "refusal": null}}
+```
+
+## The commands' formats
+
+How the commands print; protocol 1's response is JSON alone. `--format` takes `text`, by
+default, `json`, `jsonl` or `csv`; `outline`, `text` or `json`. `--json` is `--format json`.
+A command's text and JSON are as its section gives them.
+
+JSON Lines and CSV list the items of the command's JSON: each element of each field that
+holds a list, and the value of each other field that is not `null`, the fields in the order
+of their names. An item is named after its field, less a final `s`: `cycle`, `edge`, `gap`,
+`refusal`, `finding`, `write`; `column`, `not_read` and `skipped` keep theirs. JSON Lines: a
+line per item, `{"<name>": <value>}`.
+
+CSV, quoted as RFC 4180 says: a line of headings, then a record per item. The first
+heading, `item`, holds the item's name; each other names the field that it reads in the
+item's value, a field within a field joined by `_`, as `parent_relation`; `value` reads a
+value that is no JSON object, as `skipped`'s count or a cycle's list. A cell holds a
+string's text; nothing for `null` or a field that the value lacks; else its JSON, as a list
+of ids. A walk's headings, for `trace`, `uses` and `lineage`: `item`, `parent_relation`,
+`parent_column`, `child_relation`, `child_column`, `kind`, `writes`, `depth`, `write`,
+`step`, `relation`, `column`, `reason`, `place`, `detail`, `value`. `graph`'s: `item`, `id`,
+`target`, `reads`, `kind`, `place`, `detail`, `relation`, `writes`, `relations`, `value`.
+
+Every line ends with LF. In JSON Lines and CSV, a walk lists its `column` first, then its
+cycles, edges, gaps, findings not read and refusals, and `lineage`, whose `column` is
+`null`, the same without it; `graph` lists its findings, then its count of statements
+skipped, then its writes. A `lineage` that lists nothing prints one empty line in JSON
+Lines, and the line of headings alone in CSV.
+
+The walk of the example of `trace` and `uses`, with `--format jsonl`:
+
+```
+{"column":{"column":"Total","relation":"dbo.vBase"}}
+{"cycle":[{"column":"Id","relation":"dbo.Loop1"},{"column":"Id","relation":"dbo.Loop2"}]}
+{"edge":{"child":{"column":"Total","relation":"dbo.vBase"},"depth":1,"kind":"copy","parent":{"column":"[Amount]","relation":"[dbo].[Fact]"},"writes":["views.sql:3:1"]}}
+{"gap":{"column":null,"reason":"unknown_relation","relation":"dbo.Missing","write":"views.sql:5:1"}}
+{"not_read":{"detail":"dynamic SQL","place":"load.sql:6:1"}}
+{"refusal":{"reason":"invalid","write":"load.sql:4:1"}}
+{"refusal":{"detail":"Unexpected token: Create, at 10:1","place":"views.sql:9:1"}}
+```
+
+and with `--format csv`:
+
+```
+item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,value
+column,,,,,,,,,,dbo.vBase,Total,,,,
+cycle,,,,,,,,,,,,,,,"[{""column"":""Id"",""relation"":""dbo.Loop1""},{""column"":""Id"",""relation"":""dbo.Loop2""}]"
+edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""views.sql:3:1""]",1,,,,,,,,
+gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,
+not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,
+refusal,,,,,,,,load.sql:4:1,,,,invalid,,,
+refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",
 ```
 
 ## `--describe`

@@ -1,0 +1,8 @@
+$ static-sql-lineage trace --dialect tsql --format csv dbo.vTop.Total tests/scripts/tsql/lineage
+item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,value
+column,,,,,,,,,,dbo.vTop,Total,,,,
+edge,dbo.vBase,Total,dbo.vTop,Total,copy,"[""tests/scripts/tsql/lineage/3-views.sql:1:1""]",1,,,,,,,,
+edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""tests/scripts/tsql/lineage/3-views.sql:3:1""]",2,,,,,,,,
+edge,dbo.Stage,Amount,dbo.Fact,[Amount],copy,"[""tests/scripts/tsql/lineage/2-load.sql:1:1"",""tests/scripts/tsql/lineage/2-load.sql:2:1""]",3,,,,,,,,
+edge,dbo.Stage2,Amount,dbo.Fact,[Amount],copy,"[""tests/scripts/tsql/lineage/2-load.sql:3:1""]",3,,,,,,,,
+refusal,,,,,,,,tests/scripts/tsql/lineage/2-load.sql:4:1,,,,invalid,,,
