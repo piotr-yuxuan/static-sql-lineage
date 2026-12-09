@@ -8,6 +8,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use serde::Serialize;
 
 use crate::catalog::Catalog;
+use crate::command::Format;
 use crate::relation::{RelationName, listing};
 use crate::script::{Finding, Script, Scripted};
 
@@ -19,6 +20,12 @@ pub struct Graph {
     pub findings: Vec<Finding>,
     pub skipped: usize,
 }
+
+/// The headings of the graph's CSV after `item`, as the JSON pointers that they read in an
+/// item's value: a write's fields, a finding's, and `value`, the count of statements
+/// skipped.
+const HEADINGS: &[&str] =
+    &["/id", "/target", "/reads", "/kind", "/place", "/detail", "/relation", "/writes", "/relations", "/value"];
 
 /// Tarjan's search for the strongly connected components of nodes, such as writes, by
 /// `depends`, the nodes that each depends on.
@@ -192,17 +199,22 @@ impl Graph {
         (0..writes.len()).filter(|&at| found[at]).collect()
     }
 
-    /// The graph as JSON, or as text: one line per write in migration order,
-    /// `<id> <target> <- <relation>, ...`; one per finding; then the number of statements
-    /// skipped.
-    pub fn printed(&self, json: bool) -> String {
-        if json {
-            return serde_json::to_string(self).expect("a graph serialises");
+    /// The graph in `format`: as JSON, its fields in their order; as JSON Lines or CSV, by
+    /// [`Format::rendered`] under its headings; or as text: one line per write in migration
+    /// order, `<id> <target> <- <relation>, ...`; one per finding; then the number of
+    /// statements skipped.
+    pub fn printed(&self, format: Format) -> String {
+        match format {
+            Format::Text => {
+                let writes = (self.writes.iter()).map(|write| {
+                    format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
+                });
+                let findings = self.findings.iter().map(ToString::to_string);
+                let skipped = format!("skipped: {}", self.skipped);
+                writes.chain(findings).chain([skipped]).collect::<Vec<_>>().join("\n")
+            }
+            Format::Json => serde_json::to_string(self).expect("a graph serialises"),
+            other => other.rendered(serde_json::to_value(self).expect("a graph serialises"), HEADINGS),
         }
-        let writes = (self.writes.iter())
-            .map(|write| format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string());
-        let findings = self.findings.iter().map(ToString::to_string);
-        let skipped = format!("skipped: {}", self.skipped);
-        writes.chain(findings).chain([skipped]).collect::<Vec<_>>().join("\n")
     }
 }

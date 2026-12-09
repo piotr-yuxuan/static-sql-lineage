@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
+use crate::command::Format;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::graph::{Graph, Search};
@@ -34,7 +35,9 @@ pub struct Lineage<'w> {
 /// it follows, with the ids of its writes and the depth of its first reaching; the gaps and
 /// the refusals of the writes that it meets, each with its write's id; the scripts' refused
 /// writes and what they do not read, such as dynamic SQL, any of which may read or write
-/// the columns that it follows; and the cycles among those columns.
+/// the columns that it follows; and the cycles among those columns. `lineage` walks the
+/// whole lineage from every child of its edges, upstream, so that each edge is at depth 1,
+/// `from` is `null`, and the gaps and the refusal of every write are listed.
 pub struct Walk<'l> {
     pub from: Value,
     pub edges: Vec<(&'l Edge, &'l [String], usize)>,
@@ -129,6 +132,23 @@ impl<'w> Lineage<'w> {
         Ok(walk)
     }
 
+    /// The whole lineage as a walk from every child of its edges, upstream, each edge at depth
+    /// 1 and `from` `null`, with every answer's gaps and refusal, each with its write's id;
+    /// then whether `fail_on_refusal` holds and the walk lists a refusal, an answer's or a
+    /// script's refused write.
+    pub fn whole(&self, fail_on_refusal: bool) -> (Walk<'_>, bool) {
+        let mut seen = HashSet::new();
+        let children = self.edges.iter().map(|(edge, _)| (&edge.child, 0)).filter(|(end, _)| seen.insert(*end));
+        let mut walk = self.search(Value::Null, children.collect(), true);
+        let answers = self.answers.iter();
+        walk.gaps =
+            answers.clone().flat_map(|answer| answer.gaps.iter().map(|gap| (answer.write.as_str(), gap))).collect();
+        walk.refusals =
+            answers.flat_map(|answer| answer.refusal.iter().map(|refusal| (answer.write.as_str(), refusal))).collect();
+        let refused = fail_on_refusal && !(walk.refusals.is_empty() && walk.refused.is_empty());
+        (walk, refused)
+    }
+
     /// The walk named after `from` that goes on from `start`, columns with their depths, as
     /// [`Lineage::walk`] goes.
     fn search<'l>(&'l self, from: Value, start: Vec<(&'l End, usize)>, upstream: bool) -> Walk<'l> {
@@ -217,13 +237,35 @@ impl<'w> Start<'w> {
     }
 }
 
+/// The headings of a walk's CSV after `item`, as the JSON pointers that they read in an
+/// item's value: an edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
+/// those of the column or step that the walk is from, and `value`, a cycle's list.
+const HEADINGS: &[&str] = &[
+    "/parent/relation",
+    "/parent/column",
+    "/child/relation",
+    "/child/column",
+    "/kind",
+    "/writes",
+    "/depth",
+    "/write",
+    "/step",
+    "/relation",
+    "/column",
+    "/reason",
+    "/place",
+    "/detail",
+    "/value",
+];
+
 impl Walk<'_> {
-    /// The walk as JSON, or as text: one line per edge, indented by two spaces for each depth
-    /// after the first, with the ids of its writes; then one line per gap, per refusal, of the
+    /// The walk in `format`: as JSON, or as JSON Lines or CSV by [`Format::rendered`] under its
+    /// headings; or as text: one line per edge, indented by two spaces for each depth after
+    /// the first, with the ids of its writes; then one line per gap, per refusal, of the
     /// writes met then of the scripts, per finding not read, and per cycle, after its kind and
     /// a colon.
-    pub fn printed(&self, json: bool) -> String {
-        if json {
+    pub fn printed(&self, format: Format) -> String {
+        if format != Format::Text {
             let edges = self.edges.iter().map(|(edge, writes, depth)| {
                 let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);
                 json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
@@ -245,10 +287,10 @@ impl Walk<'_> {
                 (edges.collect(), gaps.collect(), refusals.chain(self.refused.iter().filter_map(placed)).collect());
             let not_read: Vec<_> = self.not_read.iter().filter_map(placed).collect();
             let (from, cycles) = (&self.from, &self.cycles);
-            return json!({
+            let value = json!({
                 "column": from, "edges": edges, "gaps": gaps, "refusals": refusals, "not_read": not_read, "cycles": cycles,
-            })
-            .to_string();
+            });
+            return format.rendered(value, HEADINGS);
         }
         let edges = self
             .edges

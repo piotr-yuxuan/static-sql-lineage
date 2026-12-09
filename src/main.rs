@@ -72,15 +72,18 @@ fn main() -> ExitCode {
     let subscriber = tracing_subscriber::fmt().with_writer(std::io::stderr).with_timer(()).with_env_filter(filter);
     subscriber.with_span_events(FmtSpan::CLOSE).init();
     let output = match cli {
-        Cli { describe: true, .. } => Ok(serde_json::to_string(&Description::of_build(include_str!("../Cargo.lock")))
-            .expect("a description serialises")),
+        Cli { describe: true, .. } => Ok((
+            serde_json::to_string(&Description::of_build(include_str!("../Cargo.lock")))
+                .expect("a description serialises"),
+            ExitCode::SUCCESS,
+        )),
         Cli { verb: None, .. } if std::io::stdin().is_terminal() => {
             let reason = "standard input is a terminal: give a request on it, `-` to read one from it, or a command";
             Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
         }
         Cli { verb: None | Some(Verb::Request), .. } => Request::read(std::io::stdin().lock(), LIMIT)
             .and_then(Request::respond)
-            .map(|response| serde_json::to_string(&response).expect("a response serialises")),
+            .map(|response| (serde_json::to_string(&response).expect("a response serialises"), ExitCode::SUCCESS)),
         Cli { verb: Some(Verb::Completions { shell }), .. } => {
             clap_complete::generate(shell, &mut Cli::command(), "static-sql-lineage", &mut std::io::stdout());
             return ExitCode::SUCCESS;
@@ -88,9 +91,9 @@ fn main() -> ExitCode {
         Cli { verb: Some(verb), .. } => Command::read(verb).and_then(|command| command.run()),
     };
     match output {
-        Ok(output) => {
+        Ok((output, code)) => {
             println!("{output}");
-            ExitCode::SUCCESS
+            code
         }
         Err(reason) => {
             eprintln!("static-sql-lineage: {reason}");
