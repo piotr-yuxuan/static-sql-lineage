@@ -56,13 +56,28 @@ cases! {
         traces_in("snowflake", &[("s", &["a", "k"])], sql, &expected);
         traces_in("tsql", &[("s", &["a", "k"])], sql, &expected);
     };
-    // Under Snowflake `"c"` names another relation than the CTE `c`, which the engine takes it
-    // for: the write is not traced.
-    a_quoted_name_beside_a_cte_is_ambiguous: {
+    // Under Snowflake `"c"` names the relation `c`, not the CTE `C`, a step.
+    a_quoted_name_beside_a_cte_names_a_relation: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("\"c\"", &["a", "z"])];
-        traces(catalog, "with c as (select a from s) select a from \"c\"", &["gap ambiguous_relation - -"]);
-        traces(catalog, "with c as (select a from s) select z from \"c\"", &["gap ambiguous_relation - -"]);
+        traces(catalog, "with c as (select a from s) select a from \"c\"", &["\"c\".a -> t.a copy"]);
+        traces(catalog, "with c as (select a from s) select z from \"c\"", &["\"c\".z -> t.z copy"]);
         traces(catalog, "with c as (select a from s) select a from C", &["s.a -> t.a copy"]);
+    };
+    // So too where a key of `USING` reads it, and in the reverse spelling, `"c"` the CTE and `c`
+    // the relation `C`; an inner join's key copies from each side.
+    a_quoted_name_beside_a_cte_names_a_relation_through_using: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "k"]), ("\"c\"", &["a", "k", "z"]), ("C", &["a", "k"]), ("u", &["k", "b"])];
+        traces(catalog, "with c as (select a, k from s) select k from \"c\" join u using (k)", &["\"c\".k -> t.k copy", "u.k -> t.k copy"]);
+        traces(catalog, "with \"c\" as (select a, k from s) select k from c join u using (k)", &["C.k -> t.k copy", "u.k -> t.k copy"]);
+    };
+    // Under PostgreSQL `"C"` names the relation `C`, not the CTE `c`, which the engine takes it
+    // for: the write is not traced.
+    postgresql_a_quoted_name_beside_a_cte_is_a_gap: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("\"C\"", &["a", "z"])];
+        let ambiguous = ["gap ambiguous_relation - -"];
+        traces_in("postgresql", catalog, "with c as (select a from s) select a from \"C\"", &ambiguous);
+        traces_in("postgresql", catalog, "with c as (select a from s) select z from \"C\"", &ambiguous);
+        traces_in("postgresql", catalog, "with c as (select a from s) select a from C", &["s.a -> t.a copy"]);
     };
     // The Answer entry: a column that a relation lacks gives a gap for each output column
     // that it reaches, wherever the write reads it, and the rest is traced.
