@@ -92,7 +92,7 @@ impl Name {
 
     /// Whether this name's text matches `pattern` as the engine matches a `*`'s `ILIKE`: `%`
     /// any text, `_` one character, `\` the next one as it is, case ignored. It follows
-    /// `star_ilike_matches` of polyglot-sql 0.14.4 (MIT), private there, which an upgrade
+    /// `star_ilike_matches` of polyglot-sql 0.14.6 (MIT), private there, which an upgrade
     /// of the engine reads again.
     pub fn ilike(&self, pattern: &str) -> bool {
         let text: Vec<char> = self.text.to_lowercase().chars().collect();

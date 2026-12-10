@@ -9,11 +9,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A Redshift database with `enable_case_sensitive_identifier` on is not modelled: under
   Redshift every name ignores case, quoted or not, as with that setting off, its
   default. Class: an intended gap.
-- Under Snowflake, DuckDB and PostgreSQL, a table alias read in another case than it
-  was given, as `o.a` in `select o.a from s as O`, gives an `unresolved_reference` gap,
-  where the Edge entry gives the edge `s.a -> t.a`, `copy`, since the dialect's rules
-  for case make `o` and `O` one alias: polyglot-sql looks a qualifier up exactly (#573).
-  Class: a defect of the code.
 - A `*` over a source whose columns a list renames, such as `with c (x) as (...)` or a
   derived table with column aliases, leaves a write's output columns unknown, a
   `wildcard` gap, where the Edge entry says that a column selected through `*` is a
@@ -41,12 +36,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the Edge entry traces the write: polyglot-sql takes the alias for a column that
   the unpivot reads, and leaves that column out of its output (row `unpivot_value_alias`).
   Class: a defect of the code.
-- In Snowflake, a write that names an unpivot's name or value column, unquoted, through a
-  CTE or a derived table over the unpivot gives that column an `unresolved_reference` gap
-  in place of its copies, where the Edge entry traces it: polyglot-sql's analysis keeps
-  those columns as the unpivot writes them, not in the upper case in which Snowflake reads
-  them, and its lineage stops at the CTE or the derived table (row
-  `unpivot_columns_through_a_query`). Class: a defect of the code.
 - In T-SQL, a pivot in a write that holds a derived table's column list is refused
   `invalid`, where the Edge entry traces it: polyglot-sql's validation looks each
   identifier of the pivot's `IN` up as a column of what the pivot reads (row
@@ -95,13 +84,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   others no upstream, such as Snowflake's `array_construct(*)` or Databricks's
   `struct(*)`, and one whose function's name the write uses elsewhere keeps its gap.
   Class: a defect of the code.
-- A tuple's `IN`, such as `(a, b) in (select x, c from u)`, gives an `unattributed_use`
-  gap for its clause, where the Edge entry says that `IN` decides rows: polyglot-sql
-  reports only the subquery's first column (#574). Class: a defect of the code.
-- An outer column in a scalar subquery's select list, such as `s.b` in
-  `(select s.b + max(x) from u)`, gives an `unresolved_reference` gap, where the Edge
-  entry derives the output column from it: polyglot-sql reports it as unknown (#575).
-  Class: an aspiration.
 - A scalar subquery after a `*` in a select list gives an `unattributed_use` gap for the
   uses in it, where the Edge entry places them at the column that holds it: its place
   counts the `*` as one. Class: an aspiration.
@@ -127,9 +109,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   middle relation's column from the `*`, where static-sql-lineage names it and refuses
   the write as `duplicate_column`, as a Snowflake view refuses duplicate names. Class:
   an intended gap.
-- T-SQL's `DELETE FROM t FROM t JOIN ...` is refused `unparsed`, and reported as a
-  refused write by `graph`, where the Write entry reads it as a write: polyglot-sql does
-  not parse it (#578). Class: a defect of the code.
 - Snowflake's `INSERT ALL`, which writes several targets, and DuckDB's
   `INSERT ... BY NAME`, which maps its columns by name, are refused `not_a_query`, where
   the Write entry reads `INSERT ... SELECT` as a write. Class: an aspiration.
@@ -165,10 +144,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   a relation, which the Write entry's *not*, "a statement that reads no relation",
   overlooks; it is refused `not_a_query`. Class: a defect of the definition.
 - Under Snowflake, a quoted name that differs from a CTE's only by case or quotes, as
-  `"c"` beside `with c as (...)`, names another relation, but polyglot-sql matches CTE
-  names ignoring ASCII case and takes it for the CTE (#576): such a write gives an
-  `ambiguous_relation` gap and is not traced, and `graph` does not list the quoted
-  relation among its reads, where the Write entry reads it. Class: a defect of the code.
+  `"c"` beside `with c as (...)`, names another relation, but polyglot-sql's public scope
+  builder, which takes no dialect, matches CTE names ignoring ASCII case and takes it for
+  the CTE, though its analysis reads it as the relation since #576 (row
+  `quoted_name_beside_a_cte_in_a_scope`): such a write gives an `ambiguous_relation` gap
+  and is not traced, and `graph` does not list the quoted relation among its reads, where
+  the Write entry reads it. Class: a defect of the code.
 - Dynamic SQL other than SSMS's existence check, such as `EXEC` of a string or of a
   variable, or `sp_executesql` of a variable, is reported by `graph` as not read, where
   the Write entry reads each statement that writes a relation. Class: an aspiration.
@@ -182,7 +163,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `SELECT` of a refused `INSERT`, is read as a statement of its own, where the Write
   entry reads one statement as one write. A statement also ends where polyglot-sql,
   after a complete statement, stops at a statement's first word within a line, as in
-  `IF ... INSERT ...`: that cut relies on polyglot-sql 0.14.4's wording of the error,
+  `IF ... INSERT ...`: that cut relies on polyglot-sql 0.14.6's wording of the error,
   "Invalid expression / Unexpected token", which the test
   `tsql_a_statement_after_an_if_on_its_line_is_read` pins. Class: a defect of the code.
 - In T-SQL, `IF (<condition>)` with a statement after it on its line, as
@@ -197,21 +178,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   list of statements' first words does not end the statement before it, which is
   refused and reported where it is a write, though the Write entry reads it. Class: a
   defect of the code.
-- In a script in T-SQL, a declaration that holds an inline `INDEX`, a memory-optimised
-  table's `HASH` index, `MASKED WITH` or `ENCRYPTED WITH` is refused, and its relation left
-  unknown, where the Catalog entry declares its relation and its columns: polyglot-sql
-  parses none of them (#579), and they are not among the storage clauses replaced by
-  spaces. Class: a defect of the code.
-- In a script in Snowflake, a declaration with `cluster by` followed by `comment`, or with
-  a masking policy on a column, is refused, and its relation left unknown, where the
-  Catalog entry declares its relation and its columns: polyglot-sql parses `cluster by`
-  alone and `comment` alone, not both, and no masking policy (#580). Class: a defect of
-  the code.
-- In a script, a declaration with PostgreSQL's `TABLESPACE` or `ON COMMIT DROP`,
-  Redshift's `INTERLEAVED SORTKEY`, or Databricks's `PARTITIONED BY` followed by
-  `COMMENT` or `TBLPROPERTIES`, is refused, and its relation left unknown, where the
-  Catalog entry declares its relation and its columns: polyglot-sql parses none of them
-  (#580). Class: a defect of the code.
+- In a script in Snowflake, a declaration with a projection policy on a column, an
+  aggregation policy or a join policy on the table, or `ENABLE_SCHEMA_EVOLUTION`, is
+  refused, and its relation left unknown, where the Catalog entry declares its relation and
+  its columns: polyglot-sql parses none of them (row `snowflake_create_table_clauses`).
+  Class: a defect of the code.
 - In a script in PostgreSQL, a declaration by `PARTITION OF` is refused as a table with
   no column, where its columns are its parent's, which the Catalog entry would declare.
   Class: an aspiration.
@@ -219,23 +190,19 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the Relation entry completes a name with the defaults that the SQL is read
   under. Class: an aspiration.
 - Redshift's navigation of a `SUPER` value in `FROM`, as `o.items` in
-  `from s o, o.items f`, is read as the relation `o.items`, an `unknown_relation` gap,
-  where the Write entry reads only `s`: polyglot-sql does not read the navigation (#582).
-  Class: a defect of the code.
+  `from s o, o.items f`, is read as the relation `o.items`, an `unknown_relation` gap beside
+  the edge from `s.items`, where the Write entry reads only `s`: polyglot-sql's analysis
+  reads the navigation since #582, but its public scope builder, which takes no dialect,
+  does not (row `redshift_navigation_in_a_scope`). Class: a defect of the code.
 - A column that `ALTER TABLE ... ADD` adds to a declared relation is not added to its
   columns, where the Catalog entry knows the columns that the scripts give a relation: the
   statement is skipped. Class: an aspiration.
-- In T-SQL, a statement that holds a national string with a quote in it, such as
-  `N'it''s'`, is refused `unparsed` once it is generated into a piece, through protocol 1
-  as through the commands, where the Write entry reads it, but one before `=` in a select
-  list, which names its column: polyglot-sql generates the string as `N'it's'`, which does
-  not parse again (#581). A bare query is read, but one that an alias before `=` rewrites,
-  which is generated. Class: a defect of the code.
 - A key of `USING` that the relation joined after a comma lacks, as `b` in
   `select a.k from a, b join c using (k)` where `a` has `k`, gives no gap, where the
   Answer entry gives a missing column's: the tool checks the key against all that the
-  `FROM` lists before the join, and polyglot-sql accepts it (#569). Class: a defect of
-  the code.
+  `FROM` lists before the join, and polyglot-sql, which fixed #569 in its validation
+  alone, reads no key of the side that lacks it (row `using_key_that_a_side_lacks`).
+  Class: a defect of the code.
 - The command line has uses that are not commands of lineage, where the command entry
   of the context names `graph`, `trace`, `uses` and `outline` only: `completions`,
   which prints a shell's completion script, and `-`, which reads a request on standard
@@ -373,9 +340,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   its identifier, as SQL Server does. Proposed for the owner: "`Name::of_pivot_value`: the
   name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
   by its identifier in T-SQL." Class: a defect of the definition.
-- In T-SQL, the column that a string before `=` names in a select list, as `'Total' = a`,
-  is spelt as the dialect quotes an identifier, `[Total]`, a `]` in the string doubled,
-  where the Relation entry names a column that a write defines as its query writes it,
-  and `docs/protocol.md` spells an edge's column as the write that made it known spells
-  it: a string is no name, and SQL Server names the column by the string's text. Class:
-  an intended gap.
+- In T-SQL, the column that a string names in a select list, before `=` as `'Total' = a`
+  or after its expression as `a as 'Total'` or `a 'Total'`, is spelt as the dialect quotes
+  an identifier, `[Total]`, a `]` in the string doubled, where the Relation entry names a
+  column that a write defines as its query writes it, its item `Name::of` names an
+  identifier as the write's SQL spells it, and `docs/protocol.md` spells an edge's column
+  as the write that made it known spells it: a string is no name, and SQL Server names the
+  column by the string's text. Elsewhere a string keeps its spelling. Class: an intended
+  gap.
