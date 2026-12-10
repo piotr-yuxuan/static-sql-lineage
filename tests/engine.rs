@@ -271,7 +271,6 @@ cases! {
     ] {
         assert!(parse_one(sql, dialect).is_ok(), "{dialect:?}: {sql}");
     };
-    #[ignore = "tobilg/polyglot#581: nowhere yet"]
     polyglot_581: {
         let parsed = parse_one("select N'it''s' as a", TSQL).expect("it parses");
         let generated = generate(&parsed, TSQL).expect("it generates");
