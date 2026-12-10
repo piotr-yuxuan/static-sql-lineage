@@ -361,7 +361,7 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
+    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
     // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
     // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
     // statement that `sp_executesql` runs keeps its comments, but is read for its relations
@@ -375,7 +375,7 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
+    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
     // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
     // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
     // statement that `sp_executesql` runs keeps its comments, but is read for its relations
@@ -435,7 +435,7 @@ cases! {
         assert_eq!(upstream(&found, 0), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{function}");
     };
     // Snowflake's `ARRAY_CONSTRUCT(*)` and Databricks's `struct(*)` read every column of the `*`.
-    #[ignore = "src/answer.rs, a gap; src/workaround.rs traced_in_ctes"]
+    #[ignore = "src/workaround.rs wildcard_arguments, traced_in_ctes, a gap"]
     star_argument_other_functions: for (dialect, call) in [(Snowflake, "array_construct"), (Databricks, "struct")] {
         let found = analysis(dialect, T, &format!("select k, {call}(*) as v from s.t"));
         assert_eq!(upstream(&found, 1), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{dialect:?}: {call}");

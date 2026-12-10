@@ -31,7 +31,7 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `strings_aliased`, rest on this
+/// `src/write.rs`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on this
 /// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
 /// `Annotated`, which those functions do not unwrap, since every text whose answer they
 /// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
@@ -647,4 +647,24 @@ pub fn reordered(projections: &[ProjectionFact], output: &Name) -> Option<usize>
         (Some(at), None) => Some(at),
         _ => None,
     }
+}
+
+/// A gap, `wildcard`, where `query`, read from `text`, holds a `*` as a function's argument
+/// that `analysis` does not trace: polyglot-sql gives such a function no upstream (#556), but
+/// where the function of `*` alone is a column of the outermost select list, as Snowflake's
+/// `object_construct(*)`, and its projection reads the columns that the `*` reads, or one of a
+/// CTE's that [`traced_in_ctes`] finds, where Snowflake's `ARRAY_CONSTRUCT(*)` and Databricks's
+/// `struct(*)` read every column of the `*` too (row `star_argument_other_functions`);
+/// `count(*)` holds no `*`.
+pub fn wildcard_arguments(query: &Expression, analysis: &QueryAnalysis, text: &str) -> Option<Gap> {
+    let starred = |node: &&Expression| matches!(node, Expression::Function(function) if function.args.iter().any(|arg| matches!(arg, Expression::Star(_))));
+    let list = query.as_select().map_or(&[][..], |select| &select.expressions[..]);
+    let traced = |&(at, item): &(usize, &Expression)| {
+        star_alone(item).is_some()
+            && !list[..at].iter().any(|before| matches!(before, Expression::Star(_)))
+            && analysis.projections.get(at).is_some_and(|projection| !projection.upstream.is_empty())
+    };
+    let counted = list.iter().enumerate().filter(traced).count() + traced_in_ctes(query, analysis, text);
+    (query.dfs().filter(starred).count() > counted)
+        .then(|| Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"))
 }
