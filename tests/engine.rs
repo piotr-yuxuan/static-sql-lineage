@@ -593,7 +593,7 @@ cases! {
         assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
     };
     // Under Snowflake `"s"` is the relation `s` and `s` the relation `S`: two relations.
-    #[ignore = "src/answer.rs, a gap"]
+    #[ignore = "src/workaround.rs ambiguous_relations, a gap"]
     snowflake_quoted_relations_apart: {
         let found = analysis(Snowflake, &[("s", &["a"]), ("S", &["b"])], "select x.a, y.b from \"s\" x, s y");
         assert_ne!(found.projections[0].upstream[0].source_name, found.projections[1].upstream[0].source_name);
