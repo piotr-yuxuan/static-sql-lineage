@@ -268,7 +268,6 @@ impl Write {
             if !reading.replaces && columns.is_none() {
                 continue;
             }
-            let tree = workaround::equals_aliased(tree, &statement, dialect);
             let tree = workaround::strings_aliased(tree, &statement, dialect);
             let text = Write::text(tree.as_ref(), &blanked, dialect)?;
             pieces.push(Piece { text, columns, own: reading.own, tree });
