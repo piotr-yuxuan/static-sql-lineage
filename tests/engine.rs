@@ -180,11 +180,21 @@ cases! {
         let sql = "select k from s.t where k in (select k, a from s.t)";
         assert!(checked(Snowflake, KAB, sql).contains(&"E217".into()));
     };
-    #[ignore = "tobilg/polyglot#569: src/workaround.rs keys_a_side_lacks"]
     polyglot_569: for (key, valid) in [("id", true), ("amount", false), ("missing_column", false)] {
         let tables: &[(&str, &[&str])] = &[("orders", &["id", "amount"]), ("buyers", &["id"])];
         let sql = format!("select o.amount from orders o join buyers b using ({key})");
         assert_eq!(checked(Databricks, tables, &sql).is_empty(), valid, "{sql}");
+    };
+    // `USING (k)` is the equality of `k` on each side (PostgreSQL's joined table): the join reads
+    // `k` of a side that lacks it, a reference that resolves to nothing. 0.14.6 fixes #569 in its
+    // validation alone.
+    #[ignore = "src/workaround.rs keys_a_side_lacks, a gap"]
+    using_key_that_a_side_lacks: {
+        let found = analysis(PostgreSQL, &[("a", &["k", "x"]), ("b", &["y"])], "select * from a join b using (k)");
+        let joined = found.column_uses.iter().filter(|u| u.context == ColumnUseContext::Join);
+        let references = joined.flat_map(|u| &u.references).map(|r| &r.reference);
+        let unresolved = references.filter(|r| r.confidence != ReferenceConfidence::Resolved);
+        assert!(named(unresolved).contains(&"b.k".into()), "{:?}", uses(&found));
     };
     #[ignore = "tobilg/polyglot#573: src/dialect.rs, in T-SQL, Redshift and Databricks; elsewhere a gap"]
     polyglot_573: for (dialect, sql) in [
