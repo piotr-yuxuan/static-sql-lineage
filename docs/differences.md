@@ -143,13 +143,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A subquery in `VALUES`, as in `insert into t values (1, (select max(x) from s))`, reads
   a relation, which the Write entry's *not*, "a statement that reads no relation",
   overlooks; it is refused `not_a_query`. Class: a defect of the definition.
-- Under Snowflake, a quoted name that differs from a CTE's only by case or quotes, as
-  `"c"` beside `with c as (...)`, names another relation, but polyglot-sql's public scope
-  builder, which takes no dialect, matches CTE names ignoring ASCII case and takes it for
-  the CTE, though its analysis reads it as the relation since #576 (row
-  `quoted_name_beside_a_cte_in_a_scope`): such a write gives an `ambiguous_relation` gap
-  and is not traced, and `graph` does not list the quoted relation among its reads, where
-  the Write entry reads it. Class: a defect of the code.
+- Under PostgreSQL, a quoted name that differs from a CTE's only by case, as `"C"` beside
+  `with c as (...)`, names another relation, but polyglot-sql's scopes, built under the
+  dialect, compare a CTE's name ignoring ASCII case in every dialect but Snowflake and take it
+  for the CTE (row `postgresql_quoted_name_beside_a_cte_in_a_scope`): such a write gives an
+  `ambiguous_relation` gap and is not traced, and `graph` does not list the quoted relation
+  among its reads, where the Write entry reads it. Class: a defect of the code.
 - Dynamic SQL other than SSMS's existence check, such as `EXEC` of a string or of a
   variable, or `sp_executesql` of a variable, is reported by `graph` as not read, where
   the Write entry reads each statement that writes a relation. Class: an aspiration.

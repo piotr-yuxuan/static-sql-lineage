@@ -15,10 +15,13 @@ use polyglot_sql::expressions::{Expression, Identifier};
 use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
 use polyglot_sql::scope::{SourceKind, build_scope, build_scope_for_dialect};
 use polyglot_sql::traversal::ExpressionWalk;
-use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
+use polyglot_sql::validation::{
+    SchemaValidationOptions, mapping_schema_from_validation_schema_with_dialect, validate_with_schema,
+};
 use polyglot_sql::{
     AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, ReferenceConfidence,
-    TransformKind as Transform, ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
+    TransformKind as Transform, ValidationSchema, ValidationSeverity, analyze_query, generate, lineage_at_with_schema,
+    parse, parse_one,
 };
 use serde_json::json;
 
@@ -236,6 +239,28 @@ cases! {
         let sql = "with c as (select a from s.t) select a from \"c\"";
         let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
+    };
+    // As above, `"c"` beside a CTE `c` is a table in Snowflake, in a column's lineage too: `k`
+    // reaches `"c"`, and not `s.t`, which the CTE reads. Not filed; handled by the fork,
+    // 53e9f3d, whose lineage builds its scope under the dialect.
+    quoted_name_beside_a_cte_in_a_lineage: {
+        let sql = "with c as (select a, k from s.t) select k from \"c\" join s.u using (k)";
+        let tables: &[(&str, &[&str])] = &[("s.t", &["a", "k"]), ("c", &["a", "k"]), ("s.u", &["k"])];
+        let known = mapping_schema_from_validation_schema_with_dialect(&schema(tables), Snowflake);
+        let tree = parse_one(sql, Snowflake).expect("it parses");
+        let node = lineage_at_with_schema(0, &tree, Some(&known), Some(Snowflake), false).expect("it traces");
+        let read: Vec<String> = node.walk().map(|node| node.source_name.clone()).collect();
+        assert!(read.contains(&"c".to_string()) && !read.contains(&"s.t".to_string()), "{read:?}");
+    };
+    // PostgreSQL keeps a quoted identifier's case and lowers an unquoted one (its identifiers
+    // and key words): `"C"` and `c` are two names, so `"C"` beside a CTE `c` is a table. Its
+    // scopes, built under the dialect, compare a CTE's name ignoring ASCII case in every dialect
+    // but Snowflake. Not filed.
+    #[ignore = "src/workaround.rs taken_for_ctes, a gap"]
+    postgresql_quoted_name_beside_a_cte_in_a_scope: {
+        let sql = "with c as (select a from s.t) select a from \"C\"";
+        let scope = build_scope_for_dialect(&parse_one(sql, PostgreSQL).expect("it parses"), &HashMap::new(), Some(PostgreSQL));
+        assert_eq!(scope.sources.get("C").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };

@@ -122,13 +122,16 @@ pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect
 }
 
 /// Each table of one part in `query`, read from `sql`, that the dialect keeps apart from a
-/// CTE of the query but whose name's text is the CTE's, as `"c"` beside `with c as (...)`
-/// in Snowflake, which polyglot-sql's public scope builder, taking no dialect, takes for the
-/// CTE, its names compared ignoring ASCII case alone, where 0.14.6 fixed tobilg/polyglot#576
-/// in its analysis alone (row `quoted_name_beside_a_cte_in_a_scope`): a gap,
-/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores
-/// more than ASCII case: at most more gaps.
+/// CTE of the query but whose name's text is the CTE's, as `"C"` beside `with c as (...)` in
+/// PostgreSQL, which polyglot-sql's scopes, built under the dialect, take for the CTE,
+/// comparing names ignoring ASCII case in every dialect but Snowflake, where tobilg/polyglot#576
+/// made them exact (row `postgresql_quoted_name_beside_a_cte_in_a_scope`): a gap,
+/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores more
+/// than ASCII case: at most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
+    if sql.dialect == Dialect::Snowflake {
+        return Vec::new();
+    }
     let root = sql.dialect.scope(query);
     let mut gaps = Vec::new();
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
