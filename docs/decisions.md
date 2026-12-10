@@ -100,7 +100,7 @@ Taken with plan 009 under the owner's standing word, for the owner to see:
   relation and its columns, computed ones included, to the catalog of the commands, under
   the rule that a request's declared relation follows (Q9).
 - T-SQL's storage clauses in such a declaration, which never bear on lineage and which
-  polyglot-sql refuses, such as `TEXTIMAGE_ON` or `ROWGUIDCOL`, are replaced by spaces
+  polyglot-sql refuses, such as `SPARSE` or `FILESTREAM_ON`, are replaced by spaces
   before it is parsed, rather than fixed upstream (D3).
 
 Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:

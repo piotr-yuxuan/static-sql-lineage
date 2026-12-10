@@ -409,11 +409,11 @@ impl Script {
 /// and [`workaround::without_grants_and_tags`] read it. In T-SQL, a declaration, a
 /// `CREATE TABLE` with no `AS` outside parentheses, is read with its storage clauses, which
 /// never bear on lineage, replaced by spaces: in its column list, its first parentheses,
-/// `ROWGUIDCOL`, `SPARSE` and `FILESTREAM` after a column's first token; after it, outside
-/// parentheses, `TEXTIMAGE_ON` and `FILESTREAM_ON` with their filegroup, `WITH` with its
-/// options and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY`
-/// or `Date`, each with what follows it, but not `ON` before a quoted name, an identifier
-/// or a partition scheme, which polyglot-sql reads.
+/// `SPARSE` and `FILESTREAM` after a column's first token; after it, outside parentheses,
+/// `FILESTREAM_ON` with its filegroup, `WITH` with its options and `ON` before a bare word
+/// that polyglot-sql takes for a keyword, as `PRIMARY` or `Date`, each with what follows it,
+/// but not `ON` before a quoted name, an identifier or a partition scheme, which
+/// polyglot-sql reads.
 /// Words in strings and quoted names are no clauses' words; comments, newlines and every
 /// place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
@@ -439,9 +439,8 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
         let keyword = word == "ON"
             && !words.get(at + 1).copied().is_none_or(str::is_empty)
             && tokens[at + 1].token_type != TokenType::Var;
-        blanked |=
-            at > list && depths[at] == 0 && (keyword || ["TEXTIMAGE_ON", "FILESTREAM_ON", "WITH"].contains(&word));
-        let attribute = depths[at] > 0 && ["ROWGUIDCOL", "SPARSE", "FILESTREAM"].contains(&word);
+        blanked |= at > list && depths[at] == 0 && (keyword || ["FILESTREAM_ON", "WITH"].contains(&word));
+        let attribute = depths[at] > 0 && ["SPARSE", "FILESTREAM"].contains(&word);
         if (at < list && attribute && !opens(&tokens[at - 1])) || (at > list && blanked) {
             blank(&mut chars, token.span.start..token.span.end);
         }
