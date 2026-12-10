@@ -93,11 +93,11 @@ pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&s
     }
 }
 
-/// T-SQL's alias written as a string before its expression, `'<name>' = <expression>` or
-/// `N'<name>' = <expression>` in a select list, which SQL Server reads as an alias of the
-/// string's text, a form that its documentation lists among deprecated features, and which
-/// polyglot-sql reads as a comparison (row `tsql_string_alias_before_its_expression`): `tree`,
-/// a piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
+/// T-SQL's alias written as a national string before its expression, `N'<name>' =
+/// <expression>` in a select list, which SQL Server reads as an alias of the string's text, a
+/// form that its documentation lists among deprecated features, and which polyglot-sql reads
+/// as a comparison (row `tsql_national_string_alias_before_its_expression`): `tree`, a
+/// piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
 /// itself where no item is one, and in any other dialect. A piece so rewritten is read from
 /// its generated text, as a view's is.
 pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
@@ -107,7 +107,7 @@ pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect
     let named = |item: Expression| {
         let Expression::Eq(comparison) = &item else { return item };
         let Expression::Literal(literal) = &comparison.left else { return item };
-        let (Literal::String(text) | Literal::NationalString(text)) = literal.as_ref() else { return item };
+        let Literal::NationalString(text) = literal.as_ref() else { return item };
         Expression::Alias(Box::new(Alias::new(comparison.right.clone(), Identifier::quoted(text))))
     };
     let original = tree.clone().unwrap_or_else(|| statement.clone());

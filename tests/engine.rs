@@ -616,9 +616,16 @@ cases! {
     };
     // SQL Server reads a string before `=` in a select list as its column's alias, a form that
     // its deprecated features list as "String literals as column aliases", `'string_alias' =
-    // expression`; `N'...'` is a national string of the same text.
+    // expression`.
+    tsql_string_alias_before_its_expression: {
+        let sql = "select 'total' = a from t";
+        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
+        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
+    };
+    // `N'...'` is a national string of the same text: before `=`, the same alias.
     #[ignore = "src/workaround.rs strings_aliased"]
-    tsql_string_alias_before_its_expression: for sql in ["select 'total' = a from t", "select N'total' = a from t"] {
+    tsql_national_string_alias_before_its_expression: {
+        let sql = "select N'total' = a from t";
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
         assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
     };
