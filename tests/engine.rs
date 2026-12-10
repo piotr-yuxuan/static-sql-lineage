@@ -258,7 +258,6 @@ cases! {
     ] {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#580: nowhere yet"]
     polyglot_580: for (dialect, sql) in [
         (Snowflake, "create table t (a int) cluster by (a) comment = 'x'"),
         (Snowflake, "create table t (a varchar with masking policy p)"),
