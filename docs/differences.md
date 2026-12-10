@@ -201,7 +201,8 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `select a.k from a, b join c using (k)` where `a` has `k`, gives no gap, where the
   Answer entry gives a missing column's: the tool checks the key against all that the
   `FROM` lists before the join, and polyglot-sql, which fixed #569 in its validation
-  alone, reads no key of the side that lacks it (row `using_key_that_a_side_lacks`).
+  alone, gives the join's use no reference to the key on the side that lacks it (row
+  `using_key_that_a_side_lacks`).
   Class: a defect of the code.
 - The command line has uses that are not commands of lineage, where the command entry
   of the context names `graph`, `trace`, `uses` and `outline` only: `completions`,

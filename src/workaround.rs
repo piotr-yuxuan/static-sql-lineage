@@ -501,8 +501,8 @@ pub fn dropped_through_pivots(
     gaps
 }
 
-/// polyglot-sql gives no reference for a key of `USING` that a side lacks, and gives the
-/// join's use the side that has it alone, or none, having fixed tobilg/polyglot#569 in its
+/// polyglot-sql gives the join's use of a key of `USING` no reference on the side that lacks
+/// it, only the side that has it, or none, having fixed tobilg/polyglot#569 in its
 /// validation alone (row `using_key_that_a_side_lacks`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
 /// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
