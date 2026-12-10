@@ -7,6 +7,7 @@
 use polyglot_sql::expressions::{
     Alias, Expression, Function, Identifier, Literal, Pivot, Select, TableRef, ViewColumn,
 };
+use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
@@ -764,4 +765,11 @@ pub fn view_columns(
         opens = depth == 1 && matches!(token.token_type, TokenType::LParen | TokenType::Comma);
     }
     Ok(Some(names))
+}
+
+/// T-SQL's rule for case, that of SQL Server's default collation, under which a name ignores
+/// case whether it is delimited or not, where polyglot-sql's rule for T-SQL keeps a delimited
+/// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
+pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
+    (dialect == Dialect::Tsql).then_some(NormalizationStrategy::CaseInsensitive)
 }
