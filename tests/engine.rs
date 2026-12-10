@@ -468,7 +468,7 @@ cases! {
         assert!(v.columns[0].name.quoted && v.columns[0].name.span.is_some_and(|span| span.start == 15));
     };
     // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and 28.
-    #[ignore = "src/write.rs Write::relations"]
+    #[ignore = "src/workaround.rs identifier_literals"]
     snowflake_identifier_literal: {
         let scope = build_scope(&parse_one("select k from identifier('s.t')", Snowflake).expect("it parses"));
         assert!(["start: 26,", "start: 28,"].iter().all(|place| format!("{:?}", scope.sources).contains(place)));
