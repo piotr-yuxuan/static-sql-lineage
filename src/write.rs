@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Merge, Null, Select, TableRef,
-    ViewColumn, Where, With,
+    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Merge, Null, Select, TableRef, Where,
+    With,
 };
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
@@ -296,7 +296,7 @@ impl Write {
             || Refusal { reason: RefusalReason::NotAQuery, detail: "not a write that the tool reads".to_string() };
         let (table, replaces, own, pieces) = match statement {
             Expression::CreateView(view) => {
-                let columns = view_columns(&view.columns, &view.name, sql, dialect);
+                let columns = workaround::view_columns(&view.columns, &view.name, sql, dialect);
                 (Some(&view.name), true, false, vec![(Some(view.query.clone()), Columns::Named(columns))])
             }
             Expression::AlterView(view) => {
@@ -306,7 +306,7 @@ impl Write {
                         _ => None,
                     })
                     .ok_or_else(not_a_write)?;
-                let columns = view_columns(&view.columns, &view.name, sql, dialect);
+                let columns = workaround::view_columns(&view.columns, &view.name, sql, dialect);
                 (Some(&view.name), true, false, vec![(Some((**query).clone()), Columns::Named(columns))])
             }
             Expression::CreateTable(create) => {
@@ -1414,39 +1414,6 @@ fn columns<'a>(
     let Some(known) = known else { return Ok(Some(named)) };
     let found = named.into_iter().map(|name| known.iter().find(|column| **column == name).cloned().unwrap_or(name));
     Ok(Some(found.collect()))
-}
-
-/// The names of `columns`, the column list of the view `view`, read from the tokens of
-/// `sql` that follow its name, since the parser keeps neither their spans nor their
-/// quotes: the token that opens each item of the list; none for no list.
-fn view_columns(
-    columns: &[ViewColumn],
-    view: &TableRef,
-    sql: &str,
-    dialect: Dialect,
-) -> Result<Option<Vec<Name>>, Refusal> {
-    let refused = |detail: String| Refusal { reason: RefusalReason::Invalid, detail };
-    if columns.is_empty() {
-        return Ok(None);
-    }
-    let tokens = dialect.tokens(sql).map_err(|error| refused(error.to_string()))?;
-    let chars: Vec<char> = sql.chars().collect();
-    let after = view.name.span.map_or(0, |span| span.end);
-    let (mut depth, mut opens, mut names) = (0, false, Vec::new());
-    for token in tokens.iter().filter(|token| token.span.start >= after) {
-        depth += nesting(token);
-        if depth == 0 && token.token_type == TokenType::RParen {
-            break;
-        }
-        if opens && nesting(token) == 0 {
-            let quoted = token.token_type == TokenType::QuotedIdentifier;
-            let span = Some(token.span);
-            let identifier = Identifier { name: token.text.clone(), quoted, trailing_comments: Vec::new(), span };
-            names.push(Name::of(&identifier, &chars, dialect).ok_or_else(|| refused(token.text.clone()))?);
-        }
-        opens = depth == 1 && matches!(token.token_type, TokenType::LParen | TokenType::Comma);
-    }
-    Ok(Some(names))
 }
 
 /// The `SELECT` of each `WHEN` clause of `merge`, its values over `sources`, under `with`,

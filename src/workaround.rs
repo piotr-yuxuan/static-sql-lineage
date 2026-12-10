@@ -4,12 +4,14 @@
 //! it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot, Select};
+use polyglot_sql::expressions::{
+    Alias, Expression, Function, Identifier, Literal, Pivot, Select, TableRef, ViewColumn,
+};
 use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
-use crate::answer::{Gap, GapReason, star_alone};
+use crate::answer::{Gap, GapReason, Refusal, RefusalReason, star_alone};
 use crate::dialect::Dialect;
 use crate::edge::End;
 use crate::relation::{Name, RelationName};
@@ -728,4 +730,38 @@ const BOUNDARY: &str = "Invalid expression / Unexpected token";
 pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, tokens: &[Token]) -> Option<usize> {
     let Err(polyglot_sql::Error::Parse { message, start: at, .. }) = parsed else { return None };
     (message == BOUNDARY).then(|| tokens.partition_point(|token| token.span.start < start + at))
+}
+
+/// The names of `columns`, the column list of the view `view`, read from the tokens of
+/// `sql` that follow its name, since the parser keeps neither their spans nor their
+/// quotes: the token that opens each item of the list; none for no list (row
+/// `view_column_list`).
+pub fn view_columns(
+    columns: &[ViewColumn],
+    view: &TableRef,
+    sql: &str,
+    dialect: Dialect,
+) -> Result<Option<Vec<Name>>, Refusal> {
+    let refused = |detail: String| Refusal { reason: RefusalReason::Invalid, detail };
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let tokens = dialect.tokens(sql).map_err(|error| refused(error.to_string()))?;
+    let chars: Vec<char> = sql.chars().collect();
+    let after = view.name.span.map_or(0, |span| span.end);
+    let (mut depth, mut opens, mut names) = (0, false, Vec::new());
+    for token in tokens.iter().filter(|token| token.span.start >= after) {
+        depth += nesting(token);
+        if depth == 0 && token.token_type == TokenType::RParen {
+            break;
+        }
+        if opens && nesting(token) == 0 {
+            let quoted = token.token_type == TokenType::QuotedIdentifier;
+            let span = Some(token.span);
+            let identifier = Identifier { name: token.text.clone(), quoted, trailing_comments: Vec::new(), span };
+            names.push(Name::of(&identifier, &chars, dialect).ok_or_else(|| refused(token.text.clone()))?);
+        }
+        opens = depth == 1 && matches!(token.token_type, TokenType::LParen | TokenType::Comma);
+    }
+    Ok(Some(names))
 }
