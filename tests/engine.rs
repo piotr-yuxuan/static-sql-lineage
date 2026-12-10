@@ -796,7 +796,7 @@ cases! {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
     // T-SQL ends a statement with `;` or none (SQL Server's Transact-SQL syntax conventions).
-    #[ignore = "src/script.rs Script::read"]
+    #[ignore = "src/workaround.rs stop"]
     tsql_statement_without_semicolon: assert_eq!(parse("select 1 select 2", TSQL).map(|all| all.len()).ok(), Some(2));
     // T-SQL's `IF` holds the statement after its condition.
     #[ignore = "nowhere yet"]
