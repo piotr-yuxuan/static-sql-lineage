@@ -161,13 +161,15 @@ cases! {
         let sql = format!("select k, count(*) from s.t group by {grouping} having a > 0");
         assert!(checked(Snowflake, KAB, &sql).contains(&"E230".into()), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#566: src/write.rs Write::outputs, which refuses two columns named alike"]
     polyglot_566: {
-        let names_of = |sql| names(&analysis(Snowflake, KABI, sql));
-        assert_eq!(names_of("select a * 2, upper(b), a, a from s.t"), ["A * 2", "UPPER(B)", "A", "A_1"]);
         let pivot = "select * from (select k, b, a from s.t) pivot (sum(a) for b in ('x', 'y'))";
-        assert_eq!(names_of(pivot), ["K", "'x'", "'y'"]);
+        assert_eq!(names(&analysis(Snowflake, KABI, pivot)), ["K", "'x'", "'y'"]);
     };
+    // Snowflake names a second `a` of a select list `A_1`, as tobilg/polyglot#566 states. The
+    // owner closed #566 on 2026-11-28, and this part of it is not filed.
+    #[ignore = "src/write.rs Write::outputs, which refuses two columns named alike"]
+    snowflake_repeated_column_name: assert_eq!(
+        names(&analysis(Snowflake, KABI, "select a * 2, upper(b), a, a from s.t")), ["A * 2", "UPPER(B)", "A", "A_1"]);
     polyglot_567: for (sql, columns) in [
         ("select x.* from s.t t, lateral split_to_table(t.b, ',') x", &["SEQ", "INDEX", "VALUE"][..]),
         ("select f.* from s.t t, lateral flatten(input => t.items) f",
