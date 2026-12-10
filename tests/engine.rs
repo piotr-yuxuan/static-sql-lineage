@@ -196,7 +196,6 @@ cases! {
         let unresolved = references.filter(|r| r.confidence != ReferenceConfidence::Resolved);
         assert!(named(unresolved).contains(&"b.k".into()), "{:?}", uses(&found));
     };
-    #[ignore = "tobilg/polyglot#573: src/dialect.rs, in T-SQL, Redshift and Databricks; elsewhere a gap"]
     polyglot_573: for (dialect, sql) in [
         (Snowflake, "select o.a from s.t as O"),
         (DuckDB, "select o.a from s.t as O"),
