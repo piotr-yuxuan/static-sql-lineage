@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Literal, Merge, Null, Select, TableRef,
+    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Merge, Null, Select, TableRef,
     ViewColumn, Where, With,
 };
 use polyglot_sql::lineage::expand_cte_stars;
@@ -205,7 +205,7 @@ pub struct Sql<'a> {
     pub chars: Vec<char>,
     pub catalog: &'a Catalog,
     pub dialect: Dialect,
-    defaults: &'a [Name],
+    pub(crate) defaults: &'a [Name],
 }
 
 impl<'a> Sql<'a> {
@@ -410,26 +410,12 @@ impl Write {
     /// The relations that `query`, parsed from `sql`, whose scopes `all` lists, reads: its
     /// table references that name no CTE in scope, as the engine scopes them and as the
     /// dialect compares names, and those that Snowflake's `IDENTIFIER` names by its one
-    /// string literal in a `FROM` or a join, ordered by their spelling.
+    /// string literal in a `FROM` or a join, as [`workaround::identifier_literals`] reads them, ordered
+    /// by their spelling.
     pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
         let mut relations: Vec<RelationName> =
             all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
-        // The engine scopes `IDENTIFIER('<name>')` as a table that the SQL does not spell.
-        let selects = query.dfs().filter_map(Expression::as_select);
-        relations.extend(selects.flat_map(sources).filter_map(|(_, source)| {
-            let Expression::Function(function) = (match source {
-                Expression::Alias(alias) => &alias.this,
-                source => source,
-            }) else {
-                return None;
-            };
-            let [Expression::Literal(literal)] = function.args.as_slice() else { return None };
-            let Literal::String(text) = literal.as_ref() else { return None };
-            function
-                .name
-                .eq_ignore_ascii_case("identifier")
-                .then(|| RelationName::read(text, sql.dialect, sql.defaults).ok())?
-        }));
+        relations.extend(workaround::identifier_literals(query, sql));
         relations.sort_by_key(ToString::to_string);
         relations
     }

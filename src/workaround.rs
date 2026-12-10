@@ -668,3 +668,25 @@ pub fn wildcard_arguments(query: &Expression, analysis: &QueryAnalysis, text: &s
     (query.dfs().filter(starred).count() > counted)
         .then(|| Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"))
 }
+
+/// The relations that Snowflake's `IDENTIFIER('<name>')` names by its one string literal in a
+/// `FROM` or a join of `query`, read from `sql`, which polyglot-sql scopes as a table whose
+/// parts have no place in the SQL, so that its name cannot be spelt as the SQL spells it (row
+/// `snowflake_identifier_literal`).
+pub fn identifier_literals<'a>(query: &'a Expression, sql: &'a Sql) -> impl Iterator<Item = RelationName> + 'a {
+    let selects = query.dfs().filter_map(Expression::as_select);
+    selects.flat_map(sources).filter_map(|(_, source)| {
+        let Expression::Function(function) = (match source {
+            Expression::Alias(alias) => &alias.this,
+            source => source,
+        }) else {
+            return None;
+        };
+        let [Expression::Literal(literal)] = function.args.as_slice() else { return None };
+        let Literal::String(text) = literal.as_ref() else { return None };
+        function
+            .name
+            .eq_ignore_ascii_case("identifier")
+            .then(|| RelationName::read(text, sql.dialect, sql.defaults).ok())?
+    })
+}
