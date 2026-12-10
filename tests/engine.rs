@@ -636,10 +636,25 @@ cases! {
     };
     // The derived table of `select x from (select a as x from s.t) d` stands at its `SELECT`,
     // 1:16, the offset 15.
-    #[ignore = "src/write.rs Reach::of"]
+    #[ignore = "src/workaround.rs unplaced_selects"]
     step_place: {
         let scope = build_scope(&parse_one("select x from (select a as x from s.t) d", Snowflake).expect("it parses"));
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
+    };
+    // A subquery stands at its `SELECT`, as a derived table does: `step_place`, kept as it was,
+    // states a derived table alone, and this row the rest of its fault. In
+    // `select k from s.t where k in (select x from s.u)`, the offset 30.
+    #[ignore = "src/workaround.rs unplaced_selects"]
+    subquery_place: {
+        let scope = build_scope(&parse_one("select k from s.t where k in (select x from s.u)", Snowflake).expect("it parses"));
+        assert!(format!("{:?}", scope.subquery_scopes[0]).contains("start: 30,"));
+    };
+    // A branch of a set operation stands at its `SELECT` too, as `step_place`'s derived table:
+    // in `select k from s.t union select k from s.u`, the second at the offset 24.
+    #[ignore = "src/workaround.rs unplaced_selects"]
+    branch_place: {
+        let scope = build_scope(&parse_one("select k from s.t union select k from s.u", Snowflake).expect("it parses"));
+        assert!(format!("{:?}", scope.union_scopes[1]).contains("start: 24,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
     #[ignore = "src/workaround.rs unlisted, which keeps the base's refusal"]

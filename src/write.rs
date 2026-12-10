@@ -641,7 +641,7 @@ impl Reach {
     /// path for path, else from its own scopes: each scope but the root, a table function's
     /// and a branch that is itself a set operation, a CTE placed at its name, a derived table
     /// of `VALUES` with an alias as [`workaround::unplaced_values`] places it, any other step
-    /// at the `SELECT` that opens it, the nearest before the first column, alias or relation
+    /// at the `SELECT` that opens it, as [`workaround::unplaced_selects`] finds it, the nearest before the first column, alias or relation
     /// name that its own scope, or its first branch's, writes, not inside parentheses that
     /// close before that name; each with its columns, as [`named`] gives them under the CTEs
     /// that its scope sees.
@@ -655,16 +655,6 @@ impl Reach {
         let statement = tree.as_ref().map_or(sql, |(statement, _)| statement);
         let tokens = LazyCell::new(|| dialect.tokens(&String::from_iter(&statement.chars)).unwrap_or_default());
         let starts = Place::starts(&statement.chars);
-        // The `SELECT` that opens the scope whose first name is at `offset`.
-        let opens = |offset: usize| {
-            let mut depth = 0;
-            let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
-            let mut found = before.filter(|token| {
-                depth += nesting(token);
-                depth >= 0 && token.token_type == TokenType::Select
-            });
-            found.next().map(|token| token.span.start)
-        };
         let stated = tree.as_ref().map(|(statement, root)| scopes(root, &statement.chars, dialect));
         let listed = stated.unwrap_or_else(|| all.clone());
         let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
@@ -683,7 +673,8 @@ impl Reach {
             let at = if kind == "cte" {
                 first_name(&scope.expression)
             } else {
-                workaround::unplaced_values(&listed, &path, &tokens).or(first_name(written).and_then(opens))
+                workaround::unplaced_values(&listed, &path, &tokens)
+                    .or(first_name(written).and_then(|at| workaround::unplaced_selects(&tokens, at)))
             };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
             let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), statement);

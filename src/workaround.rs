@@ -15,8 +15,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scope_steps,
-    scopes, source_columns, sources, star_listed,
+    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, nesting, query_of, relations_of,
+    scope_steps, scopes, source_columns, sources, star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -700,4 +700,18 @@ pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item
     (known.iter().enumerate())
         .flat_map(|(at, one)| known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other)))
         .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
+}
+
+/// The offset of the `SELECT` that opens a step, a derived table, a subquery or a branch, whose
+/// first name is at `offset` in the text of `tokens`: the nearest before it, not inside
+/// parentheses that close before it, where polyglot-sql's scope of such a step has no place
+/// (rows `step_place`, `subquery_place`, `branch_place`).
+pub fn unplaced_selects(tokens: &[Token], offset: usize) -> Option<usize> {
+    let mut depth = 0;
+    let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
+    let mut found = before.filter(|token| {
+        depth += nesting(token);
+        depth >= 0 && token.token_type == TokenType::Select
+    });
+    found.next().map(|token| token.span.start)
 }
