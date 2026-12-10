@@ -715,3 +715,17 @@ pub fn unplaced_selects(tokens: &[Token], offset: usize) -> Option<usize> {
     });
     found.next().map(|token| token.span.start)
 }
+
+/// polyglot-sql's message for the token after a complete statement, once its parse is done:
+/// `Parser::parse` raises it there alone.
+const BOUNDARY: &str = "Invalid expression / Unexpected token";
+
+/// The token of `tokens` at which polyglot-sql stops after a complete statement, by its
+/// message, [`BOUNDARY`], in `parsed`, the parse of a window that starts at `start`: T-SQL ends
+/// a statement with `;` or none, where polyglot-sql parses one statement only when `;` or the
+/// end of the text follows it (row `tsql_statement_without_semicolon`). It relies on 0.14.6's
+/// wording of that message.
+pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, tokens: &[Token]) -> Option<usize> {
+    let Err(polyglot_sql::Error::Parse { message, start: at, .. }) = parsed else { return None };
+    (message == BOUNDARY).then(|| tokens.partition_point(|token| token.span.start < start + at))
+}
