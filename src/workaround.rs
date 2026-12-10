@@ -31,7 +31,7 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `equals_aliased`, rest on this
+/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `strings_aliased`, rest on this
 /// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
 /// `Annotated`, which those functions do not unwrap, since every text whose answer they
 /// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
@@ -93,54 +93,27 @@ pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&s
     }
 }
 
-/// T-SQL's alias written before its expression, `<name> = <expression>` in a select list,
-/// which polyglot-sql reads as a comparison (tobilg/polyglot#577, row `polyglot_577`):
-/// `tree`, a piece's, or else `statement`, with each such item as `<expression> AS <name>`,
-/// `<name>` a column of one part and no variable, which `@` opens; `tree` itself where no
-/// item is one. A piece so rewritten is read from its generated text, as a view's is.
-pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
-    let named = |item: Expression| {
-        let Expression::Eq(comparison) = &item else { return item };
-        let Expression::Column(column) = &comparison.left else { return item };
-        if column.table.is_some() || column.name.name.starts_with('@') {
-            return item;
-        }
-        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
-    };
-    select_items_rewritten(tree, statement, dialect, named)
-}
-
 /// T-SQL's alias written as a string before its expression, `'<name>' = <expression>` or
 /// `N'<name>' = <expression>` in a select list, which SQL Server reads as an alias of the
 /// string's text, a form that its documentation lists among deprecated features, and which
 /// polyglot-sql reads as a comparison (row `tsql_string_alias_before_its_expression`): `tree`,
 /// a piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
-/// itself where no item is one, as [`equals_aliased`] gives it.
+/// itself where no item is one, and in any other dialect. A piece so rewritten is read from
+/// its generated text, as a view's is.
 pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
+    if dialect != Dialect::Tsql {
+        return tree;
+    }
     let named = |item: Expression| {
         let Expression::Eq(comparison) = &item else { return item };
         let Expression::Literal(literal) = &comparison.left else { return item };
         let (Literal::String(text) | Literal::NationalString(text)) = literal.as_ref() else { return item };
         Expression::Alias(Box::new(Alias::new(comparison.right.clone(), Identifier::quoted(text))))
     };
-    select_items_rewritten(tree, statement, dialect, named)
-}
-
-/// `tree`, a piece's, or else `statement`, with each item of each select list as `rewrite`
-/// gives it, in T-SQL; `tree` itself where no item changes, and in any other dialect.
-fn select_items_rewritten(
-    tree: Option<Expression>,
-    statement: &Expression,
-    dialect: Dialect,
-    rewrite: impl Fn(Expression) -> Expression,
-) -> Option<Expression> {
-    if dialect != Dialect::Tsql {
-        return tree;
-    }
     let original = tree.clone().unwrap_or_else(|| statement.clone());
     let rewritten = transform_all(original.clone(), &|expression| match expression {
         Expression::Select(mut select) => {
-            select.expressions = select.expressions.into_iter().map(&rewrite).collect();
+            select.expressions = select.expressions.into_iter().map(&named).collect();
             Ok(Expression::Select(select))
         }
         expression => Ok(expression),

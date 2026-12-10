@@ -232,7 +232,6 @@ cases! {
         let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
         assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
     };
-    #[ignore = "tobilg/polyglot#577: src/workaround.rs equals_aliased"]
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
         assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
@@ -322,7 +321,7 @@ cases! {
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
     // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
-    // `traced_in_ctes` and `equals_aliased`, rest on `uncommented`, which leaves them no
+    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
     // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
     // statement that `sp_executesql` runs keeps its comments, but is read for its relations
     // and its steps' places only, and its answer reads it again through `Write::pieces`.
@@ -336,7 +335,7 @@ cases! {
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
     // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
-    // `traced_in_ctes` and `equals_aliased`, rest on `uncommented`, which leaves them no
+    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
     // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
     // statement that `sp_executesql` runs keeps its comments, but is read for its relations
     // and its steps' places only, and its answer reads it again through `Write::pieces`.
