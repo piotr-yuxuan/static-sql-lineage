@@ -272,7 +272,6 @@ cases! {
         assert_eq!(upstream(&found, 1), ["s.t.items"]);
         assert!(!found.relations.iter().any(|relation| relation.name == "o.items"));
     };
-    // Handled by the fork, 9ff061c.
     polyglot_583: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"])];
         assert_eq!(uses(&analysis(Snowflake, tables, "select distinct a, b from s.t")), ["Distinct: a", "Distinct: b"]);
@@ -281,13 +280,11 @@ cases! {
         assert_eq!(uses(&analysis(DuckDB, tables, sql)), ["Distinct: a", "Distinct: b"]);
     };
     // SQL's derived column list renames a derived table's columns by position: `y` is `a`.
-    // Handled by the fork, 9ff061c.
     derived_column_aliases: {
         let found = analysis(Snowflake, TU, "select d.y from (select k, a from s.t) as d (x, y)");
         assert_eq!(upstream(&found, 0), ["s.t.a"]);
     };
     // A derived table without an alias, which Snowflake allows, is read as one with an alias.
-    // Handled by the fork, 9ff061c.
     unaliased_derived_tables: {
         let found = analysis(Snowflake, TU, "select c, count(*) as n from (select k as c from s.t) group by c");
         assert_eq!(upstream(&found, 0), ["s.t.k"]);
@@ -295,7 +292,7 @@ cases! {
         assert_eq!(named(grouped.flat_map(|u| &u.references).map(|r| &r.reference)), ["s.t.k"]);
     };
     // T-SQL's `IF` takes a condition and then a statement (SQL Server's IF...ELSE): text that
-    // ends within the condition or right after it is no statement. Handled by the fork, c7fa07e.
+    // ends within the condition or right after it is no statement. Handled by the fork, 45173c6.
     tsql_if_without_a_statement: for sql in ["if (1 = 1)", "if (1 = 1", "if ("] {
         assert!(parse_one(sql, TSQL).is_err(), "{sql}");
     };
@@ -490,7 +487,7 @@ cases! {
     // query's relation, a column that it lacks being an error, as in Snowflake's PIVOT, whose
     // multidimensional example chains two over one subquery; and a pivot over a join reads the
     // join's relations, SQL Server's `[ ( ] <joined_table> [ ) ]` being a `table_source`. Handled
-    // by the fork, d451918.
+    // by the fork, a911942.
     pivot_input_scopes: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["j", "x"])];
         let chain = "select * from (select a, b as x, b as y, nope from s.t) \
@@ -596,7 +593,7 @@ cases! {
     };
     // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
     // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
-    // under it, in the select list and in the `WHERE`. Handled by the fork, 246760c.
+    // under it, in the select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
     cte_under_a_pivot_is_no_source: {
         let sql = "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0";
         let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
@@ -606,7 +603,7 @@ cases! {
     };
     // An unpivot is the one source of the query around it (SQL Server's FROM: an `<unpivoted_table>`
     // is a `table_source`): `k`, which it does not list, is read once, from the CTE under it, in the
-    // select list and in the `WHERE`. Handled by the fork, 246760c.
+    // select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
     cte_under_an_unpivot_is_no_source: {
         let sql = "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0";
         let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
