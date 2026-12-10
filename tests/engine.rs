@@ -236,7 +236,6 @@ cases! {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
         assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#578: the fork, for an INSERT without INTO; nowhere yet, for the others"]
     polyglot_578: for sql in [
         "insert t (k, a) select k, x from u",
         "delete from t from t join u on t.k = u.k",
