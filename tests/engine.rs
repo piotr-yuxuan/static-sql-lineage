@@ -215,13 +215,22 @@ cases! {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["k", "x"])];
         assert_eq!(upstream(&analysis(Snowflake, tables, sql), 1), ["s.t.b", "s.u.x"]);
     };
-    #[ignore = "tobilg/polyglot#576: src/workaround.rs taken_for_ctes, a gap"]
     polyglot_576: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a"]), ("s.c", &["z"])];
         let cte = "with c as (select a from s.t) select";
         assert_ne!(upstream(&analysis(Snowflake, tables, &format!("{cte} a from \"c\"")), 0), ["s.t.a"]);
         let found = analysis(Snowflake, tables, &format!("{cte} z from \"c\""));
         assert!(found.projections[0].upstream.iter().all(|r| r.source_kind != SourceKind::Cte));
+    };
+    // Snowflake keeps a quoted identifier's case and folds an unquoted one (its identifier
+    // requirements): `"c"` and `c` are two names, so `"c"` beside a CTE `c` is a table. 0.14.6
+    // fixes #576 in its analysis alone: the public scope builder takes no dialect, where its
+    // `build_scope_for_dialect` is `pub(crate)`.
+    #[ignore = "src/workaround.rs taken_for_ctes, a gap"]
+    quoted_name_beside_a_cte_in_a_scope: {
+        let sql = "with c as (select a from s.t) select a from \"c\"";
+        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     #[ignore = "tobilg/polyglot#577: src/workaround.rs equals_aliased"]
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
