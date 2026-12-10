@@ -248,11 +248,7 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let answer = Answer { columns: Some(outputs.clone()), ..answer };
-        let untraced: Vec<Gap> = (known.iter().enumerate())
-            .flat_map(|(at, one)| {
-                known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other))
-            })
-            .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
+        let untraced: Vec<Gap> = workaround::ambiguous_relations(&known)
             .chain(workaround::taken_for_ctes(&query, &sql))
             // A write whose pivot the engine misreads is not traced, its columns kept.
             .chain(workaround::unread_pivots(&query))
