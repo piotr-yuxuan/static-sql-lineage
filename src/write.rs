@@ -641,10 +641,10 @@ impl Reach {
     /// path for path, else from its own scopes: each scope but the root, a table function's
     /// and a branch that is itself a set operation, a CTE placed at its name, a derived table
     /// of `VALUES` with an alias as [`workaround::unplaced_values`] places it, any other step
-    /// at the `SELECT` that opens it, as [`workaround::unplaced_selects`] finds it, the nearest before the first column, alias or relation
-    /// name that its own scope, or its first branch's, writes, not inside parentheses that
-    /// close before that name; each with its columns, as [`named`] gives them under the CTEs
-    /// that its scope sees.
+    /// at the `SELECT` that opens it, as [`workaround::unplaced_selects`] finds it, the nearest
+    /// before the first column, alias or relation name that its own scope, or its first
+    /// branch's, writes, not inside parentheses that close before that name; each with its
+    /// columns, as [`named`] gives them under the CTEs that its scope sees.
     pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>) -> Reach {
         let (chars, dialect, root) = (&sql.chars[..], sql.dialect, sql.dialect.scope(query));
         let all = scopes(&root, chars, dialect);

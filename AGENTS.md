@@ -49,9 +49,8 @@ Reuses: <operations and types at the base that the steps call or extend>
   from the engine's output nor from `docs/concepts.md`. A row is ignored while the
   engine of our build fails it, its reason saying where the fault is handled: a function
   of `src/workaround.rs`, the code's general rule, the code in place, a patch on the
-  fork, or nowhere yet; it is
-  active once it passes, and a version that passes it removes its workaround or patch,
-  a mismatch going to the plan's notes.
+  fork, or nowhere yet; it is active once it passes, and a version that passes it removes
+  its workaround or patch, a mismatch going to the plan's notes.
 - The diagrams in `docs/diagrams/` are derived from `docs/concepts.md` and
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.
