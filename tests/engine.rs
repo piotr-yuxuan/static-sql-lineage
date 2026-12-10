@@ -204,7 +204,6 @@ cases! {
     ] {
         assert_eq!(upstream(&analysis(dialect, &[("s.t", &["a"])], sql), 0), ["s.t.a"], "{dialect:?}: {sql}");
     };
-    #[ignore = "tobilg/polyglot#574: src/write.rs, a gap"]
     polyglot_574: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a", "b"]), ("s.u", &["x", "c"])];
         let found = analysis(Snowflake, tables, "select a from s.t where (a, b) in (select x, c from s.u)");
