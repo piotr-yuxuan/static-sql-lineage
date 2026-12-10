@@ -67,9 +67,9 @@ cases! {
     a_correlated_column_decides_rows: traces(&[("s", &["k"]), ("u", &["k", "x"])],
         "select k, (select max(x) from u where u.k = s.k) as m from s",
         &["s.k -> t.k copy", "s.k -> t.m rows", "u.k -> t.m rows", "u.x -> t.m derive"]);
-    an_outer_column_in_a_scalar_select_list_is_a_gap: traces(&[("s", &["a", "b", "k"]), ("u", &["k", "x"])],
+    an_outer_column_in_a_scalar_select_list_derives: traces(&[("s", &["a", "b", "k"]), ("u", &["k", "x"])],
         "select a, (select s.b + max(x) from u where u.k = s.k) as m from s",
-        &["s.a -> t.a copy", "s.k -> t.m rows", "u.k -> t.m rows", "u.x -> t.m derive", "gap unresolved_reference - m"],
+        &["s.a -> t.a copy", "s.b -> t.m derive", "s.k -> t.m rows", "u.k -> t.m rows", "u.x -> t.m derive"],
     );
     a_tuple_in_decides_rows: traces(&[("s", &["k", "a", "b"]), ("u", &["x", "c"])],
         "select k from s where (a, b) in (select x, c from u)", &[

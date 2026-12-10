@@ -210,7 +210,6 @@ cases! {
         let references = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
         assert!(named(references).contains(&"s.u.c".into()));
     };
-    #[ignore = "tobilg/polyglot#575: src/edge.rs, a gap"]
     polyglot_575: {
         let sql = "select a, (select t.b + max(u.x) from s.u u where u.k = t.k) as m from s.t t";
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"]), ("s.u", &["k", "x"])];
@@ -438,7 +437,6 @@ cases! {
     };
     // Snowflake reads an unquoted name in upper case, an unpivot's value column among them, so
     // that `v`, read through a CTE over the unpivot, reads the columns that it lists.
-    #[ignore = "src/edge.rs Edge::of_reference, a gap"]
     unpivot_columns_through_a_query: {
         let sql = "with c as (select * from s.t unpivot (v for n in (k, a))) select v from c";
         assert_eq!(upstream(&analysis(Snowflake, TU, sql), 0), ["s.t.a", "s.t.k"]);
