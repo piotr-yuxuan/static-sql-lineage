@@ -266,19 +266,14 @@ impl Answer {
         }
         let options =
             AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
-        // The projection that names each output column: the one at its place, else the only
-        // one that does, as the engine orders a `*` over a join as DuckDB does; for a piece
-        // whose outputs map by position, the one at its place.
+        // The projection that names each output column: the one at its place, else as
+        // `workaround::reordered` finds it; for a piece whose outputs map by position, the one at
+        // its place.
         let order = |analysis: &QueryAnalysis| -> Option<Vec<usize>> {
             let projections = &analysis.projections;
             let found = (outputs.iter().enumerate()).map(|(place, output)| {
-                let named = |at: &usize| projections[*at].name.as_deref().is_some_and(|name| output.reported_as(name));
-                let mut others = (0..projections.len()).filter(named);
-                match (piece.columns.is_some() || named(&place), others.next(), others.next()) {
-                    (true, ..) => Some(place),
-                    (false, Some(at), None) => Some(at),
-                    _ => None,
-                }
+                let named = projections[place].name.as_deref().is_some_and(|name| output.reported_as(name));
+                if piece.columns.is_some() || named { Some(place) } else { workaround::reordered(projections, output) }
             });
             (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
         };
