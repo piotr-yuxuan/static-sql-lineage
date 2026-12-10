@@ -7,7 +7,7 @@
 use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot, Select};
 use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
+use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
 use crate::answer::{Gap, GapReason, star_alone};
 use crate::dialect::Dialect;
@@ -634,4 +634,17 @@ pub fn unplaced_values(scopes: &[(String, &Scope, Option<Name>)], path: &str, to
     let alias = Step::alias_identifier(parent, at)?.span?.start;
     let before = &tokens[..tokens.partition_point(|token| token.span.start < alias)];
     before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
+}
+
+/// The one projection other than the one at its place that names `output`, as polyglot-sql
+/// lists a `*` over a join that merges keys with each key at its first place in every
+/// dialect, where Snowflake, PostgreSQL, Redshift and Databricks list the merged keys first
+/// (row `star_order_over_using`); none where no other projection, or more than one, does.
+pub fn reordered(projections: &[ProjectionFact], output: &Name) -> Option<usize> {
+    let named = |at: &usize| projections[*at].name.as_deref().is_some_and(|name| output.reported_as(name));
+    let mut others = (0..projections.len()).filter(named);
+    match (others.next(), others.next()) {
+        (Some(at), None) => Some(at),
+        _ => None,
+    }
 }
