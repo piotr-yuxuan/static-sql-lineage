@@ -172,7 +172,7 @@ cases! {
     };
     // Snowflake names a second `a` of a select list `A_1`, as tobilg/polyglot#566 states. The
     // owner closed #566 on 2026-11-28, and this part of it is not filed.
-    #[ignore = "src/write.rs Write::outputs, which refuses two columns named alike"]
+    #[ignore = "the code's general rule: two output columns named alike are refused"]
     snowflake_repeated_column_name: assert_eq!(
         names(&analysis(Snowflake, KABI, "select a * 2, upper(b), a, a from s.t")), ["A * 2", "UPPER(B)", "A", "A_1"]);
     polyglot_567: for (sql, columns) in [
@@ -442,7 +442,7 @@ cases! {
     };
     // An inner join's `USING` key is equal on both sides, so its value is each side's
     // (SQL's <named columns join>, the `COALESCE` of equal values).
-    #[ignore = "src/write.rs Reach::kind"]
+    #[ignore = "src/write.rs Write::keys, Reach::kind, Reach::with_lineage"]
     inner_using_key: {
         let found = analysis(Snowflake, TU, "select k from s.t join s.u using (k)");
         assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
@@ -450,7 +450,7 @@ cases! {
     };
     // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery: a use
     // of that `WHERE`, in the outermost scope, reads it.
-    #[ignore = "src/write.rs Write::holders, Reach::rows"]
+    #[ignore = "src/write.rs Write::holders"]
     holding_clause: {
         let sql = "select k from s.t where k in (select x from s.u where s.u.a > 0)";
         let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
@@ -458,7 +458,7 @@ cases! {
         assert!(named(top.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
-    #[ignore = "src/write.rs Reach::kind"]
+    #[ignore = "src/write.rs Reach::kind, Reach::with_lineage"]
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
@@ -474,19 +474,19 @@ cases! {
         assert!(["start: 26,", "start: 28,"].iter().all(|place| format!("{:?}", scope.sources).contains(place)));
     };
     // `été` names the CTE `[Été]`, as T-SQL compares names, ignoring case.
-    #[ignore = "src/write.rs Write::relations"]
+    #[ignore = "the code's general rule: a table reference that names a CTE under the dialect is no relation"]
     tsql_cte_name_by_dialect: assert_eq!(
         upstream(&analysis(TSQL, TU, "with [Été] as (select k from s.t) select k from été"), 0), ["s.t.k"]);
     // A pivot's output columns, one per value of its `IN`, are a query's to select (SQL
     // Server's PIVOT), not columns of its input.
-    #[ignore = "src/answer.rs Answer::of_piece; nowhere yet beside a derived table's column list, refused by unlisted"]
+    #[ignore = "the code's general rule: a column that a relation lacks is a gap; nowhere yet beside a derived table's column list, refused by unlisted"]
     pivot_output_validation: {
         let sql = "select p.[2020] from (select k, y, a from s.t) as src pivot (sum(a) for y in ([2020], [2021])) as p";
         assert_eq!(checked(TSQL, &[("s.t", &["k", "y", "a"])], sql), [""; 0]);
     };
     // Snowflake's UNPIVOT: an alias in its `IN` names a value of its name column, as `jan AS
     // january` gives `JANUARY`, and no column, so a column of that name stays a column.
-    #[ignore = "src/answer.rs Answer::of_piece, a gap"]
+    #[ignore = "the code's general rule: an analysis_failed gap"]
     unpivot_value_alias: {
         let found = names(&analysis(Snowflake, KAB, "select * from s.t unpivot (v for n in (a as k, b as x))"));
         assert_eq!(found.iter().map(|name| name.to_lowercase()).collect::<Vec<_>>(), ["k", "n", "v"]);
@@ -626,7 +626,7 @@ cases! {
     // Databricks's `` `X` `` names the alias `x`: its names ignore case.
     delimited_qualifier_case: assert_eq!(upstream(&analysis(Databricks, TU, "select `X`.k from s.t as x"), 0), ["s.t.k"]);
     // T-SQL's `[X]` names the alias `x`: its names ignore case, delimited or not.
-    #[ignore = "src/dialect.rs Dialect::polyglot_text"]
+    #[ignore = "the code's general rule: the Dialect entry's rule for case, which Dialect::polyglot_text gives the engine"]
     tsql_delimited_qualifier_case: assert_eq!(upstream(&analysis(TSQL, TU, "select [X].k from s.t as x"), 0), ["s.t.k"]);
     // SQL Server's default collation compares names ignoring case, delimited or not.
     #[ignore = "src/workaround.rs tsql_strategy"]
@@ -768,7 +768,7 @@ cases! {
     // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`
     // join, which merges the columns of one name on its two sides: a `*` over the `NATURAL`
     // join lists `k`, which it merges, then `"Amount"`, then `amount`, three columns.
-    #[ignore = "src/answer.rs order; src/workaround.rs folded, folded_keys, folded_natural"]
+    #[ignore = "src/workaround.rs folded, folded_keys, folded_natural; the code's general rule: an analysis_failed gap"]
     columns_apart_by_case: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "\"Amount\""]), ("s.u", &["k", "amount"])];
         for (dialect, sql) in [(Snowflake, "select amount as a from s.t"), (PostgreSQL, "select Amount as a from s.t")] {
