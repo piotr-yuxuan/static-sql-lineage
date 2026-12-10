@@ -245,7 +245,6 @@ cases! {
     ] {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
-    #[ignore = "tobilg/polyglot#579: src/script.rs parse, TEXTIMAGE_ON, ROWGUIDCOL; the engine, ON; else nowhere yet"]
     polyglot_579: for sql in [
         "create table t (a int, index ix_a nonclustered (a))",
         "create table t (a int index ix_a nonclustered)",
