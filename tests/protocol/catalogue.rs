@@ -71,8 +71,14 @@ cases! {
         "select a, (select s.b + max(x) from u where u.k = s.k) as m from s",
         &["s.a -> t.a copy", "s.k -> t.m rows", "u.k -> t.m rows", "u.x -> t.m derive", "gap unresolved_reference - m"],
     );
-    a_tuple_in_is_a_gap: traces(&[("s", &["k", "a", "b"]), ("u", &["x", "c"])],
-        "select k from s where (a, b) in (select x, c from u)", &["s.k -> t.k copy", "gap unattributed_use - -"]);
+    a_tuple_in_decides_rows: traces(&[("s", &["k", "a", "b"]), ("u", &["x", "c"])],
+        "select k from s where (a, b) in (select x, c from u)", &[
+        "s.a -> t.k rows",
+        "s.b -> t.k rows",
+        "s.k -> t.k copy",
+        "u.c -> t.k rows",
+        "u.x -> t.k rows",
+    ]);
     the_filter_branch_of_intersect_decides_rows: traces(&[("s", &["a"]), ("u", &["x"])],
         "select a from s intersect select x from u", &["s.a -> t.a copy", "u.x -> t.a rows"]);
     the_filter_branch_of_except_decides_rows: traces(&[("s", &["a", "b"]), ("u", &["x", "c"])],
