@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The workarounds written since R26 for polyglot-sql's faults: a function each, naming
-//! its faults, their issues if any and their rows of `tests/engine.rs`, whose reasons name
-//! it back. Each changes nothing where its faults do not occur and keeps every place; where
+//! The workarounds of polyglot-sql's faults but those of four rows, which stay in place
+//! until plan 021: a function each, naming its faults, their issues if any and their rows of
+//! `tests/engine.rs`, whose reasons name it back. Each changes nothing where its faults do not occur and keeps every place; where
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
 use polyglot_sql::expressions::{
