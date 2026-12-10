@@ -189,7 +189,8 @@ cases! {
     };
     // `USING (k)` is the equality of `k` on each side (PostgreSQL's joined table): the join reads
     // `k` of a side that lacks it, a reference that resolves to nothing. 0.14.6 fixes #569 in its
-    // validation alone.
+    // validation alone. The row reads the join's use, the equality: a `*`'s projections already
+    // hold the merged key's `b.k`.
     #[ignore = "src/workaround.rs keys_a_side_lacks, a gap"]
     using_key_that_a_side_lacks: {
         let found = analysis(PostgreSQL, &[("a", &["k", "x"]), ("b", &["y"])], "select * from a join b using (k)");
