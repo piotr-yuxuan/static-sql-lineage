@@ -208,6 +208,19 @@ cases! {
     // reads it (the Edge entry's `edge.pivot-groups-and-derives`).
     tsql_a_string_alias_in_a_cte_under_a_star: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
+    // SQL Server's select list names the column of `a as '2010'` and `a '2011'` by the string's
+    // text, spelt as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
+    // (`docs/differences.md`).
+    tsql_a_string_after_its_expression_is_a_name: for sql in
+        ["select k, a as '2010', a '2011' from s", "select k, a as '2010', a '2011' into t from s"]
+    {
+        traces_in("tsql", &[("s", &["k", "a"])], sql, &["s.k -> t.k copy", "s.a -> t.[2010] copy", "s.a -> t.[2011] copy"]);
+    };
+    // Elsewhere a string keeps its spelling, as a relation, read from a file, and as a name.
+    duckdb_strings_keep_their_spelling: {
+        traces_in("duckdb", &[("s", &["a"])], "select a from 'data.csv'", &["gap unknown_relation 'data.csv' -"]);
+        traces_in("duckdb", &[("s", &["a"])], "select a as 'x' from s", &["s.a -> t.'x' copy"]);
+    };
     tsql_a_string_alias_under_a_pivot: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, [1] from (select k, y, 'v' = a from s) as d pivot (sum(v) for y in ([1])) as p",
         &["s.k -> t.k copy", "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive"]);

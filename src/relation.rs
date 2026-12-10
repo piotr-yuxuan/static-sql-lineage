@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
 use polyglot_sql::optimizer::normalize_identifiers::normalize_identifier;
-use polyglot_sql::parse_one;
+use polyglot_sql::{generate, parse_one};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::dialect::Dialect;
@@ -31,12 +31,19 @@ impl Name {
         }
     }
 
-    /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it; none for
-    /// an identifier that the parser made rather than read.
+    /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it, but a string
+    /// read as a name in T-SQL, as `'x'` in `a as 'x'`, spelled as T-SQL quotes the string's
+    /// text, `[x]`, as SQL Server names such a column by that text; none for an identifier
+    /// that the parser made rather than read.
     pub fn of(identifier: &Identifier, sql: &[char], dialect: Dialect) -> Option<Name> {
         let span = identifier.span?;
+        let spelling: String = sql.get(span.start..span.end)?.iter().collect();
+        if dialect == Dialect::Tsql && spelling.starts_with('\'') {
+            let named = Expression::Identifier(Identifier::quoted(identifier.name.clone()));
+            return Name::read(&generate(&named, dialect.polyglot()).ok()?, dialect).ok();
+        }
         Some(Name {
-            spelling: sql.get(span.start..span.end)?.iter().collect(),
+            spelling,
             text: identifier.name.clone(),
             normalised: normalize_identifier(identifier.clone(), dialect.strategy()).name,
         })
