@@ -272,12 +272,19 @@ cases! {
         let generated = generate(&parsed, TSQL).expect("it generates");
         assert!(generated.contains("N'it''s'") && parse_one(&generated, TSQL).is_ok(), "{generated}");
     };
-    #[ignore = "tobilg/polyglot#582: src/answer.rs and src/edge.rs, gaps"]
     polyglot_582: {
         let sql = "select o.k, f as item from s.t o, o.items f";
         let found = analysis(Redshift, &[("s.t", &["k", "items SUPER"])], sql);
         assert_eq!(upstream(&found, 1), ["s.t.items"]);
         assert!(!found.relations.iter().any(|relation| relation.name == "o.items"));
+    };
+    // Redshift's FROM navigates a `SUPER` value, as `o.items` after `s.t o`: an iteration over a
+    // column of `o`, which names no relation. 0.14.6 fixes #582 in its analysis alone: the public
+    // scope builder takes no dialect, where its `build_scope_for_dialect` is `pub(crate)`.
+    #[ignore = "the code's general rule: an unknown_relation gap"]
+    redshift_navigation_in_a_scope: {
+        let scope = build_scope(&parse_one("select f from s.t o, o.items f", Redshift).expect("it parses"));
+        assert!(scope.sources.get("f").is_none_or(|f| f.kind != SourceKind::Table));
     };
     polyglot_583: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "a", "b"])];
