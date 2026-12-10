@@ -8,10 +8,12 @@
 //! the fault is handled. A fact that the engine has no variant for yet is read through its
 //! `Debug` text.
 
+use std::collections::HashMap;
+
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::{Expression, Identifier};
 use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
-use polyglot_sql::scope::{SourceKind, build_scope};
+use polyglot_sql::scope::{SourceKind, build_scope, build_scope_for_dialect};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{
@@ -227,12 +229,12 @@ cases! {
     };
     // Snowflake keeps a quoted identifier's case and folds an unquoted one (its identifier
     // requirements): `"c"` and `c` are two names, so `"c"` beside a CTE `c` is a table. 0.14.6
-    // fixes #576 in its analysis alone: the public scope builder takes no dialect, where its
-    // `build_scope_for_dialect` is `pub(crate)`.
-    #[ignore = "src/workaround.rs taken_for_ctes, a gap"]
+    // fixes #576 in its analysis alone: `build_scope` takes no dialect, and
+    // `build_scope_for_dialect` is `pub(crate)`. Not filed; handled by the fork, 78991ff, which
+    // makes `build_scope_for_dialect` public.
     quoted_name_beside_a_cte_in_a_scope: {
         let sql = "with c as (select a from s.t) select a from \"c\"";
-        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
@@ -300,11 +302,12 @@ cases! {
         assert!(!found.relations.iter().any(|relation| relation.name == "o.items"));
     };
     // Redshift's FROM navigates a `SUPER` value, as `o.items` after `s.t o`: an iteration over a
-    // column of `o`, which names no relation. 0.14.6 fixes #582 in its analysis alone: the public
-    // scope builder takes no dialect, where its `build_scope_for_dialect` is `pub(crate)`.
-    #[ignore = "the code's general rule: an unknown_relation gap"]
+    // column of `o`, which names no relation. 0.14.6 fixes #582 in its analysis alone:
+    // `build_scope` takes no dialect, and `build_scope_for_dialect` is `pub(crate)`. Not filed;
+    // handled by the fork, 78991ff, which makes `build_scope_for_dialect` public.
     redshift_navigation_in_a_scope: {
-        let scope = build_scope(&parse_one("select f from s.t o, o.items f", Redshift).expect("it parses"));
+        let sql = "select f from s.t o, o.items f";
+        let scope = build_scope_for_dialect(&parse_one(sql, Redshift).expect("it parses"), &HashMap::new(), Some(Redshift));
         assert!(scope.sources.get("f").is_none_or(|f| f.kind != SourceKind::Table));
     };
     polyglot_583: {

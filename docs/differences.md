@@ -189,11 +189,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - In a script in Databricks, `SET CATALOG`, a synonym of `USE CATALOG`, is skipped,
   where the Relation entry completes a name with the defaults that the SQL is read
   under. Class: an aspiration.
-- Redshift's navigation of a `SUPER` value in `FROM`, as `o.items` in
-  `from s o, o.items f`, is read as the relation `o.items`, an `unknown_relation` gap beside
-  the edge from `s.items`, where the Write entry reads only `s`: polyglot-sql's analysis
-  reads the navigation since #582, but its public scope builder, which takes no dialect,
-  does not (row `redshift_navigation_in_a_scope`). Class: a defect of the code.
 - A column that `ALTER TABLE ... ADD` adds to a declared relation is not added to its
   columns, where the Catalog entry knows the columns that the scripts give a relation: the
   statement is skipped. Class: an aspiration.

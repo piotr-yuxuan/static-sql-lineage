@@ -12,7 +12,7 @@ use polyglot_sql::expressions::{
 };
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
-use polyglot_sql::scope::{Scope, SourceKind, build_scope, walk_in_scope};
+use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
 use polyglot_sql::{
@@ -660,12 +660,12 @@ impl Reach {
     /// close before that name; each with its columns, as [`named`] gives them under the CTEs
     /// that its scope sees.
     pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>) -> Reach {
-        let (chars, dialect, root) = (&sql.chars[..], sql.dialect, build_scope(query));
+        let (chars, dialect, root) = (&sql.chars[..], sql.dialect, sql.dialect.scope(query));
         let all = scopes(&root, chars, dialect);
         // A piece without a step has no scope but its root: its statement is neither scoped
         // nor tokenized for steps.
         let tree = tree.filter(|_| all.len() > 1);
-        let tree = tree.map(|(text, tree)| (Sql::of(text, sql.catalog, dialect, sql.defaults), build_scope(tree)));
+        let tree = tree.map(|(text, tree)| (Sql::of(text, sql.catalog, dialect, sql.defaults), dialect.scope(tree)));
         let statement = tree.as_ref().map_or(sql, |(statement, _)| statement);
         let tokens = LazyCell::new(|| dialect.tokens(&String::from_iter(&statement.chars)).unwrap_or_default());
         let starts = Place::starts(&statement.chars);
@@ -803,7 +803,7 @@ impl Reach {
             let mut query =
                 tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, &schema, &columns)).ok()?;
             tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(&schema)));
-            Some(build_scope(&query))
+            Some(dialect.scope(&query))
         });
         let lineage = |place| {
             tracing::trace_span!("lineage_at_with_schema")
@@ -1348,7 +1348,8 @@ fn starred(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)
 /// as the workarounds of folding case do, may then take that table for one that the qualifier
 /// names: a gap in place of an edge, never a wrong edge.
 pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
-    // The engine's scopes match a CTE's name ignoring ASCII case alone.
+    // polyglot-sql's scopes match a CTE's name ignoring ASCII case alone, in every dialect but
+    // Snowflake.
     let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
     scope.sources.values().filter_map(move |source| match (&source.kind, under_pivot(&source.expression)) {
         (SourceKind::Table | SourceKind::DerivedTable, Expression::Table(table)) if !cte(table) => Some((
