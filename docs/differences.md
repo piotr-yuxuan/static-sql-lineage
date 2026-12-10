@@ -347,5 +347,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   column that a write defines as its query writes it, its item `Name::of` names an
   identifier as the write's SQL spells it, and `docs/protocol.md` spells an edge's column
   as the write that made it known spells it: a string is no name, and SQL Server names the
-  column by the string's text. Elsewhere a string keeps its spelling. Class: an intended
-  gap.
+  column by the string's text. Elsewhere a string keeps its spelling. Proposed for the
+  owner: "`Name::of`: the name of an identifier parsed from a write's SQL, as it spells
+  it, or, in T-SQL, of a string read as a name, as the dialect quotes an identifier."
+  Class: an intended gap.
