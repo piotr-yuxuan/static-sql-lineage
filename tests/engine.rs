@@ -273,6 +273,20 @@ cases! {
     ] {
         assert!(parse_one(sql, dialect).is_ok(), "{dialect:?}: {sql}");
     };
+    // Snowflake's CREATE TABLE takes `WITH PROJECTION POLICY` after a column's type, and `WITH
+    // AGGREGATION POLICY`, `WITH JOIN POLICY` and `ENABLE_SCHEMA_EVOLUTION` after the columns:
+    // each declares the table of its columns. Not filed.
+    #[ignore = "nowhere yet: a refused declaration"]
+    snowflake_create_table_clauses: for clause in [
+        "(a int with projection policy p)",
+        "(a int) with aggregation policy p",
+        "(a int) with join policy p",
+        "(a int) enable_schema_evolution = true",
+    ] {
+        let sql = format!("create table t {clause}");
+        let Ok(Expression::CreateTable(table)) = parse_one(&sql, Snowflake) else { panic!("{sql} declares no table") };
+        assert_eq!(table.columns.iter().map(|column| column.name.name.as_str()).collect::<Vec<_>>(), ["a"], "{sql}");
+    };
     polyglot_581: {
         let parsed = parse_one("select N'it''s' as a", TSQL).expect("it parses");
         let generated = generate(&parsed, TSQL).expect("it generates");
