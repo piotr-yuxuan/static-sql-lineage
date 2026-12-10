@@ -462,7 +462,7 @@ cases! {
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
-    #[ignore = "src/write.rs view_columns"]
+    #[ignore = "src/workaround.rs view_columns"]
     view_column_list: {
         let Ok(Expression::CreateView(v)) = parse_one("create view v (\"a\") as select 1", Snowflake) else { panic!() };
         assert!(v.columns[0].name.quoted && v.columns[0].name.span.is_some_and(|span| span.start == 15));
