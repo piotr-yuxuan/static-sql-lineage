@@ -31,6 +31,23 @@ cases! {
         request["defaults"] = json!({"database": "db", "schema": "s"});
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
     };
+    // A quoted name names its relation through a `*`, a key of `USING` and a path into a value
+    // too, the answers of the catalogue's and the Edge entry's clauses.
+    a_star_over_a_quoted_relation_copies_its_columns:
+        traces(&[("\"s\"", &["k", "a"])], "select * from \"s\"", &["\"s\".k -> t.k copy", "\"s\".a -> t.a copy"]);
+    an_inner_using_key_of_a_quoted_relation_copies_both: traces(&[("\"s\"", &["k", "a"]), ("u", &["k", "c"])],
+        "select k, a, c from \"s\" inner join u using (k)", &[
+        "\"s\".k -> t.k copy",
+        "u.k -> t.k copy",
+        "\"s\".a -> t.a copy",
+        "\"s\".k -> t.a rows",
+        "u.k -> t.a rows",
+        "\"s\".k -> t.c rows",
+        "u.c -> t.c copy",
+        "u.k -> t.c rows",
+    ]);
+    a_path_into_a_value_of_a_quoted_relation_derives: traces(&[("\"Orders\"", &["payload"])],
+        "select payload:a.b::string as x from \"Orders\"", &["\"Orders\".payload -> t.x derive"]);
     // A comment bears on nothing, `/*+ ... */` in an expression too, in a request as in a
     // script (`commands::tsql_comments_in_a_script_bear_on_nothing`).
     a_hint_in_an_expression_is_a_comment: {
