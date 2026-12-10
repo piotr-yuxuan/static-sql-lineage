@@ -224,6 +224,11 @@ cases! {
     tsql_a_string_alias_under_a_pivot: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, [1] from (select k, y, 'v' = a from s) as d pivot (sum(v) for y in ([1])) as p",
         &["s.k -> t.k copy", "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive"]);
+    // Redshift's FROM navigates a `SUPER` value, as `o.items` after `s.t o`, which names no
+    // relation: `f` derives from `s.t.items`, beside the gap of `o.items`, still read as one
+    // (`docs/differences.md`, row `redshift_navigation_in_a_scope`).
+    redshift_a_navigation_derives_beside_its_gap: traces_in("redshift", &[("s.t", &["k", "items"])],
+        "select f from s.t o, o.items f", &["s.t.items -> t.f derive", "gap unknown_relation o.items -"]);
     // PostgreSQL 17.12 finds no relation `orders` beside `"Orders"`, and reads `"Orders"` exactly.
     postgresql_quoted_names_are_exact: {
         let catalog: &[(&str, &[&str])] = &[("\"Orders\"", &["\"OrderId\""])];
