@@ -267,8 +267,8 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
     ends
 }
 
-/// The same fault for a key of a join's `USING`, which the validation does not read
-/// (tobilg/polyglot#569; row `columns_apart_by_case`): the ends of `query`, read from `sql`,
+/// The same fault for a key of a join's `USING`, a name and not a column, which `folded`
+/// does not walk (row `columns_apart_by_case`): the ends of `query`, read from `sql`,
 /// that the engine resolves a key to by folding case: those of the columns, apart from the
 /// key by case alone, of the relations on either side of its join, those that the `SELECT`
 /// reads before the join and the one that it joins; each with the key's name.
