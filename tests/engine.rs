@@ -536,6 +536,31 @@ cases! {
         let found = analysis(Snowflake, &[("s", &["a"]), ("S", &["b"])], "select x.a, y.b from \"s\" x, s y");
         assert_ne!(found.projections[0].upstream[0].source_name, found.projections[1].upstream[0].source_name);
     };
+    // A quoted identifier keeps its case and an unquoted one is folded (Snowflake's identifier
+    // requirements, PostgreSQL's identifiers and key words): a column of a table reference named
+    // `"Orders"`, or `s` under the alias `"x"` (`"X"` in PostgreSQL), unqualified, in a scalar
+    // subquery's select list, through `*` or the reference's own, as a key of `USING`, or under a
+    // path into its value (Snowflake's `items:a`, PostgreSQL's field selection `(items).a`), is
+    // that table's. Not filed; handled by the fork, c69fba5.
+    unquoted_qualifier_of_a_quoted_table_reference: for (dialect, alias, path) in
+        [(Snowflake, "\"x\"", "items:a"), (PostgreSQL, "\"X\"", "(items).a")]
+    {
+        let tables: &[(&str, &[&str])] = &[("\"Orders\"", &["id", "items"]), ("s", &["id", "items"]), ("u", &["id", "x"])];
+        for (from, name, table) in [("\"Orders\"".to_string(), "\"Orders\"", "orders"), (format!("s as {alias}"), alias, "s")] {
+            for (sql, at, column) in [
+                (format!("select id from {from}"), 0, "id"),
+                (format!("select (select max(x) + items from u) as m from {from}"), 0, "items"),
+                (format!("select * from {from}"), 1, "items"),
+                (format!("select {name}.* from {from}"), 1, "items"),
+                (format!("select id from {from} left join u using (id)"), 0, "id"),
+                (format!("select {path} as v from {from}"), 0, "items"),
+            ] {
+                let found = analysis(dialect, tables, &sql).projections.remove(at).upstream;
+                assert!(named(found.iter()).contains(&format!("{table}.{column}")), "{dialect:?}: {sql}: {found:?}");
+                assert!(found.iter().all(|r| r.source_kind == SourceKind::Table), "{dialect:?}: {sql}: {found:?}");
+            }
+        }
+    };
     // T-SQL's `[X]` and Databricks's `` `X` `` name the alias `x`: their names ignore case.
     #[ignore = "src/dialect.rs Dialect::polyglot_text"]
     delimited_qualifier_case: for (dialect, qualifier) in [(TSQL, "[X]"), (Databricks, "`X`")] {
