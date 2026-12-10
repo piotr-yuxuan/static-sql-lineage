@@ -9,6 +9,8 @@ use polyglot_sql::scope::{Scope, build_scope_for_dialect};
 use polyglot_sql::{DialectType, Token};
 use serde::Serialize;
 
+use crate::workaround;
+
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -101,14 +103,10 @@ impl Dialect {
         self.rules().schema
     }
 
-    /// The rule by which a name is normalised: case ignored where the dialect's text is
-    /// lowered, polyglot-sql's rule for the dialect elsewhere.
+    /// The rule by which a name is normalised: polyglot-sql's rule for the dialect, but
+    /// T-SQL's, which [`workaround::tsql_strategy`] gives.
     pub fn strategy(self) -> NormalizationStrategy {
-        if self.rules().lowered {
-            NormalizationStrategy::CaseInsensitive
-        } else {
-            get_normalization_strategy(Some(self.polyglot()))
-        }
+        workaround::tsql_strategy(self).unwrap_or_else(|| get_normalization_strategy(Some(self.polyglot())))
     }
 
     /// The text that polyglot-sql reads for `sql`: `sql` lowered where the dialect's names
