@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The dialects of this build.
 
+use std::collections::HashMap;
+
+use polyglot_sql::expressions::Expression;
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, get_normalization_strategy};
+use polyglot_sql::scope::{Scope, build_scope_for_dialect};
 use polyglot_sql::{DialectType, Token};
 use serde::Serialize;
 
@@ -85,6 +89,11 @@ impl Dialect {
     /// polyglot-sql's tokens of `text` under the dialect.
     pub fn tokens(self, text: &str) -> Result<Vec<Token>, polyglot_sql::Error> {
         polyglot_sql::Dialect::get(self.polyglot()).tokenize(text)
+    }
+
+    /// polyglot-sql's root scope of `query`, built under the dialect.
+    pub fn scope(self, query: &Expression) -> Scope {
+        build_scope_for_dialect(query, &HashMap::new(), Some(self.polyglot()))
     }
 
     /// The schema of a database given without one.

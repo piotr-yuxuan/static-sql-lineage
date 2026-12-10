@@ -5,7 +5,7 @@
 //! it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
 use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot, Select};
-use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
+use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
@@ -129,7 +129,7 @@ pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect
 /// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores
 /// more than ASCII case: at most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    let root = build_scope(query);
+    let root = sql.dialect.scope(query);
     let mut gaps = Vec::new();
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Cte(cte) = &scope.expression else { continue };
@@ -199,7 +199,7 @@ pub fn unswapped_by_derived_tables(
 /// `order`, but none where such a list renames such a `*` at any level of `query`, in the
 /// `WITH` of a set operation too.
 pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, dialect: Dialect) -> Option<Vec<usize>> {
-    let root = build_scope(query);
+    let root = dialect.scope(query);
     let keyed = dialect.keys_first() && holds_merged_star(query);
     let renamed = |(_, scope, _): &(String, &Scope, Option<Name>)| {
         let Expression::Cte(cte) = &scope.expression else { return false };
@@ -244,7 +244,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
     if starts.is_empty() {
         return Vec::new();
     }
-    let root = build_scope(query);
+    let root = sql.dialect.scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
     for (path, scope, _) in &all {
         for expression in walk_in_scope(query_of(scope), false) {
@@ -273,7 +273,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
 /// key by case alone, of the relations on either side of its join, those that the `SELECT`
 /// reads before the join and the one that it joins; each with the key's name.
 pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let (root, mut ends) = (build_scope(query), Vec::new());
+    let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
@@ -296,7 +296,7 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 /// relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone from
 /// another of them, each with that one's name.
 pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let (root, mut ends) = (build_scope(query), Vec::new());
+    let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !select.joins.iter().any(natural) {
@@ -443,7 +443,7 @@ fn pivoted_columns(pivot: &Pivot, sql: &Sql) -> Option<Vec<Option<Name>>> {
 /// another of them has a column apart from it by case alone: a gap in place of an edge, never a
 /// wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let root = build_scope(query);
+    let root = sql.dialect.scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
     for (path, scope, _) in &all {
         let Expression::Select(select) = query_of(scope) else { continue };
@@ -508,7 +508,7 @@ pub fn dropped_through_pivots(
 /// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
 /// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
 pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    let (root, mut gaps) = (build_scope(query), Vec::new());
+    let (root, mut gaps) = (sql.dialect.scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
