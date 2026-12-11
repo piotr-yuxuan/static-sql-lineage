@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use polyglot_sql::expressions::{Expression, Function};
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationSeverity, analyze_query};
 use serde::Serialize;
@@ -307,14 +306,6 @@ impl Answer {
         self.gaps = gaps;
         self
     }
-}
-
-/// The function of `item`, an item of a select list, where it is a function of `*` alone,
-/// aliased, as `hash(*) as h`.
-pub fn star_alone(item: &Expression) -> Option<&Function> {
-    let Expression::Alias(alias) = item else { return None };
-    let Expression::Function(function) = &alias.this else { return None };
-    matches!(function.args.as_slice(), [Expression::Star(_)]).then_some(function)
 }
 
 /// The text of `value`, a part of an answer, as protocol 1 spells it; `-` for none.

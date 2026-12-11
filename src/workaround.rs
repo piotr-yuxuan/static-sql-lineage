@@ -13,7 +13,7 @@ use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
-use crate::answer::{Gap, GapReason, Refusal, RefusalReason, star_alone};
+use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::End;
 use crate::relation::{Name, RelationName};
@@ -234,6 +234,15 @@ pub fn traced_in_ctes(query: &Expression, analysis: &QueryAnalysis, text: &str) 
     };
     let items = with.ctes.iter().filter_map(|cte| cte.this.as_select()).flat_map(|select| &select.expressions);
     items.filter_map(star_alone).filter(once).count()
+}
+
+/// The function of `item`, an item of a select list, where it is a function of `*` alone,
+/// aliased, as `hash(*) as h`, which polyglot-sql may trace where it traces no other function
+/// of `*` (row `star_argument_other_functions`).
+pub fn star_alone(item: &Expression) -> Option<&Function> {
+    let Expression::Alias(alias) = item else { return None };
+    let Expression::Function(function) = &alias.this else { return None };
+    matches!(function.args.as_slice(), [Expression::Star(_)]).then_some(function)
 }
 
 /// polyglot-sql's analysis resolves a column by folding case, where the dialect tells two
