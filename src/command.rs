@@ -125,20 +125,60 @@ pub struct Argument {
     options: Options,
 }
 
+/// The end of a command's help: its examples, each a question and, on the next line, the
+/// command that answers it, both indented, run from the root of a clone of the repository.
+macro_rules! examples {
+    ($($line:literal),+) => {
+        concat!("Examples, from the root of a clone of the repository:", $("\n  ", $line),+)
+    };
+}
+
 /// What follows `static-sql-lineage`: a command, with its argument, its options and its
 /// paths; `completions` and its shell; or `-`.
 #[derive(Subcommand)]
 pub enum Verb {
     /// The writes of the scripts, in the order to migrate them in.
+    #[command(after_help = examples!(
+        "In what order should the statements run, so that each comes after what it reads?",
+        "$ static-sql-lineage graph --dialect duckdb examples/tpch",
+        "The same of a T-SQL estate, as JSON for a program:",
+        "$ static-sql-lineage graph --dialect tsql --json examples/legacy-estate",
+        "What does the tool refuse, and what does it miss? `lineage` gives every refusal:",
+        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql"
+    ))]
     Graph(Options),
     /// A column's edges upstream, through the writes that fill its relation.
+    #[command(after_help = examples!(
+        "Where does `revenue` in `order_revenue` come from?",
+        "$ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch",
+        "Where does `AverageOrder` in the T-SQL view `dbo.vRegionReport` come from?",
+        "$ static-sql-lineage trace --dialect tsql dbo.vRegionReport.AverageOrder examples/legacy-estate"
+    ))]
     Trace(Argument),
     /// A column's edges downstream, through the writes that read it.
+    #[command(after_help = examples!(
+        "What would a change to `l_discount` in `lineitem` reach?",
+        "$ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch",
+        "What would a change to `Amount` in the T-SQL table `dbo.Sales` reach?",
+        "$ static-sql-lineage uses --dialect tsql dbo.Sales.Amount examples/legacy-estate"
+    ))]
     Uses(Argument),
     /// One write in brief, by its id as `graph` prints it.
     #[command(mut_args(|arg| if arg.get_id() == "argument" { arg.value_name("ID") } else { arg }))]
+    #[command(after_help = examples!(
+        "What does `region_report` do, in brief?",
+        "$ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch",
+        "The same, as JSON for a program:",
+        "$ static-sql-lineage outline --dialect duckdb --json examples/tpch/reports.sql:8:1 examples/tpch"
+    ))]
     Outline(Argument),
     /// Every write's edges, as one lineage, with every gap and every refusal of the scripts.
+    #[command(after_help = examples!(
+        "What does the tool refuse, and what does it miss, in `reports.sql` read alone?",
+        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql",
+        "Every edge of a T-SQL estate, as CSV for a spreadsheet:",
+        "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
+    ))]
     Lineage {
         /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused write.
         #[arg(long)]

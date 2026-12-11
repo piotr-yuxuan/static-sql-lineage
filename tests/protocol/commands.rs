@@ -839,6 +839,27 @@ fn walks_report_dynamic_sql_not_read() {
 }
 
 #[test]
+fn help_ends_with_examples_that_run() {
+    // Two or three examples after the line that says where they run, each of which succeeds
+    // from the root of the repository; `graph`'s name `lineage` for every refusal.
+    for verb in ["graph", "trace", "uses", "outline", "lineage"] {
+        let help = stdout(&["help", verb]);
+        let (_, examples) = help.split_once("Examples, from the root of a clone of the repository:\n").expect(verb);
+        let commands: Vec<&str> =
+            examples.lines().filter_map(|line| line.strip_prefix("  $ static-sql-lineage ")).collect();
+        assert!((2..=3).contains(&commands.len()), "{help}");
+        for command in commands {
+            stdout(&command.split_whitespace().collect::<Vec<_>>());
+        }
+    }
+    let graph = stdout(&["help", "graph"]);
+    assert!(
+        graph.contains("`lineage` gives every refusal") && graph.contains("$ static-sql-lineage lineage "),
+        "{graph}"
+    );
+}
+
+#[test]
 fn readme_shows_what_the_binary_prints() {
     // Each `console` block of the README whose first line runs the binary shows, on its other
     // lines, what that command prints from the repository's root; every command is shown.
