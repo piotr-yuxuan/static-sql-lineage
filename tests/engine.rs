@@ -92,6 +92,13 @@ fn uses(analysis: &QueryAnalysis) -> Vec<String> {
     analysis.column_uses.iter().map(|u| format!("{:?}: {}", u.context, u.expression_sql.to_lowercase())).collect()
 }
 
+/// Whether the first item of the select list of `sql`, a T-SQL `SELECT`, is an alias named
+/// `total`.
+fn aliased_total(sql: &str) -> bool {
+    let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
+    matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total")
+}
+
 cases! {
     polyglot_556: {
         for function in ["object_construct(*)", "hash(*)"] {
@@ -263,8 +270,7 @@ cases! {
         assert_eq!(scope.sources.get("C").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
-        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
-        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
+        assert!(aliased_total(sql), "{sql}");
     };
     polyglot_578: for sql in [
         "insert t (k, a) select k, x from u",
@@ -691,18 +697,10 @@ cases! {
     // SQL Server reads a string before `=` in a select list as its column's alias, a form that
     // its deprecated features list as "String literals as column aliases", `'string_alias' =
     // expression`.
-    tsql_string_alias_before_its_expression: {
-        let sql = "select 'total' = a from t";
-        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
-        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
-    };
+    tsql_string_alias_before_its_expression: assert!(aliased_total("select 'total' = a from t"));
     // `N'...'` is a national string of the same text: before `=`, the same alias.
     #[ignore = "src/workaround.rs strings_aliased"]
-    tsql_national_string_alias_before_its_expression: {
-        let sql = "select N'total' = a from t";
-        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
-        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
-    };
+    tsql_national_string_alias_before_its_expression: assert!(aliased_total("select N'total' = a from t"));
     // A pivot reads only its input (SQL Server's PIVOT: its aggregate's column is a column of the
     // table source): a column that a derived table or a CTE lacks names nothing, as one that a
     // relation lacks.
