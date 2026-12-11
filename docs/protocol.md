@@ -529,7 +529,9 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   string's `N'` and each doubled quote.
 
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
-one line, for an id that no write of the scripts has.
+one line: for the id of a statement that `graph` lists as refused, a write or a
+declaration, that finding as `graph` prints it, `refused: <place> <detail>`; for any other
+id that no write of the scripts has, `no script has the write <id>`.
 
 The text, by default: one field per line, then the answer's steps, `step: <kind> <name>
 <place>`, its edges, `edge: <parent> -> <child> <kind>`, each followed by one line per path,
