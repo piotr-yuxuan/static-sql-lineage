@@ -793,10 +793,11 @@ pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
 
 /// polyglot-sql's analysis gives a projection's references without the steps that their
 /// paths cross, those steps' sides or their branches, which its lineage gives, one output
-/// column at a time (rows `inner_using_key` and `filtering_branch`): the engine's lineage of
-/// each output column at `places`, read from `read`, the query that the engine reads,
-/// against `schema`; none for a column whose lineage fails, and for each where `read` is
-/// none. `Reach::with_lineage` asks for it under its condition, which goes with it.
+/// column at a time (rows `inner_using_key`, `filtering_branch` and
+/// `reference_through_a_cte_column`): the engine's lineage of each output column at
+/// `places`, read from `read`, the query that the engine reads, against `schema`; none for
+/// a column whose lineage fails, and for each where `read` is none. `Reach::with_lineage`
+/// asks for it under its condition, which goes with it.
 pub fn lineages<'a>(
     read: Option<&Expression>,
     places: impl Iterator<Item = &'a usize>,
@@ -1087,6 +1088,26 @@ pub fn without_storage_clauses(chars: &mut [char], tokens: &[Token], words: &[&s
             blank(chars, token.span.start..token.span.end);
         }
     }
+}
+
+/// polyglot-sql's references name no column of the steps that their paths cross, so that a
+/// use in a subquery of a CTE's or a derived table's select list says nothing of the output
+/// columns that read that column (row `reference_through_a_cte_column`): the places, below
+/// `outputs`, of the output columns whose lineage in `lineage`, as [`lineages`] gives it,
+/// passes through `column` of `source`, that CTE or derived table; none where a lineage is
+/// not given. The part `held` of the condition of `Reach::with_lineage` goes with it.
+pub fn passing_through(
+    lineage: &[Option<LineageNode>],
+    outputs: usize,
+    source: &Name,
+    column: &Name,
+) -> Option<Vec<usize>> {
+    let passes = |place: usize| {
+        let mut nodes = lineage.get(place)?.as_ref()?.walk();
+        Some(nodes.any(|node| source.reported_as(&node.source_name) && column.reported_as(&node.name)).then_some(place))
+    };
+    let places = (0..outputs).map(passes).collect::<Option<Vec<_>>>();
+    places.map(|places| places.into_iter().flatten().collect())
 }
 
 /// Whether the select list of `select` holds a `*`, qualified or not.

@@ -461,6 +461,19 @@ cases! {
     #[ignore = "src/workaround.rs filtering_kind, lineages"]
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
+    // A scalar subquery gives one value (Snowflake's Working with Subqueries), here `MAX(x)`
+    // over the rows of `s.u`, the CTE's column `m`; the main query reads a CTE's columns by
+    // name (Snowflake's WITH), the outermost `m` reading `c`'s `m`, as the SQL text spells
+    // them. So `m` reads `s.u.x`, and its reference names `c`'s column `m`, which its path
+    // crosses, read through the fact's `Debug` text, in either spelling.
+    #[ignore = "src/workaround.rs passing_through, lineages"]
+    reference_through_a_cte_column: {
+        let sql = "with c as (select k, (select max(x) from s.u where s.u.a > 0) as m from s.t) select m from c";
+        let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
+        assert_eq!(upstream(&found, 0), ["s.u.x"]);
+        let text = format!("{:?}", found.projections[0].upstream[0]).to_lowercase();
+        assert!(text.contains("\"c.m\"") || text.contains("\"c\"") && text.contains("\"m\""), "{text}");
+    };
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
     #[ignore = "src/workaround.rs view_columns"]
     view_column_list: {
