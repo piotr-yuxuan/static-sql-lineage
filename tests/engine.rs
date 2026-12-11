@@ -361,13 +361,13 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
-    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
-    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
-    // statement that `sp_executesql` runs keeps its comments, but is read for its relations
-    // and its steps' places only, and its answer reads it again through `Write::pieces`.
-    // Removing `uncommented` once a version of polyglot-sql passes this row means having those
-    // functions unwrap the `Annotated` again.
+    // The functions that read select lists, in `src/write.rs` and `src/write/naming.rs`,
+    // `listed_reads`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on
+    // `uncommented`, which leaves them no `Annotated`, polyglot-sql's wrapping of an item after
+    // a comment, a `*` among them; the statement that `sp_executesql` runs keeps its comments,
+    // but is read for its relations and its steps' places only, and its answer reads it again
+    // through `Write::pieces`. Removing `uncommented` once a version of polyglot-sql passes
+    // this row means having those functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     hint_in_an_expression: for dialect in ALL {
         for sql in ["select a /*+ x */ from s.t", "select a + /*+ x */ k as c from s.t"] {
@@ -375,13 +375,13 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
-    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
-    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
-    // statement that `sp_executesql` runs keeps its comments, but is read for its relations
-    // and its steps' places only, and its answer reads it again through `Write::pieces`.
-    // Removing `uncommented` once a version of polyglot-sql passes this row means having those
-    // functions unwrap the `Annotated` again.
+    // The functions that read select lists, in `src/write.rs` and `src/write/naming.rs`,
+    // `listed_reads`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on
+    // `uncommented`, which leaves them no `Annotated`, polyglot-sql's wrapping of an item after
+    // a comment, a `*` among them; the statement that `sp_executesql` runs keeps its comments,
+    // but is read for its relations and its steps' places only, and its answer reads it again
+    // through `Write::pieces`. Removing `uncommented` once a version of polyglot-sql passes
+    // this row means having those functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     qualified_star_after_a_comment: for dialect in ALL {
         for comment in ["-- all", "/* all */"] {
@@ -442,7 +442,7 @@ cases! {
     };
     // An inner join's `USING` key is equal on both sides, so its value is each side's
     // (SQL's <named columns join>, the `COALESCE` of equal values).
-    #[ignore = "src/workaround.rs lineages; src/write.rs Write::keys; src/write/reach.rs Reach::kind"]
+    #[ignore = "src/workaround.rs listed_reads, merged_keys, merged_at, sides_of, own_kind, side_kind, lineages"]
     inner_using_key: {
         let found = analysis(Snowflake, TU, "select k from s.t join s.u using (k)");
         assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
