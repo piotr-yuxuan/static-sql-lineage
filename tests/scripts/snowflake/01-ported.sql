@@ -9,5 +9,5 @@ begin
 end
 $$;
 insert into FACT (ID) select ID from V_ORDERS where ID > 0;;
-create table T (A int with masking policy P);
+create table T (A int,, B int);
 update FACT set ID = ID + 1;

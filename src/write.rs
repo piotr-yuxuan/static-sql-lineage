@@ -58,14 +58,12 @@ pub enum Outputs {
 }
 
 /// Where a subquery sits in the `SELECT` that holds it: in a clause, whose uses have the
-/// context it gives, or the same clause through a tuple's `IN`, which reads more columns
-/// of the subquery than the engine reports, its first; in the select list of the
-/// outermost query or of one of its branches, at an output column's place; or in that of
-/// a CTE or a derived table, whose name it gives with the column's.
+/// context it gives; in the select list of the outermost query or of one of its
+/// branches, at an output column's place; or in that of a CTE or a derived table, whose
+/// name it gives with the column's.
 #[derive(Clone)]
 pub enum Holder {
     Clause(ColumnUseContext),
-    Tuple(ColumnUseContext),
     Output(usize),
     Column(Name, Name),
 }
@@ -270,7 +268,6 @@ impl Write {
             if !reading.replaces && columns.is_none() {
                 continue;
             }
-            let tree = workaround::equals_aliased(tree, &statement, dialect);
             let tree = workaround::strings_aliased(tree, &statement, dialect);
             let text = Write::text(tree.as_ref(), &blanked, dialect)?;
             pieces.push(Piece { text, columns, own: reading.own, tree });
@@ -513,18 +510,14 @@ impl Write {
                 .flat_map(|(holder, clause)| {
                     let mut seen = HashSet::new();
                     let held = walk_in_scope(clause, false).filter_map(move |node| {
-                        let (query, tuple) = match node {
-                            Expression::Subquery(subquery) if subquery.alias.is_none() => (&subquery.this, false),
-                            Expression::Exists(exists) => (&exists.this, false),
-                            Expression::In(in_) => (in_.query.as_ref()?, matches!(in_.this, Expression::Tuple(_))),
-                            Expression::Any(quantified) | Expression::All(quantified) => (&quantified.subquery, false),
+                        let query = match node {
+                            Expression::Subquery(subquery) if subquery.alias.is_none() => &subquery.this,
+                            Expression::Exists(exists) => &exists.this,
+                            Expression::In(in_) => in_.query.as_ref()?,
+                            Expression::Any(quantified) | Expression::All(quantified) => &quantified.subquery,
                             _ => return None,
                         };
-                        // A tuple's `IN` reads more columns of the subquery than the engine reports.
-                        match &holder {
-                            Some(Holder::Clause(context)) if tuple => Some((Some(Holder::Tuple(*context)), query)),
-                            holder => Some((holder.clone(), query)),
-                        }
+                        Some((holder.clone(), query))
                     });
                     held.filter(move |(_, query)| seen.insert(*query as *const Expression))
                 })
@@ -825,19 +818,14 @@ impl Reach {
     /// `path` decides; none when where it reaches cannot be placed. A clause reaches
     /// every output column from the outermost query, its derived tables and its
     /// branches, and from a CTE of its outermost `WITH` that it reads; not from a table
-    /// function or another CTE, nor when a tuple's `IN` in it leaves out columns that it
-    /// reads. A use in a subquery reaches what the subquery's holder does.
+    /// function or another CTE. A use in a subquery reaches what the subquery's holder
+    /// does.
     pub fn rows(&self, path: &str, context: ColumnUseContext) -> Option<Vec<usize>> {
-        let tuple = |(subquery, holder): &(String, Option<Holder>)| {
-            scope_steps(subquery).last().is_some_and(|(parent, ..)| parent == path)
-                && matches!(holder, Some(Holder::Tuple(tuple)) if *tuple == context)
-        };
         // A step of a CTE that the outermost query reads first, then of derived tables and branches.
-        let placed = !self.holders.iter().any(tuple)
-            && scope_steps(path).enumerate().all(|(at, step)| match step {
-                (_, "ctes", cte) => at == 0 && self.read.contains(&cte),
-                (_, kind, _) => ["derived", "branches"].contains(&kind),
-            });
+        let placed = scope_steps(path).enumerate().all(|(at, step)| match step {
+            (_, "ctes", cte) => at == 0 && self.read.contains(&cte),
+            (_, kind, _) => ["derived", "branches"].contains(&kind),
+        });
         // What a subquery at the path `subquery`, in the scope at `parent`, reaches: what a
         // use of its clause there does; the output column at its place in the select list
         // of the outermost query or a branch; the output columns whose lineage passes
@@ -846,7 +834,6 @@ impl Reach {
             let (_, holder) = self.holders.iter().find(|(path, _)| scope_steps(path).last() == Some(step))?;
             match holder.as_ref()? {
                 Holder::Clause(context) => self.rows(parent, *context),
-                Holder::Tuple(_) => None,
                 Holder::Output(place) => Some(vec![*place]),
                 Holder::Column(source, column) => (0..self.order.len())
                     .map(|place| {

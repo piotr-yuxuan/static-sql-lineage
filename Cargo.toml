@@ -22,7 +22,7 @@ clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 # semantic: lineage, validation, analysis; generate: analyze_query needs it;
 # stacker: deep expressions do not overflow the stack.
-polyglot-sql = { version = "=0.14.4", default-features = false, features = ["semantic", "generate", "stacker"] }
+polyglot-sql = { version = "=0.14.6", default-features = false, features = ["semantic", "generate", "stacker"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
@@ -38,4 +38,4 @@ cognitive_complexity = "warn"
 
 # R26: polyglot-sql from its fork, pinned by commit, while the fork carries a patch.
 [patch.crates-io]
-polyglot-sql = { git = "https://github.com/piotr-yuxuan/polyglot", rev = "246760cabdc7f799d344b512164139decaaa1120" }
+polyglot-sql = { git = "https://github.com/piotr-yuxuan/polyglot", rev = "c69fba52a1c86ded057d4a9ad23956d034079439" }
