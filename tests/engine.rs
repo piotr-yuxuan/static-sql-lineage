@@ -442,7 +442,7 @@ cases! {
     };
     // An inner join's `USING` key is equal on both sides, so its value is each side's
     // (SQL's <named columns join>, the `COALESCE` of equal values).
-    #[ignore = "src/write.rs Write::keys, Reach::kind, Reach::with_lineage"]
+    #[ignore = "src/workaround.rs lineages; src/write.rs Write::keys; src/write/reach.rs Reach::kind"]
     inner_using_key: {
         let found = analysis(Snowflake, TU, "select k from s.t join s.u using (k)");
         assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
@@ -458,7 +458,7 @@ cases! {
         assert!(named(top.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
-    #[ignore = "src/write.rs Reach::kind, Reach::with_lineage"]
+    #[ignore = "src/workaround.rs lineages; src/write/reach.rs Reach::kind"]
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.

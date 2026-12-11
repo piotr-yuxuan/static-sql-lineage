@@ -9,9 +9,13 @@ use polyglot_sql::expressions::{
     Alias, Expression, Function, Identifier, Literal, Pivot, Select, TableRef, ViewColumn,
 };
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
+use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
+use polyglot_sql::{
+    DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError,
+    lineage_at_with_schema,
+};
 
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
@@ -782,6 +786,25 @@ pub fn view_columns(
 /// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
 pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
     (dialect == Dialect::Tsql).then_some(NormalizationStrategy::CaseInsensitive)
+}
+
+/// polyglot-sql's analysis gives a projection's references without the steps that their
+/// paths cross, those steps' sides or their branches, which its lineage gives, one output
+/// column at a time (rows `inner_using_key` and `filtering_branch`): the engine's lineage of
+/// each output column at `places`, read from `read`, the query that the engine reads,
+/// against `schema`; none for a column whose lineage fails, and for each where `read` is
+/// none. `Reach::with_lineage` asks for it under its condition, which goes with it.
+pub fn lineages<'a>(
+    read: Option<&Expression>,
+    places: impl Iterator<Item = &'a usize>,
+    schema: &MappingSchema,
+    polyglot: DialectType,
+) -> Vec<Option<LineageNode>> {
+    let lineage = |place: &usize| {
+        tracing::trace_span!("lineage_at_with_schema")
+            .in_scope(|| lineage_at_with_schema(*place, read?, Some(schema), Some(polyglot), false).ok())
+    };
+    places.map(lineage).collect()
 }
 
 /// Whether the select list of `select` holds a `*`, qualified or not.
