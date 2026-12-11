@@ -389,7 +389,7 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     assert!(found[1].starts_with(&format!("refused: {path}:1:1 ")) && found[1].contains("no column"), "{found:?}");
     assert!(found[2].starts_with(&format!("refused: {path}:3:1 ")) && found[2].contains("twice"), "{found:?}");
     // `dbo.Stage`, then `[dbo].[Stage]`: one relation, declared again, the later kept.
-    assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- dbo.Stage"));
+    assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- [dbo].[Stage]"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
     let note = format!("[dbo].[Stage].[Note] -> dbo.vStage.[Note] copy {path}:9:1");
     assert_eq!(walked("trace", "tsql", "dbo.vStage.Note", &[path]), [note]);
@@ -415,6 +415,25 @@ fn tsql_storage_clauses_are_ignored() {
             format!("{path}:14:1 dbo.Spread <- dbo.Other, dbo.Stage")
         ]
     );
+}
+
+#[test]
+fn graph_spells_reads_as_the_catalog_does() {
+    // Q8 of 2026-11-28: a read as its declaration spells it, then as the replace write before
+    // it does; one that a contribute write alone fills, and one unknown, as the write names it.
+    let path = "tests/scripts/tsql/28-spellings.sql";
+    let writes = [
+        (3, "[dbo].[vBase]", "[dbo].[Entity]"),
+        (5, "dbo.Fact", "[dbo].[Entity]"),
+        (7, "dbo.vTop", "[dbo].[vBase]"),
+        (9, "dbo.vFact", "DBO.FACT"),
+        (11, "dbo.vMissing", "dbo.MISSING"),
+    ];
+    let text = writes.map(|(line, target, read)| format!("{path}:{line}:1 {target} <- {read}"));
+    assert_eq!(tsql(&[path]), [text.as_slice(), &["skipped: 0".to_string()]].concat());
+    let json =
+        writes.map(|(line, target, read)| json!({"id": format!("{path}:{line}:1"), "target": target, "reads": [read]}));
+    assert_eq!(printed_json(&["graph", "--dialect", "tsql", "--json", path])["writes"], json!(json));
 }
 
 /// The scripts of a load and its views: three tables, four loads of `dbo.Fact`, the last
@@ -693,7 +712,7 @@ fn csv_has_the_protocols_headings() {
     let declared = "tests/scripts/duckdb/declared";
     let graph = lines(&["graph", "--dialect", "duckdb", "--format", "csv", declared]);
     let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,,,");
-    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""s""]",,,,,,,,,"#);
+    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""S""]",,,,,,,,,"#);
     assert!(graph.contains(&finding) && graph.contains(&write), "{graph:?}");
 }
 

@@ -198,7 +198,7 @@ impl Command {
     /// in the order given, a directory's files ending `.sql`, in any case, sorted by path,
     /// each file alone and in parallel, up to the first whose bytes do not read, into the
     /// graph of their writes and the catalog of their declarations; then `graph` prints the
-    /// graph, `lineage` the whole lineage of every write, its status 1 where
+    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its status 1 where
     /// `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk from the
     /// argument's column, upstream or downstream, over the lineage of the writes, and
     /// `outline` the argument's write in brief.
@@ -246,7 +246,7 @@ impl Command {
         let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
-            Verb::Graph(_) => Ok((graph.printed(self.format), ExitCode::SUCCESS)),
+            Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
             Verb::Lineage { fail_on_refusal, .. } => {
                 let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, self.dialect, false);
                 let (walk, refused) = lineage.whole(fail_on_refusal);
@@ -256,6 +256,22 @@ impl Command {
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
+    }
+
+    /// What `graph` prints: `graph` in the command's format, each write's reads spelled as
+    /// `catalog`, the declarations', then each replace write before it in migration order
+    /// spell them, else as it names them. A graph knows no columns, so a replace write makes
+    /// its target known whatever its answer would be.
+    pub fn graph(&self, mut graph: Graph, mut catalog: Catalog) -> String {
+        for write in &mut graph.writes {
+            for read in &mut write.reads {
+                if let Some((known, _)) = catalog.get(read) {
+                    *read = known.clone();
+                }
+            }
+            catalog.record(write.target.clone(), write.replaces, Some(Vec::new()));
+        }
+        graph.printed(self.format)
     }
 
     /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,

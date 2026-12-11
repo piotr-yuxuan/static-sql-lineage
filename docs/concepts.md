@@ -446,6 +446,7 @@ The context term *command*:
 
 - operations:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
+  - `Command::graph`: what `graph` prints, each write's reads spelled as the declarations and the replace writes before it spell them, else as it names them.
 
 ## Kept apart
 
