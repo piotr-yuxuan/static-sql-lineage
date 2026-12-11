@@ -126,17 +126,16 @@ impl Reach {
         Reach { relations, limited, outermost, filtering, read, order, holders, keys, steps, dialect, lineage, scoped }
     }
 
-    /// This reach with the places of the output columns, whose projections `order`
-    /// gives, and the engine's lineage of each against `schema`, as
-    /// [`workaround::lineages`] reads it from the text that the engine reads for `sql`, the
-    /// piece's; none where the engine gives none; for a
-    /// query that holds an `INTERSECT` or an `EXCEPT`, a key that a join merges, or a
-    /// subquery in a CTE's or a derived table's select list, as its holders say, and for
-    /// no other. With `paths`, the piece's query, where its answer gives paths, and where
-    /// it has a step: the scopes of the query that the engine reads, the piece's where that
-    /// text is `sql`, prepared once as the engine prepares a query for its lineage, its
-    /// branches in parentheses read without them, which the engine would wrap in a derived
-    /// table of its own; none where the preparation fails.
+    /// This reach with the places of the output columns, whose projections `order` gives,
+    /// and the engine's lineage of each against `schema`, as [`workaround::lineages`] reads
+    /// it from the text that the engine reads for `sql`, the piece's; none where the engine
+    /// gives none; for a query that holds an `INTERSECT` or an `EXCEPT`, a key that a join
+    /// merges, or a subquery in a CTE's or a derived table's select list, as its holders
+    /// say, and for no other. With `paths`, the piece's query, where its answer gives
+    /// paths, and where it has a step: the scopes of the query that the engine reads, the
+    /// piece's where that text is `sql`, prepared once as the engine prepares a query for
+    /// its lineage, its branches in parentheses read without them, which the engine would
+    /// wrap in a derived table of its own; none where the preparation fails.
     pub fn with_lineage(
         mut self,
         sql: &str,
@@ -236,14 +235,13 @@ impl Reach {
     /// output column at `place`, by the engine's lineage of that column where the write
     /// needs it: the weaker of its own and that of its path, rows through the filtering
     /// branch of an `INTERSECT` or an `EXCEPT`, as [`workaround::filtering_kind`] gives
-    /// them. For a key that a join merges, in the
-    /// outermost `SELECT` or the CTE or derived table whose step the lineage names, the
-    /// path gives the kind of the side that it comes through, and its steps' own
-    /// expressions stand for the reference's kind, which the engine takes from the merge's
-    /// `COALESCE`, as [`workaround::merged_at`], [`workaround::sides_of`],
-    /// [`workaround::own_kind`] and [`workaround::side_kind`] read them. None where the
-    /// lineage does not say, such as for a key merged across more than two sources, or whose
-    /// right side the lineage does not tell from its left.
+    /// them. For a key that a join merges, in the outermost `SELECT` or the CTE or derived
+    /// table whose step the lineage names, the path gives the kind of the side that it
+    /// comes through, and its steps' own expressions stand for the reference's kind, which
+    /// the engine takes from the merge's `COALESCE`, as [`workaround::merged_at`],
+    /// [`workaround::sides_of`], [`workaround::own_kind`] and [`workaround::side_kind`]
+    /// read them. None where the lineage does not say, such as for a key merged across more
+    /// than two sources, or whose right side the lineage does not tell from its left.
     pub fn kind(&self, place: usize, parent: &End, kind: Kind, catalog: &Catalog) -> Option<Kind> {
         let keys = self.keys.as_ref()?;
         let Some(step) = self.lineage.get(place) else { return Some(kind) };
