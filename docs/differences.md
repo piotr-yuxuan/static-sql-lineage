@@ -352,3 +352,5 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   prints it: a line of its columns, `-` for none, then a line for each step, each edge and
   each of its paths, `via: unknown` where they are unknown, each gap, and its refusal."
   Class: a defect of the definition.
+- `--describe` also gives `documentation`, the address of its version's documentation,
+  which the definition of *describe* does not list. Class: a defect of the definition.
