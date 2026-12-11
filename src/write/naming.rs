@@ -123,33 +123,49 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
 /// never reaches.
 pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let column = |node: &Expression| name(node, &sql.chars, sql.dialect);
-    let (removed, added): (Vec<Option<Name>>, Option<Vec<Name>>) = match (source, sql.dialect) {
+    let removed: Vec<Option<Name>> = match (source, sql.dialect) {
         (Expression::Pivot(pivot), Dialect::Snowflake) => {
             let read = (&pivot.expressions[..], &pivot.fields[..], &pivot.alias_columns[..], &pivot.group, &pivot.this);
-            let ([aggregate], [Expression::In(for_in)], [], None, Expression::Table(_) | Expression::Subquery(_)) =
-                read
-            else {
+            let ([_], [Expression::In(for_in)], [], None, Expression::Table(_) | Expression::Subquery(_)) = read else {
                 return Err(None);
             };
-            let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
             let removed = pivot.expressions.iter().chain([&for_in.this]).flat_map(Expression::dfs).filter_map(column);
-            (removed.map(Some).collect(), for_in.expressions.iter().map(of_value).collect())
+            removed.map(Some).collect()
         }
         (Expression::Unpivot(unpivot), Dialect::Snowflake) => {
             let read = (&unpivot.alias_columns[..], &unpivot.this);
             let ([], Expression::Table(_) | Expression::Subquery(_)) = read else { return Err(None) };
-            let name_column = Name::of(&unpivot.name_column, &sql.chars, sql.dialect);
-            let added = [name_column, Name::of(&unpivot.value_column, &sql.chars, sql.dialect)];
             // An item of its `IN` is a column, which an alias after it does not rename.
-            let removed = unpivot.columns.iter().filter_map(|item| item.dfs().find_map(column));
-            (removed.map(Some).collect(), added.into_iter().collect())
+            unpivot.columns.iter().filter_map(|item| item.dfs().find_map(column)).map(Some).collect()
         }
         (source, _) => return named(source, ctes, sql),
     };
+    let added: Option<Vec<Name>> = added_columns(source, sql).and_then(|columns| columns.into_iter().collect());
     let mut columns = named(under_pivot(source), ctes, sql)?;
     columns.retain(|column| !removed.contains(column));
     columns.extend(added.ok_or(None)?.into_iter().map(Some));
     Ok(columns)
+}
+
+/// The columns that `source`, read from `sql`, adds to those of what it reads: a pivot's,
+/// one for each value of its `IN`, as [`Name::of_pivot_value`] names it, where it has one
+/// aggregate and one `IN`; an unpivot's name column and value column. None for a pivot of
+/// another shape, and for any other expression.
+pub fn added_columns(source: &Expression, sql: &Sql) -> Option<Vec<Option<Name>>> {
+    match source {
+        Expression::Pivot(pivot) => {
+            let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else {
+                return None;
+            };
+            let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
+            Some(for_in.expressions.iter().map(of_value).collect())
+        }
+        Expression::Unpivot(unpivot) => Some(vec![
+            Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
+            Name::of(&unpivot.value_column, &sql.chars, sql.dialect),
+        ]),
+        _ => None,
+    }
 }
 
 /// What a pivot or an unpivot reads, through a chain of them, which polyglot-sql scopes as one
