@@ -649,19 +649,6 @@ fn same(one: &Expression, other: &Expression) -> bool {
     one == other && one.dfs().zip(other.dfs()).all(|(one, other)| first_name(one) == first_name(other))
 }
 
-/// Whether the select list of `select` holds a `*`, qualified or not.
-pub fn star_listed(select: &Select) -> bool {
-    select.expressions.iter().any(|item| matches!(item, Expression::Star(_)))
-}
-
-/// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
-pub fn holds_merged_star(query: &Expression) -> bool {
-    query
-        .dfs()
-        .filter_map(Expression::as_select)
-        .any(|select| select.joins.iter().any(merges_keys) && star_listed(select))
-}
-
 /// The target's columns that `identifiers`, parsed from `sql`, name, as `known`, the
 /// target's columns, spells them, or as `sql` does when the target is unknown or lacks
 /// one; or, for no identifier, every column of the target, unknown with it. Refused when
