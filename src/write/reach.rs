@@ -233,15 +233,16 @@ impl Reach {
 
     /// The kind with which a projection's reference of `kind`, from `parent`, reaches the
     /// output column at `place`, by the engine's lineage of that column where the write
-    /// needs it: the weaker of its own and that of its path, rows through the filtering
-    /// branch of an `INTERSECT` or an `EXCEPT`, as [`workaround::filtering_kind`] gives
-    /// them. For a key that a join merges, in the outermost `SELECT` or the CTE or derived
-    /// table whose step the lineage names, the path gives the kind of the side that it
-    /// comes through, and its steps' own expressions stand for the reference's kind, which
-    /// the engine takes from the merge's `COALESCE`, as [`workaround::merged_at`],
-    /// [`workaround::sides_of`], [`workaround::own_kind`] and [`workaround::side_kind`]
-    /// read them. None where the lineage does not say, such as for a key merged across more
-    /// than two sources, or whose right side the lineage does not tell from its left.
+    /// needs it, as [`workaround::lineage_kind`] walks it: the weaker of its own and that
+    /// of its path, rows through the filtering branch of an `INTERSECT` or an `EXCEPT`, as
+    /// [`workaround::filtering_kind`] gives them. For a key that a join merges, in the
+    /// outermost `SELECT` or the CTE or derived table whose step the lineage names, the
+    /// path gives the kind of the side that it comes through, and its steps' own
+    /// expressions stand for the reference's kind, which the engine takes from the merge's
+    /// `COALESCE`, as [`workaround::merged_at`], [`workaround::sides_of`],
+    /// [`workaround::own_kind`] and [`workaround::side_kind`] read them. None where the
+    /// lineage does not say, such as for a key merged across more than two sources, or
+    /// whose right side the lineage does not tell from its left.
     pub fn kind(&self, place: usize, parent: &End, kind: Kind, catalog: &Catalog) -> Option<Kind> {
         let keys = self.keys.as_ref()?;
         let Some(step) = self.lineage.get(place) else { return Some(kind) };
@@ -252,25 +253,7 @@ impl Reach {
             }
             _ => None,
         };
-        // Each step with the kind that its path gives, if any, the kind of the steps' own
-        // expressions down to it, and whether the path crosses a merge.
-        let mut pending = vec![(step, None, Kind::Copy, false, true)];
-        let mut reached = Vec::new();
-        while let Some((node, through, own, crossed, root)) = pending.pop() {
-            let through = through.max(workaround::filtering_kind(node));
-            let merged = workaround::merged_at(node, root, keys);
-            let sides = workaround::sides_of(node, &merged)?;
-            let own = workaround::own_kind(sides, own, &node.expression);
-            if leaf(node).as_ref() == Some(parent) {
-                let reference = if crossed { own } else { kind };
-                reached.push(through.map_or(reference, |through| through.max(reference)));
-            }
-            pending.extend(node.downstream.iter().map(|next| {
-                let side = workaround::side_kind(sides, next);
-                (next, through.max(side), own, crossed || side.is_some(), false)
-            }));
-        }
-        Some(reached.into_iter().min().unwrap_or(kind))
+        workaround::lineage_kind(step, keys, kind, |node| leaf(node).as_ref() == Some(parent))
     }
 
     /// The paths through which `parent`, which a reference of the engine reads, reaches the
