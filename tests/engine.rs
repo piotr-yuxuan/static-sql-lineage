@@ -361,8 +361,8 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, in `src/write.rs` and `src/write/naming.rs`,
-    // `listed_reads`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on
+    // The functions that read select lists, in `src/write/naming.rs`, `listed_reads`,
+    // `listed_holders`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on
     // `uncommented`, which leaves them no `Annotated`, polyglot-sql's wrapping of an item after
     // a comment, a `*` among them; the statement that `sp_executesql` runs keeps its comments,
     // but is read for its relations and its steps' places only, and its answer reads it again
@@ -375,8 +375,8 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, in `src/write.rs` and `src/write/naming.rs`,
-    // `listed_reads`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on
+    // The functions that read select lists, in `src/write/naming.rs`, `listed_reads`,
+    // `listed_holders`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on
     // `uncommented`, which leaves them no `Annotated`, polyglot-sql's wrapping of an item after
     // a comment, a `*` among them; the statement that `sp_executesql` runs keeps its comments,
     // but is read for its relations and its steps' places only, and its answer reads it again
@@ -450,7 +450,7 @@ cases! {
     };
     // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery: a use
     // of that `WHERE`, in the outermost scope, reads it.
-    #[ignore = "src/write.rs Write::holders"]
+    #[ignore = "src/workaround.rs in_filtering_branch, listed_holders, clause_holders, later_clause_holders, subqueries_held, holders_at"]
     holding_clause: {
         let sql = "select k from s.t where k in (select x from s.u where s.u.a > 0)";
         let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
