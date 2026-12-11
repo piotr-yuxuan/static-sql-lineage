@@ -54,7 +54,7 @@ Each line is a statement: its file, line and column, then the table or view that
 fills, then what it reads. The order is not the files' order: `marts.sql` and
 `reports.sql` come before `staging.sql` in the folder, yet each of their views waits
 for the views that it reads. `tables.sql` only declares tables, so it has no line. The
-last line counts the statements that the tool skipped, by their first words, such as
+last line counts the statements that the tool skipped, by their keywords, such as
 `CREATE PROCEDURE` for a stored procedure, which it does not read yet.
 
 Where does `revenue` in `order_revenue` come from?
