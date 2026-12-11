@@ -99,6 +99,16 @@ fn aliased_total(sql: &str) -> bool {
     matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total")
 }
 
+/// Asserts that the first output column of `sql`, a T-SQL query of the CTE `c` over `s.t`,
+/// reads `s.t.k`, and that it and every use resolve each reference.
+#[track_caller]
+fn assert_read_once_from_the_cte(sql: &str) {
+    let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
+    let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+    assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
+    assert_eq!(upstream(&found, 0), ["s.t.k"]);
+}
+
 cases! {
     polyglot_556: {
         for function in ["object_construct(*)", "hash(*)"] {
@@ -715,23 +725,13 @@ cases! {
     // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
     // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
     // under it, in the select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
-    cte_under_a_pivot_is_no_source: {
-        let sql = "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0";
-        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
-        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
-        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
-        assert_eq!(upstream(&found, 0), ["s.t.k"]);
-    };
+    cte_under_a_pivot_is_no_source: assert_read_once_from_the_cte(
+        "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0");
     // An unpivot is the one source of the query around it (SQL Server's FROM: an `<unpivoted_table>`
     // is a `table_source`): `k`, which it does not list, is read once, from the CTE under it, in the
     // select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
-    cte_under_an_unpivot_is_no_source: {
-        let sql = "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0";
-        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
-        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
-        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
-        assert_eq!(upstream(&found, 0), ["s.t.k"]);
-    };
+    cte_under_an_unpivot_is_no_source: assert_read_once_from_the_cte(
+        "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0");
     // SQL Server's FROM takes `user_defined_function [ [ AS ] table_alias ]` as a table source, and
     // PostgreSQL's a function call with an alias and its column list: the alias names the
     // function's rows, so that a column that it qualifies is no unknown alias.
