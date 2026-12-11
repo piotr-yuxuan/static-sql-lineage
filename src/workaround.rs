@@ -687,11 +687,13 @@ pub fn identifier_literals<'a>(query: &'a Expression, sql: &'a Sql) -> impl Iter
 /// A gap, `ambiguous_relation`, for each two of `known`, the known relations that a write
 /// reads, which differ although polyglot-sql's text for one is the other's, as `"s"` and `s`
 /// in Snowflake: its facts name relations without their quotes (row
-/// `snowflake_quoted_relations_apart`). [`RelationName::alike`], the predicate of this its one
-/// caller, goes with it, and its item of Relation's operations.
+/// `snowflake_quoted_relations_apart`). [`RelationName::apart_by_case`], the predicate of this
+/// its one caller, goes with it, and its item of Relation's operations.
 pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item = Gap> + 'a {
     (known.iter().enumerate())
-        .flat_map(|(at, one)| known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other)))
+        .flat_map(|(at, one)| {
+            known[at + 1..].iter().filter(|other| one.apart_by_case(other)).map(move |other| (one, other))
+        })
         .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
 }
 
