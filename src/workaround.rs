@@ -6,6 +6,7 @@
 //! engine's refusal.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use polyglot_sql::expressions::{
     Alias, Expression, Function, Identifier, Join, Literal, Pivot, Select, TableRef, ViewColumn,
@@ -23,7 +24,6 @@ use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
-use crate::script::blank;
 use crate::write::{
     Holder, Key, Piece, Sql, Step, ctes_in_scope, expressed, filters, known_by, merges_keys, name, named, natural,
     nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
@@ -1036,6 +1036,59 @@ pub fn holders_at(
     found.collect()
 }
 
+/// polyglot-sql refuses a T-SQL declaration, a `CREATE TABLE` with no `AS` outside
+/// parentheses, that holds a storage clause, though none bears on lineage (row
+/// `tsql_storage_clauses`): in T-SQL, where `tokens`, their words `words` and their depths
+/// `depths`, as [`crate::write::upper_words`] and [`crate::write::nestings`] give them, are
+/// such a declaration's, the place of the `)` of its column list, its first parentheses;
+/// none otherwise.
+pub fn declared_list(tokens: &[Token], words: &[&str], depths: &[i32], dialect: Dialect) -> Option<usize> {
+    let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
+    let declaration = dialect == Dialect::Tsql
+        && first == [TokenType::Create, TokenType::Table]
+        && !words.iter().zip(depths).any(|(word, depth)| *depth == 0 && *word == "AS");
+    let list =
+        tokens.iter().zip(depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
+    list.filter(|_| declaration)
+}
+
+/// The same fault (row `tsql_storage_clauses`): `chars`, whose tokens are `tokens`, their
+/// words `words` and their depths `depths`, as [`crate::write::upper_words`] and
+/// [`crate::write::nestings`] give them, with `SPARSE` and `FILESTREAM` after a column's
+/// first token, in the column list that ends at `list`, as [`declared_list`] places it, as
+/// spaces.
+pub fn without_sparse_or_filestream(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], list: usize) {
+    let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
+    for (at, token) in tokens.iter().enumerate().take(list) {
+        let attribute = depths[at] > 0 && ["SPARSE", "FILESTREAM"].contains(&words[at]);
+        if attribute && !opens(&tokens[at - 1]) {
+            blank(chars, token.span.start..token.span.end);
+        }
+    }
+}
+
+/// The same fault (row `tsql_storage_clauses`): `chars`, whose tokens are `tokens`, their
+/// words `words` and their depths `depths`, as [`crate::write::upper_words`] and
+/// [`crate::write::nestings`] give them, with every token after the column list that ends
+/// at `list`, as [`declared_list`] places it, from its first storage clause outside
+/// parentheses on, as spaces: `FILESTREAM_ON` with its filegroup, `WITH` with its options,
+/// and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY` or
+/// `Date`, but not `ON` before a quoted name, an identifier or a partition scheme, which
+/// polyglot-sql reads.
+pub fn without_storage_clauses(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], list: usize) {
+    let mut blanked = false;
+    for (at, token) in tokens.iter().enumerate().skip(list + 1) {
+        let word = words[at];
+        let keyword = word == "ON"
+            && !words.get(at + 1).copied().is_none_or(str::is_empty)
+            && tokens[at + 1].token_type != TokenType::Var;
+        blanked |= depths[at] == 0 && (keyword || ["FILESTREAM_ON", "WITH"].contains(&word));
+        if blanked {
+            blank(chars, token.span.start..token.span.end);
+        }
+    }
+}
+
 /// Whether the select list of `select` holds a `*`, qualified or not.
 fn star_listed(select: &Select) -> bool {
     select.expressions.iter().any(|item| matches!(item, Expression::Star(_)))
@@ -1047,4 +1100,10 @@ fn holds_merged_star(query: &Expression) -> bool {
         .dfs()
         .filter_map(Expression::as_select)
         .any(|select| select.joins.iter().any(merges_keys) && star_listed(select))
+}
+
+/// The characters of `span` in `chars` as spaces, but its newlines, so that every place
+/// stays.
+fn blank(chars: &mut [char], span: Range<usize>) {
+    chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
 }
