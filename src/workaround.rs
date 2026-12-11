@@ -1141,7 +1141,7 @@ fn blank(chars: &mut [char], span: Range<usize>) {
     chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
 }
 
-/// A gap, `analysis_failed`, with `detail`, for each node of `query` that `found` finds.
+/// A gap, `analysis_failed`, with `detail`, for each expression of `query` that `found` finds.
 fn failed(query: &Expression, found: impl Fn(&&Expression) -> bool, detail: &str) -> Vec<Gap> {
     query.dfs().filter(found).map(|_| Gap::of(GapReason::AnalysisFailed, None, detail)).collect()
 }
