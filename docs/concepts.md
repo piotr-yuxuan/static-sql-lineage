@@ -302,6 +302,7 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
+  - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
   - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
