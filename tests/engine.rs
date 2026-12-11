@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::{Expression, Identifier};
 use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
-use polyglot_sql::scope::{SourceKind, build_scope, build_scope_for_dialect};
+use polyglot_sql::scope::{SourceKind, build_scope_for_dialect};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{
     SchemaValidationOptions, mapping_schema_from_validation_schema_with_dialect, validate_with_schema,
@@ -499,7 +499,8 @@ cases! {
     // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and 28.
     #[ignore = "src/workaround.rs identifier_literals"]
     snowflake_identifier_literal: {
-        let scope = build_scope(&parse_one("select k from identifier('s.t')", Snowflake).expect("it parses"));
+        let sql = "select k from identifier('s.t')";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(["start: 26,", "start: 28,"].iter().all(|place| format!("{:?}", scope.sources).contains(place)));
     };
     // `été` names the CTE `[Été]`, as T-SQL compares names, ignoring case.
@@ -674,7 +675,8 @@ cases! {
     // 1:16, the offset 15.
     #[ignore = "src/workaround.rs unplaced_selects"]
     step_place: {
-        let scope = build_scope(&parse_one("select x from (select a as x from s.t) d", Snowflake).expect("it parses"));
+        let sql = "select x from (select a as x from s.t) d";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
     };
     // A subquery stands at its `SELECT`, as a derived table does: `step_place`, kept as it was,
@@ -770,7 +772,7 @@ cases! {
     #[ignore = "src/workaround.rs unplaced_values"]
     values_step_place: {
         let sql = "select v.id from (values (1, 'a')) as v (id, name)";
-        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 18,"));
     };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
