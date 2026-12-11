@@ -8,15 +8,20 @@
 //! the fault is handled. A fact that the engine has no variant for yet is read through its
 //! `Debug` text.
 
+use std::collections::HashMap;
+
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::{Expression, Identifier};
 use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
-use polyglot_sql::scope::{SourceKind, build_scope};
+use polyglot_sql::scope::{SourceKind, build_scope, build_scope_for_dialect};
 use polyglot_sql::traversal::ExpressionWalk;
-use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
+use polyglot_sql::validation::{
+    SchemaValidationOptions, mapping_schema_from_validation_schema_with_dialect, validate_with_schema,
+};
 use polyglot_sql::{
     AnalyzeQueryOptions, ColumnReferenceFact, ColumnUseContext, DialectType, QueryAnalysis, ReferenceConfidence,
-    TransformKind as Transform, ValidationSchema, ValidationSeverity, analyze_query, generate, parse, parse_one,
+    TransformKind as Transform, ValidationSchema, ValidationSeverity, analyze_query, generate, lineage_at_with_schema,
+    parse, parse_one,
 };
 use serde_json::json;
 
@@ -167,7 +172,7 @@ cases! {
     };
     // Snowflake names a second `a` of a select list `A_1`, as tobilg/polyglot#566 states. The
     // owner closed #566 on 2026-11-28, and this part of it is not filed.
-    #[ignore = "src/write.rs Write::outputs, which refuses two columns named alike"]
+    #[ignore = "the code's general rule: two output columns named alike are refused"]
     snowflake_repeated_column_name: assert_eq!(
         names(&analysis(Snowflake, KABI, "select a * 2, upper(b), a, a from s.t")), ["A * 2", "UPPER(B)", "A", "A_1"]);
     polyglot_567: for (sql, columns) in [
@@ -227,13 +232,35 @@ cases! {
     };
     // Snowflake keeps a quoted identifier's case and folds an unquoted one (its identifier
     // requirements): `"c"` and `c` are two names, so `"c"` beside a CTE `c` is a table. 0.14.6
-    // fixes #576 in its analysis alone: the public scope builder takes no dialect, where its
-    // `build_scope_for_dialect` is `pub(crate)`.
-    #[ignore = "src/workaround.rs taken_for_ctes, a gap"]
+    // fixes #576 in its analysis alone: `build_scope` takes no dialect, and
+    // `build_scope_for_dialect` is `pub(crate)`. Not filed; handled by the fork, 78991ff, which
+    // makes `build_scope_for_dialect` public.
     quoted_name_beside_a_cte_in_a_scope: {
         let sql = "with c as (select a from s.t) select a from \"c\"";
-        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
+    };
+    // As above, `"c"` beside a CTE `c` is a table in Snowflake, in the engine's lineage too:
+    // `k` reaches the table `"c"`, and not `s.t`, which the CTE reads. Not filed; handled by
+    // the fork, 53e9f3d, whose lineage builds its scope under the dialect.
+    quoted_name_beside_a_cte_in_a_lineage: {
+        let sql = "with c as (select a, k from s.t) select k from \"c\" join s.u using (k)";
+        let tables: &[(&str, &[&str])] = &[("s.t", &["a", "k"]), ("c", &["a", "k"]), ("s.u", &["k"])];
+        let known = mapping_schema_from_validation_schema_with_dialect(&schema(tables), Snowflake);
+        let tree = parse_one(sql, Snowflake).expect("it parses");
+        let node = lineage_at_with_schema(0, &tree, Some(&known), Some(Snowflake), false).expect("it traces");
+        let table = node.walk().any(|node| node.source_name == "c" && node.source_kind == SourceKind::Table);
+        assert!(table && node.walk().all(|node| node.source_name != "s.t"), "{node:?}");
+    };
+    // PostgreSQL keeps a quoted identifier's case and lowers an unquoted one (its identifiers
+    // and key words): `"C"` and `c` are two names, so `"C"` beside a CTE `c` is a table. Its
+    // scopes, built under the dialect, compare a CTE's name ignoring ASCII case in every dialect
+    // but Snowflake. Not filed.
+    #[ignore = "src/workaround.rs taken_for_ctes, a gap"]
+    postgresql_quoted_name_beside_a_cte_in_a_scope: {
+        let sql = "with c as (select a from s.t) select a from \"C\"";
+        let scope = build_scope_for_dialect(&parse_one(sql, PostgreSQL).expect("it parses"), &HashMap::new(), Some(PostgreSQL));
+        assert_eq!(scope.sources.get("C").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
         let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
@@ -300,11 +327,12 @@ cases! {
         assert!(!found.relations.iter().any(|relation| relation.name == "o.items"));
     };
     // Redshift's FROM navigates a `SUPER` value, as `o.items` after `s.t o`: an iteration over a
-    // column of `o`, which names no relation. 0.14.6 fixes #582 in its analysis alone: the public
-    // scope builder takes no dialect, where its `build_scope_for_dialect` is `pub(crate)`.
-    #[ignore = "the code's general rule: an unknown_relation gap"]
+    // column of `o`, which names no relation. 0.14.6 fixes #582 in its analysis alone:
+    // `build_scope` takes no dialect, and `build_scope_for_dialect` is `pub(crate)`. Not filed;
+    // handled by the fork, 78991ff, which makes `build_scope_for_dialect` public.
     redshift_navigation_in_a_scope: {
-        let scope = build_scope(&parse_one("select f from s.t o, o.items f", Redshift).expect("it parses"));
+        let sql = "select f from s.t o, o.items f";
+        let scope = build_scope_for_dialect(&parse_one(sql, Redshift).expect("it parses"), &HashMap::new(), Some(Redshift));
         assert!(scope.sources.get("f").is_none_or(|f| f.kind != SourceKind::Table));
     };
     polyglot_583: {
@@ -333,7 +361,7 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
+    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
     // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
     // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
     // statement that `sp_executesql` runs keeps its comments, but is read for its relations
@@ -347,7 +375,7 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, in `src/write.rs`, `Answer::of_piece`,
+    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
     // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
     // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
     // statement that `sp_executesql` runs keeps its comments, but is read for its relations
@@ -384,7 +412,7 @@ cases! {
     // A `*` over a join's `USING` lists the merged keys first, then the left side's other
     // columns, then the right's: SQL's <joined table>, and Snowflake's, PostgreSQL's,
     // Redshift's and Databricks's documented order.
-    #[ignore = "src/answer.rs order; src/workaround.rs unswapped, unswapped_by_derived_tables, order_without_cte_lists"]
+    #[ignore = "src/workaround.rs reordered, unswapped, unswapped_by_derived_tables, order_without_cte_lists"]
     star_order_over_using: for dialect in [Snowflake, PostgreSQL, Redshift, Databricks] {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a", "k"]), ("s.u", &["x", "k"])];
         let found = names(&analysis(dialect, tables, "select * from s.t join s.u using (k)"));
@@ -407,14 +435,14 @@ cases! {
         assert_eq!(upstream(&found, 0), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{function}");
     };
     // Snowflake's `ARRAY_CONSTRUCT(*)` and Databricks's `struct(*)` read every column of the `*`.
-    #[ignore = "src/answer.rs, a gap; src/workaround.rs traced_in_ctes"]
+    #[ignore = "src/workaround.rs wildcard_arguments, traced_in_ctes, a gap"]
     star_argument_other_functions: for (dialect, call) in [(Snowflake, "array_construct"), (Databricks, "struct")] {
         let found = analysis(dialect, T, &format!("select k, {call}(*) as v from s.t"));
         assert_eq!(upstream(&found, 1), ["s.t.amount", "s.t.c", "s.t.k", "s.t.status"], "{dialect:?}: {call}");
     };
     // An inner join's `USING` key is equal on both sides, so its value is each side's
     // (SQL's <named columns join>, the `COALESCE` of equal values).
-    #[ignore = "src/write.rs Reach::kind"]
+    #[ignore = "src/write.rs Write::keys, Reach::kind, Reach::with_lineage"]
     inner_using_key: {
         let found = analysis(Snowflake, TU, "select k from s.t join s.u using (k)");
         assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
@@ -422,7 +450,7 @@ cases! {
     };
     // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery: a use
     // of that `WHERE`, in the outermost scope, reads it.
-    #[ignore = "src/write.rs Write::holders, Reach::rows"]
+    #[ignore = "src/write.rs Write::holders"]
     holding_clause: {
         let sql = "select k from s.t where k in (select x from s.u where s.u.a > 0)";
         let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
@@ -430,35 +458,35 @@ cases! {
         assert!(named(top.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
-    #[ignore = "src/write.rs Reach::kind"]
+    #[ignore = "src/write.rs Reach::kind, Reach::with_lineage"]
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
-    #[ignore = "src/write.rs view_columns"]
+    #[ignore = "src/workaround.rs view_columns"]
     view_column_list: {
         let Ok(Expression::CreateView(v)) = parse_one("create view v (\"a\") as select 1", Snowflake) else { panic!() };
         assert!(v.columns[0].name.quoted && v.columns[0].name.span.is_some_and(|span| span.start == 15));
     };
     // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and 28.
-    #[ignore = "src/write.rs Write::relations"]
+    #[ignore = "src/workaround.rs identifier_literals"]
     snowflake_identifier_literal: {
         let scope = build_scope(&parse_one("select k from identifier('s.t')", Snowflake).expect("it parses"));
         assert!(["start: 26,", "start: 28,"].iter().all(|place| format!("{:?}", scope.sources).contains(place)));
     };
     // `été` names the CTE `[Été]`, as T-SQL compares names, ignoring case.
-    #[ignore = "src/write.rs Write::relations"]
+    #[ignore = "the code's general rule: a table reference that names a CTE under the dialect is no relation"]
     tsql_cte_name_by_dialect: assert_eq!(
         upstream(&analysis(TSQL, TU, "with [Été] as (select k from s.t) select k from été"), 0), ["s.t.k"]);
     // A pivot's output columns, one per value of its `IN`, are a query's to select (SQL
     // Server's PIVOT), not columns of its input.
-    #[ignore = "src/answer.rs Answer::of_piece; nowhere yet beside a derived table's column list, refused by unlisted"]
+    #[ignore = "the code's general rule: a column that a relation lacks is a gap; nowhere yet beside a derived table's column list, refused by unlisted"]
     pivot_output_validation: {
         let sql = "select p.[2020] from (select k, y, a from s.t) as src pivot (sum(a) for y in ([2020], [2021])) as p";
         assert_eq!(checked(TSQL, &[("s.t", &["k", "y", "a"])], sql), [""; 0]);
     };
     // Snowflake's UNPIVOT: an alias in its `IN` names a value of its name column, as `jan AS
     // january` gives `JANUARY`, and no column, so a column of that name stays a column.
-    #[ignore = "src/answer.rs Answer::of_piece, a gap"]
+    #[ignore = "the code's general rule: an analysis_failed gap"]
     unpivot_value_alias: {
         let found = names(&analysis(Snowflake, KAB, "select * from s.t unpivot (v for n in (a as k, b as x))"));
         assert_eq!(found.iter().map(|name| name.to_lowercase()).collect::<Vec<_>>(), ["k", "n", "v"]);
@@ -565,7 +593,7 @@ cases! {
         assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
     };
     // Under Snowflake `"s"` is the relation `s` and `s` the relation `S`: two relations.
-    #[ignore = "src/answer.rs, a gap"]
+    #[ignore = "src/workaround.rs ambiguous_relations, a gap"]
     snowflake_quoted_relations_apart: {
         let found = analysis(Snowflake, &[("s", &["a"]), ("S", &["b"])], "select x.a, y.b from \"s\" x, s y");
         assert_ne!(found.projections[0].upstream[0].source_name, found.projections[1].upstream[0].source_name);
@@ -598,20 +626,37 @@ cases! {
     // Databricks's `` `X` `` names the alias `x`: its names ignore case.
     delimited_qualifier_case: assert_eq!(upstream(&analysis(Databricks, TU, "select `X`.k from s.t as x"), 0), ["s.t.k"]);
     // T-SQL's `[X]` names the alias `x`: its names ignore case, delimited or not.
-    #[ignore = "src/dialect.rs Dialect::polyglot_text"]
+    #[ignore = "the code's general rule: the Dialect entry's rule for case, which Dialect::polyglot_text gives the engine"]
     tsql_delimited_qualifier_case: assert_eq!(upstream(&analysis(TSQL, TU, "select [X].k from s.t as x"), 0), ["s.t.k"]);
     // SQL Server's default collation compares names ignoring case, delimited or not.
-    #[ignore = "src/dialect.rs Dialect::strategy"]
+    #[ignore = "src/workaround.rs tsql_strategy"]
     tsql_ignores_case: {
         let normalised = |name: Identifier| normalize_identifier(name, get_normalization_strategy(Some(TSQL))).name;
         assert_eq!(normalised(Identifier::quoted("A")), normalised(Identifier::new("a")));
     };
     // The derived table of `select x from (select a as x from s.t) d` stands at its `SELECT`,
     // 1:16, the offset 15.
-    #[ignore = "src/write.rs Reach::of"]
+    #[ignore = "src/workaround.rs unplaced_selects"]
     step_place: {
         let scope = build_scope(&parse_one("select x from (select a as x from s.t) d", Snowflake).expect("it parses"));
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
+    };
+    // A subquery stands at its `SELECT`, as a derived table does: `step_place`, kept as it was,
+    // states a derived table alone, and this row the rest of its fault. In
+    // `select k from s.t where k in (select x from s.u)`, the offset 30.
+    #[ignore = "src/workaround.rs unplaced_selects"]
+    subquery_place: {
+        let sql = "select k from s.t where k in (select x from s.u)";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
+        assert!(format!("{:?}", scope.subquery_scopes[0]).contains("start: 30,"));
+    };
+    // A branch of a set operation stands at its `SELECT` too, as `step_place`'s derived table:
+    // in `select k from s.t union select k from s.u`, the second at the offset 24.
+    #[ignore = "src/workaround.rs unplaced_selects"]
+    branch_place: {
+        let sql = "select k from s.t union select k from s.u";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
+        assert!(format!("{:?}", scope.union_scopes[1]).contains("start: 24,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
     #[ignore = "src/workaround.rs unlisted, which keeps the base's refusal"]
@@ -725,7 +770,7 @@ cases! {
     // column is `"Amount"`, as `nope` names none, nor does a key of `USING` or a `NATURAL`
     // join, which merges the columns of one name on its two sides: a `*` over the `NATURAL`
     // join lists `k`, which it merges, then `"Amount"`, then `amount`, three columns.
-    #[ignore = "src/answer.rs order; src/workaround.rs folded, folded_keys, folded_natural"]
+    #[ignore = "src/workaround.rs folded, folded_keys, folded_natural; the code's general rule: an analysis_failed gap"]
     columns_apart_by_case: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k", "\"Amount\""]), ("s.u", &["k", "amount"])];
         for (dialect, sql) in [(Snowflake, "select amount as a from s.t"), (PostgreSQL, "select Amount as a from s.t")] {
@@ -753,7 +798,7 @@ cases! {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
     // T-SQL ends a statement with `;` or none (SQL Server's Transact-SQL syntax conventions).
-    #[ignore = "src/script.rs Script::read"]
+    #[ignore = "src/workaround.rs stop"]
     tsql_statement_without_semicolon: assert_eq!(parse("select 1 select 2", TSQL).map(|all| all.len()).ok(), Some(2));
     // T-SQL's `IF` holds the statement after its condition.
     #[ignore = "nowhere yet"]

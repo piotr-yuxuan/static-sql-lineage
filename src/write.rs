@@ -7,12 +7,12 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Literal, Merge, Null, Select, TableRef,
-    ViewColumn, Where, With,
+    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Merge, Null, Select, TableRef, Where,
+    With,
 };
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
-use polyglot_sql::scope::{Scope, SourceKind, build_scope, walk_in_scope};
+use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
 use polyglot_sql::{
@@ -205,7 +205,7 @@ pub struct Sql<'a> {
     pub chars: Vec<char>,
     pub catalog: &'a Catalog,
     pub dialect: Dialect,
-    defaults: &'a [Name],
+    pub(crate) defaults: &'a [Name],
 }
 
 impl<'a> Sql<'a> {
@@ -296,7 +296,7 @@ impl Write {
             || Refusal { reason: RefusalReason::NotAQuery, detail: "not a write that the tool reads".to_string() };
         let (table, replaces, own, pieces) = match statement {
             Expression::CreateView(view) => {
-                let columns = view_columns(&view.columns, &view.name, sql, dialect);
+                let columns = workaround::view_columns(&view.columns, &view.name, sql, dialect);
                 (Some(&view.name), true, false, vec![(Some(view.query.clone()), Columns::Named(columns))])
             }
             Expression::AlterView(view) => {
@@ -306,7 +306,7 @@ impl Write {
                         _ => None,
                     })
                     .ok_or_else(not_a_write)?;
-                let columns = view_columns(&view.columns, &view.name, sql, dialect);
+                let columns = workaround::view_columns(&view.columns, &view.name, sql, dialect);
                 (Some(&view.name), true, false, vec![(Some((**query).clone()), Columns::Named(columns))])
             }
             Expression::CreateTable(create) => {
@@ -410,26 +410,12 @@ impl Write {
     /// The relations that `query`, parsed from `sql`, whose scopes `all` lists, reads: its
     /// table references that name no CTE in scope, as the engine scopes them and as the
     /// dialect compares names, and those that Snowflake's `IDENTIFIER` names by its one
-    /// string literal in a `FROM` or a join, ordered by their spelling.
+    /// string literal in a `FROM` or a join, as [`workaround::identifier_literals`] reads them,
+    /// ordered by their spelling.
     pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
         let mut relations: Vec<RelationName> =
             all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
-        // The engine scopes `IDENTIFIER('<name>')` as a table that the SQL does not spell.
-        let selects = query.dfs().filter_map(Expression::as_select);
-        relations.extend(selects.flat_map(sources).filter_map(|(_, source)| {
-            let Expression::Function(function) = (match source {
-                Expression::Alias(alias) => &alias.this,
-                source => source,
-            }) else {
-                return None;
-            };
-            let [Expression::Literal(literal)] = function.args.as_slice() else { return None };
-            let Literal::String(text) = literal.as_ref() else { return None };
-            function
-                .name
-                .eq_ignore_ascii_case("identifier")
-                .then(|| RelationName::read(text, sql.dialect, sql.defaults).ok())?
-        }));
+        relations.extend(workaround::identifier_literals(query, sql));
         relations.sort_by_key(ToString::to_string);
         relations
     }
@@ -655,30 +641,20 @@ impl Reach {
     /// path for path, else from its own scopes: each scope but the root, a table function's
     /// and a branch that is itself a set operation, a CTE placed at its name, a derived table
     /// of `VALUES` with an alias as [`workaround::unplaced_values`] places it, any other step
-    /// at the `SELECT` that opens it, the nearest before the first column, alias or relation
-    /// name that its own scope, or its first branch's, writes, not inside parentheses that
-    /// close before that name; each with its columns, as [`named`] gives them under the CTEs
-    /// that its scope sees.
+    /// at the `SELECT` that opens it, as [`workaround::unplaced_selects`] finds it, the nearest
+    /// before the first column, alias or relation name that its own scope, or its first
+    /// branch's, writes, not inside parentheses that close before that name; each with its
+    /// columns, as [`named`] gives them under the CTEs that its scope sees.
     pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>) -> Reach {
-        let (chars, dialect, root) = (&sql.chars[..], sql.dialect, build_scope(query));
+        let (chars, dialect, root) = (&sql.chars[..], sql.dialect, sql.dialect.scope(query));
         let all = scopes(&root, chars, dialect);
         // A piece without a step has no scope but its root: its statement is neither scoped
         // nor tokenized for steps.
         let tree = tree.filter(|_| all.len() > 1);
-        let tree = tree.map(|(text, tree)| (Sql::of(text, sql.catalog, dialect, sql.defaults), build_scope(tree)));
+        let tree = tree.map(|(text, tree)| (Sql::of(text, sql.catalog, dialect, sql.defaults), dialect.scope(tree)));
         let statement = tree.as_ref().map_or(sql, |(statement, _)| statement);
         let tokens = LazyCell::new(|| dialect.tokens(&String::from_iter(&statement.chars)).unwrap_or_default());
         let starts = Place::starts(&statement.chars);
-        // The `SELECT` that opens the scope whose first name is at `offset`.
-        let opens = |offset: usize| {
-            let mut depth = 0;
-            let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
-            let mut found = before.filter(|token| {
-                depth += nesting(token);
-                depth >= 0 && token.token_type == TokenType::Select
-            });
-            found.next().map(|token| token.span.start)
-        };
         let stated = tree.as_ref().map(|(statement, root)| scopes(root, &statement.chars, dialect));
         let listed = stated.unwrap_or_else(|| all.clone());
         let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
@@ -697,7 +673,8 @@ impl Reach {
             let at = if kind == "cte" {
                 first_name(&scope.expression)
             } else {
-                workaround::unplaced_values(&listed, &path, &tokens).or(first_name(written).and_then(opens))
+                workaround::unplaced_values(&listed, &path, &tokens)
+                    .or(first_name(written).and_then(|at| workaround::unplaced_selects(&tokens, at)))
             };
             let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
             let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), statement);
@@ -803,7 +780,7 @@ impl Reach {
             let mut query =
                 tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, &schema, &columns)).ok()?;
             tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(&schema)));
-            Some(build_scope(&query))
+            Some(dialect.scope(&query))
         });
         let lineage = |place| {
             tracing::trace_span!("lineage_at_with_schema")
@@ -1348,7 +1325,8 @@ fn starred(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)
 /// as the workarounds of folding case do, may then take that table for one that the qualifier
 /// names: a gap in place of an edge, never a wrong edge.
 pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
-    // The engine's scopes match a CTE's name ignoring ASCII case alone.
+    // polyglot-sql's scopes match a CTE's name ignoring ASCII case alone, in every dialect but
+    // Snowflake.
     let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
     scope.sources.values().filter_map(move |source| match (&source.kind, under_pivot(&source.expression)) {
         (SourceKind::Table | SourceKind::DerivedTable, Expression::Table(table)) if !cte(table) => Some((
@@ -1436,39 +1414,6 @@ fn columns<'a>(
     let Some(known) = known else { return Ok(Some(named)) };
     let found = named.into_iter().map(|name| known.iter().find(|column| **column == name).cloned().unwrap_or(name));
     Ok(Some(found.collect()))
-}
-
-/// The names of `columns`, the column list of the view `view`, read from the tokens of
-/// `sql` that follow its name, since the parser keeps neither their spans nor their
-/// quotes: the token that opens each item of the list; none for no list.
-fn view_columns(
-    columns: &[ViewColumn],
-    view: &TableRef,
-    sql: &str,
-    dialect: Dialect,
-) -> Result<Option<Vec<Name>>, Refusal> {
-    let refused = |detail: String| Refusal { reason: RefusalReason::Invalid, detail };
-    if columns.is_empty() {
-        return Ok(None);
-    }
-    let tokens = dialect.tokens(sql).map_err(|error| refused(error.to_string()))?;
-    let chars: Vec<char> = sql.chars().collect();
-    let after = view.name.span.map_or(0, |span| span.end);
-    let (mut depth, mut opens, mut names) = (0, false, Vec::new());
-    for token in tokens.iter().filter(|token| token.span.start >= after) {
-        depth += nesting(token);
-        if depth == 0 && token.token_type == TokenType::RParen {
-            break;
-        }
-        if opens && nesting(token) == 0 {
-            let quoted = token.token_type == TokenType::QuotedIdentifier;
-            let span = Some(token.span);
-            let identifier = Identifier { name: token.text.clone(), quoted, trailing_comments: Vec::new(), span };
-            names.push(Name::of(&identifier, &chars, dialect).ok_or_else(|| refused(token.text.clone()))?);
-        }
-        opens = depth == 1 && matches!(token.token_type, TokenType::LParen | TokenType::Comma);
-    }
-    Ok(Some(names))
 }
 
 /// The `SELECT` of each `WHEN` clause of `merge`, its values over `sources`, under `with`,

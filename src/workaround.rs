@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The workarounds written since R26 for polyglot-sql's faults: a function each, naming
-//! its faults, their issues if any and their rows of `tests/engine.rs`, whose reasons name
-//! it back. Each changes nothing where its faults do not occur and keeps every place; where
-//! it cannot be exact, the answer keeps a gap, or the engine's refusal.
+//! The workarounds of polyglot-sql's faults but those of four rows, which stay in place
+//! until plan 021: a function each, naming its faults, their issues if any and their rows of
+//! `tests/engine.rs`, whose reasons name it back. Each changes nothing where its faults do not
+//! occur and keeps every place; where it cannot be exact, the answer keeps a gap, or the
+//! engine's refusal.
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Literal, Pivot, Select};
-use polyglot_sql::scope::{Scope, build_scope, walk_in_scope};
+use polyglot_sql::expressions::{
+    Alias, Expression, Function, Identifier, Literal, Pivot, Select, TableRef, ViewColumn,
+};
+use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
+use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
+use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
 
-use crate::answer::{Gap, GapReason, star_alone};
+use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, query_of, relations_of, scope_steps,
-    scopes, source_columns, sources, star_listed,
+    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, nesting, query_of, relations_of,
+    scope_steps, scopes, source_columns, sources, star_listed,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -31,7 +35,7 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `strings_aliased`, rest on this
+/// `src/write.rs`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on this
 /// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
 /// `Annotated`, which those functions do not unwrap, since every text whose answer they
 /// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
@@ -122,14 +126,17 @@ pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect
 }
 
 /// Each table of one part in `query`, read from `sql`, that the dialect keeps apart from a
-/// CTE of the query but whose name's text is the CTE's, as `"c"` beside `with c as (...)`
-/// in Snowflake, which polyglot-sql's public scope builder, taking no dialect, takes for the
-/// CTE, its names compared ignoring ASCII case alone, where 0.14.6 fixed tobilg/polyglot#576
-/// in its analysis alone (row `quoted_name_beside_a_cte_in_a_scope`): a gap,
-/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores
-/// more than ASCII case: at most more gaps.
+/// CTE of the query but whose name's text is the CTE's, as `"C"` beside `with c as (...)` in
+/// PostgreSQL, which polyglot-sql's scopes, built under the dialect, take for the CTE,
+/// comparing names ignoring ASCII case in every dialect but Snowflake, where tobilg/polyglot#576
+/// made them exact (row `postgresql_quoted_name_beside_a_cte_in_a_scope`): a gap,
+/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores more
+/// than ASCII case: at most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    let root = build_scope(query);
+    if sql.dialect == Dialect::Snowflake {
+        return Vec::new();
+    }
+    let root = sql.dialect.scope(query);
     let mut gaps = Vec::new();
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Cte(cte) = &scope.expression else { continue };
@@ -199,7 +206,7 @@ pub fn unswapped_by_derived_tables(
 /// `order`, but none where such a list renames such a `*` at any level of `query`, in the
 /// `WITH` of a set operation too.
 pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, dialect: Dialect) -> Option<Vec<usize>> {
-    let root = build_scope(query);
+    let root = dialect.scope(query);
     let keyed = dialect.keys_first() && holds_merged_star(query);
     let renamed = |(_, scope, _): &(String, &Scope, Option<Name>)| {
         let Expression::Cte(cte) = &scope.expression else { return false };
@@ -229,6 +236,15 @@ pub fn traced_in_ctes(query: &Expression, analysis: &QueryAnalysis, text: &str) 
     items.filter_map(star_alone).filter(once).count()
 }
 
+/// The function of `item`, an item of a select list, where it is a function of `*` alone,
+/// aliased, as `hash(*) as h`, which polyglot-sql may trace where it traces no other function
+/// of `*` (row `star_argument_other_functions`).
+fn star_alone(item: &Expression) -> Option<&Function> {
+    let Expression::Alias(alias) = item else { return None };
+    let Expression::Function(function) = &alias.this else { return None };
+    matches!(function.args.as_slice(), [Expression::Star(_)]).then_some(function)
+}
+
 /// polyglot-sql's analysis resolves a column by folding case, where the dialect tells two
 /// names apart by it, to a column that its relation has only so (row
 /// `columns_apart_by_case`): the ends of `query`, read from `sql`, onto which it may fold a
@@ -244,7 +260,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
     if starts.is_empty() {
         return Vec::new();
     }
-    let root = build_scope(query);
+    let root = sql.dialect.scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
     for (path, scope, _) in &all {
         for expression in walk_in_scope(query_of(scope), false) {
@@ -273,7 +289,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
 /// key by case alone, of the relations on either side of its join, those that the `SELECT`
 /// reads before the join and the one that it joins; each with the key's name.
 pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let (root, mut ends) = (build_scope(query), Vec::new());
+    let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
@@ -296,7 +312,7 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 /// relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone from
 /// another of them, each with that one's name.
 pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let (root, mut ends) = (build_scope(query), Vec::new());
+    let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !select.joins.iter().any(natural) {
@@ -443,7 +459,7 @@ fn pivoted_columns(pivot: &Pivot, sql: &Sql) -> Option<Vec<Option<Name>>> {
 /// another of them has a column apart from it by case alone: a gap in place of an edge, never a
 /// wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let root = build_scope(query);
+    let root = sql.dialect.scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
     for (path, scope, _) in &all {
         let Expression::Select(select) = query_of(scope) else { continue };
@@ -508,7 +524,7 @@ pub fn dropped_through_pivots(
 /// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
 /// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
 pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    let (root, mut gaps) = (build_scope(query), Vec::new());
+    let (root, mut gaps) = (sql.dialect.scope(query), Vec::new());
     for (_, scope, _) in scopes(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
@@ -631,4 +647,139 @@ pub fn unplaced_values(scopes: &[(String, &Scope, Option<Name>)], path: &str, to
     let alias = Step::alias_identifier(parent, at)?.span?.start;
     let before = &tokens[..tokens.partition_point(|token| token.span.start < alias)];
     before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
+}
+
+/// The one projection other than the one at its place that names `output`, as polyglot-sql
+/// lists a `*` over a join that merges keys with each key at its first place in every
+/// dialect, where Snowflake, PostgreSQL, Redshift and Databricks list the merged keys first
+/// (row `star_order_over_using`); none where no other projection, or more than one, does.
+pub fn reordered(projections: &[ProjectionFact], output: &Name) -> Option<usize> {
+    let named = |at: &usize| projections[*at].name.as_deref().is_some_and(|name| output.reported_as(name));
+    let mut others = (0..projections.len()).filter(named);
+    match (others.next(), others.next()) {
+        (Some(at), None) => Some(at),
+        _ => None,
+    }
+}
+
+/// A gap, `wildcard`, where `query`, read from `text`, holds a `*` as a function's argument
+/// that `analysis` does not trace: polyglot-sql gives such a function no upstream (#556), but
+/// where the function of `*` alone is a column of the outermost select list, as Snowflake's
+/// `object_construct(*)`, and its projection reads the columns that the `*` reads, or one of a
+/// CTE's that [`traced_in_ctes`] finds, where Snowflake's `ARRAY_CONSTRUCT(*)` and Databricks's
+/// `struct(*)` read every column of the `*` too (row `star_argument_other_functions`);
+/// `count(*)` holds no `*`.
+pub fn wildcard_arguments(query: &Expression, analysis: &QueryAnalysis, text: &str) -> Option<Gap> {
+    let starred = |node: &&Expression| matches!(node, Expression::Function(function) if function.args.iter().any(|arg| matches!(arg, Expression::Star(_))));
+    let list = query.as_select().map_or(&[][..], |select| &select.expressions[..]);
+    let traced = |&(at, item): &(usize, &Expression)| {
+        star_alone(item).is_some()
+            && !list[..at].iter().any(|before| matches!(before, Expression::Star(_)))
+            && analysis.projections.get(at).is_some_and(|projection| !projection.upstream.is_empty())
+    };
+    let counted = list.iter().enumerate().filter(traced).count() + traced_in_ctes(query, analysis, text);
+    (query.dfs().filter(starred).count() > counted)
+        .then(|| Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"))
+}
+
+/// The relations that Snowflake's `IDENTIFIER('<name>')` names by its one string literal in a
+/// `FROM` or a join of `query`, read from `sql`, which polyglot-sql scopes as a table whose
+/// parts have no place in the SQL, so that its name cannot be spelt as the SQL spells it (row
+/// `snowflake_identifier_literal`).
+pub fn identifier_literals<'a>(query: &'a Expression, sql: &'a Sql) -> impl Iterator<Item = RelationName> + 'a {
+    let selects = query.dfs().filter_map(Expression::as_select);
+    selects.flat_map(sources).filter_map(|(_, source)| {
+        let Expression::Function(function) = (match source {
+            Expression::Alias(alias) => &alias.this,
+            source => source,
+        }) else {
+            return None;
+        };
+        let [Expression::Literal(literal)] = function.args.as_slice() else { return None };
+        let Literal::String(text) = literal.as_ref() else { return None };
+        function
+            .name
+            .eq_ignore_ascii_case("identifier")
+            .then(|| RelationName::read(text, sql.dialect, sql.defaults).ok())?
+    })
+}
+
+/// A gap, `ambiguous_relation`, for each two of `known`, the known relations that a write
+/// reads, which differ although polyglot-sql's text for one is the other's, as `"s"` and `s`
+/// in Snowflake: its facts name relations without their quotes (row
+/// `snowflake_quoted_relations_apart`). [`RelationName::alike`], the predicate of this its one
+/// caller, goes with it, and its item of Relation's operations.
+pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item = Gap> + 'a {
+    (known.iter().enumerate())
+        .flat_map(|(at, one)| known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other)))
+        .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
+}
+
+/// The offset of the `SELECT` that opens a step, a derived table, a subquery or a branch, whose
+/// first name is at `offset` in the text of `tokens`: the nearest before it, not inside
+/// parentheses that close before it, where polyglot-sql's scope of such a step has no place
+/// (rows `step_place`, `subquery_place`, `branch_place`).
+pub fn unplaced_selects(tokens: &[Token], offset: usize) -> Option<usize> {
+    let mut depth = 0;
+    let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
+    let mut found = before.filter(|token| {
+        depth += nesting(token);
+        depth >= 0 && token.token_type == TokenType::Select
+    });
+    found.next().map(|token| token.span.start)
+}
+
+/// polyglot-sql's message for the token after a complete statement, once its parse is done:
+/// `Parser::parse` raises it there alone.
+const BOUNDARY: &str = "Invalid expression / Unexpected token";
+
+/// The token of `tokens` at which polyglot-sql stops after a complete statement, by its
+/// message, [`BOUNDARY`], in `parsed`, the parse of a window that starts at `start`: T-SQL ends
+/// a statement with `;` or none, where polyglot-sql parses one statement only when `;` or the
+/// end of the text follows it (row `tsql_statement_without_semicolon`). It relies on 0.14.6's
+/// wording of that message.
+pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, tokens: &[Token]) -> Option<usize> {
+    let Err(polyglot_sql::Error::Parse { message, start: at, .. }) = parsed else { return None };
+    (message == BOUNDARY).then(|| tokens.partition_point(|token| token.span.start < start + at))
+}
+
+/// The names of `columns`, the column list of the view `view`, read from the tokens of
+/// `sql` that follow its name, since the parser keeps neither their spans nor their
+/// quotes: the token that opens each item of the list; none for no list (row
+/// `view_column_list`).
+pub fn view_columns(
+    columns: &[ViewColumn],
+    view: &TableRef,
+    sql: &str,
+    dialect: Dialect,
+) -> Result<Option<Vec<Name>>, Refusal> {
+    let refused = |detail: String| Refusal { reason: RefusalReason::Invalid, detail };
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let tokens = dialect.tokens(sql).map_err(|error| refused(error.to_string()))?;
+    let chars: Vec<char> = sql.chars().collect();
+    let after = view.name.span.map_or(0, |span| span.end);
+    let (mut depth, mut opens, mut names) = (0, false, Vec::new());
+    for token in tokens.iter().filter(|token| token.span.start >= after) {
+        depth += nesting(token);
+        if depth == 0 && token.token_type == TokenType::RParen {
+            break;
+        }
+        if opens && nesting(token) == 0 {
+            let quoted = token.token_type == TokenType::QuotedIdentifier;
+            let span = Some(token.span);
+            let identifier = Identifier { name: token.text.clone(), quoted, trailing_comments: Vec::new(), span };
+            names.push(Name::of(&identifier, &chars, dialect).ok_or_else(|| refused(token.text.clone()))?);
+        }
+        opens = depth == 1 && matches!(token.token_type, TokenType::LParen | TokenType::Comma);
+    }
+    Ok(Some(names))
+}
+
+/// T-SQL's rule for case, that of SQL Server's default collation, under which a name ignores
+/// case whether it is delimited or not, where polyglot-sql's rule for T-SQL keeps a delimited
+/// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
+pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
+    (dialect == Dialect::Tsql).then_some(NormalizationStrategy::CaseInsensitive)
 }
