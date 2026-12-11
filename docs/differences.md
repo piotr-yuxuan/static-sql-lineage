@@ -348,9 +348,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   Class: an intended gap.
 - The item of `Answer::fmt` among the Answer entry's operations lists a line for each path
   of an edge, where `outline` also prints `via: unknown` after an edge whose paths are
-  unknown, which is no path. Proposed for the owner: "`Answer::fmt`: the answer as `outline`
-  prints it: a line of its columns, `-` for none, then a line for each step, each edge and
-  each of its paths, `via: unknown` where they are unknown, each gap, and its refusal."
-  Class: a defect of the definition.
+  unknown, which is no path. Proposed for the owner, taking in the proposal of the earlier
+  item on the same item's line of columns: "`Answer::fmt`: the answer as `outline` prints
+  it: a line of its columns, `-` for unknown, then a line for each step, each edge and each
+  of its paths, `via: unknown` where they are unknown, each gap, and its refusal." Class: a
+  defect of the definition.
 - `--describe` also gives `documentation`, the address of its version's documentation,
-  which the definition of *describe* does not list. Class: a defect of the definition.
+  which the definition of *describe* does not list. Proposed for the owner: "what the build
+  is: its version, protocols, engine, dialects and the address of its documentation".
+  Class: a defect of the definition.
