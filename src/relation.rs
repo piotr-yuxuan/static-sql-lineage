@@ -209,8 +209,9 @@ impl RelationName {
         self.text.to_lowercase() == text.to_lowercase()
     }
 
-    /// Whether two relations differ although the engine's text for one is the other's.
-    pub fn alike(&self, other: &RelationName) -> bool {
+    /// Whether `other` is another relation under the dialect, although the engine, folding
+    /// case, takes its text for this one's.
+    pub fn apart_by_case(&self, other: &RelationName) -> bool {
         apart_by_case(self, other, RelationName::reported_as, &other.text)
     }
 
