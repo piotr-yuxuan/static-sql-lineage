@@ -646,14 +646,16 @@ cases! {
     // `select k from s.t where k in (select x from s.u)`, the offset 30.
     #[ignore = "src/workaround.rs unplaced_selects"]
     subquery_place: {
-        let scope = build_scope(&parse_one("select k from s.t where k in (select x from s.u)", Snowflake).expect("it parses"));
+        let sql = "select k from s.t where k in (select x from s.u)";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(format!("{:?}", scope.subquery_scopes[0]).contains("start: 30,"));
     };
     // A branch of a set operation stands at its `SELECT` too, as `step_place`'s derived table:
     // in `select k from s.t union select k from s.u`, the second at the offset 24.
     #[ignore = "src/workaround.rs unplaced_selects"]
     branch_place: {
-        let scope = build_scope(&parse_one("select k from s.t union select k from s.u", Snowflake).expect("it parses"));
+        let sql = "select k from s.t union select k from s.u";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(format!("{:?}", scope.union_scopes[1]).contains("start: 24,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
