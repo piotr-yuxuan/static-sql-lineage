@@ -138,19 +138,30 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
   built.
 - R25. The documentation after Diátaxis comes last.
 
-Ruled by the owner on 2026-11-28, after the usability report on 0.1.11:
+Ruled by the owner on 2026-11-28, after the usability report on 0.1.11, and amended
+on 2026-12-01:
 
-- R26. The engine's faults are worked around first, so that the tool delivers more and
-  earlier. A fault of polyglot-sql that bears on answers is worked around in our code
-  where a workaround is exact under the dialect, and gives a gap where it cannot be; else
-  it is patched on a fork of polyglot-sql, pinned by commit. Pull requests upstream
-  follow on a lane of their own, to give back, and gate no plan. Each new workaround is
-  a function of `src/workaround.rs`; `tests/engine.rs` lists every fault, each row saying
-  where it is handled; a version of the engine that passes a row removes its workaround
-  or its patch in that version's plan. `make size` gives `src/workaround.rs` apart, and
-  the check of every three plans counts `src/` without it. This supersedes Q9 of the
-  field report of 2026-11-24 and the rulings of 2026-11-26 against workarounds and a
-  fork.
+- R26. The engine's faults are worked around first, so that the tool delivers more
+  and earlier, and no module but `src/workaround.rs` holds a workaround. A fault of
+  polyglot-sql that bears on answers is worked around where a workaround is exact
+  under the dialect, and gives a gap where it cannot be, each workaround a function of
+  `src/workaround.rs`. Where more than a workaround is needed, the fault is fixed,
+  narrowly, on the owner's fork of polyglot-sql, pinned by commit. Where a fix
+  upstream is really needed, it starts with an issue, opened on the owner's word.
+  `tests/engine.rs` lists every fault, each row saying where it is handled; a version
+  of the engine that passes a row removes its workaround or its patch in that
+  version's plan. `make size` gives `src/workaround.rs` apart, and the check of every
+  three plans counts `src/` without it. This supersedes Q9 of the field report of
+  2026-11-24 and the rulings of 2026-11-26 against workarounds and a fork; from
+  2026-12-01, it also supersedes the workarounds that `AGENTS.md` let stay in place,
+  Q5 and Q7 of the roadmap of 2026-11-29 where they keep one in place, the lane of
+  pull requests upstream, and the owner's word of 2026-11-28 against issues.
+
+Ruled by the owner on 2026-12-01, during the chain of that day:
+
+- R28. Complexity: a one-caller method on a type of a derived or context term is
+  allowed when it holds new behaviour, is at 10 or below, is named in its concept's
+  operations, and the function that would otherwise hold it would exceed 10.
 
 ## Widening, in order
 
