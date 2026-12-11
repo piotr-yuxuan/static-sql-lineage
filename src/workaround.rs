@@ -19,8 +19,8 @@ use crate::edge::End;
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, nesting, query_of, relations_of,
-    scope_steps, scopes, source_columns, sources, star_listed,
+    Piece, Sql, Step, ctes_in_scope, known_by, merges_keys, named, natural, nesting, query_of, relations_of,
+    scope_steps, scopes, source_columns, sources,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -782,4 +782,17 @@ pub fn view_columns(
 /// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
 pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
     (dialect == Dialect::Tsql).then_some(NormalizationStrategy::CaseInsensitive)
+}
+
+/// Whether the select list of `select` holds a `*`, qualified or not.
+fn star_listed(select: &Select) -> bool {
+    select.expressions.iter().any(|item| matches!(item, Expression::Star(_)))
+}
+
+/// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
+fn holds_merged_star(query: &Expression) -> bool {
+    query
+        .dfs()
+        .filter_map(Expression::as_select)
+        .any(|select| select.joins.iter().any(merges_keys) && star_listed(select))
 }
