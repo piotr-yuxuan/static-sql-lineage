@@ -267,7 +267,11 @@ impl Answer {
             let projections = &analysis.projections;
             let found = (outputs.iter().enumerate()).map(|(place, output)| {
                 let named = || projections[place].name.as_deref().is_some_and(|name| output.reported_as(name));
-                if piece.columns.is_some() || named() { Some(place) } else { workaround::reordered(projections, output) }
+                if piece.columns.is_some() || named() {
+                    Some(place)
+                } else {
+                    workaround::reordered(projections, output)
+                }
             });
             (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
         };
