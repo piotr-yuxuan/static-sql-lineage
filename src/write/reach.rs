@@ -237,7 +237,8 @@ impl Reach {
     /// The kind with which a projection's reference of `kind`, from `parent`, reaches the
     /// output column at `place`, by the engine's lineage of that column where the write
     /// needs it: the weaker of its own and that of its path, rows through the filtering
-    /// branch of an `INTERSECT` or an `EXCEPT`. For a key that a join merges, in the
+    /// branch of an `INTERSECT` or an `EXCEPT`, as [`workaround::filtering_kind`] gives
+    /// them. For a key that a join merges, in the
     /// outermost `SELECT` or the CTE or derived table whose step the lineage names, the
     /// path gives the kind of the side that it comes through, and its steps' own
     /// expressions stand for the reference's kind, which the engine takes from the merge's
@@ -292,9 +293,7 @@ impl Reach {
         let mut pending = vec![(step, None, Kind::Copy, false, true)];
         let mut reached = Vec::new();
         while let Some((node, through, own, crossed, root)) = pending.pop() {
-            let filtering =
-                node.set_branch.filter(|branch| branch.ordinal == 1 && branch.operator != SetOperator::Union);
-            let through = through.max(filtering.map(|_| Kind::Rows));
+            let through = through.max(workaround::filtering_kind(node));
             let sides = sides(node, root)?;
             // A merge's own expression holds its `COALESCE`, which its sides' kinds replace;
             // an expression around the key derives.

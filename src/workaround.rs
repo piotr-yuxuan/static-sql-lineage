@@ -13,13 +13,13 @@ use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{
-    DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError,
-    lineage_at_with_schema,
+    DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token, TokenType,
+    ValidationError, lineage_at_with_schema,
 };
 
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
-use crate::edge::End;
+use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
@@ -805,6 +805,16 @@ pub fn lineages<'a>(
             .in_scope(|| lineage_at_with_schema(*place, read?, Some(schema), Some(polyglot), false).ok())
     };
     places.map(lineage).collect()
+}
+
+/// polyglot-sql's lineage gives the second branch of an `INTERSECT` or an `EXCEPT`, which
+/// decides the rows that the first branch gives, as a value of the output column, a copy or
+/// a derive (row `filtering_branch`): rows, for `node`, a step of the lineage, in that
+/// branch; none for any other step. `Reach`'s member `filtering`, the test of `Reach::of`
+/// that sets it, and its part of the condition of `Reach::with_lineage` go with it.
+pub fn filtering_kind(node: &LineageNode) -> Option<Kind> {
+    let filtering = node.set_branch.filter(|branch| branch.ordinal == 1 && branch.operator != SetOperator::Union);
+    filtering.map(|_| Kind::Rows)
 }
 
 /// Whether the select list of `select` holds a `*`, qualified or not.

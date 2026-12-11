@@ -458,7 +458,7 @@ cases! {
         assert!(named(top.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
-    #[ignore = "src/workaround.rs lineages; src/write/reach.rs Reach::kind"]
+    #[ignore = "src/workaround.rs filtering_kind, lineages"]
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
