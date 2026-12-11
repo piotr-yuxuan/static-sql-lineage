@@ -115,13 +115,13 @@ impl fmt::Display for Finding {
 
 /// A file read as a script: its writes, in reading order, its findings, but for those of
 /// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
-/// and the number of statements skipped; its declarations whose names read, in order,
+/// and the keyword of each statement skipped, in reading order; its declarations whose names read, in order,
 /// each with its place, its relation, its columns and the number of findings before it;
 /// its path, the defaults as they stand, and whether it reads its writes' steps.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
-    pub skipped: usize,
+    pub skipped: Vec<String>,
     pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
     path: String,
     defaults: Defaults,
@@ -142,7 +142,7 @@ impl Script {
     /// not read.
     pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults, steps: bool) -> Script {
         let (writes, findings, declarations, path) = (Vec::new(), Vec::new(), Vec::new(), path.to_string());
-        let mut script = Script { writes, findings, skipped: 0, declarations, path, defaults, steps };
+        let mut script = Script { writes, findings, skipped: Vec::new(), declarations, path, defaults, steps };
         // UTF-16 after its byte order mark, which gives its order; else UTF-8, after its own or none.
         let utf16 = |mark: [u8; 2], unit: fn([u8; 2]) -> u16| {
             let (pairs, rest) = bytes.strip_prefix(&mark)?.as_chunks::<2>();
@@ -283,8 +283,26 @@ impl Script {
             let place = format!("{}:{place}", self.path);
             self.findings.push(Finding::Refused { place, detail: error, write: written });
         } else {
-            self.skipped += 1;
+            self.skip(text, dialect);
         }
+    }
+
+    /// Counts `text`, a statement skipped, under its keyword under `dialect`: its first word
+    /// past any `(`, in upper case, `-` where its first token is a quoted name or a string;
+    /// after `CREATE`, `ALTER` or `DROP`, with the first word after it that is none of those
+    /// passed over, as `CREATE INDEX` for `CREATE UNIQUE NONCLUSTERED INDEX`.
+    fn skip(&mut self, text: &str, dialect: Dialect) {
+        let tokens = dialect.tokens(text).unwrap_or_default();
+        let opened = tokens.iter().position(|token| token.token_type != TokenType::LParen).unwrap_or(tokens.len());
+        let words = upper_words(&tokens[opened..]);
+        let first = words.first().filter(|word| !word.is_empty()).map_or("-", String::as_str);
+        let passed = ["OR", "REPLACE", "ALTER", "UNIQUE", "CLUSTERED", "NONCLUSTERED"];
+        let next = words.iter().skip(1).find(|word| !passed.contains(&word.as_str()));
+        let keyword = match next {
+            Some(next) if ["CREATE", "ALTER", "DROP"].contains(&first) => format!("{first} {next}"),
+            _ => first.to_string(),
+        };
+        self.skipped.push(keyword);
     }
 
     /// Reads `tree`, the tree of `text`, a statement of the script at `place` whose tokens
@@ -368,7 +386,7 @@ impl Script {
                     named.map(|token| sql[token.span.start - base..token.span.end - base].iter().collect()).collect();
                 match self.defaults.used(used.kind, &parts, dialect) {
                     Some(defaults) => self.defaults = defaults,
-                    None => self.skipped += 1,
+                    None => self.skip(text, dialect),
                 }
             }
             Expression::Execute(execute) if dynamic(execute) => match run(execute) {
@@ -389,7 +407,7 @@ impl Script {
                     }
                 }
             }
-            _ => self.skipped += 1,
+            _ => self.skip(text, dialect),
         }
     }
 }
