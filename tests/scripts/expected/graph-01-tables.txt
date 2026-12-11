@@ -1,2 +1,2 @@
 $ static-sql-lineage graph --dialect tsql tests/scripts/tsql/01-tables.sql
-skipped: 4
+skipped: 4 (ALTER TABLE 1, EXEC 1, SET 2)

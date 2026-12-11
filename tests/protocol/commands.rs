@@ -104,7 +104,7 @@ cases! {
         // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
         // the statement.
         assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
-        assert_eq!(found[4..], ["skipped: 3"]);
+        assert_eq!(found[4..], ["skipped: 3 (ALTER TABLE 1, DROP VIEW 1, IF 1)"]);
     };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
@@ -220,7 +220,7 @@ fn statements_split_at_semicolons() {
     // The procedure is skipped; a table that polyglot refuses is a refused declaration.
     assert_eq!(snowflake[..3], [writes.as_slice(), &[format!("{path}:13:1 FACT <- FACT")]].concat());
     assert!(snowflake[3].starts_with(&format!("refused: {path}:12:1 ")), "{snowflake:?}");
-    assert_eq!(snowflake[4..], ["skipped: 1"]);
+    assert_eq!(snowflake[4..], ["skipped: 1 (CREATE PROCEDURE 1)"]);
     // The declaration of `raw_orders` is not skipped; its `INSERT ... VALUES` is.
     prints("graph-duckdb-01-fixture");
 }
@@ -333,7 +333,52 @@ fn graph_json_lists_writes_and_findings() {
         json!({"kind": "cycle", "writes": [format!("{a}:5:1"), format!("{a}:6:1")], "relations": ["dbo.Loop1", "dbo.Loop2"]}),
         json!({"kind": "replaced_twice", "relation": "[dbo].[vA]", "writes": [format!("{c}:3:1"), format!("{d}:1:1")]}),
     ];
-    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3}));
+    let skipped_by = [("ALTER TABLE", 1), ("DROP VIEW", 1), ("IF", 1)]
+        .map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
+    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3, "skipped_by": skipped_by}));
+}
+
+/// The scripts whose statements are skipped under each keyword that the protocol names.
+const SKIPPED: [&str; 2] = ["tests/scripts/tsql/27-skipped.sql", "tests/scripts/snowflake/10-skipped.sql"];
+
+#[test]
+fn graph_counts_skipped_statements_by_their_keywords() {
+    // `CREATE OR ALTER PROCEDURE`, SSMS's `CREATE UNIQUE NONCLUSTERED INDEX`, a procedure
+    // called by its bracketed name, `-`, and by an unquoted one, its first part; an existence
+    // check counted at its `IF` and under its own statement's keyword. The declaration is no
+    // statement skipped.
+    let keywords = "- 1, ALTER TABLE 1, CREATE INDEX 1, CREATE PROCEDURE 1, DBO 1, DROP TABLE 1, IF 1, PRINT 1, SELECT 1, SET 1, WITH 1";
+    assert_eq!(tsql(&[SKIPPED[0]])[0], format!("skipped: 11 ({keywords})"));
+    // A parenthesised union is a `SELECT`; `CREATE OR REPLACE FUNCTION`, a `CREATE FUNCTION`.
+    let snowflake = |format: &str| lines(&["graph", "--dialect", "snowflake", "--format", format, SKIPPED[1]]);
+    let counts =
+        [("ALTER TABLE", 1), ("CREATE FUNCTION", 1), ("DROP TABLE", 1), ("GRANT", 1), ("SELECT", 2), ("WITH", 1)];
+    let listed = counts.map(|(keyword, count)| format!("{keyword} {count}")).join(", ");
+    assert_eq!(snowflake("text")[0], format!("skipped: 7 ({listed})"));
+    let by = counts.map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
+    let json: Value = serde_json::from_str(&snowflake("json").join("\n")).expect("the output is JSON");
+    assert_eq!(json, json!({"findings": [], "skipped": 7, "skipped_by": by, "writes": []}));
+    // JSON Lines and CSV: the number, then an item per keyword, in the keywords' order.
+    let items = [json!({"skipped": 7})].into_iter().chain(by.map(|item| json!({"skipped_by": item})));
+    let jsonl = snowflake("jsonl")
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("a line of JSON"))
+        .collect::<Vec<Value>>();
+    assert_eq!(jsonl, items.collect::<Vec<_>>());
+    let records = counts.map(|(keyword, count)| format!("skipped_by,,,,,,,,,,{keyword},{count},"));
+    assert_eq!(snowflake("csv")[1..], [&["skipped,,,,,,,,,,,,7".to_string()], records.as_slice()].concat());
+}
+
+#[test]
+fn graph_says_a_query_without_a_target_becomes_a_write() {
+    // Q8 of 2026-11-24: after the count, the queries counted under `SELECT` and `WITH`.
+    let advice =
+        |count: usize| format!("queries without a target: {count}; create view <target> as <query> makes each a write");
+    assert_eq!(tsql(&[SKIPPED[0]])[1..], [advice(2)]);
+    assert_eq!(printed(&["--dialect", "snowflake", SKIPPED[1]])[1..], [advice(3)]);
+    // None where no statement skipped is a query.
+    let found = tsql(&["tests/scripts/tsql/02-views.sql"]);
+    assert_eq!(found.last().map(String::as_str), Some("skipped: 4 (DROP VIEW 1, IF 1, SET 2)"));
 }
 
 #[test]
@@ -630,7 +675,10 @@ fn json_lines_are_the_items_of_the_json() {
 #[test]
 fn csv_has_the_protocols_headings() {
     let graph = stdout(&["graph", "--dialect", "tsql", "--format", "csv", LINEAGE]);
-    assert_eq!(graph.lines().next(), Some("item,id,target,reads,kind,place,detail,relation,writes,relations,value"));
+    assert_eq!(
+        graph.lines().next(),
+        Some("item,id,target,reads,kind,place,detail,relation,writes,relations,keyword,count,value")
+    );
     // The ids of a write, a JSON list, in quotes, each `"` doubled.
     prints("trace-lineage-vTop-Total-csv");
     assert_eq!(stdout(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), format!("{WALK_HEADINGS}\n"));
@@ -644,8 +692,8 @@ fn csv_has_the_protocols_headings() {
     // A finding and a write of graph-duckdb-declared.txt, by graph's headings.
     let declared = "tests/scripts/duckdb/declared";
     let graph = lines(&["graph", "--dialect", "duckdb", "--format", "csv", declared]);
-    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,");
-    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""s""]",,,,,,,"#);
+    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,,,");
+    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""s""]",,,,,,,,,"#);
     assert!(graph.contains(&finding) && graph.contains(&write), "{graph:?}");
 }
 
