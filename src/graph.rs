@@ -3,13 +3,13 @@
 //! migration order.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 
 use serde::Serialize;
 
 use crate::catalog::Catalog;
 use crate::command::Format;
-use crate::relation::{RelationName, listing};
+use crate::relation::{RelationName, listing, unrepeated};
 use crate::script::{Finding, Script, Scripted};
 
 /// The writes of scripts in migration order; what their reading and their order find; and
@@ -139,8 +139,7 @@ impl Graph {
         let ids = |members: &[usize]| members.iter().map(|&at| writes[at].id.clone()).collect::<Vec<_>>();
         let cycles = sequence.iter().map(|&at| &components[at]).filter(|members| members.len() > 1);
         findings.extend(cycles.map(|members| {
-            let mut seen = HashSet::new();
-            let targets = members.iter().map(|&at| &writes[at].target).filter(|target| seen.insert(*target));
+            let targets = unrepeated(members.iter().map(|&at| &writes[at].target));
             Finding::Cycle { writes: ids(members), relations: targets.cloned().collect() }
         }));
         let replaces = by_target.values().map(|all| all.iter().copied().filter(|&at| writes[at].replaces).collect());
