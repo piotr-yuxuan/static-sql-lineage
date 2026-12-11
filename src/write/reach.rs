@@ -193,29 +193,13 @@ impl Reach {
     /// every output column from the outermost query, its derived tables and its
     /// branches, and from a CTE of its outermost `WITH` that it reads; not from a table
     /// function or another CTE. A use in a subquery reaches what the subquery's holder
-    /// does, for a holder in a CTE's or a derived table's select list as
-    /// [`workaround::passing_through`] finds it.
+    /// does, as [`Reach::subquery_rows`] finds it.
     pub fn rows(&self, path: &str, context: ColumnUseContext) -> Option<Vec<usize>> {
         // A step of a CTE that the outermost query reads first, then of derived tables and branches.
         let placed = scope_steps(path).enumerate().all(|(at, step)| match step {
             (_, "ctes", cte) => at == 0 && self.read.contains(&cte),
             (_, kind, _) => ["derived", "branches"].contains(&kind),
         });
-        // What a subquery at the path `subquery`, in the scope at `parent`, reaches: what a
-        // use of its clause there does; the output column at its place in the select list
-        // of the outermost query or a branch; the output columns whose lineage passes
-        // through its column in the select list of a CTE or a derived table, as
-        // `workaround::passing_through` finds them.
-        let held = |step @ (parent, ..): (&str, &str, usize)| -> Option<Vec<usize>> {
-            let (_, holder) = self.holders.iter().find(|(path, _)| scope_steps(path).last() == Some(step))?;
-            match holder.as_ref()? {
-                Holder::Clause(context) => self.rows(parent, *context),
-                Holder::Output(place) => Some(vec![*place]),
-                Holder::Column(source, column) => {
-                    workaround::passing_through(&self.lineage, self.order.len(), source, column)
-                }
-            }
-        };
         match context {
             // The engine counts these in the upstream of the projection that holds them.
             ColumnUseContext::WindowPartition
@@ -225,9 +209,26 @@ impl Reach {
             ColumnUseContext::Order if !self.limited => Some(Vec::new()),
             ColumnUseContext::Order => (self.outermost && path == "root").then(|| (0..self.order.len()).collect()),
             _ => match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
-                Some(step) => held(step),
+                Some(step) => self.subquery_rows(step),
                 None => placed.then(|| (0..self.order.len()).collect()),
             },
+        }
+    }
+
+    /// The places of the output columns whose rows a use in the subquery at `step`, its
+    /// parent's path, its kind and its index as [`scope_steps`] gives them, decides, by the
+    /// subquery's holder: what a use of its clause in the parent's scope decides; the output
+    /// column at its place in the select list of the outermost query or a branch; the output
+    /// columns whose lineage passes through its column in the select list of a CTE or a
+    /// derived table, as [`workaround::passing_through`] finds them.
+    pub fn subquery_rows(&self, step @ (parent, ..): (&str, &str, usize)) -> Option<Vec<usize>> {
+        let (_, holder) = self.holders.iter().find(|(path, _)| scope_steps(path).last() == Some(step))?;
+        match holder.as_ref()? {
+            Holder::Clause(context) => self.rows(parent, *context),
+            Holder::Output(place) => Some(vec![*place]),
+            Holder::Column(source, column) => {
+                workaround::passing_through(&self.lineage, self.order.len(), source, column)
+            }
         }
     }
 

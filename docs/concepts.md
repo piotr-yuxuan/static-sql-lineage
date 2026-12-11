@@ -151,6 +151,7 @@ have. A reject scenario names an answer that must not be given.
   - `Reach::of`: where the clauses of one write's query reach.
   - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
+  - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
   - `Reach::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
   - `Write::clauses`: the words and the offset of each clause of a statement, its location part.
