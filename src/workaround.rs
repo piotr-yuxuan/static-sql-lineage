@@ -387,8 +387,7 @@ pub fn unread_pivots(query: &Expression) -> Vec<Gap> {
         );
         unread_input || listed || no_for
     };
-    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine does not read this PIVOT or UNPIVOT");
-    query.dfs().filter(unread).map(gap).collect()
+    failed(query, unread, "the engine does not read this PIVOT or UNPIVOT")
 }
 
 /// polyglot-sql names the columns of a pivot whose aggregate has an alias otherwise than
@@ -400,8 +399,7 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
         Expression::Pivot(pivot) => pivot.expressions.iter().any(|aggregate| matches!(aggregate, Expression::Alias(_))),
         _ => false,
     };
-    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine misnames the columns of this PIVOT");
-    query.dfs().filter(misnamed).map(gap).collect()
+    failed(query, misnamed, "the engine misnames the columns of this PIVOT")
 }
 
 /// polyglot-sql's analysis takes a column's name apart by case alone from the column of a
@@ -615,10 +613,7 @@ fn table_function_calls(select: &Select) -> Vec<(String, Option<&Identifier>)> {
 /// of `query` with such a list, so that the write is not traced.
 pub fn listed_tables(query: &Expression) -> Vec<Gap> {
     let listed = |item: &&Expression| matches!(item, Expression::Table(table) if !table.column_aliases.is_empty());
-    let gap = |_| {
-        Gap::of(GapReason::AnalysisFailed, None, "the engine reads a table's columns through its alias's column list")
-    };
-    query.dfs().filter(listed).map(gap).collect()
+    failed(query, listed, "the engine reads a table's columns through its alias's column list")
 }
 
 /// polyglot-sql keeps no place of a derived table of `VALUES` (row `values_step_place`), and a
@@ -1105,4 +1100,9 @@ fn holds_merged_star(query: &Expression) -> bool {
 /// stays.
 fn blank(chars: &mut [char], span: Range<usize>) {
     chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
+}
+
+/// A gap, `analysis_failed`, with `detail`, for each node of `query` that `found` finds.
+fn failed(query: &Expression, found: impl Fn(&&Expression) -> bool, detail: &str) -> Vec<Gap> {
+    query.dfs().filter(found).map(|_| Gap::of(GapReason::AnalysisFailed, None, detail)).collect()
 }
