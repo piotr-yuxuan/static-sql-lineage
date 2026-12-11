@@ -253,9 +253,8 @@ cases! {
         let known = mapping_schema_from_validation_schema_with_dialect(&schema(tables), Snowflake);
         let tree = parse_one(sql, Snowflake).expect("it parses");
         let node = lineage_at_with_schema(0, &tree, Some(&known), Some(Snowflake), false).expect("it traces");
-        let read: Vec<String> = node.walk().map(|node| node.source_name.clone()).collect();
         let ended = node.walk().any(|node| node.source_name == "c" && node.downstream.is_empty());
-        assert!(ended && !read.contains(&"s.t".to_string()), "{read:?}");
+        assert!(ended && node.walk().all(|node| node.source_name != "s.t"), "{node:?}");
     };
     // PostgreSQL keeps a quoted identifier's case and lowers an unquoted one (its identifiers
     // and key words): `"C"` and `c` are two names, so `"C"` beside a CTE `c` is a table. Its
