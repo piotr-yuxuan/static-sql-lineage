@@ -242,8 +242,10 @@ impl Reach {
     /// outermost `SELECT` or the CTE or derived table whose step the lineage names, the
     /// path gives the kind of the side that it comes through, and its steps' own
     /// expressions stand for the reference's kind, which the engine takes from the merge's
-    /// `COALESCE`. None where the lineage does not say, such as for a key merged across
-    /// more than two sources, or whose right side the lineage does not tell from its left.
+    /// `COALESCE`, as [`workaround::merged_at`], [`workaround::sides_of`],
+    /// [`workaround::own_kind`] and [`workaround::side_kind`] read them. None where the
+    /// lineage does not say, such as for a key merged across more than two sources, or whose
+    /// right side the lineage does not tell from its left.
     pub fn kind(&self, place: usize, parent: &End, kind: Kind, catalog: &Catalog) -> Option<Kind> {
         let keys = self.keys.as_ref()?;
         let Some(step) = self.lineage.get(place) else { return Some(kind) };
@@ -254,61 +256,21 @@ impl Reach {
             }
             _ => None,
         };
-        // The kinds of the left and right sides of the key merged into the column of
-        // `node`, with the right's relation or CTE: the outermost `SELECT`'s, at the root,
-        // or those of the CTE or derived table that its step names; none for no key, and
-        // none at all where the lineage does not tell the sides, nor which step is the
-        // merge of a key in a branch or a subquery, which any step of its name may be.
-        // The column that a step stands for: a leaf's, or that of a CTE or derived table.
-        let stands = |next: &LineageNode| match &next.expression {
-            Expression::Column(column) => column.name.name.clone(),
-            _ => next.name.clone(),
-        };
-        let sides = |node: &LineageNode, root: bool| {
-            let step = matches!(node.source_kind, SourceKind::Cte | SourceKind::DerivedTable);
-            let owns = |key: &&Key| match &key.owner {
-                _ if !key.placed => true,
-                None => root,
-                Some(owner) => step && owner.reported_as(&node.source_name),
-            };
-            // A key that the lineage gives one side of, as an outer join's, is that side's column.
-            let both =
-                |key: &&Key| node.downstream.iter().filter(|next| key.read.reported_as(&stands(next))).count() > 1;
-            let merged: Vec<&Key> =
-                keys.iter().filter(owns).filter(|key| key.column.reported_as(&node.name)).filter(both).collect();
-            let names = |key: &Key, right: &RelationName| {
-                let sides = node.downstream.iter().filter(|next| key.read.reported_as(&stands(next)));
-                sides.filter(|next| right.reported_as(&next.source_name)).count()
-            };
-            match merged.as_slice() {
-                [] => Some(None),
-                [key @ Key { placed: true, right: Some(right), .. }] if names(key, right) == 1 => {
-                    Some(Some((Kind::sides(key.join)?, right, *key)))
-                }
-                _ => None,
-            }
-        };
         // Each step with the kind that its path gives, if any, the kind of the steps' own
         // expressions down to it, and whether the path crosses a merge.
         let mut pending = vec![(step, None, Kind::Copy, false, true)];
         let mut reached = Vec::new();
         while let Some((node, through, own, crossed, root)) = pending.pop() {
             let through = through.max(workaround::filtering_kind(node));
-            let sides = sides(node, root)?;
-            // A merge's own expression holds its `COALESCE`, which its sides' kinds replace;
-            // an expression around the key derives.
-            let own = sides.map_or(own.max(expressed(&node.expression)), |(_, _, key)| {
-                if key.computed { own.max(Kind::Derive) } else { own }
-            });
+            let merged = workaround::merged_at(node, root, keys);
+            let sides = workaround::sides_of(node, &merged)?;
+            let own = workaround::own_kind(sides, own, &node.expression);
             if leaf(node).as_ref() == Some(parent) {
                 let reference = if crossed { own } else { kind };
                 reached.push(through.map_or(reference, |through| through.max(reference)));
             }
-            // A merge's sides are the steps that stand for its key.
             pending.extend(node.downstream.iter().map(|next| {
-                let side = sides
-                    .filter(|(_, _, key)| key.read.reported_as(&stands(next)))
-                    .map(|((left, right), joined, _)| if joined.reported_as(&next.source_name) { right } else { left });
+                let side = workaround::side_kind(sides, next);
                 (next, through.max(side), own, crossed || side.is_some(), false)
             }));
         }

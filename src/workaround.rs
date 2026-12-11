@@ -6,11 +6,11 @@
 //! engine's refusal.
 
 use polyglot_sql::expressions::{
-    Alias, Expression, Function, Identifier, Literal, Pivot, Select, TableRef, ViewColumn,
+    Alias, Expression, Function, Identifier, Join, Literal, Pivot, Select, TableRef, ViewColumn,
 };
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use polyglot_sql::schema::MappingSchema;
-use polyglot_sql::scope::{Scope, walk_in_scope};
+use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{
     DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token, TokenType,
@@ -23,8 +23,8 @@ use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Piece, Sql, Step, ctes_in_scope, known_by, merges_keys, named, natural, nesting, query_of, relations_of,
-    scope_steps, scopes, source_columns, sources,
+    Key, Piece, Sql, Step, ctes_in_scope, expressed, known_by, merges_keys, name, named, natural, nesting, query_of,
+    relations_of, scope_steps, scopes, source_columns, sources,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -39,13 +39,14 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on this
-/// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
-/// `Annotated`, which those functions do not unwrap, since every text whose answer they
-/// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
-/// comments, but is read for its relations and its steps' places only, and its answer reads
-/// it again through `Write::pieces`. Removing this function once a version of polyglot-sql
-/// passes both rows means having those functions unwrap the `Annotated` again.
+/// `src/write.rs` and `src/write/naming.rs`, `listed_reads`, `wildcard_arguments`,
+/// `traced_in_ctes` and `strings_aliased`, rest on this function too: polyglot-sql wraps an
+/// item after a comment, a `*` among them, in an `Annotated`, which those functions do not
+/// unwrap, since every text whose answer they give is blanked of comments first. The
+/// statement that `sp_executesql` runs keeps its comments, but is read for its relations
+/// and its steps' places only, and its answer reads it again through `Write::pieces`.
+/// Removing this function once a version of polyglot-sql passes both rows means having
+/// those functions unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     let mut from = 0;
     for token in tokens {
@@ -815,6 +816,131 @@ pub fn lineages<'a>(
 pub fn filtering_kind(node: &LineageNode) -> Option<Kind> {
     let filtering = node.set_branch.filter(|branch| branch.ordinal == 1 && branch.operator != SetOperator::Union);
     filtering.map(|_| Kind::Rows)
+}
+
+/// polyglot-sql's lineage takes the key that an inner join's `USING` or `NATURAL` merges,
+/// the `COALESCE` of its two sides, for a value derived from each, where SQL's named columns
+/// join makes it each side's (row `inner_using_key`): for `item`, an item of a `SELECT`'s
+/// list, the column that it names with each column that it reads bare, and whether an
+/// expression around that column computes the item; for an unqualified `*`, each of
+/// `columns`, the columns of the `SELECT`'s sources, as itself.
+pub fn listed_reads(item: &Expression, columns: &[(Name, Vec<usize>)], sql: &Sql) -> Vec<(Name, Name, bool)> {
+    match item {
+        Expression::Star(star) if star.table.is_none() => {
+            columns.iter().map(|(column, _)| (column.clone(), column.clone(), false)).collect()
+        }
+        Expression::Alias(alias) => {
+            let named = name(item, &sql.chars, sql.dialect);
+            let computed = bare_read(&alias.this, sql).is_none();
+            let read = walk_in_scope(&alias.this, false).filter_map(|node| bare_read(node, sql));
+            read.filter_map(|read| Some((named.clone()?, read, computed))).collect()
+        }
+        column => {
+            let named = name(column, &sql.chars, sql.dialect);
+            named.zip(bare_read(column, sql)).map(|(named, read)| (named, read, false)).into_iter().collect()
+        }
+    }
+}
+
+/// The column that `expression` reads unqualified; none for any other expression.
+fn bare_read(expression: &Expression, sql: &Sql) -> Option<Name> {
+    match expression {
+        Expression::Column(column) if column.table.is_none() => Name::of(&column.name, &sql.chars, sql.dialect),
+        _ => None,
+    }
+}
+
+/// The same fault (row `inner_using_key`): the keys that the joins of `select`, in the scope
+/// at `path`, of the CTE or the derived table `owner`, none for the outermost, merge among
+/// `columns`, the columns of its sources as [`crate::write::joined`] gives them, for each of
+/// `listed`, as [`listed_reads`] gives them, by the column that it reads. `Reach`'s member
+/// `keys`, which `Write::keys` fills, and its part of the condition of `Reach::with_lineage`
+/// go with it.
+pub fn merged_keys(
+    select: &Select,
+    path: &str,
+    owner: Option<&Name>,
+    columns: &[(Name, Vec<usize>)],
+    listed: Vec<(Name, Name, bool)>,
+    sql: &Sql,
+) -> Vec<Key> {
+    let right = |join: &Join| match &join.this {
+        Expression::Table(table) => RelationName::of(table, &sql.chars, sql.dialect, sql.defaults),
+        _ => None,
+    };
+    let placed = !scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs", "branches"].contains(&kind));
+    let mut keys = Vec::new();
+    for (named, read, computed) in listed {
+        let merged = columns.iter().filter(|(column, _)| *column == read).flat_map(|(_, joins)| joins);
+        keys.extend(merged.map(|&at| {
+            let (join, right) = (select.joins[at].kind, right(&select.joins[at]));
+            Key { owner: owner.cloned(), placed, column: named.clone(), read: read.clone(), computed, join, right }
+        }));
+    }
+    keys
+}
+
+/// The same fault (row `inner_using_key`): the keys of `keys` merged into the column of
+/// `node`, a step of the lineage, the lineage's own for `root`: the outermost `SELECT`'s, at
+/// the root, those of the CTE or the derived table that its step names, and those of a
+/// branch or a subquery, which any step may merge; each with both its sides under `node`.
+pub fn merged_at<'k>(node: &LineageNode, root: bool, keys: &'k [Key]) -> Vec<&'k Key> {
+    let step = matches!(node.source_kind, SourceKind::Cte | SourceKind::DerivedTable);
+    let owns = |key: &&Key| match &key.owner {
+        _ if !key.placed => true,
+        None => root,
+        Some(owner) => step && owner.reported_as(&node.source_name),
+    };
+    // A key that the lineage gives one side of, as an outer join's, is that side's column.
+    let both = |key: &&Key| node.downstream.iter().filter(|next| key.read.reported_as(&stands(next))).count() > 1;
+    keys.iter().filter(owns).filter(|key| key.column.reported_as(&node.name)).filter(both).collect()
+}
+
+/// The same fault (row `inner_using_key`): the kinds of the left and the right sides of the
+/// one key of `merged`, as [`merged_at`] gives them for `node`, with the key; none for no
+/// key, and none at all where the lineage does not tell the sides, nor which step is the
+/// merge of a key in a branch or a subquery.
+pub fn sides_of<'k>(node: &LineageNode, merged: &[&'k Key]) -> Option<Option<((Kind, Kind), &'k Key)>> {
+    let names = |key: &Key, right: &RelationName| {
+        let sides = node.downstream.iter().filter(|next| key.read.reported_as(&stands(next)));
+        sides.filter(|next| right.reported_as(&next.source_name)).count()
+    };
+    match merged {
+        [] => Some(None),
+        [key @ Key { placed: true, right: Some(right), .. }] if names(key, right) == 1 => {
+            Some(Some((Kind::sides(key.join)?, *key)))
+        }
+        _ => None,
+    }
+}
+
+/// The same fault (row `inner_using_key`): the kind of the steps' own expressions down to
+/// a step whose own is `expression`, from `own`, theirs above it, by `sides`, as
+/// [`sides_of`] gives them for the step: a merge's own expression holds its `COALESCE`,
+/// which its sides' kinds replace; an expression around the key derives.
+pub fn own_kind(sides: Option<((Kind, Kind), &Key)>, own: Kind, expression: &Expression) -> Kind {
+    sides.map_or(own.max(expressed(expression)), |(_, key)| if key.computed { own.max(Kind::Derive) } else { own })
+}
+
+/// The same fault (row `inner_using_key`): the kind of the side of a merge, whose `sides`
+/// [`sides_of`] gives, that `next`, a step under it, stands for, a merge's sides being the
+/// steps that stand for its key: the right's where `next` is of the relation or the CTE
+/// that the join joins; none where `next` stands for no side.
+pub fn side_kind(sides: Option<((Kind, Kind), &Key)>, next: &LineageNode) -> Option<Kind> {
+    let ((left, right), key) = sides.filter(|(_, key)| key.read.reported_as(&stands(next)))?;
+    match &key.right {
+        Some(joined) if joined.reported_as(&next.source_name) => Some(right),
+        _ => Some(left),
+    }
+}
+
+/// The column that `next`, a step of the lineage, stands for: a leaf's, or that of a CTE or
+/// a derived table.
+fn stands(next: &LineageNode) -> String {
+    match &next.expression {
+        Expression::Column(column) => column.name.name.clone(),
+        _ => next.name.clone(),
+    }
 }
 
 /// Whether the select list of `select` holds a `*`, qualified or not.

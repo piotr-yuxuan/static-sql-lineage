@@ -75,13 +75,13 @@ pub enum Holder {
 /// around the key computes the column; the kind of the join; and the relation or CTE that
 /// the join joins, when it joins one.
 pub struct Key {
-    owner: Option<Name>,
-    placed: bool,
-    column: Name,
-    read: Name,
-    computed: bool,
-    join: JoinKind,
-    right: Option<RelationName>,
+    pub owner: Option<Name>,
+    pub placed: bool,
+    pub column: Name,
+    pub read: Name,
+    pub computed: bool,
+    pub join: JoinKind,
+    pub right: Option<RelationName>,
 }
 
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
@@ -520,58 +520,19 @@ impl Write {
     /// The keys that the joins of the query whose scopes `all` lists, parsed from `sql`,
     /// under `ctes`, those of its outermost `WITH`, merge in each of its `SELECT`s,
     /// selected bare, aliased or not, through a `*`, or read bare by an expression of its
-    /// select list; none when a join merges a key among sources whose columns are
-    /// unknown, where its keys are not told.
+    /// select list, as [`workaround::listed_reads`] and [`workaround::merged_keys`] find
+    /// them; none when a join merges a key among sources whose columns are unknown, where
+    /// its keys are not told.
     pub fn keys(all: &[(String, &Scope, Option<Name>)], ctes: &[&Cte], sql: &Sql) -> Option<Vec<Key>> {
-        let bare = |expression: &Expression| match expression {
-            Expression::Column(column) if column.table.is_none() => Name::of(&column.name, &sql.chars, sql.dialect),
-            _ => None,
-        };
-        let right = |join: &Join| match &join.this {
-            Expression::Table(table) => RelationName::of(table, &sql.chars, sql.dialect, sql.defaults),
-            _ => None,
-        };
         let mut keys = Vec::new();
         for (path, scope, owner) in all {
             let Expression::Select(select) = query_of(scope) else { continue };
             if !select.joins.iter().any(merges_keys) {
                 continue;
             }
-            let placed = !scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs", "branches"].contains(&kind));
             let columns = joined(select, ctes, sql).ok()?;
-            // Each column of the list with each column of the sources that it reads bare, and
-            // whether an expression around it computes the column.
-            let listed = select.expressions.iter().flat_map(|expression| match expression {
-                Expression::Star(star) if star.table.is_none() => {
-                    columns.iter().map(|(column, _)| (column.clone(), column.clone(), false)).collect()
-                }
-                Expression::Alias(alias) => {
-                    let named = name(expression, &sql.chars, sql.dialect);
-                    let computed = bare(&alias.this).is_none();
-                    let read = walk_in_scope(&alias.this, false).filter_map(bare);
-                    read.filter_map(|read| Some((named.clone()?, read, computed))).collect()
-                }
-                column => name(column, &sql.chars, sql.dialect)
-                    .zip(bare(column))
-                    .map(|(named, read)| (named, read, false))
-                    .into_iter()
-                    .collect::<Vec<_>>(),
-            });
-            for (named, read, computed) in listed {
-                let merged = columns.iter().filter(|(column, _)| *column == read).flat_map(|(_, joins)| joins);
-                keys.extend(merged.map(|&at| {
-                    let (join, right) = (select.joins[at].kind, right(&select.joins[at]));
-                    Key {
-                        owner: owner.clone(),
-                        placed,
-                        column: named.clone(),
-                        read: read.clone(),
-                        computed,
-                        join,
-                        right,
-                    }
-                }));
-            }
+            let listed = select.expressions.iter().flat_map(|item| workaround::listed_reads(item, &columns, sql));
+            keys.extend(workaround::merged_keys(select, path, owner.as_ref(), &columns, listed.collect(), sql));
         }
         Some(keys)
     }
@@ -609,7 +570,7 @@ impl Write {
 
 /// The kind with which a step's own `expression` gives its column: copy for a column,
 /// aliased or not, derive for anything else.
-fn expressed(mut expression: &Expression) -> Kind {
+pub fn expressed(mut expression: &Expression) -> Kind {
     loop {
         expression = match expression {
             Expression::Alias(alias) => &alias.this,
