@@ -308,8 +308,9 @@ Each file is a script, read in order:
   outside parentheses is not touched.
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
   when its first words make it a write or a declaration; any other statement is skipped,
-  and counted under its keyword. A statement's keyword, as `outline` names a clause's
-  opening words, is its first word past any `(`, in upper case; after `CREATE`, `ALTER` or
+  and counted under its keyword. A statement's keyword, a term of this count named as
+  `outline` names a clause's opening words, and not always a keyword of SQL, is its first
+  word past any `(`, in upper case; after `CREATE`, `ALTER` or
   `DROP`, also the first word after it that is none of `OR`, `REPLACE`, `ALTER`, `UNIQUE`,
   `CLUSTERED` and `NONCLUSTERED`: `CREATE PROCEDURE` for `CREATE OR ALTER PROCEDURE`,
   `CREATE INDEX` for `CREATE UNIQUE NONCLUSTERED INDEX`, `SELECT` for `(select a from s)
@@ -348,21 +349,22 @@ skipped: 3 (EXEC 1, SELECT 1, SET 1)
 queries without a target: 1; create view <target> as <query> makes each a write
 ```
 
-With `--json`, the same as one object, its keys in the order of their names; `skipped`, the
-number, and `skipped_by`, each keyword with its count, in the keywords' order:
+With `--json`, the same as one object, the keys of each object in it, at every depth, in the
+order of their names; `skipped`, the number, and `skipped_by`, each keyword with its count,
+in the keywords' order:
 
 ```json
 {
   "findings": [
-    {"kind": "refused", "place": "load.sql:2:1", "detail": "Expected Into, ..., at 2:8"},
-    {"kind": "not_read", "place": "legacy.sql", "detail": "not UTF-8, nor UTF-16 ..."},
+    {"detail": "Expected Into, ..., at 2:8", "kind": "refused", "place": "load.sql:2:1"},
+    {"detail": "not UTF-8, nor UTF-16 ...", "kind": "not_read", "place": "legacy.sql"},
     {"kind": "declared_twice", "place": "tables.sql:7:1", "relation": "[dbo].[Stage]"},
-    {"kind": "cycle", "writes": ["load.sql:5:1", "load.sql:6:1"], "relations": ["dbo.Loop1", "dbo.Loop2"]},
+    {"kind": "cycle", "relations": ["dbo.Loop1", "dbo.Loop2"], "writes": ["load.sql:5:1", "load.sql:6:1"]},
     {"kind": "replaced_twice", "relation": "[dbo].[vA]", "writes": ["views.sql:3:1", "redefine.sql:1:1"]}
   ],
   "skipped": 3,
-  "skipped_by": [{"keyword": "EXEC", "count": 1}, {"keyword": "SELECT", "count": 1}, {"keyword": "SET", "count": 1}],
-  "writes": [{"id": "load.sql:1:1", "target": "dbo.Fact", "reads": ["dbo.Stage"]}]
+  "skipped_by": [{"count": 1, "keyword": "EXEC"}, {"count": 1, "keyword": "SELECT"}, {"count": 1, "keyword": "SET"}],
+  "writes": [{"id": "load.sql:1:1", "reads": ["dbo.Stage"], "target": "dbo.Fact"}]
 }
 ```
 
