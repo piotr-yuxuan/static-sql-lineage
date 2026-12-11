@@ -931,11 +931,11 @@ fn stands(next: &LineageNode) -> String {
 /// rows through a filtering branch, as [`filtering_kind`] gives them, and the side of a
 /// merge of `keys`, as [`merged_at`], [`sides_of`] and [`side_kind`] give it; the
 /// reference's kind is `kind`, or, past a merge, that of the steps' own expressions, as
-/// [`own_kind`] gives it. The first of the paths' kinds, which is kept as several apply;
-/// `kind` where no path reaches such a step; none where the lineage does not tell a merge's
-/// sides. It goes with the last of the two rows that a version of polyglot-sql passes: the
-/// plan that removes that row's workarounds removes it, and `Reach::kind`, which calls it,
-/// then gives `kind`.
+/// [`own_kind`] gives it. Where several paths reach such a step, the first of their kinds
+/// in [`Kind`]'s order; `kind` where none does; none where the lineage does not tell a
+/// merge's sides. It goes with the last of the two rows that a version of polyglot-sql
+/// passes: the plan that removes that row's workarounds removes it, and `Reach::kind`,
+/// which calls it, then gives `kind`.
 pub fn lineage_kind(step: &LineageNode, keys: &[Key], kind: Kind, leaf: impl Fn(&LineageNode) -> bool) -> Option<Kind> {
     // Each step with the kind that its path gives, if any, the kind of the steps' own
     // expressions down to it, and whether the path crosses a merge.
