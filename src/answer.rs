@@ -3,8 +3,6 @@
 
 use std::fmt;
 
-use polyglot_sql::expressions::{Expression, Function};
-use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
 use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationSeverity, analyze_query};
 use serde::Serialize;
@@ -249,11 +247,7 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let answer = Answer { columns: Some(outputs.clone()), ..answer };
-        let untraced: Vec<Gap> = (known.iter().enumerate())
-            .flat_map(|(at, one)| {
-                known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other))
-            })
-            .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
+        let untraced: Vec<Gap> = workaround::ambiguous_relations(&known)
             .chain(workaround::taken_for_ctes(&query, &sql))
             // A write whose pivot the engine misreads is not traced, its columns kept.
             .chain(workaround::unread_pivots(&query))
@@ -266,18 +260,17 @@ impl Answer {
         }
         let options =
             AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
-        // The projection that names each output column: the one at its place, else the only
-        // one that does, as the engine orders a `*` over a join as DuckDB does; for a piece
-        // whose outputs map by position, the one at its place.
+        // The projection that names each output column: the one at its place, else as
+        // `workaround::reordered` finds it; for a piece whose outputs map by position, the one
+        // at its place.
         let order = |analysis: &QueryAnalysis| -> Option<Vec<usize>> {
             let projections = &analysis.projections;
             let found = (outputs.iter().enumerate()).map(|(place, output)| {
-                let named = |at: &usize| projections[*at].name.as_deref().is_some_and(|name| output.reported_as(name));
-                let mut others = (0..projections.len()).filter(named);
-                match (piece.columns.is_some() || named(&place), others.next(), others.next()) {
-                    (true, ..) => Some(place),
-                    (false, Some(at), None) => Some(at),
-                    _ => None,
+                let named = || projections[place].name.as_deref().is_some_and(|name| output.reported_as(name));
+                if piece.columns.is_some() || named() {
+                    Some(place)
+                } else {
+                    workaround::reordered(projections, output)
                 }
             });
             (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
@@ -295,22 +288,7 @@ impl Answer {
             gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the analysis names other output columns"));
             return answer.ended(gaps);
         };
-        // polyglot gives a `*` as a function's argument no upstream (#556), but where the
-        // function of `*` alone is a column of the outermost select list, as Snowflake's
-        // `object_construct(*)`, and its projection reads the columns that the `*` reads, or
-        // one of a CTE's that it traces; `count(*)` holds no `*`.
-        let starred = |node: &&Expression| matches!(node, Expression::Function(function) if function.args.iter().any(|arg| matches!(arg, Expression::Star(_))));
-        let list = query.as_select().map_or(&[][..], |select| &select.expressions[..]);
-        let traced = |&(at, item): &(usize, &Expression)| {
-            star_alone(item).is_some()
-                && !list[..at].iter().any(|before| matches!(before, Expression::Star(_)))
-                && analysis.projections.get(at).is_some_and(|projection| !projection.upstream.is_empty())
-        };
-        let counted =
-            list.iter().enumerate().filter(traced).count() + workaround::traced_in_ctes(&query, &analysis, &piece.text);
-        if query.dfs().filter(starred).count() > counted {
-            gaps.push(Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"));
-        }
+        gaps.extend(workaround::wildcard_arguments(&query, &analysis, &piece.text));
         gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
         let children = End::of_columns(target, &outputs);
         let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
@@ -332,14 +310,6 @@ impl Answer {
         self.gaps = gaps;
         self
     }
-}
-
-/// The function of `item`, an item of a select list, where it is a function of `*` alone,
-/// aliased, as `hash(*) as h`.
-pub fn star_alone(item: &Expression) -> Option<&Function> {
-    let Expression::Alias(alias) = item else { return None };
-    let Expression::Function(function) = &alias.this else { return None };
-    matches!(function.args.as_slice(), [Expression::Star(_)]).then_some(function)
 }
 
 /// The text of `value`, a part of an answer, as protocol 1 spells it; `-` for none.

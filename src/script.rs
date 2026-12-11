@@ -23,10 +23,6 @@ const CUTS: &str = "ALTER BACKUP BEGIN BREAK BULK CHECKPOINT CLOSE COMMIT CONTIN
     RAISERROR READTEXT RECONFIGURE RESTORE RETURN REVERT REVOKE ROLLBACK SAVE SELECT SET SETUSER THROW TRUNCATE \
     UPDATE UPDATETEXT USE WAITFOR WHILE WRITETEXT";
 
-/// polyglot-sql's message for the token after a complete statement, once its parse is done:
-/// `Parser::parse` raises it there alone.
-const BOUNDARY: &str = "Invalid expression / Unexpected token";
-
 /// What a T-SQL batch creates or alters when it is one statement: a view or a routine.
 const ROUTINES: [TokenType; 4] = [TokenType::View, TokenType::Procedure, TokenType::Function, TokenType::Trigger];
 
@@ -222,13 +218,9 @@ impl Script {
                 let start = tokens[from].span.start;
                 let window: String = chars[start..tokens[to - 1].span.end].iter().collect();
                 let parsed = parse(&window, dialect);
-                // polyglot raises its unexpected token after a complete statement: at a statement's
-                // first word, even within a line, the window ends there.
-                let stop = parsed.as_ref().err().and_then(|error| match error {
-                    polyglot_sql::Error::Parse { message, start: at, .. } if message == BOUNDARY => Some(start + at),
-                    _ => None,
-                });
-                let cut = stop.map(|stop| tokens.partition_point(|token| token.span.start < stop));
+                // At a statement's first word where polyglot-sql stops, as [`workaround::stop`]
+                // finds it, even within a line, the window ends there.
+                let cut = workaround::stop(&parsed, start, &tokens);
                 let cut = cut.filter(|&cut| from < cut && cut < to && opens(&tokens[cut]));
                 // The place in the file of an offset in the statement.
                 let at = |offset: usize| Place::at(&starts, start + offset);

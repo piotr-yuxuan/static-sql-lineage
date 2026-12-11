@@ -381,6 +381,7 @@ have. A reject scenario names an answer that must not be given.
   - `Dialect::named`: a dialect of the build by its name.
   - `Dialect::polyglot`: the dialect as polyglot-sql names it.
   - `Dialect::tokens`: polyglot-sql's tokens of a text under the dialect.
+  - `Dialect::scope`: polyglot-sql's root scope of a query, built under the dialect.
   - `Dialect::strategy`: the rule by which the dialect normalises a name for comparison.
   - `Dialect::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
@@ -495,11 +496,12 @@ why. Only the owner adds a line, through a plan.
   written, a line each, where a function that both call would add three.
 - The catalogs of `case` and `merge` in `tests/protocol/cases.rs`, each built from
   `RELATIONS`: one line each, shorter than a function.
-- `Write::relations`'s reading of `IDENTIFIER` and `workaround::table_function_calls`:
-  both walk the items of a select's `FROM` and joins (`sources`) for a function under its
-  alias, but the first names a relation by its one string and stays, where the second
-  leaves `IDENTIFIER` and `TABLE` out, takes `OPENJSON`, keeps the alias, and goes once
-  polyglot-sql resolves a table function (R26).
+- `workaround::identifier_literals` and `workaround::table_function_calls`: both walk
+  the items of a select's `FROM` and joins (`sources`) for a function under its
+  alias, but the first names a relation by its one string, where the second leaves
+  `IDENTIFIER` and `TABLE` out, takes `OPENJSON` and keeps the alias; the first goes
+  once polyglot-sql places `IDENTIFIER`'s parts, the second once it resolves a table
+  function (R26).
 - `Lineage::whole` and `Lineage::search`: both pair each gap and refusal with its
   write's id, by two rules of selection: `whole` takes every answer's, `search` those
   of the writes that a walk meets, on the columns that it follows.

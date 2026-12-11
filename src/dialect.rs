@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The dialects of this build.
 
+use std::collections::HashMap;
+
+use polyglot_sql::expressions::Expression;
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, get_normalization_strategy};
+use polyglot_sql::scope::{Scope, build_scope_for_dialect};
 use polyglot_sql::{DialectType, Token};
 use serde::Serialize;
+
+use crate::workaround;
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.
@@ -87,26 +93,26 @@ impl Dialect {
         polyglot_sql::Dialect::get(self.polyglot()).tokenize(text)
     }
 
+    /// polyglot-sql's root scope of `query`, built under the dialect.
+    pub fn scope(self, query: &Expression) -> Scope {
+        build_scope_for_dialect(query, &HashMap::new(), Some(self.polyglot()))
+    }
+
     /// The schema of a database given without one.
     pub fn default_schema(self) -> &'static str {
         self.rules().schema
     }
 
-    /// The rule by which a name is normalised: case ignored where the dialect's text is
-    /// lowered, polyglot-sql's rule for the dialect elsewhere.
+    /// The rule by which a name is normalised: polyglot-sql's rule for the dialect, but
+    /// T-SQL's, which [`workaround::tsql_strategy`] gives.
     pub fn strategy(self) -> NormalizationStrategy {
-        if self.rules().lowered {
-            NormalizationStrategy::CaseInsensitive
-        } else {
-            get_normalization_strategy(Some(self.polyglot()))
-        }
+        workaround::tsql_strategy(self).unwrap_or_else(|| get_normalization_strategy(Some(self.polyglot())))
     }
 
     /// The text that polyglot-sql reads for `sql`: `sql` lowered where the dialect's names
-    /// ignore case, as the Dialect entry gives it; elsewhere, `sql` itself. T-SQL needs it
-    /// too, since polyglot-sql keeps a delimited name's case there (row
-    /// `tsql_delimited_qualifier_case`). The whole text is lowered, as polyglot-sql ignores
-    /// the case of keywords, and no edge depends on a literal's.
+    /// ignore case, as the Dialect entry gives it, T-SQL's delimited or not; elsewhere, `sql`
+    /// itself. The whole text is lowered, as polyglot-sql ignores the case of keywords, and no
+    /// edge depends on a literal's.
     pub fn polyglot_text(self, sql: &str) -> String {
         if self.rules().lowered { sql.to_lowercase() } else { sql.to_string() }
     }
