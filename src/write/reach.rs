@@ -193,7 +193,8 @@ impl Reach {
     /// every output column from the outermost query, its derived tables and its
     /// branches, and from a CTE of its outermost `WITH` that it reads; not from a table
     /// function or another CTE. A use in a subquery reaches what the subquery's holder
-    /// does.
+    /// does, for a holder in a CTE's or a derived table's select list as
+    /// [`workaround::passing_through`] finds it.
     pub fn rows(&self, path: &str, context: ColumnUseContext) -> Option<Vec<usize>> {
         // A step of a CTE that the outermost query reads first, then of derived tables and branches.
         let placed = scope_steps(path).enumerate().all(|(at, step)| match step {
@@ -203,20 +204,16 @@ impl Reach {
         // What a subquery at the path `subquery`, in the scope at `parent`, reaches: what a
         // use of its clause there does; the output column at its place in the select list
         // of the outermost query or a branch; the output columns whose lineage passes
-        // through its column in the select list of a CTE or a derived table.
+        // through its column in the select list of a CTE or a derived table, as
+        // `workaround::passing_through` finds them.
         let held = |step @ (parent, ..): (&str, &str, usize)| -> Option<Vec<usize>> {
             let (_, holder) = self.holders.iter().find(|(path, _)| scope_steps(path).last() == Some(step))?;
             match holder.as_ref()? {
                 Holder::Clause(context) => self.rows(parent, *context),
                 Holder::Output(place) => Some(vec![*place]),
-                Holder::Column(source, column) => (0..self.order.len())
-                    .map(|place| {
-                        let mut nodes = self.lineage.get(place)?.as_ref()?.walk();
-                        Some(nodes.any(|node| source.reported_as(&node.source_name) && column.reported_as(&node.name)))
-                            .map(|passes| passes.then_some(place))
-                    })
-                    .collect::<Option<Vec<_>>>()
-                    .map(|places| places.into_iter().flatten().collect()),
+                Holder::Column(source, column) => {
+                    workaround::passing_through(&self.lineage, self.order.len(), source, column)
+                }
             }
         };
         match context {
