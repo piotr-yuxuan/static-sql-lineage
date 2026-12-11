@@ -13,7 +13,7 @@ use crate::command::Format;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::graph::{Graph, Search};
-use crate::relation::{Defaults, Name, RelationName, listing};
+use crate::relation::{Defaults, Name, RelationName, listing, unrepeated};
 use crate::script::{Finding, Scripted};
 use crate::write::Write;
 
@@ -124,9 +124,8 @@ impl<'w> Lineage<'w> {
         if edges.is_empty() {
             return Err(format!("no path of the write {} has a hop at the column {column} of a step {step}", write.id));
         }
-        let mut seen = HashSet::new();
         let start = edges.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
-        let start = start.filter(|end| seen.insert(*end)).map(|end| (end, 1)).collect();
+        let start = unrepeated(start).map(|end| (end, 1)).collect();
         let mut walk = self.search(json!({"write": write.id, "step": step, "column": column}), start, upstream);
         walk.edges.splice(0..0, edges);
         Ok(walk)
@@ -137,8 +136,7 @@ impl<'w> Lineage<'w> {
     /// then whether `fail_on_refusal` holds and the walk lists a refusal, an answer's or a
     /// script's refused write.
     pub fn whole(&self, fail_on_refusal: bool) -> (Walk<'_>, bool) {
-        let mut seen = HashSet::new();
-        let children = self.edges.iter().map(|(edge, _)| (&edge.child, 0)).filter(|(end, _)| seen.insert(*end));
+        let children = unrepeated(self.edges.iter().map(|(edge, _)| (&edge.child, 0)));
         let mut walk = self.search(Value::Null, children.collect(), true);
         let answers = self.answers.iter();
         walk.gaps =
