@@ -2,7 +2,6 @@
 //! A script: a file of SQL statements, read in order as SQL Server's tools, Snowflake and
 //! DuckDB write them, and what its reader finds in it.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
 
@@ -12,7 +11,7 @@ use serde::Serialize;
 
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::relation::{Defaults, Name, RelationName, listing, one_line};
+use crate::relation::{Defaults, Name, RelationName, listing, one_line, unrepeated};
 use crate::workaround;
 use crate::write::{Place, Reach, Sql, Write, depths, nesting, upper_words, word};
 
@@ -319,9 +318,7 @@ impl Script {
                     Some(Reach::of(&Sql::of(&piece, &Catalog::default(), dialect, &defaults), &query, tree))
                 })
                 .collect();
-            let mut seen = HashSet::new();
-            let reads = reaches.iter().flat_map(|reach| &reach.relations);
-            let reads = reads.filter(|relation| seen.insert(*relation)).cloned().collect();
+            let reads = unrepeated(reaches.iter().flat_map(|reach| &reach.relations)).cloned().collect();
             let steps =
                 (reaches.iter().filter(|_| self.steps)).flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
             let steps = steps.map(|offset| (offset, at(offset).to_string()));
