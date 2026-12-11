@@ -638,7 +638,8 @@ What this build is:
     "version": "0.14.6",
     "source": "registry+https://github.com/rust-lang/crates.io-index"
   },
-  "dialects": ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"]
+  "dialects": ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"],
+  "documentation": "https://github.com/piotr-yuxuan/static-sql-lineage/tree/0.1.0"
 }
 ```
 
@@ -649,3 +650,5 @@ What this build is:
   source is given verbatim, so a fork would show its commit.
 - `dialects`: the dialects of this build, in this order; a request may name no other.
   A build may leave some out, by its Cargo features.
+- `documentation`: the address of this version's documentation, the repository's tree at
+  the version's release tag, `https://github.com/piotr-yuxuan/static-sql-lineage/tree/<version>`.
