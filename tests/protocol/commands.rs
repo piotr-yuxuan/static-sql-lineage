@@ -614,6 +614,21 @@ fn outline_gives_a_write_in_brief() {
 }
 
 #[test]
+fn outline_of_a_refused_statement_prints_its_refusal() {
+    // A refused write and a declaration refused by the catalog's rule: that finding as `graph`
+    // prints it, the one line of a command that cannot run.
+    let declared = "tests/scripts/duckdb/declared";
+    let found = lines(&["graph", "--dialect", "duckdb", declared]);
+    for place in ["2.sql:2:1", "1.sql:2:1"] {
+        let id = format!("{declared}/{place}");
+        let finding = found.iter().find(|line| line.starts_with(&format!("refused: {id} "))).expect("graph lists it");
+        let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
+        assert_refused(&output, finding);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {finding}\n"));
+    }
+}
+
+#[test]
 fn outline_places_clauses() {
     // Outside parentheses and `CASE`: not `CASE`'s `WHEN`, the function `LEFT`, `WITHIN
     // GROUP (ORDER BY ...)`, nor `FROM` in a string; a join at its first word.

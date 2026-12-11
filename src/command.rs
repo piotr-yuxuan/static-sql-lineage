@@ -16,7 +16,7 @@ use crate::graph::Graph;
 use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::Defaults;
-use crate::script::Script;
+use crate::script::{Finding, Script};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -338,10 +338,10 @@ impl Command {
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
     /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
     /// its answer as it displays, each step at its place in the file, then the words and the
-    /// place of each of its clauses. Why not: no script has that write.
+    /// place of each of its clauses. Why not: [`Command::no_write`].
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
         let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
-            return Err(format!("no script has the write {argument}"));
+            return Err(Command::no_write(graph, argument));
         };
         let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
         let write = &graph.writes[at];
@@ -371,5 +371,15 @@ impl Command {
         ];
         let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
         Ok((fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
+    }
+
+    /// Why no write of `graph` has the id `argument`: the statement at that place is refused,
+    /// a write or a declaration, as its finding prints; else no script has that write.
+    pub fn no_write(graph: &Graph, argument: &str) -> String {
+        let refused = graph
+            .findings
+            .iter()
+            .find(|finding| matches!(finding, Finding::Refused { place, .. } if place == argument));
+        refused.map_or(format!("no script has the write {argument}"), ToString::to_string)
     }
 }
