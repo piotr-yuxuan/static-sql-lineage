@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::{Expression, Identifier};
 use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
-use polyglot_sql::scope::{SourceKind, build_scope, build_scope_for_dialect};
+use polyglot_sql::scope::{Scope, SourceKind, build_scope, build_scope_for_dialect};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{
     SchemaValidationOptions, mapping_schema_from_validation_schema_with_dialect, validate_with_schema,
@@ -58,6 +58,11 @@ fn schema(tables: &[(&str, &[&str])]) -> ValidationSchema {
 fn analysis(dialect: DialectType, tables: &[(&str, &[&str])], sql: &str) -> QueryAnalysis {
     let options = AnalyzeQueryOptions { dialect, schema: Some(schema(tables)), ..Default::default() };
     analyze_query(sql, options).unwrap_or_else(|error| panic!("{sql}: {error}"))
+}
+
+/// The scope of `sql` as our code builds it: under `dialect`, with no CTE known before.
+fn scoped(dialect: DialectType, sql: &str) -> Scope {
+    build_scope_for_dialect(&parse_one(sql, dialect).expect("it parses"), &HashMap::new(), Some(dialect))
 }
 
 /// The codes of the errors of `sql` in `dialect` against `tables`, every optional check on;
@@ -236,8 +241,7 @@ cases! {
     // `build_scope_for_dialect` is `pub(crate)`. Not filed; handled by the fork, 78991ff, which
     // makes `build_scope_for_dialect` public.
     quoted_name_beside_a_cte_in_a_scope: {
-        let sql = "with c as (select a from s.t) select a from \"c\"";
-        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
+        let scope = scoped(Snowflake, "with c as (select a from s.t) select a from \"c\"");
         assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     // As above, `"c"` beside a CTE `c` is a table in Snowflake, in a column's lineage too: `k`
@@ -259,8 +263,7 @@ cases! {
     // but Snowflake. Not filed.
     #[ignore = "src/workaround.rs taken_for_ctes, a gap"]
     postgresql_quoted_name_beside_a_cte_in_a_scope: {
-        let sql = "with c as (select a from s.t) select a from \"C\"";
-        let scope = build_scope_for_dialect(&parse_one(sql, PostgreSQL).expect("it parses"), &HashMap::new(), Some(PostgreSQL));
+        let scope = scoped(PostgreSQL, "with c as (select a from s.t) select a from \"C\"");
         assert_eq!(scope.sources.get("C").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
@@ -332,8 +335,7 @@ cases! {
     // `build_scope` takes no dialect, and `build_scope_for_dialect` is `pub(crate)`. Not filed;
     // handled by the fork, 78991ff, which makes `build_scope_for_dialect` public.
     redshift_navigation_in_a_scope: {
-        let sql = "select f from s.t o, o.items f";
-        let scope = build_scope_for_dialect(&parse_one(sql, Redshift).expect("it parses"), &HashMap::new(), Some(Redshift));
+        let scope = scoped(Redshift, "select f from s.t o, o.items f");
         assert!(scope.sources.get("f").is_none_or(|f| f.kind != SourceKind::Table));
     };
     polyglot_583: {
@@ -647,16 +649,14 @@ cases! {
     // `select k from s.t where k in (select x from s.u)`, the offset 30.
     #[ignore = "src/workaround.rs unplaced_selects"]
     subquery_place: {
-        let sql = "select k from s.t where k in (select x from s.u)";
-        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
+        let scope = scoped(Snowflake, "select k from s.t where k in (select x from s.u)");
         assert!(format!("{:?}", scope.subquery_scopes[0]).contains("start: 30,"));
     };
     // A branch of a set operation stands at its `SELECT` too, as `step_place`'s derived table:
     // in `select k from s.t union select k from s.u`, the second at the offset 24.
     #[ignore = "src/workaround.rs unplaced_selects"]
     branch_place: {
-        let sql = "select k from s.t union select k from s.u";
-        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
+        let scope = scoped(Snowflake, "select k from s.t union select k from s.u");
         assert!(format!("{:?}", scope.union_scopes[1]).contains("start: 24,"));
     };
     // A derived table's column list renames its `*`'s columns too: `q` is `a`.
