@@ -993,7 +993,9 @@ pub fn listed_holders<'a>(
 
 /// The same fault (row `holding_clause`): the clauses of `select` after its list, up to its
 /// `GROUP BY`, each expression with its holder, in the order of polyglot-sql's
-/// `collect_subqueries`: its joins' conditions, its `WHERE`, its `GROUP BY`'s keys.
+/// `collect_subqueries`: its joins' conditions, its `WHERE`, its `GROUP BY`'s keys. That
+/// order falls in two at grouping: these are the clauses before aggregation, and
+/// [`later_clause_holders`] gives those after it.
 pub fn clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, &Expression)> {
     let clause = |context| Some(Holder::Clause(context));
     let ons = select.joins.iter().flat_map(|join| join.on.iter().chain(&join.match_condition));
@@ -1005,7 +1007,8 @@ pub fn clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, 
 
 /// The same fault (row `holding_clause`): the clauses of `select` after its `GROUP BY`, each
 /// expression with its holder, in the order of polyglot-sql's `collect_subqueries`: its
-/// `HAVING`, its `QUALIFY`, its `ORDER BY`'s keys.
+/// `HAVING`, its `QUALIFY`, its `ORDER BY`'s keys. That order falls in two at grouping:
+/// these are the clauses after aggregation, and [`clause_holders`] gives those before it.
 pub fn later_clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, &Expression)> {
     let clause = |context| Some(Holder::Clause(context));
     let orders = select.order_by.iter().flat_map(|order| order.expressions.iter().map(|key| &key.this));
