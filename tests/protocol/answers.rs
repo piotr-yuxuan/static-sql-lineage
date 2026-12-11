@@ -31,6 +31,23 @@ cases! {
         request["defaults"] = json!({"database": "db", "schema": "s"});
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
     };
+    // A quoted name names its relation through a `*`, a key of `USING` and a path into a value
+    // too, the answers of the catalogue's and the Edge entry's clauses.
+    a_star_over_a_quoted_relation_copies_its_columns:
+        traces(&[("\"s\"", &["k", "a"])], "select * from \"s\"", &["\"s\".k -> t.k copy", "\"s\".a -> t.a copy"]);
+    an_inner_using_key_of_a_quoted_relation_copies_both: traces(&[("\"s\"", &["k", "a"]), ("u", &["k", "c"])],
+        "select k, a, c from \"s\" inner join u using (k)", &[
+        "\"s\".k -> t.k copy",
+        "u.k -> t.k copy",
+        "\"s\".a -> t.a copy",
+        "\"s\".k -> t.a rows",
+        "u.k -> t.a rows",
+        "\"s\".k -> t.c rows",
+        "u.c -> t.c copy",
+        "u.k -> t.c rows",
+    ]);
+    a_path_into_a_value_of_a_quoted_relation_derives: traces(&[("\"Orders\"", &["payload"])],
+        "select payload:a.b::string as x from \"Orders\"", &["\"Orders\".payload -> t.x derive"]);
     // A comment bears on nothing, `/*+ ... */` in an expression too, in a request as in a
     // script (`commands::tsql_comments_in_a_script_bear_on_nothing`).
     a_hint_in_an_expression_is_a_comment: {
@@ -191,9 +208,27 @@ cases! {
     // reads it (the Edge entry's `edge.pivot-groups-and-derives`).
     tsql_a_string_alias_in_a_cte_under_a_star: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
+    // SQL Server's select list names the column of `a as '2010'` and `a '2011'` by the string's
+    // text, spelt as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
+    // (`docs/differences.md`).
+    tsql_a_string_after_its_expression_is_a_name: for sql in
+        ["select k, a as '2010', a '2011' from s", "select k, a as '2010', a '2011' into t from s"]
+    {
+        traces_in("tsql", &[("s", &["k", "a"])], sql, &["s.k -> t.k copy", "s.a -> t.[2010] copy", "s.a -> t.[2011] copy"]);
+    };
+    // Elsewhere a string keeps its spelling, as a relation, read from a file, and as a name.
+    duckdb_strings_keep_their_spelling: {
+        traces_in("duckdb", &[("s", &["a"])], "select a from 'data.csv'", &["gap unknown_relation 'data.csv' -"]);
+        traces_in("duckdb", &[("s", &["a"])], "select a as 'x' from s", &["s.a -> t.'x' copy"]);
+    };
     tsql_a_string_alias_under_a_pivot: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, [1] from (select k, y, 'v' = a from s) as d pivot (sum(v) for y in ([1])) as p",
         &["s.k -> t.k copy", "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive"]);
+    // Redshift's FROM navigates a `SUPER` value, as `o.items` after `s.t o`, which names no
+    // relation: `f` derives from `s.t.items`, beside the gap of `o.items`, still read as one
+    // (`docs/differences.md`, row `redshift_navigation_in_a_scope`).
+    redshift_a_navigation_derives_beside_its_gap: traces_in("redshift", &[("s.t", &["k", "items"])],
+        "select f from s.t o, o.items f", &["s.t.items -> t.f derive", "gap unknown_relation o.items -"]);
     // PostgreSQL 17.12 finds no relation `orders` beside `"Orders"`, and reads `"Orders"` exactly.
     postgresql_quoted_names_are_exact: {
         let catalog: &[(&str, &[&str])] = &[("\"Orders\"", &["\"OrderId\""])];

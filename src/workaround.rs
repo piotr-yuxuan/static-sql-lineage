@@ -31,7 +31,7 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `equals_aliased`, rest on this
+/// `src/write.rs`, `Answer::of_piece`, `traced_in_ctes` and `strings_aliased`, rest on this
 /// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
 /// `Annotated`, which those functions do not unwrap, since every text whose answer they
 /// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
@@ -93,54 +93,27 @@ pub fn without_grants_and_tags(chars: &mut [char], tokens: &[Token], words: &[&s
     }
 }
 
-/// T-SQL's alias written before its expression, `<name> = <expression>` in a select list,
-/// which polyglot-sql reads as a comparison (tobilg/polyglot#577, row `polyglot_577`):
-/// `tree`, a piece's, or else `statement`, with each such item as `<expression> AS <name>`,
-/// `<name>` a column of one part and no variable, which `@` opens; `tree` itself where no
-/// item is one. A piece so rewritten is read from its generated text, as a view's is.
-pub fn equals_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
-    let named = |item: Expression| {
-        let Expression::Eq(comparison) = &item else { return item };
-        let Expression::Column(column) = &comparison.left else { return item };
-        if column.table.is_some() || column.name.name.starts_with('@') {
-            return item;
-        }
-        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), column.name.clone())))
-    };
-    select_items_rewritten(tree, statement, dialect, named)
-}
-
-/// T-SQL's alias written as a string before its expression, `'<name>' = <expression>` or
-/// `N'<name>' = <expression>` in a select list, which SQL Server reads as an alias of the
-/// string's text, a form that its documentation lists among deprecated features, and which
-/// polyglot-sql reads as a comparison (row `tsql_string_alias_before_its_expression`): `tree`,
-/// a piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
-/// itself where no item is one, as [`equals_aliased`] gives it.
+/// T-SQL's alias written as a national string before its expression, `N'<name>' =
+/// <expression>` in a select list, which SQL Server reads as an alias of the string's text, a
+/// form that its documentation lists among deprecated features, and which polyglot-sql reads
+/// as a comparison (row `tsql_national_string_alias_before_its_expression`): `tree`, a
+/// piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
+/// itself where no item is one, and in any other dialect. A piece so rewritten is read from
+/// its generated text, as a view's is.
 pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
-    let named = |item: Expression| {
-        let Expression::Eq(comparison) = &item else { return item };
-        let Expression::Literal(literal) = &comparison.left else { return item };
-        let (Literal::String(text) | Literal::NationalString(text)) = literal.as_ref() else { return item };
-        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), Identifier::quoted(text))))
-    };
-    select_items_rewritten(tree, statement, dialect, named)
-}
-
-/// `tree`, a piece's, or else `statement`, with each item of each select list as `rewrite`
-/// gives it, in T-SQL; `tree` itself where no item changes, and in any other dialect.
-fn select_items_rewritten(
-    tree: Option<Expression>,
-    statement: &Expression,
-    dialect: Dialect,
-    rewrite: impl Fn(Expression) -> Expression,
-) -> Option<Expression> {
     if dialect != Dialect::Tsql {
         return tree;
     }
+    let named = |item: Expression| {
+        let Expression::Eq(comparison) = &item else { return item };
+        let Expression::Literal(literal) = &comparison.left else { return item };
+        let Literal::NationalString(text) = literal.as_ref() else { return item };
+        Expression::Alias(Box::new(Alias::new(comparison.right.clone(), Identifier::quoted(text))))
+    };
     let original = tree.clone().unwrap_or_else(|| statement.clone());
     let rewritten = transform_all(original.clone(), &|expression| match expression {
         Expression::Select(mut select) => {
-            select.expressions = select.expressions.into_iter().map(&rewrite).collect();
+            select.expressions = select.expressions.into_iter().map(&named).collect();
             Ok(Expression::Select(select))
         }
         expression => Ok(expression),
@@ -150,10 +123,11 @@ fn select_items_rewritten(
 
 /// Each table of one part in `query`, read from `sql`, that the dialect keeps apart from a
 /// CTE of the query but whose name's text is the CTE's, as `"c"` beside `with c as (...)`
-/// in Snowflake, which polyglot-sql takes for the CTE, its names compared ignoring ASCII
-/// case alone (tobilg/polyglot#576, row `polyglot_576`): a gap, `ambiguous_relation`, so
-/// that the write is not traced. [`Name::apart_by_case`] ignores more than ASCII case: at
-/// most more gaps.
+/// in Snowflake, which polyglot-sql's public scope builder, taking no dialect, takes for the
+/// CTE, its names compared ignoring ASCII case alone, where 0.14.6 fixed tobilg/polyglot#576
+/// in its analysis alone (row `quoted_name_beside_a_cte_in_a_scope`): a gap,
+/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores
+/// more than ASCII case: at most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let root = build_scope(query);
     let mut gaps = Vec::new();
@@ -293,8 +267,8 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
     ends
 }
 
-/// The same fault for a key of a join's `USING`, which the validation does not read
-/// (tobilg/polyglot#569; row `columns_apart_by_case`): the ends of `query`, read from `sql`,
+/// The same fault for a key of a join's `USING`, a name and not a column, which `folded`
+/// does not walk (row `columns_apart_by_case`): the ends of `query`, read from `sql`,
 /// that the engine resolves a key to by folding case: those of the columns, apart from the
 /// key by case alone, of the relations on either side of its join, those that the `SELECT`
 /// reads before the join and the one that it joins; each with the key's name.
@@ -527,8 +501,9 @@ pub fn dropped_through_pivots(
     gaps
 }
 
-/// polyglot-sql accepts a key of `USING` that a side lacks, and gives the join's use the
-/// side that has it alone, or none (tobilg/polyglot#569, row `polyglot_569`): a gap,
+/// polyglot-sql gives the join's use of a key of `USING` no reference on the side that lacks
+/// it, only the side that has it, or none, having fixed tobilg/polyglot#569 in its
+/// validation alone (row `using_key_that_a_side_lacks`): a gap,
 /// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
 /// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
 /// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.

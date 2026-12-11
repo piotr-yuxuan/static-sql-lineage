@@ -62,10 +62,10 @@ mod tests {
 
     #[test]
     fn engine_source_is_verbatim() {
-        let lock = "[[package]]\nname = \"polyglot-sql\"\nversion = \"0.14.4\"\n\
+        let lock = "[[package]]\nname = \"polyglot-sql\"\nversion = \"0.14.6\"\n\
                     source = \"git+https://github.com/example/polyglot?rev=abc123#abc123\"\n";
         let engine = Description::of_build(lock).engine;
-        assert_eq!(engine.version, "0.14.4");
+        assert_eq!(engine.version, "0.14.6");
         assert_eq!(engine.source, "git+https://github.com/example/polyglot?rev=abc123#abc123");
     }
 

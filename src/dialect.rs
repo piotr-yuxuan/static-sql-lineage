@@ -102,10 +102,11 @@ impl Dialect {
         }
     }
 
-    /// The text that polyglot-sql reads for `sql`: `sql` lowered whole where the dialect's
-    /// names ignore case, since polyglot-sql keeps a delimited name's case there, as it
-    /// ignores the case of keywords, and no edge depends on a literal's; elsewhere, `sql`
-    /// itself.
+    /// The text that polyglot-sql reads for `sql`: `sql` lowered where the dialect's names
+    /// ignore case, as the Dialect entry gives it; elsewhere, `sql` itself. T-SQL needs it
+    /// too, since polyglot-sql keeps a delimited name's case there (row
+    /// `tsql_delimited_qualifier_case`). The whole text is lowered, as polyglot-sql ignores
+    /// the case of keywords, and no edge depends on a literal's.
     pub fn polyglot_text(self, sql: &str) -> String {
         if self.rules().lowered { sql.to_lowercase() } else { sql.to_string() }
     }

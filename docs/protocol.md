@@ -297,11 +297,11 @@ Each file is a script, read in order:
   column twice, is a finding, `refused`, its relation left unknown; one that declares its
   relation again is a finding, `declared_twice`, and the later is kept. In T-SQL, its
   storage clauses, which never bear on lineage, are replaced by spaces before it is
-  parsed: in its column list, `ROWGUIDCOL`, `SPARSE` and `FILESTREAM` after a column's first
-  token; after the list, outside parentheses, `TEXTIMAGE_ON` and `FILESTREAM_ON` with their
-  filegroup, `WITH` with its options and `ON` before a bare word that polyglot-sql takes
-  for a keyword, as `PRIMARY` or `Date`, each with what follows it; `ON` before a quoted
-  name, an identifier or a partition scheme is read as it is. A `CREATE TABLE` with `AS`
+  parsed: in its column list, `SPARSE` and `FILESTREAM` after a column's first token; after
+  the list, outside parentheses, `FILESTREAM_ON` with its filegroup, `WITH` with its options
+  and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY` or `Date`,
+  each with what follows it; `ON` before a quoted name, an identifier or a partition scheme
+  is read as it is. A `CREATE TABLE` with `AS`
   outside parentheses is not touched.
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
   when its first words make it a write or a declaration; any other statement is skipped,
@@ -608,7 +608,7 @@ What this build is:
   "protocols": [1],
   "engine": {
     "name": "polyglot-sql",
-    "version": "0.14.4",
+    "version": "0.14.6",
     "source": "registry+https://github.com/rust-lang/crates.io-index"
   },
   "dialects": ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"]

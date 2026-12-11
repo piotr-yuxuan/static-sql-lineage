@@ -7,7 +7,7 @@ use std::hash::{Hash, Hasher};
 
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
 use polyglot_sql::optimizer::normalize_identifiers::normalize_identifier;
-use polyglot_sql::parse_one;
+use polyglot_sql::{generate, parse_one};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::dialect::Dialect;
@@ -31,12 +31,19 @@ impl Name {
         }
     }
 
-    /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it; none for
-    /// an identifier that the parser made rather than read.
+    /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it, but a string
+    /// read as a name in T-SQL, as `'x'` in `a as 'x'`, spelled as T-SQL quotes the string's
+    /// text, `[x]`, as SQL Server names such a column by that text; none for an identifier
+    /// that the parser made rather than read.
     pub fn of(identifier: &Identifier, sql: &[char], dialect: Dialect) -> Option<Name> {
         let span = identifier.span?;
+        let spelling: String = sql.get(span.start..span.end)?.iter().collect();
+        if dialect == Dialect::Tsql && spelling.starts_with('\'') {
+            let named = Expression::Identifier(Identifier::quoted(identifier.name.clone()));
+            return Name::read(&generate(&named, dialect.polyglot()).ok()?, dialect).ok();
+        }
         Some(Name {
-            spelling: sql.get(span.start..span.end)?.iter().collect(),
+            spelling,
             text: identifier.name.clone(),
             normalised: normalize_identifier(identifier.clone(), dialect.strategy()).name,
         })
@@ -85,7 +92,7 @@ impl Name {
 
     /// Whether this name's text matches `pattern` as the engine matches a `*`'s `ILIKE`: `%`
     /// any text, `_` one character, `\` the next one as it is, case ignored. It follows
-    /// `star_ilike_matches` of polyglot-sql 0.14.4 (MIT), private there, which an upgrade
+    /// `star_ilike_matches` of polyglot-sql 0.14.6 (MIT), private there, which an upgrade
     /// of the engine reads again.
     pub fn ilike(&self, pattern: &str) -> bool {
         let text: Vec<char> = self.text.to_lowercase().chars().collect();
