@@ -249,13 +249,13 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   gap in place of its edges, where the Answer entry keeps them, when the write also names
   it elsewhere only by folding case, as `"Amount"` beside `amount` in Snowflake, when a
   column missing from a CTE's body or a derived table names it so, when a column that the
-  write names through a pivot or an unpivot does (row `pivot_columns_apart_by_case`), or
-  when a `NATURAL` join of its `SELECT` has another column apart from it by case alone:
-  polyglot-sql's analysis folds case where the dialect does not, and its edges from that
-  column cannot be told apart. Through a pivot, every relation that its `SELECT` reads, in
-  its scope or in one that it holds, is matched, so that a column named exactly loses its
-  edges too where another of those relations has a column apart from it by case alone.
-  Class: a defect of the code.
+  write names through a pivot or an unpivot does (row
+  `columns_apart_by_case_through_a_pivot`), or when a `NATURAL` join of its `SELECT` has
+  another column apart from it by case alone: polyglot-sql's analysis folds case where
+  the dialect does not, and its edges from that column cannot be told apart. Through a
+  pivot, every relation that its `SELECT` reads, in its scope or in one that it holds, is
+  matched, so that a column named exactly loses its edges too where another of those
+  relations has a column apart from it by case alone. Class: a defect of the code.
 - A `*` over a join that merges keys, `NATURAL` or by `USING`, one of whose relations has a
   column apart by case alone from a column of the other, as `select * from a natural join b`
   with `a (id, "Amount")` and `b (id, amount)` in Snowflake or PostgreSQL, or
