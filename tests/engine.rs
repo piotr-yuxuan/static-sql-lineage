@@ -787,7 +787,7 @@ cases! {
     };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.
-    #[ignore = "src/script.rs parse"]
+    #[ignore = "src/workaround.rs declared_list, without_sparse_or_filestream, without_storage_clauses"]
     tsql_storage_clauses: for sql in [
         "create table t (a int sparse null)",
         "create table t (a varbinary(max) filestream)",
