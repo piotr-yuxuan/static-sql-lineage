@@ -261,8 +261,8 @@ impl Answer {
         let options =
             AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
         // The projection that names each output column: the one at its place, else as
-        // `workaround::reordered` finds it; for a piece whose outputs map by position, the one at
-        // its place.
+        // `workaround::reordered` finds it; for a piece whose outputs map by position, the one
+        // at its place.
         let order = |analysis: &QueryAnalysis| -> Option<Vec<usize>> {
             let projections = &analysis.projections;
             let found = (outputs.iter().enumerate()).map(|(place, output)| {
