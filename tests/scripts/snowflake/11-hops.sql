@@ -1,0 +1,4 @@
+create table s (a int, b int, x int);
+create view t as with c0 as (select a, b from s), c1 as (select a + b as a, a - b as b from c0), c2 as (select a + b as a, a - b as b from c1), c3 as (select a + b as a, a - b as b from c2), c4 as (select a + b as a, a - b as b from c3), c5 as (select a + b as a, a - b as b from c4), c6 as (select a + b as a, a - b as b from c5), c7 as (select a + b as a, a - b as b from c6), c8 as (select a + b as a, a - b as b from c7), c9 as (select a + b as a, a - b as b from c8), c10 as (select a + b as a, a - b as b from c9), c11 as (select a + b as a, a - b as b from c10), c12 as (select a + b as a, a - b as b from c11) select a from c12;
+create view u as with k as (select a, x from s) select a from k;
+create view r as with k as (select a from s) select a, a from k;
