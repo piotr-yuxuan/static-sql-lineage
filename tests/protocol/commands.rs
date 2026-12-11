@@ -434,6 +434,10 @@ fn graph_spells_reads_as_the_catalog_does() {
     let json =
         writes.map(|(line, target, read)| json!({"id": format!("{path}:{line}:1"), "target": target, "reads": [read]}));
     assert_eq!(printed_json(&["graph", "--dialect", "tsql", "--json", path])["writes"], json!(json));
+    // Just before the write: a replace write after it does not respell its read.
+    let path = "tests/scripts/duckdb/03-before.sql";
+    let expected = [format!("{path}:2:1 t <- t"), format!("{path}:3:1 T <- s"), "skipped: 0".to_string()];
+    assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
 }
 
 /// The scripts of a load and its views: three tables, four loads of `dbo.Fact`, the last
@@ -550,6 +554,7 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
     let reasons = [
         (4, "k.a", "the write is refused, duplicate_column"),
         (3, "z.a", "the write has no such step"),
+        (2, "z.a", "the write has no such step"),
         (2, "c3.a", "the paths of 2 of its edges are unknown"),
         (3, "k.x", "the step lacks the column, or the column reaches no column of the target"),
     ];
@@ -856,7 +861,8 @@ fn walks_report_dynamic_sql_not_read() {
 #[test]
 fn help_ends_with_examples_that_run() {
     // Two or three examples after the line that says where they run, each of which succeeds
-    // from the root of the repository; `graph`'s name `lineage` for every refusal.
+    // from the root of the repository and prints a line that is not empty; `graph`'s name
+    // `lineage` for every refusal.
     for verb in ["graph", "trace", "uses", "outline", "lineage"] {
         let help = stdout(&["help", verb]);
         let (_, examples) = help.split_once("Examples, from the root of a clone of the repository:\n").expect(verb);
@@ -864,7 +870,8 @@ fn help_ends_with_examples_that_run() {
             examples.lines().filter_map(|line| line.strip_prefix("  $ static-sql-lineage ")).collect();
         assert!((2..=3).contains(&commands.len()), "{help}");
         for command in commands {
-            stdout(&command.split_whitespace().collect::<Vec<_>>());
+            let printed = stdout(&command.split_whitespace().collect::<Vec<_>>());
+            assert!(printed.lines().any(|line| !line.is_empty()), "{command}");
         }
     }
     let graph = stdout(&["help", "graph"]);
