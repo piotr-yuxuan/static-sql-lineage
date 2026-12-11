@@ -7,9 +7,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use polyglot_sql::expressions::{
-    Alias, Expression, Function, Identifier, Join, Literal, Pivot, Select, TableRef, ViewColumn,
-};
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Join, Literal, Select, TableRef, ViewColumn};
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
@@ -24,8 +22,8 @@ use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
 use crate::write::{
-    Holder, Key, Piece, Sql, Step, ctes_in_scope, expressed, filters, known_by, merges_keys, name, named, natural,
-    nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
+    Holder, Key, Piece, Sql, Step, added_columns, ctes_in_scope, expressed, filters, known_by, merges_keys, name,
+    named, natural, nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -422,30 +420,11 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     };
     let named: Vec<Name> = query.dfs().filter_map(column).collect();
     let folded = |node: &Expression| {
-        let columns = match node {
-            Expression::Pivot(pivot) => {
-                let Some(columns) = pivoted_columns(pivot, sql) else { return false };
-                columns
-            }
-            Expression::Unpivot(unpivot) => vec![
-                Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
-                Name::of(&unpivot.value_column, &sql.chars, sql.dialect),
-            ],
-            _ => return false,
-        };
+        let columns = added_columns(node, sql).unwrap_or_default();
         columns.iter().flatten().any(|column| named.iter().any(|other| other.apart_by_case(column)))
     };
     let gap = Gap::of(GapReason::AnalysisFailed, None, "the engine takes a name apart by case for a column of a pivot");
     query.dfs().any(folded).then_some(gap).into_iter().collect()
-}
-
-/// The columns that `pivot`, read from `sql`, names by its `IN`, each as
-/// [`Name::of_pivot_value`] names it, where it has one aggregate and one `IN`; none for another
-/// shape.
-fn pivoted_columns(pivot: &Pivot, sql: &Sql) -> Option<Vec<Option<Name>>> {
-    let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else { return None };
-    let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
-    Some(for_in.expressions.iter().map(of_value).collect())
 }
 
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
@@ -502,7 +481,7 @@ pub fn dropped_through_pivots(
     let mut gaps = Vec::new();
     for expression in query.dfs() {
         let Expression::Pivot(pivot) = expression else { continue };
-        let Some(pivoted) = pivoted_columns(pivot, sql) else { continue };
+        let Some(pivoted) = added_columns(expression, sql) else { continue };
         let lacked = pivot.expressions.iter().flat_map(Expression::dfs).find_map(|item| {
             let Expression::Column(column) = item else { return None };
             let start = column.name.span?.start;
