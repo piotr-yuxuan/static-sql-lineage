@@ -282,6 +282,12 @@ pub fn repeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> Opti
     items.into_iter().find(|item| !seen.insert(*item))
 }
 
+/// Each of `items` that no earlier one equals, in their order.
+pub fn unrepeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
+    let mut seen = HashSet::new();
+    items.into_iter().filter(move |item| seen.insert(*item))
+}
+
 /// The text of `items`, such as names, each as it displays, separated by `, `.
 pub fn listing(items: impl IntoIterator<Item = impl fmt::Display>) -> String {
     items.into_iter().map(|item| item.to_string()).collect::<Vec<_>>().join(", ")
