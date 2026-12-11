@@ -3,7 +3,7 @@
 //! query of each, the relations it reads, and the names of its output columns.
 
 use std::cell::LazyCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use polyglot_sql::expressions::{
@@ -455,64 +455,23 @@ impl Write {
     /// of a `SELECT` by its `collect_subqueries`: the fields that hold them, in the order
     /// of its struct, each walked by `walk_in_scope`, finding a `Subquery` with no alias,
     /// the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL` twice, as a
-    /// quantifier's and as a `Subquery`.
+    /// quantifier's and as a `Subquery`; [`workaround::listed_holders`],
+    /// [`workaround::clause_holders`], [`workaround::later_clause_holders`],
+    /// [`workaround::subqueries_held`] and [`workaround::holders_at`] copy that numbering.
     pub fn holders(all: &[(String, &Scope, Option<Name>)], sql: &Sql) -> Vec<(String, Option<Holder>)> {
-        // A branch that filters an `INTERSECT` or an `EXCEPT`, or a branch of one, decides
-        // rows by its select list.
-        let filtered = |path: &str| {
-            let set = |prefix: &str, at| all.iter().any(|(parent, scope, _)| parent == prefix && filters(scope, at));
-            scope_steps(path).any(|(prefix, kind, at)| kind == "branches" && set(prefix, at))
-        };
         let mut found = Vec::new();
         for (path, scope, owner) in all {
             let Expression::Select(select) = query_of(scope) else { continue };
             if scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs"].contains(&kind)) {
                 continue;
             }
-            // In the select list, the output column at its place or, in a CTE or a
-            // derived table, the column that the list names there.
-            let clause = |context| Some(Holder::Clause(context));
-            let filtering = filtered(path);
-            let star = select.expressions.iter().position(|expression| matches!(expression, Expression::Star(_)));
-            let listed = select.expressions.iter().enumerate().map(|(at, expression)| {
-                if filtering {
-                    return (clause(ColumnUseContext::SetOperationFilter), expression);
-                }
-                let holder = owner.as_ref().map_or(Some(Holder::Output(at)), |owner| {
-                    Some(Holder::Column(owner.clone(), name(expression, &sql.chars, sql.dialect)?))
-                });
-                (holder.filter(|_| star.is_none_or(|star| at < star)), expression)
-            });
-            let ons = select.joins.iter().flat_map(|join| join.on.iter().chain(&join.match_condition));
-            let groups = select.group_by.iter().flat_map(|group| &group.expressions);
-            let orders = select.order_by.iter().flat_map(|order| order.expressions.iter().map(|key| &key.this));
-            let clauses = (listed.chain(ons.map(|on| (clause(ColumnUseContext::Join), on))))
-                .chain(select.where_clause.iter().map(|filter| (clause(ColumnUseContext::Filter), &filter.this)))
-                .chain(groups.map(|key| (clause(ColumnUseContext::Group), key)))
-                .chain(select.having.iter().map(|having| (clause(ColumnUseContext::Having), &having.this)))
-                .chain(select.qualify.iter().map(|qualify| (clause(ColumnUseContext::Qualify), &qualify.this)))
-                .chain(orders.map(|key| (clause(ColumnUseContext::Order), key)));
-            let held: Vec<(Option<Holder>, &Expression)> = clauses
-                .flat_map(|(holder, clause)| {
-                    let mut seen = HashSet::new();
-                    let held = walk_in_scope(clause, false).filter_map(move |node| {
-                        let query = match node {
-                            Expression::Subquery(subquery) if subquery.alias.is_none() => &subquery.this,
-                            Expression::Exists(exists) => &exists.this,
-                            Expression::In(in_) => in_.query.as_ref()?,
-                            Expression::Any(quantified) | Expression::All(quantified) => &quantified.subquery,
-                            _ => return None,
-                        };
-                        Some((holder.clone(), query))
-                    });
-                    held.filter(move |(_, query)| seen.insert(*query as *const Expression))
-                })
-                .collect();
-            found.extend(all.iter().filter_map(|(subquery, Scope { expression, .. }, _)| {
-                let (parent, kind, at) = scope_steps(subquery).last()?;
-                let holder = held.get(at).and_then(|(holder, query)| holder.clone().filter(|_| *query == expression));
-                ((parent, kind) == (path.as_str(), "subqueries")).then(|| (subquery.clone(), holder))
-            }));
+            let filtering = workaround::in_filtering_branch(all, path);
+            let listed = workaround::listed_holders(select, owner.as_ref(), filtering, sql);
+            let clauses =
+                listed.chain(workaround::clause_holders(select)).chain(workaround::later_clause_holders(select));
+            let held: Vec<_> =
+                clauses.flat_map(|(holder, clause)| workaround::subqueries_held(holder, clause)).collect();
+            found.extend(workaround::holders_at(all, path, &held));
         }
         found
     }
@@ -596,7 +555,7 @@ fn first_name(query: &Expression) -> Option<usize> {
 
 /// Whether the branch at `branch` of the set operation that is the scope `set` filters
 /// its rows: the second of an `INTERSECT` or an `EXCEPT`.
-fn filters(set: &Scope, branch: usize) -> bool {
+pub fn filters(set: &Scope, branch: usize) -> bool {
     branch == 1 && matches!(query_of(set), Expression::Intersect(_) | Expression::Except(_))
 }
 

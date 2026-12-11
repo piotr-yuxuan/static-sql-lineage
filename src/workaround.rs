@@ -5,6 +5,8 @@
 //! occur and keeps every place; where it cannot be exact, the answer keeps a gap, or the
 //! engine's refusal.
 
+use std::collections::HashSet;
+
 use polyglot_sql::expressions::{
     Alias, Expression, Function, Identifier, Join, Literal, Pivot, Select, TableRef, ViewColumn,
 };
@@ -13,8 +15,8 @@ use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{
-    DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token, TokenType,
-    ValidationError, lineage_at_with_schema,
+    ColumnUseContext, DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token,
+    TokenType, ValidationError, lineage_at_with_schema,
 };
 
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
@@ -23,8 +25,8 @@ use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
 use crate::script::blank;
 use crate::write::{
-    Key, Piece, Sql, Step, ctes_in_scope, expressed, known_by, merges_keys, name, named, natural, nesting, query_of,
-    relations_of, scope_steps, scopes, source_columns, sources,
+    Holder, Key, Piece, Sql, Step, ctes_in_scope, expressed, filters, known_by, merges_keys, name, named, natural,
+    nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -39,7 +41,7 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs` and `src/write/naming.rs`, `listed_reads`, `wildcard_arguments`,
+/// `src/write/naming.rs`, `listed_reads`, `listed_holders`, `wildcard_arguments`,
 /// `traced_in_ctes` and `strings_aliased`, rest on this function too: polyglot-sql wraps an
 /// item after a comment, a `*` among them, in an `Annotated`, which those functions do not
 /// unwrap, since every text whose answer they give is blanked of comments first. The
@@ -941,6 +943,97 @@ fn stands(next: &LineageNode) -> String {
         Expression::Column(column) => column.name.name.clone(),
         _ => next.name.clone(),
     }
+}
+
+/// polyglot-sql gives a use in a subquery the context of its own clause and the path of its
+/// scope, not the clause of the `SELECT` that holds the subquery, which decides the output
+/// columns that the use reaches (row `holding_clause`): whether the scope at `path` among
+/// `all` is, or is in, the branch that filters an `INTERSECT` or an `EXCEPT`, whose select
+/// list decides rows.
+pub fn in_filtering_branch(all: &[(String, &Scope, Option<Name>)], path: &str) -> bool {
+    let set = |prefix: &str, at| all.iter().any(|(parent, scope, _)| parent == prefix && filters(scope, at));
+    scope_steps(path).any(|(prefix, kind, at)| kind == "branches" && set(prefix, at))
+}
+
+/// The same fault (row `holding_clause`): each item of `select`'s list with its holder: the
+/// output column at its place or, in the CTE or the derived table `owner`, the column that
+/// the list names there; a set operation's filter where `filtering`, as
+/// [`in_filtering_branch`] tells it; none after a `*`, where its place would count the `*`
+/// as one.
+pub fn listed_holders<'a>(
+    select: &'a Select,
+    owner: Option<&'a Name>,
+    filtering: bool,
+    sql: &'a Sql,
+) -> impl Iterator<Item = (Option<Holder>, &'a Expression)> + 'a {
+    let star = select.expressions.iter().position(|expression| matches!(expression, Expression::Star(_)));
+    select.expressions.iter().enumerate().map(move |(at, expression)| {
+        if filtering {
+            return (Some(Holder::Clause(ColumnUseContext::SetOperationFilter)), expression);
+        }
+        let holder = owner.map_or(Some(Holder::Output(at)), |owner| {
+            Some(Holder::Column(owner.clone(), name(expression, &sql.chars, sql.dialect)?))
+        });
+        (holder.filter(|_| star.is_none_or(|star| at < star)), expression)
+    })
+}
+
+/// The same fault (row `holding_clause`): the clauses of `select` after its list, up to its
+/// `GROUP BY`, each expression with its holder, in the order of polyglot-sql's
+/// `collect_subqueries`: its joins' conditions, its `WHERE`, its `GROUP BY`'s keys.
+pub fn clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, &Expression)> {
+    let clause = |context| Some(Holder::Clause(context));
+    let ons = select.joins.iter().flat_map(|join| join.on.iter().chain(&join.match_condition));
+    let groups = select.group_by.iter().flat_map(|group| &group.expressions);
+    (ons.map(move |on| (clause(ColumnUseContext::Join), on)))
+        .chain(select.where_clause.iter().map(move |filter| (clause(ColumnUseContext::Filter), &filter.this)))
+        .chain(groups.map(move |key| (clause(ColumnUseContext::Group), key)))
+}
+
+/// The same fault (row `holding_clause`): the clauses of `select` after its `GROUP BY`, each
+/// expression with its holder, in the order of polyglot-sql's `collect_subqueries`: its
+/// `HAVING`, its `QUALIFY`, its `ORDER BY`'s keys.
+pub fn later_clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, &Expression)> {
+    let clause = |context| Some(Holder::Clause(context));
+    let orders = select.order_by.iter().flat_map(|order| order.expressions.iter().map(|key| &key.this));
+    (select.having.iter().map(move |having| (clause(ColumnUseContext::Having), &having.this)))
+        .chain(select.qualify.iter().map(move |qualify| (clause(ColumnUseContext::Qualify), &qualify.this)))
+        .chain(orders.map(move |key| (clause(ColumnUseContext::Order), key)))
+}
+
+/// The same fault (row `holding_clause`): each subquery that `clause` holds, once, with
+/// `holder`, as polyglot-sql's `collect_subqueries` finds them by `walk_in_scope`: a
+/// `Subquery` with no alias, the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL`.
+pub fn subqueries_held(holder: Option<Holder>, clause: &Expression) -> Vec<(Option<Holder>, &Expression)> {
+    let mut seen = HashSet::new();
+    let held = walk_in_scope(clause, false).filter_map(|node| {
+        let query = match node {
+            Expression::Subquery(subquery) if subquery.alias.is_none() => &subquery.this,
+            Expression::Exists(exists) => &exists.this,
+            Expression::In(in_) => in_.query.as_ref()?,
+            Expression::Any(quantified) | Expression::All(quantified) => &quantified.subquery,
+            _ => return None,
+        };
+        Some((holder.clone(), query))
+    });
+    held.filter(|(_, query)| seen.insert(*query as *const Expression)).collect()
+}
+
+/// The same fault (row `holding_clause`): each subquery of the scope at `path` among `all`,
+/// by its path, with its holder in `held`, the subqueries of that scope's `SELECT` in
+/// polyglot-sql's order, as [`subqueries_held`] gives them; none for one that the engine
+/// numbers otherwise.
+pub fn holders_at(
+    all: &[(String, &Scope, Option<Name>)],
+    path: &str,
+    held: &[(Option<Holder>, &Expression)],
+) -> Vec<(String, Option<Holder>)> {
+    let found = all.iter().filter_map(|(subquery, Scope { expression, .. }, _)| {
+        let (parent, kind, at) = scope_steps(subquery).last()?;
+        let holder = held.get(at).and_then(|(holder, query)| holder.clone().filter(|_| *query == expression));
+        ((parent, kind) == (path, "subqueries")).then(|| (subquery.clone(), holder))
+    });
+    found.collect()
 }
 
 /// Whether the select list of `select` holds a `*`, qualified or not.
