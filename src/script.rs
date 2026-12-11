@@ -267,9 +267,12 @@ impl Script {
             Ok(tree) => return self.parsed(tree, text, tokens, place, at, dialect),
             Err(error) => error,
         };
-        let depths = depths(tokens);
-        let words = tokens.iter().zip(depths).filter_map(|(token, depth)| (depth == 0).then_some(token.token_type));
-        let words: Vec<TokenType> = words.collect();
+        let mut depth = 0;
+        let words = tokens.iter().filter(|token| {
+            depth += nesting(token);
+            depth == 0
+        });
+        let words: Vec<TokenType> = words.map(|token| token.token_type).collect();
         let head: Vec<TokenType> = words.iter().copied().take_while(|word| *word != TokenType::As).collect();
         let write = |(first, before, anywhere): &(TokenType, &[TokenType], &[TokenType])| {
             let needs = |needed: &[TokenType], among: &[TokenType]| needed.iter().all(|word| among.contains(word));
