@@ -921,6 +921,41 @@ fn stands(next: &LineageNode) -> String {
     }
 }
 
+/// The faults of rows `inner_using_key` and `filtering_branch`, as [`listed_reads`] and
+/// [`filtering_kind`] state them: the kind with which a projection's reference of `kind`
+/// reaches the output column whose lineage [`lineages`] gives as `step`, from the steps
+/// that `leaf` tells, those of the reference's parent. A path down to such a step gives the
+/// last, in [`Kind`]'s order, of the reference's kind and the kinds of what it crosses:
+/// rows through a filtering branch, as [`filtering_kind`] gives them, and the side of a
+/// merge of `keys`, as [`merged_at`], [`sides_of`] and [`side_kind`] give it; the
+/// reference's kind is `kind`, or, past a merge, that of the steps' own expressions, as
+/// [`own_kind`] gives it. The first of the paths' kinds, which is kept as several apply;
+/// `kind` where no path reaches such a step; none where the lineage does not tell a merge's
+/// sides. It goes with the last of the two rows that a version of polyglot-sql passes: the
+/// plan that removes that row's workarounds removes it, and `Reach::kind`, which calls it,
+/// then gives `kind`.
+pub fn lineage_kind(step: &LineageNode, keys: &[Key], kind: Kind, leaf: impl Fn(&LineageNode) -> bool) -> Option<Kind> {
+    // Each step with the kind that its path gives, if any, the kind of the steps' own
+    // expressions down to it, and whether the path crosses a merge.
+    let mut pending = vec![(step, None, Kind::Copy, false, true)];
+    let mut reached = Vec::new();
+    while let Some((node, through, own, crossed, root)) = pending.pop() {
+        let through = through.max(filtering_kind(node));
+        let merged = merged_at(node, root, keys);
+        let sides = sides_of(node, &merged)?;
+        let own = own_kind(sides, own, &node.expression);
+        if leaf(node) {
+            let reference = if crossed { own } else { kind };
+            reached.push(through.map_or(reference, |through| through.max(reference)));
+        }
+        pending.extend(node.downstream.iter().map(|next| {
+            let side = side_kind(sides, next);
+            (next, through.max(side), own, crossed || side.is_some(), false)
+        }));
+    }
+    Some(reached.into_iter().min().unwrap_or(kind))
+}
+
 /// polyglot-sql gives a use in a subquery the context of its own clause and the path of its
 /// scope, not the clause of the `SELECT` that holds the subquery, which decides the output
 /// columns that the use reaches (row `holding_clause`): whether the scope at `path` among
