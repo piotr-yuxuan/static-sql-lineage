@@ -54,8 +54,8 @@ Each line is a statement: its file, line and column, then the table or view that
 fills, then what it reads. The order is not the files' order: `marts.sql` and
 `reports.sql` come before `staging.sql` in the folder, yet each of their views waits
 for the views that it reads. `tables.sql` only declares tables, so it has no line. The
-last line counts the statements that the tool skipped, such as stored procedures, which
-it does not read yet.
+last line counts the statements that the tool skipped, by their first words, such as
+`CREATE PROCEDURE` for a stored procedure, which it does not read yet.
 
 Where does `revenue` in `order_revenue` come from?
 
@@ -193,6 +193,10 @@ With Rust 1.99 or later and a C linker:
 ```sh
 cargo install --locked --git https://github.com/piotr-yuxuan/static-sql-lineage
 ```
+
+On macOS with Nix, `library not found for -liconv` comes from Nix's `cc`, which does not
+see the SDK's `libiconv`: give Cargo the system's linker, as
+`CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/cc`.
 
 In a clone, `nix develop` gives Rust, and `cargo install --locked --path .` installs
 from it. The default build reads Snowflake, T-SQL, DuckDB, PostgreSQL, Redshift and
