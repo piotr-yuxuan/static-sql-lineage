@@ -15,7 +15,7 @@ use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, quali
 use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
-use polyglot_sql::{ColumnUseContext, LineageNode, SetOperator, Token, TokenType, generate, parse_one};
+use polyglot_sql::{ColumnUseContext, LineageNode, Token, TokenType, generate, parse_one};
 use serde::{Deserialize, Serialize};
 
 use crate::answer::{Refusal, RefusalReason};
