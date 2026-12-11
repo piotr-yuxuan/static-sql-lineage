@@ -240,17 +240,17 @@ cases! {
         let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert_eq!(scope.sources.get("c").map(|c| &c.kind), Some(&SourceKind::Table));
     };
-    // As above, `"c"` beside a CTE `c` is a table in Snowflake, in a column's lineage too: `k`
-    // reaches `"c"`, an end of the lineage, and not `s.t`, which the CTE reads. Not filed;
-    // handled by the fork, 53e9f3d, whose lineage builds its scope under the dialect.
+    // As above, `"c"` beside a CTE `c` is a table in Snowflake, in the engine's lineage too:
+    // `k` reaches the table `"c"`, and not `s.t`, which the CTE reads. Not filed; handled by
+    // the fork, 53e9f3d, whose lineage builds its scope under the dialect.
     quoted_name_beside_a_cte_in_a_lineage: {
         let sql = "with c as (select a, k from s.t) select k from \"c\" join s.u using (k)";
         let tables: &[(&str, &[&str])] = &[("s.t", &["a", "k"]), ("c", &["a", "k"]), ("s.u", &["k"])];
         let known = mapping_schema_from_validation_schema_with_dialect(&schema(tables), Snowflake);
         let tree = parse_one(sql, Snowflake).expect("it parses");
         let node = lineage_at_with_schema(0, &tree, Some(&known), Some(Snowflake), false).expect("it traces");
-        let ended = node.walk().any(|node| node.source_name == "c" && node.downstream.is_empty());
-        assert!(ended && node.walk().all(|node| node.source_name != "s.t"), "{node:?}");
+        let table = node.walk().any(|node| node.source_name == "c" && node.source_kind == SourceKind::Table);
+        assert!(table && node.walk().all(|node| node.source_name != "s.t"), "{node:?}");
     };
     // PostgreSQL keeps a quoted identifier's case and lowers an unquoted one (its identifiers
     // and key words): `"C"` and `c` are two names, so `"C"` beside a CTE `c` is a table. Its
