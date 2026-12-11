@@ -631,6 +631,12 @@ fn outline_of_a_refused_statement_prints_its_refusal() {
         assert_refused(&output, finding);
         assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {finding}\n"));
     }
+    // An id where `graph` lists a finding that is no refusal, `declared_twice`: the message of an
+    // id that no write has, as the protocol gives it.
+    let id = format!("{declared}/2.sql:1:1");
+    let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
+    assert_refused(&output, &id);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: no script has the write {id}\n"));
 }
 
 #[test]
