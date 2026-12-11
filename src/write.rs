@@ -410,8 +410,8 @@ impl Write {
     /// The relations that `query`, parsed from `sql`, whose scopes `all` lists, reads: its
     /// table references that name no CTE in scope, as the engine scopes them and as the
     /// dialect compares names, and those that Snowflake's `IDENTIFIER` names by its one
-    /// string literal in a `FROM` or a join, as [`workaround::identifier_literals`] reads them, ordered
-    /// by their spelling.
+    /// string literal in a `FROM` or a join, as [`workaround::identifier_literals`] reads them,
+    /// ordered by their spelling.
     pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
         let mut relations: Vec<RelationName> =
             all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
