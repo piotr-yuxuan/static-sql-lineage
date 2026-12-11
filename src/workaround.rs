@@ -37,15 +37,17 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// lineage, and two faults go, in every dialect: a `/*+ ... */` in an expression or after
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
-/// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write/naming.rs`, `listed_reads`, `listed_holders`, `wildcard_arguments`,
-/// `traced_in_ctes` and `strings_aliased`, rest on this function too: polyglot-sql wraps an
-/// item after a comment, a `*` among them, in an `Annotated`, which those functions do not
-/// unwrap, since every text whose answer they give is blanked of comments first. The
-/// statement that `sp_executesql` runs keeps its comments, but is read for its relations
-/// and its steps' places only, and its answer reads it again through `Write::pieces`.
-/// Removing this function once a version of polyglot-sql passes both rows means having
-/// those functions unwrap the `Annotated` again.
+/// (row `qualified_star_after_a_comment`). The functions that read select lists, those of
+/// `src/write/naming.rs`, `Reach::paths` of `src/write/reach.rs`, `expressed` of
+/// `src/write.rs`, which reads the items that `Reach::paths` gives it, and `listed_reads`,
+/// `listed_holders`, `star_listed`, `wildcard_arguments`, `traced_in_ctes` and
+/// `strings_aliased`, rest on this function too: polyglot-sql wraps an item after a
+/// comment, a `*` among them, in an `Annotated`, which those functions do not unwrap, since
+/// every text whose answer they give is blanked of comments first. The statement that
+/// `sp_executesql` runs keeps its comments, but is read for its relations and its steps'
+/// places only, and its answer reads it again through `Write::pieces`. Removing this
+/// function once a version of polyglot-sql passes both rows means having those functions
+/// unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     let mut from = 0;
     for token in tokens {
