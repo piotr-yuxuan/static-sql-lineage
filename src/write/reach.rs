@@ -127,8 +127,9 @@ impl Reach {
     }
 
     /// This reach with the places of the output columns, whose projections `order`
-    /// gives, and the engine's lineage of each against `schema`, read from the text that
-    /// the engine reads for `sql`, the piece's; none where the engine gives none; for a
+    /// gives, and the engine's lineage of each against `schema`, as
+    /// [`workaround::lineages`] reads it from the text that the engine reads for `sql`, the
+    /// piece's; none where the engine gives none; for a
     /// query that holds an `INTERSECT` or an `EXCEPT`, a key that a join merges, or a
     /// subquery in a CTE's or a derived table's select list, as its holders say, and for
     /// no other. With `paths`, the piece's query, where its answer gives paths, and where
@@ -182,12 +183,8 @@ impl Reach {
             tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(&schema)));
             Some(dialect.scope(&query))
         });
-        let lineage = |place| {
-            tracing::trace_span!("lineage_at_with_schema")
-                .in_scope(|| lineage_at_with_schema(place, read.as_ref()?, Some(&schema), Some(polyglot), false).ok())
-        };
         // The engine's lineage only where the rules take it.
-        self.lineage = order.iter().filter(|_| gated).map(|&at| lineage(at)).collect();
+        self.lineage = workaround::lineages(read.as_ref(), order.iter().filter(|_| gated), &schema, polyglot);
         self
     }
 
