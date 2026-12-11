@@ -32,7 +32,8 @@ impl fmt::Display for Answer {
     /// The answer, a line for each of its parts: its columns, `-` when they are unknown, none
     /// listed when they are known and none; each step, its kind, its name and its place; each
     /// edge, then each of its paths, a hop its step's name, or its kind and its place, its
-    /// column and its kind; each gap; and its refusal.
+    /// column and its kind, or `via: unknown` where they are unknown; each gap; and its
+    /// refusal.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
         let place = |step: &Step| spelled(&step.place);
@@ -45,7 +46,8 @@ impl fmt::Display for Answer {
         };
         let edges = self.edges.iter().flat_map(|edge| {
             let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
-            std::iter::once(format!("edge: {edge}")).chain(paths)
+            let unknown = edge.paths.is_none().then_some("via: unknown".to_string());
+            std::iter::once(format!("edge: {edge}")).chain(paths).chain(unknown)
         });
         let gaps = self.gaps.iter().map(|gap| format!("gap: {gap}"));
         let refusal = self.refusal.iter().map(|refusal| format!("refused: {refusal}"));

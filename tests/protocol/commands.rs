@@ -539,6 +539,44 @@ fn trace_and_uses_start_at_a_step() {
     prints("trace-duckdb-incremental-c-a");
 }
 
+/// The script of a view of twelve CTEs whose paths are unknown, at 2:1; a view whose step
+/// selects a column that nothing after it reads, at 3:1; and a refused view, at 4:1.
+const HOPS: &str = "tests/scripts/snowflake/11-hops.sql";
+
+#[test]
+fn trace_from_a_step_says_why_it_finds_nothing() {
+    // The first reason that holds: the write refused, no such step, paths unknown, else none
+    // through the column, which a step may select with nothing after it reading it.
+    let reasons = [
+        (4, "k.a", "the write is refused, duplicate_column"),
+        (3, "z.a", "the write has no such step"),
+        (2, "c3.a", "the paths of 2 of its edges are unknown"),
+        (3, "k.x", "the step lacks the column, or the column reaches no column of the target"),
+    ];
+    for (line, start, why) in reasons {
+        let (id, (step, column)) = (format!("{HOPS}:{line}:1"), start.split_once('.').expect("a step's column"));
+        let output = command(&["trace", "--dialect", "snowflake", &format!("{id}/{start}"), HOPS]);
+        let message = format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}");
+        assert_refused(&output, &message);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {message}\n"));
+    }
+}
+
+#[test]
+fn outline_says_which_paths_are_unknown() {
+    // A line `via: unknown` after each edge whose paths are unknown, which is no hop; none
+    // where they are known.
+    let found = walked("outline", "snowflake", &format!("{HOPS}:2:1"), &[HOPS]);
+    let lines: Vec<&str> = found
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("edge: ") || line.starts_with("via: "))
+        .collect();
+    assert_eq!(lines.iter().map(|line| line.starts_with("edge: ")).collect::<Vec<_>>(), [true, false, true, false]);
+    assert_eq!(lines.iter().filter(|line| **line == "via: unknown").count(), 2, "{found:?}");
+    lacks(&walked("outline", "snowflake", &format!("{STEPS}:2:1"), &[STEPS]), |line| line == "via: unknown");
+}
+
 #[test]
 fn outline_gives_steps_and_their_paths() {
     // D10: a line per step after the columns, a line per path after its edge; a step with no
