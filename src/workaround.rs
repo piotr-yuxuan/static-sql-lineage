@@ -62,7 +62,7 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// in every dialect, taking that branch for the view's whole query (row
 /// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, their words `words`
 /// and their depths `depths`, as [`crate::write::upper_words`] and
-/// [`crate::write::nestings`] give them, with that branch's `(` and `)` as spaces, where a
+/// [`crate::write::depths`] give them, with that branch's `(` and `)` as spaces, where a
 /// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
 /// parentheses; else as it is, and the view stays refused.
 pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32]) {
@@ -81,7 +81,7 @@ pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], dep
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which
 /// polyglot-sql refuses in a `CREATE` (row `snowflake_grants_and_tags`): `chars`, whose
 /// tokens are `tokens`, their words `words` and their depths `depths`, as
-/// [`crate::write::upper_words`] and [`crate::write::nestings`] give them, with each before
+/// [`crate::write::upper_words`] and [`crate::write::depths`] give them, with each before
 /// the statement's first `AS` outside parentheses as spaces, a tag's list with it; neither
 /// bears on lineage. A CTE named `tag` after that `AS`, and every other dialect's text, are
 /// left as they are.
@@ -1018,7 +1018,7 @@ pub fn holders_at(
 /// polyglot-sql refuses a T-SQL declaration, a `CREATE TABLE` with no `AS` outside
 /// parentheses, that holds a storage clause, though none bears on lineage (row
 /// `tsql_storage_clauses`): in T-SQL, where `tokens`, their words `words` and their depths
-/// `depths`, as [`crate::write::upper_words`] and [`crate::write::nestings`] give them, are
+/// `depths`, as [`crate::write::upper_words`] and [`crate::write::depths`] give them, are
 /// such a declaration's, the place of the `)` of its column list, its first parentheses;
 /// none otherwise.
 pub fn declared_list(tokens: &[Token], words: &[&str], depths: &[i32], dialect: Dialect) -> Option<usize> {
@@ -1033,7 +1033,7 @@ pub fn declared_list(tokens: &[Token], words: &[&str], depths: &[i32], dialect: 
 
 /// The same fault (row `tsql_storage_clauses`): `chars`, whose tokens are `tokens`, their
 /// words `words` and their depths `depths`, as [`crate::write::upper_words`] and
-/// [`crate::write::nestings`] give them, with `SPARSE` and `FILESTREAM` after a column's
+/// [`crate::write::depths`] give them, with `SPARSE` and `FILESTREAM` after a column's
 /// first token, in the column list that ends at `list`, as [`declared_list`] places it, as
 /// spaces.
 pub fn without_sparse_or_filestream(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], list: usize) {
@@ -1048,7 +1048,7 @@ pub fn without_sparse_or_filestream(chars: &mut [char], tokens: &[Token], words:
 
 /// The same fault (row `tsql_storage_clauses`): `chars`, whose tokens are `tokens`, their
 /// words `words` and their depths `depths`, as [`crate::write::upper_words`] and
-/// [`crate::write::nestings`] give them, with every token after the column list that ends
+/// [`crate::write::depths`] give them, with every token after the column list that ends
 /// at `list`, as [`declared_list`] places it, from its first storage clause outside
 /// parentheses on, as spaces: `FILESTREAM_ON` with its filegroup, `WITH` with its options,
 /// and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY` or

@@ -244,7 +244,7 @@ impl Write {
         let refused = |reason, detail: String| Refusal { reason, detail };
         let mut sql: Vec<char> = self.sql.chars().collect();
         let tokens = dialect.tokens(&self.sql).unwrap_or_default();
-        let (upper, depths) = (upper_words(&tokens), nestings(&tokens));
+        let (upper, depths) = (upper_words(&tokens), depths(&tokens));
         let words: Vec<&str> = upper.iter().map(String::as_str).collect();
         workaround::uncommented(&mut sql, &tokens);
         workaround::unparenthesised(&mut sql, &tokens, &words, &depths);
@@ -701,7 +701,7 @@ pub fn upper_words(tokens: &[Token]) -> Vec<String> {
 
 /// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth
 /// around them.
-pub fn nestings(tokens: &[Token]) -> Vec<i32> {
+pub fn depths(tokens: &[Token]) -> Vec<i32> {
     let mut depth = 0;
     let depths = tokens.iter().map(|token| {
         let before = depth;

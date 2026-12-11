@@ -14,7 +14,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Place, Reach, Sql, Write, nesting, nestings, upper_words, word};
+use crate::write::{Place, Reach, Sql, Write, depths, nesting, upper_words, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -404,7 +404,7 @@ impl Script {
 /// clauses' words; comments, newlines and every place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
     let tokens = dialect.tokens(text).unwrap_or_default();
-    let (upper, depths) = (upper_words(&tokens), nestings(&tokens));
+    let (upper, depths) = (upper_words(&tokens), depths(&tokens));
     let words: Vec<&str> = upper.iter().map(String::as_str).collect();
     let mut chars: Vec<char> = text.chars().collect();
     workaround::unparenthesised(&mut chars, &tokens, &words, &depths);
