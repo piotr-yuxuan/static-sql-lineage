@@ -260,21 +260,6 @@ impl Answer {
         }
         let options =
             AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
-        // The projection that names each output column: the one at its place, else as
-        // `workaround::reordered` finds it; for a piece whose outputs map by position, the one
-        // at its place.
-        let order = |analysis: &QueryAnalysis| -> Option<Vec<usize>> {
-            let projections = &analysis.projections;
-            let found = (outputs.iter().enumerate()).map(|(place, output)| {
-                let named = || projections[place].name.as_deref().is_some_and(|name| output.reported_as(name));
-                if piece.columns.is_some() || named() {
-                    Some(place)
-                } else {
-                    workaround::reordered(projections, output)
-                }
-            });
-            (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
-        };
         let analysis = match tracing::trace_span!("analyze_query").in_scope(|| analyze_query(&text, options)) {
             Ok(analysis) => analysis,
             Err(error) => {
@@ -282,7 +267,7 @@ impl Answer {
                 return answer.ended(gaps);
             }
         };
-        let order = workaround::unswapped(order(&analysis), piece, &sql, &query, &analysis);
+        let order = workaround::unswapped(Answer::order(&outputs, piece, &analysis), piece, &sql, &query, &analysis);
         let order = workaround::unswapped_by_derived_tables(order, &query, dialect);
         let Some(order) = workaround::order_without_cte_lists(order, &query, dialect) else {
             gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the analysis names other output columns"));
@@ -296,6 +281,19 @@ impl Answer {
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
         gaps.extend(found);
         Answer { edges, ..answer }.ended(gaps)
+    }
+
+    /// The place of the projection of `analysis` that names each of `outputs`, a piece's
+    /// output columns: the one at its place, else as `workaround::reordered` finds it; for a
+    /// piece whose outputs map by position, the one at its place. None where the analysis
+    /// has more or fewer projections, or one names no projection.
+    pub fn order(outputs: &[Name], piece: &Piece, analysis: &QueryAnalysis) -> Option<Vec<usize>> {
+        let projections = &analysis.projections;
+        let found = (outputs.iter().enumerate()).map(|(place, output)| {
+            let named = || projections[place].name.as_deref().is_some_and(|name| output.reported_as(name));
+            if piece.columns.is_some() || named() { Some(place) } else { workaround::reordered(projections, output) }
+        });
+        (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
     }
 
     /// This answer refused, with nothing traced.

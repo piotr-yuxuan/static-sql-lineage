@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The workarounds of polyglot-sql's faults but those of four rows, which stay in place
-//! until plan 021: a function each, naming its faults, their issues if any and their rows of
-//! `tests/engine.rs`, whose reasons name it back. Each changes nothing where its faults do not
-//! occur and keeps every place; where it cannot be exact, the answer keeps a gap, or the
-//! engine's refusal.
+//! Every workaround of polyglot-sql's faults (R26), a function each, naming its faults,
+//! their issues if any and their rows of `tests/engine.rs`, whose reasons name it back; no
+//! other module holds one. Each changes nothing where its faults do not occur and keeps every
+//! place; where it cannot be exact, the answer keeps a gap, or the engine's refusal.
 
-use polyglot_sql::expressions::{
-    Alias, Expression, Function, Identifier, Literal, Pivot, Select, TableRef, ViewColumn,
-};
+use std::collections::HashSet;
+use std::ops::Range;
+
+use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Join, Literal, Select, TableRef, ViewColumn};
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
-use polyglot_sql::scope::{Scope, walk_in_scope};
+use polyglot_sql::schema::MappingSchema;
+use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::{ProjectionFact, QueryAnalysis, ReferenceConfidence, Token, TokenType, ValidationError};
+use polyglot_sql::{
+    ColumnUseContext, DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token,
+    TokenType, ValidationError, lineage_at_with_schema,
+};
 
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
-use crate::edge::End;
+use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
-use crate::script::blank;
 use crate::write::{
-    Piece, Sql, Step, ctes_in_scope, holds_merged_star, known_by, named, natural, nesting, query_of, relations_of,
-    scope_steps, scopes, source_columns, sources, star_listed,
+    Holder, Key, Piece, Sql, Step, added_columns, ctes_in_scope, expressed, filters, known_by, merges_keys, name,
+    named, natural, nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
@@ -34,14 +37,17 @@ const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIM
 /// lineage, and two faults go, in every dialect: a `/*+ ... */` in an expression or after
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analysed as one projection `*`, which names no column
-/// (row `qualified_star_after_a_comment`). The functions that read select lists, in
-/// `src/write.rs`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on this
-/// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an
-/// `Annotated`, which those functions do not unwrap, since every text whose answer they
-/// give is blanked of comments first. The statement that `sp_executesql` runs keeps its
-/// comments, but is read for its relations and its steps' places only, and its answer reads
-/// it again through `Write::pieces`. Removing this function once a version of polyglot-sql
-/// passes both rows means having those functions unwrap the `Annotated` again.
+/// (row `qualified_star_after_a_comment`). The functions that read select lists, those of
+/// `src/write/naming.rs`, `Reach::paths` of `src/write/reach.rs`, `expressed` of
+/// `src/write.rs`, which reads the items that `Reach::paths` gives it, and `listed_reads`,
+/// `listed_holders`, `star_listed`, `wildcard_arguments`, `traced_in_ctes` and
+/// `strings_aliased`, rest on this function too: polyglot-sql wraps an item after a
+/// comment, a `*` among them, in an `Annotated`, which those functions do not unwrap, since
+/// every text whose answer they give is blanked of comments first. The statement that
+/// `sp_executesql` runs keeps its comments, but is read for its relations and its steps'
+/// places only, and its answer reads it again through `Write::pieces`. Removing this
+/// function once a version of polyglot-sql passes both rows means having those functions
+/// unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     let mut from = 0;
     for token in tokens {
@@ -58,7 +64,7 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// in every dialect, taking that branch for the view's whole query (row
 /// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, their words `words`
 /// and their depths `depths`, as [`crate::write::upper_words`] and
-/// [`crate::write::nestings`] give them, with that branch's `(` and `)` as spaces, where a
+/// [`crate::write::depths`] give them, with that branch's `(` and `)` as spaces, where a
 /// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
 /// parentheses; else as it is, and the view stays refused.
 pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32]) {
@@ -77,7 +83,7 @@ pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], dep
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which
 /// polyglot-sql refuses in a `CREATE` (row `snowflake_grants_and_tags`): `chars`, whose
 /// tokens are `tokens`, their words `words` and their depths `depths`, as
-/// [`crate::write::upper_words`] and [`crate::write::nestings`] give them, with each before
+/// [`crate::write::upper_words`] and [`crate::write::depths`] give them, with each before
 /// the statement's first `AS` outside parentheses as spaces, a tag's list with it; neither
 /// bears on lineage. A CTE named `tag` after that `AS`, and every other dialect's text, are
 /// left as they are.
@@ -383,8 +389,7 @@ pub fn unread_pivots(query: &Expression) -> Vec<Gap> {
         );
         unread_input || listed || no_for
     };
-    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine does not read this PIVOT or UNPIVOT");
-    query.dfs().filter(unread).map(gap).collect()
+    failed(query, unread, "the engine does not read this PIVOT or UNPIVOT")
 }
 
 /// polyglot-sql names the columns of a pivot whose aggregate has an alias otherwise than
@@ -396,8 +401,7 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
         Expression::Pivot(pivot) => pivot.expressions.iter().any(|aggregate| matches!(aggregate, Expression::Alias(_))),
         _ => false,
     };
-    let gap = |_| Gap::of(GapReason::AnalysisFailed, None, "the engine misnames the columns of this PIVOT");
-    query.dfs().filter(misnamed).map(gap).collect()
+    failed(query, misnamed, "the engine misnames the columns of this PIVOT")
 }
 
 /// polyglot-sql's analysis takes a column's name apart by case alone from the column of a
@@ -416,48 +420,29 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     };
     let named: Vec<Name> = query.dfs().filter_map(column).collect();
     let folded = |node: &Expression| {
-        let columns = match node {
-            Expression::Pivot(pivot) => {
-                let Some(columns) = pivoted_columns(pivot, sql) else { return false };
-                columns
-            }
-            Expression::Unpivot(unpivot) => vec![
-                Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
-                Name::of(&unpivot.value_column, &sql.chars, sql.dialect),
-            ],
-            _ => return false,
-        };
+        let columns = added_columns(node, sql).unwrap_or_default();
         columns.iter().flatten().any(|column| named.iter().any(|other| other.apart_by_case(column)))
     };
     let gap = Gap::of(GapReason::AnalysisFailed, None, "the engine takes a name apart by case for a column of a pivot");
     query.dfs().any(folded).then_some(gap).into_iter().collect()
 }
 
-/// The columns that `pivot`, read from `sql`, names by its `IN`, each as
-/// [`Name::of_pivot_value`] names it, where it has one aggregate and one `IN`; none for another
-/// shape.
-fn pivoted_columns(pivot: &Pivot, sql: &Sql) -> Option<Vec<Option<Name>>> {
-    let ([aggregate], [Expression::In(for_in)]) = (&pivot.expressions[..], &pivot.fields[..]) else { return None };
-    let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
-    Some(for_in.expressions.iter().map(of_value).collect())
-}
-
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
 /// its analysis then resolves by folding case, as elsewhere (row
-/// `pivot_columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
-/// relations that a `SELECT` with a pivot or an unpivot among its sources reads, in its scope
-/// or in one that it holds, as the query under a pivot, apart by case alone from a column that
-/// the `SELECT` names, each with that column's name; `Edge::of_reference` gives no edge from
-/// them. A `SELECT` around it, through a CTE or a derived table, needs none: the analysis does
-/// not fold a name there, and `Edge::of_reference` gives a gap. Nor does a subquery that the
-/// `SELECT` holds, for a relation's column (the probe of plan 033, item 34): in its select list
-/// the analysis resolves no column through the pivot, folded or exact, which gets a gap; in a
-/// filter it folds the name to a column that the pivot groups by, which decides every row
-/// already, so that the edge is right and the gap alone is missing. A name apart by case from a
-/// pivot's own column is [`folded_pivot_columns`]'s. Every relation of those scopes is matched,
-/// not only what the pivot reads, so that a column named exactly loses its edges too where
-/// another of them has a column apart from it by case alone: a gap in place of an edge, never a
-/// wrong edge.
+/// `columns_apart_by_case_through_a_pivot`): the ends of `query`, read from `sql`, of the
+/// columns of the relations that a `SELECT` with a pivot or an unpivot among its sources reads,
+/// in its scope or in one that it holds, as the query under a pivot, apart by case alone from a
+/// column that the `SELECT` names, each with that column's name; `Edge::of_reference` gives no
+/// edge from them. A `SELECT` around it, through a CTE or a derived table, needs none: the
+/// analysis does not fold a name there, and `Edge::of_reference` gives a gap. Nor does a
+/// subquery that the `SELECT` holds, for a relation's column (the probe of plan 033, item 34):
+/// in its select list the analysis resolves no column through the pivot, folded or exact, which
+/// gets a gap; in a filter it folds the name to a column that the pivot groups by, which
+/// decides every row already, so that the edge is right and the gap alone is missing. A name
+/// apart by case from a pivot's own column is [`folded_pivot_columns`]'s. Every relation of
+/// those scopes is matched, not only what the pivot reads, so that a column named exactly loses
+/// its edges too where another of them has a column apart from it by case alone: a gap in place
+/// of an edge, never a wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let root = sql.dialect.scope(query);
     let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
@@ -496,7 +481,7 @@ pub fn dropped_through_pivots(
     let mut gaps = Vec::new();
     for expression in query.dfs() {
         let Expression::Pivot(pivot) = expression else { continue };
-        let Some(pivoted) = pivoted_columns(pivot, sql) else { continue };
+        let Some(pivoted) = added_columns(expression, sql) else { continue };
         let lacked = pivot.expressions.iter().flat_map(Expression::dfs).find_map(|item| {
             let Expression::Column(column) = item else { return None };
             let start = column.name.span?.start;
@@ -630,10 +615,7 @@ fn table_function_calls(select: &Select) -> Vec<(String, Option<&Identifier>)> {
 /// of `query` with such a list, so that the write is not traced.
 pub fn listed_tables(query: &Expression) -> Vec<Gap> {
     let listed = |item: &&Expression| matches!(item, Expression::Table(table) if !table.column_aliases.is_empty());
-    let gap = |_| {
-        Gap::of(GapReason::AnalysisFailed, None, "the engine reads a table's columns through its alias's column list")
-    };
-    query.dfs().filter(listed).map(gap).collect()
+    failed(query, listed, "the engine reads a table's columns through its alias's column list")
 }
 
 /// polyglot-sql keeps no place of a derived table of `VALUES` (row `values_step_place`), and a
@@ -707,11 +689,13 @@ pub fn identifier_literals<'a>(query: &'a Expression, sql: &'a Sql) -> impl Iter
 /// A gap, `ambiguous_relation`, for each two of `known`, the known relations that a write
 /// reads, which differ although polyglot-sql's text for one is the other's, as `"s"` and `s`
 /// in Snowflake: its facts name relations without their quotes (row
-/// `snowflake_quoted_relations_apart`). [`RelationName::alike`], the predicate of this its one
-/// caller, goes with it, and its item of Relation's operations.
+/// `snowflake_quoted_relations_apart`). [`RelationName::apart_by_case`], the predicate of this
+/// its one caller, goes with it, and its item of Relation's operations.
 pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item = Gap> + 'a {
     (known.iter().enumerate())
-        .flat_map(|(at, one)| known[at + 1..].iter().filter(|other| one.alike(other)).map(move |other| (one, other)))
+        .flat_map(|(at, one)| {
+            known[at + 1..].iter().filter(|other| one.apart_by_case(other)).map(move |other| (one, other))
+        })
         .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
 }
 
@@ -782,4 +766,385 @@ pub fn view_columns(
 /// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
 pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
     (dialect == Dialect::Tsql).then_some(NormalizationStrategy::CaseInsensitive)
+}
+
+/// polyglot-sql's analysis gives a projection's references without the steps that their
+/// paths cross, those steps' sides or their branches, which its lineage gives, one output
+/// column at a time (rows `inner_using_key`, `filtering_branch` and
+/// `reference_through_a_cte_column`): the engine's lineage of each output column at
+/// `places`, read from `read`, the query that the engine reads, against `schema`; none for
+/// a column whose lineage fails, and for each where `read` is none. `Reach::with_lineage`
+/// asks for it under its condition, which goes with it.
+pub fn lineages<'a>(
+    read: Option<&Expression>,
+    places: impl Iterator<Item = &'a usize>,
+    schema: &MappingSchema,
+    polyglot: DialectType,
+) -> Vec<Option<LineageNode>> {
+    let lineage = |place: &usize| {
+        tracing::trace_span!("lineage_at_with_schema")
+            .in_scope(|| lineage_at_with_schema(*place, read?, Some(schema), Some(polyglot), false).ok())
+    };
+    places.map(lineage).collect()
+}
+
+/// polyglot-sql's lineage gives the second branch of an `INTERSECT` or an `EXCEPT`, which
+/// decides the rows that the first branch gives, as a value of the output column, a copy or
+/// a derive (row `filtering_branch`): rows, for `node`, a step of the lineage, in that
+/// branch; none for any other step. `Reach`'s member `filtering`, the test of `Reach::of`
+/// that sets it, and its part of the condition of `Reach::with_lineage` go with it.
+pub fn filtering_kind(node: &LineageNode) -> Option<Kind> {
+    let filtering = node.set_branch.filter(|branch| branch.ordinal == 1 && branch.operator != SetOperator::Union);
+    filtering.map(|_| Kind::Rows)
+}
+
+/// polyglot-sql's lineage takes the key that an inner join's `USING` or `NATURAL` merges,
+/// the `COALESCE` of its two sides, for a value derived from each, where SQL's named columns
+/// join makes it each side's (row `inner_using_key`): for `item`, an item of a `SELECT`'s
+/// list, the column that it names with each column that it reads bare, and whether an
+/// expression around that column computes the item; for an unqualified `*`, each of
+/// `columns`, the columns of the `SELECT`'s sources, as itself.
+pub fn listed_reads(item: &Expression, columns: &[(Name, Vec<usize>)], sql: &Sql) -> Vec<(Name, Name, bool)> {
+    match item {
+        Expression::Star(star) if star.table.is_none() => {
+            columns.iter().map(|(column, _)| (column.clone(), column.clone(), false)).collect()
+        }
+        Expression::Alias(alias) => {
+            let named = name(item, &sql.chars, sql.dialect);
+            let computed = bare_read(&alias.this, sql).is_none();
+            let read = walk_in_scope(&alias.this, false).filter_map(|node| bare_read(node, sql));
+            read.filter_map(|read| Some((named.clone()?, read, computed))).collect()
+        }
+        column => {
+            let named = name(column, &sql.chars, sql.dialect);
+            named.zip(bare_read(column, sql)).map(|(named, read)| (named, read, false)).into_iter().collect()
+        }
+    }
+}
+
+/// The column that `expression` reads unqualified; none for any other expression.
+fn bare_read(expression: &Expression, sql: &Sql) -> Option<Name> {
+    match expression {
+        Expression::Column(column) if column.table.is_none() => Name::of(&column.name, &sql.chars, sql.dialect),
+        _ => None,
+    }
+}
+
+/// The same fault (row `inner_using_key`): the keys that the joins of `select`, in the scope
+/// at `path`, of the CTE or the derived table `owner`, none for the outermost, merge among
+/// `columns`, the columns of its sources as [`crate::write::joined`] gives them, for each of
+/// `listed`, as [`listed_reads`] gives them, by the column that it reads. `Reach`'s member
+/// `keys`, which `Write::keys` fills, and its part of the condition of `Reach::with_lineage`
+/// go with it.
+pub fn merged_keys(
+    select: &Select,
+    path: &str,
+    owner: Option<&Name>,
+    columns: &[(Name, Vec<usize>)],
+    listed: Vec<(Name, Name, bool)>,
+    sql: &Sql,
+) -> Vec<Key> {
+    let right = |join: &Join| match &join.this {
+        Expression::Table(table) => RelationName::of(table, &sql.chars, sql.dialect, sql.defaults),
+        _ => None,
+    };
+    let placed = !scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs", "branches"].contains(&kind));
+    let mut keys = Vec::new();
+    for (named, read, computed) in listed {
+        let merged = columns.iter().filter(|(column, _)| *column == read).flat_map(|(_, joins)| joins);
+        keys.extend(merged.map(|&at| {
+            let (join, right) = (select.joins[at].kind, right(&select.joins[at]));
+            Key { owner: owner.cloned(), placed, column: named.clone(), read: read.clone(), computed, join, right }
+        }));
+    }
+    keys
+}
+
+/// The same fault (row `inner_using_key`): the keys of `keys` merged into the column of
+/// `node`, a step of the lineage, the lineage's own for `root`: the outermost `SELECT`'s, at
+/// the root, those of the CTE or the derived table that its step names, and those of a
+/// branch or a subquery, which any step may merge; each with both its sides under `node`.
+pub fn merged_at<'k>(node: &LineageNode, root: bool, keys: &'k [Key]) -> Vec<&'k Key> {
+    let step = matches!(node.source_kind, SourceKind::Cte | SourceKind::DerivedTable);
+    let owns = |key: &&Key| match &key.owner {
+        _ if !key.placed => true,
+        None => root,
+        Some(owner) => step && owner.reported_as(&node.source_name),
+    };
+    // A key that the lineage gives one side of, as an outer join's, is that side's column.
+    let both = |key: &&Key| node.downstream.iter().filter(|next| key.read.reported_as(&stands(next))).count() > 1;
+    keys.iter().filter(owns).filter(|key| key.column.reported_as(&node.name)).filter(both).collect()
+}
+
+/// The same fault (row `inner_using_key`): the kinds of the left and the right sides of the
+/// one key of `merged`, as [`merged_at`] gives them for `node`, with the key; none for no
+/// key, and none at all where the lineage does not tell the sides, nor which step is the
+/// merge of a key in a branch or a subquery.
+pub fn sides_of<'k>(node: &LineageNode, merged: &[&'k Key]) -> Option<Option<((Kind, Kind), &'k Key)>> {
+    let names = |key: &Key, right: &RelationName| {
+        let sides = node.downstream.iter().filter(|next| key.read.reported_as(&stands(next)));
+        sides.filter(|next| right.reported_as(&next.source_name)).count()
+    };
+    match merged {
+        [] => Some(None),
+        [key @ Key { placed: true, right: Some(right), .. }] if names(key, right) == 1 => {
+            Some(Some((Kind::sides(key.join)?, *key)))
+        }
+        _ => None,
+    }
+}
+
+/// The same fault (row `inner_using_key`): the kind of the steps' own expressions down to
+/// a step whose own is `expression`, from `own`, theirs above it, by `sides`, as
+/// [`sides_of`] gives them for the step: a merge's own expression holds its `COALESCE`,
+/// which its sides' kinds replace; an expression around the key derives.
+pub fn own_kind(sides: Option<((Kind, Kind), &Key)>, own: Kind, expression: &Expression) -> Kind {
+    sides.map_or(own.max(expressed(expression)), |(_, key)| if key.computed { own.max(Kind::Derive) } else { own })
+}
+
+/// The same fault (row `inner_using_key`): the kind of the side of a merge, whose `sides`
+/// [`sides_of`] gives, that `next`, a step under it, stands for, a merge's sides being the
+/// steps that stand for its key: the right's where `next` is of the relation or the CTE
+/// that the join joins; none where `next` stands for no side.
+pub fn side_kind(sides: Option<((Kind, Kind), &Key)>, next: &LineageNode) -> Option<Kind> {
+    let ((left, right), key) = sides.filter(|(_, key)| key.read.reported_as(&stands(next)))?;
+    match &key.right {
+        Some(joined) if joined.reported_as(&next.source_name) => Some(right),
+        _ => Some(left),
+    }
+}
+
+/// The column that `next`, a step of the lineage, stands for: a leaf's, or that of a CTE or
+/// a derived table.
+fn stands(next: &LineageNode) -> String {
+    match &next.expression {
+        Expression::Column(column) => column.name.name.clone(),
+        _ => next.name.clone(),
+    }
+}
+
+/// The faults of rows `inner_using_key` and `filtering_branch`, as [`listed_reads`] and
+/// [`filtering_kind`] state them: the kind with which a projection's reference of `kind`
+/// reaches the output column whose lineage [`lineages`] gives as `step`, from the steps
+/// that `leaf` tells, those of the reference's parent. A path down to such a step gives the
+/// last, in [`Kind`]'s order, of the reference's kind and the kinds of what it crosses:
+/// rows through a filtering branch, as [`filtering_kind`] gives them, and the side of a
+/// merge of `keys`, as [`merged_at`], [`sides_of`] and [`side_kind`] give it; the
+/// reference's kind is `kind`, or, past a merge, that of the steps' own expressions, as
+/// [`own_kind`] gives it. Where several paths reach such a step, the first of their kinds
+/// in [`Kind`]'s order; `kind` where none does; none where the lineage does not tell a
+/// merge's sides. It goes with the last of the two rows that a version of polyglot-sql
+/// passes: the plan that removes that row's workarounds removes it, and `Reach::kind`,
+/// which calls it, then gives `kind`.
+pub fn lineage_kind(step: &LineageNode, keys: &[Key], kind: Kind, leaf: impl Fn(&LineageNode) -> bool) -> Option<Kind> {
+    // Each step with the kind that its path gives, if any, the kind of the steps' own
+    // expressions down to it, and whether the path crosses a merge.
+    let mut pending = vec![(step, None, Kind::Copy, false, true)];
+    let mut reached = Vec::new();
+    while let Some((node, through, own, crossed, root)) = pending.pop() {
+        let through = through.max(filtering_kind(node));
+        let merged = merged_at(node, root, keys);
+        let sides = sides_of(node, &merged)?;
+        let own = own_kind(sides, own, &node.expression);
+        if leaf(node) {
+            let reference = if crossed { own } else { kind };
+            reached.push(through.map_or(reference, |through| through.max(reference)));
+        }
+        pending.extend(node.downstream.iter().map(|next| {
+            let side = side_kind(sides, next);
+            (next, through.max(side), own, crossed || side.is_some(), false)
+        }));
+    }
+    Some(reached.into_iter().min().unwrap_or(kind))
+}
+
+/// polyglot-sql gives a use in a subquery the context of its own clause and the path of its
+/// scope, not the clause of the `SELECT` that holds the subquery, which decides the output
+/// columns that the use reaches (row `holding_clause`): whether the scope at `path` among
+/// `all` is, or is in, the branch that filters an `INTERSECT` or an `EXCEPT`, whose select
+/// list decides rows.
+pub fn in_filtering_branch(all: &[(String, &Scope, Option<Name>)], path: &str) -> bool {
+    let set = |prefix: &str, at| all.iter().any(|(parent, scope, _)| parent == prefix && filters(scope, at));
+    scope_steps(path).any(|(prefix, kind, at)| kind == "branches" && set(prefix, at))
+}
+
+/// The same fault (row `holding_clause`): each item of `select`'s list with its holder: the
+/// output column at its place or, in the CTE or the derived table `owner`, the column that
+/// the list names there; a set operation's filter where `filtering`, as
+/// [`in_filtering_branch`] tells it; none after a `*`, where its place would count the `*`
+/// as one.
+pub fn listed_holders<'a>(
+    select: &'a Select,
+    owner: Option<&'a Name>,
+    filtering: bool,
+    sql: &'a Sql,
+) -> impl Iterator<Item = (Option<Holder>, &'a Expression)> + 'a {
+    let star = select.expressions.iter().position(|expression| matches!(expression, Expression::Star(_)));
+    select.expressions.iter().enumerate().map(move |(at, expression)| {
+        if filtering {
+            return (Some(Holder::Clause(ColumnUseContext::SetOperationFilter)), expression);
+        }
+        let holder = owner.map_or(Some(Holder::Output(at)), |owner| {
+            Some(Holder::Column(owner.clone(), name(expression, &sql.chars, sql.dialect)?))
+        });
+        (holder.filter(|_| star.is_none_or(|star| at < star)), expression)
+    })
+}
+
+/// The same fault (row `holding_clause`): the clauses of `select` after its list, up to its
+/// `GROUP BY`, each expression with its holder, in the order of polyglot-sql's
+/// `collect_subqueries`: its joins' conditions, its `WHERE`, its `GROUP BY`'s keys. That
+/// order falls in two at grouping: these are the clauses before aggregation, and
+/// [`later_clause_holders`] gives those after it.
+pub fn clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, &Expression)> {
+    let clause = |context| Some(Holder::Clause(context));
+    let ons = select.joins.iter().flat_map(|join| join.on.iter().chain(&join.match_condition));
+    let groups = select.group_by.iter().flat_map(|group| &group.expressions);
+    (ons.map(move |on| (clause(ColumnUseContext::Join), on)))
+        .chain(select.where_clause.iter().map(move |filter| (clause(ColumnUseContext::Filter), &filter.this)))
+        .chain(groups.map(move |key| (clause(ColumnUseContext::Group), key)))
+}
+
+/// The same fault (row `holding_clause`): the clauses of `select` after its `GROUP BY`, each
+/// expression with its holder, in the order of polyglot-sql's `collect_subqueries`: its
+/// `HAVING`, its `QUALIFY`, its `ORDER BY`'s keys. That order falls in two at grouping:
+/// these are the clauses after aggregation, and [`clause_holders`] gives those before it.
+pub fn later_clause_holders(select: &Select) -> impl Iterator<Item = (Option<Holder>, &Expression)> {
+    let clause = |context| Some(Holder::Clause(context));
+    let orders = select.order_by.iter().flat_map(|order| order.expressions.iter().map(|key| &key.this));
+    (select.having.iter().map(move |having| (clause(ColumnUseContext::Having), &having.this)))
+        .chain(select.qualify.iter().map(move |qualify| (clause(ColumnUseContext::Qualify), &qualify.this)))
+        .chain(orders.map(move |key| (clause(ColumnUseContext::Order), key)))
+}
+
+/// The same fault (row `holding_clause`): each subquery that `clause` holds, once, with
+/// `holder`, as polyglot-sql's `collect_subqueries` finds them by `walk_in_scope`: a
+/// `Subquery` with no alias, the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL`.
+pub fn subqueries_held(holder: Option<Holder>, clause: &Expression) -> Vec<(Option<Holder>, &Expression)> {
+    let mut seen = HashSet::new();
+    let held = walk_in_scope(clause, false).filter_map(|node| {
+        let query = match node {
+            Expression::Subquery(subquery) if subquery.alias.is_none() => &subquery.this,
+            Expression::Exists(exists) => &exists.this,
+            Expression::In(in_) => in_.query.as_ref()?,
+            Expression::Any(quantified) | Expression::All(quantified) => &quantified.subquery,
+            _ => return None,
+        };
+        Some((holder.clone(), query))
+    });
+    held.filter(|(_, query)| seen.insert(*query as *const Expression)).collect()
+}
+
+/// The same fault (row `holding_clause`): each subquery of the scope at `path` among `all`,
+/// by its path, with its holder in `held`, the subqueries of that scope's `SELECT` in
+/// polyglot-sql's order, as [`subqueries_held`] gives them; none for one that the engine
+/// numbers otherwise.
+pub fn holders_at(
+    all: &[(String, &Scope, Option<Name>)],
+    path: &str,
+    held: &[(Option<Holder>, &Expression)],
+) -> Vec<(String, Option<Holder>)> {
+    let found = all.iter().filter_map(|(subquery, Scope { expression, .. }, _)| {
+        let (parent, kind, at) = scope_steps(subquery).last()?;
+        let holder = held.get(at).and_then(|(holder, query)| holder.clone().filter(|_| *query == expression));
+        ((parent, kind) == (path, "subqueries")).then(|| (subquery.clone(), holder))
+    });
+    found.collect()
+}
+
+/// polyglot-sql refuses a T-SQL declaration, a `CREATE TABLE` with no `AS` outside
+/// parentheses, that holds a storage clause, though none bears on lineage (row
+/// `tsql_storage_clauses`): in T-SQL, where `tokens`, their words `words` and their depths
+/// `depths`, as [`crate::write::upper_words`] and [`crate::write::depths`] give them, are
+/// such a declaration's, the place of the `)` of its column list, its first parentheses;
+/// none otherwise.
+pub fn declared_list(tokens: &[Token], words: &[&str], depths: &[i32], dialect: Dialect) -> Option<usize> {
+    let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
+    let declaration = dialect == Dialect::Tsql
+        && first == [TokenType::Create, TokenType::Table]
+        && !words.iter().zip(depths).any(|(word, depth)| *depth == 0 && *word == "AS");
+    let list =
+        tokens.iter().zip(depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
+    list.filter(|_| declaration)
+}
+
+/// The same fault (row `tsql_storage_clauses`): `chars`, whose tokens are `tokens`, their
+/// words `words` and their depths `depths`, as [`crate::write::upper_words`] and
+/// [`crate::write::depths`] give them, with `SPARSE` and `FILESTREAM` after a column's
+/// first token, in the column list that ends at `list`, as [`declared_list`] places it, as
+/// spaces.
+pub fn without_sparse_or_filestream(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], list: usize) {
+    let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
+    for (at, token) in tokens.iter().enumerate().take(list) {
+        let attribute = depths[at] > 0 && ["SPARSE", "FILESTREAM"].contains(&words[at]);
+        if attribute && !opens(&tokens[at - 1]) {
+            blank(chars, token.span.start..token.span.end);
+        }
+    }
+}
+
+/// The same fault (row `tsql_storage_clauses`): `chars`, whose tokens are `tokens`, their
+/// words `words` and their depths `depths`, as [`crate::write::upper_words`] and
+/// [`crate::write::depths`] give them, with every token after the column list that ends
+/// at `list`, as [`declared_list`] places it, from its first storage clause outside
+/// parentheses on, as spaces: `FILESTREAM_ON` with its filegroup, `WITH` with its options,
+/// and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY` or
+/// `Date`, but not `ON` before a quoted name, an identifier or a partition scheme, which
+/// polyglot-sql reads.
+pub fn without_storage_clauses(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32], list: usize) {
+    let mut blanked = false;
+    for (at, token) in tokens.iter().enumerate().skip(list + 1) {
+        let word = words[at];
+        let keyword = word == "ON"
+            && !words.get(at + 1).copied().is_none_or(str::is_empty)
+            && tokens[at + 1].token_type != TokenType::Var;
+        blanked |= depths[at] == 0 && (keyword || ["FILESTREAM_ON", "WITH"].contains(&word));
+        if blanked {
+            blank(chars, token.span.start..token.span.end);
+        }
+    }
+}
+
+/// polyglot-sql's references name no column of the steps that their paths cross, so that a
+/// use in a subquery of a CTE's or a derived table's select list says nothing of the output
+/// columns that read that column (row `reference_through_a_cte_column`): the places, below
+/// `outputs`, of the output columns whose lineage in `lineage`, as [`lineages`] gives it,
+/// passes through `column` of `source`, that CTE or derived table; none where a lineage is
+/// not given. The part `held` of the condition of `Reach::with_lineage` goes with it.
+pub fn passing_through(
+    lineage: &[Option<LineageNode>],
+    outputs: usize,
+    source: &Name,
+    column: &Name,
+) -> Option<Vec<usize>> {
+    let passes = |place: usize| {
+        let mut nodes = lineage.get(place)?.as_ref()?.walk();
+        Some(nodes.any(|node| source.reported_as(&node.source_name) && column.reported_as(&node.name)).then_some(place))
+    };
+    let places = (0..outputs).map(passes).collect::<Option<Vec<_>>>();
+    places.map(|places| places.into_iter().flatten().collect())
+}
+
+/// Whether the select list of `select` holds a `*`, qualified or not.
+fn star_listed(select: &Select) -> bool {
+    select.expressions.iter().any(|item| matches!(item, Expression::Star(_)))
+}
+
+/// Whether a `SELECT` of `query`, at any level, holds a `*` over a join that merges keys.
+fn holds_merged_star(query: &Expression) -> bool {
+    query
+        .dfs()
+        .filter_map(Expression::as_select)
+        .any(|select| select.joins.iter().any(merges_keys) && star_listed(select))
+}
+
+/// The characters of `span` in `chars` as spaces, but its newlines, so that every place
+/// stays.
+fn blank(chars: &mut [char], span: Range<usize>) {
+    chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
+}
+
+/// A gap, `analysis_failed`, with `detail`, for each expression of `query` that `found` finds.
+fn failed(query: &Expression, found: impl Fn(&&Expression) -> bool, detail: &str) -> Vec<Gap> {
+    query.dfs().filter(found).map(|_| Gap::of(GapReason::AnalysisFailed, None, detail)).collect()
 }

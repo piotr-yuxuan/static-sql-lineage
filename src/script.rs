@@ -2,7 +2,6 @@
 //! A script: a file of SQL statements, read in order as SQL Server's tools, Snowflake and
 //! DuckDB write them, and what its reader finds in it.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
 
@@ -12,9 +11,9 @@ use serde::Serialize;
 
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::relation::{Defaults, Name, RelationName, listing, one_line};
+use crate::relation::{Defaults, Name, RelationName, listing, one_line, unrepeated};
 use crate::workaround;
-use crate::write::{Place, Reach, Sql, Write, nesting, nestings, upper_words, word};
+use crate::write::{Place, Reach, Sql, Write, depths, nesting, upper_words, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -322,9 +321,7 @@ impl Script {
                     Some(Reach::of(&Sql::of(&piece, &Catalog::default(), dialect, &defaults), &query, tree))
                 })
                 .collect();
-            let mut seen = HashSet::new();
-            let reads = reaches.iter().flat_map(|reach| &reach.relations);
-            let reads = reads.filter(|relation| seen.insert(*relation)).cloned().collect();
+            let reads = unrepeated(reaches.iter().flat_map(|reach| &reach.relations)).cloned().collect();
             let steps =
                 (reaches.iter().filter(|_| self.steps)).flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
             let steps = steps.map(|offset| (offset, at(offset).to_string()));
@@ -398,50 +395,20 @@ impl Script {
 }
 
 /// The parse of `text`, a statement, under `dialect`, read as [`workaround::unparenthesised`]
-/// and [`workaround::without_grants_and_tags`] read it. In T-SQL, a declaration, a
-/// `CREATE TABLE` with no `AS` outside parentheses, is read with its storage clauses, which
-/// never bear on lineage, replaced by spaces: in its column list, its first parentheses,
-/// `SPARSE` and `FILESTREAM` after a column's first token; after it, outside parentheses,
-/// `FILESTREAM_ON` with its filegroup, `WITH` with its options and `ON` before a bare word
-/// that polyglot-sql takes for a keyword, as `PRIMARY` or `Date`, each with what follows it,
-/// but not `ON` before a quoted name, an identifier or a partition scheme, which
-/// polyglot-sql reads.
-/// Words in strings and quoted names are no clauses' words; comments, newlines and every
-/// place are kept.
+/// and [`workaround::without_grants_and_tags`] read it, and, in a T-SQL declaration that
+/// [`workaround::declared_list`] finds, as [`workaround::without_sparse_or_filestream`] and
+/// [`workaround::without_storage_clauses`] read it. Words in strings and quoted names are no
+/// clauses' words; comments, newlines and every place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
     let tokens = dialect.tokens(text).unwrap_or_default();
-    let (upper, depths) = (upper_words(&tokens), nestings(&tokens));
+    let (upper, depths) = (upper_words(&tokens), depths(&tokens));
     let words: Vec<&str> = upper.iter().map(String::as_str).collect();
-    let first: Vec<TokenType> = tokens.iter().take(2).map(|token| token.token_type).collect();
-    let declaration = dialect == Dialect::Tsql
-        && first == [TokenType::Create, TokenType::Table]
-        && !words.iter().zip(&depths).any(|(word, depth)| *depth == 0 && *word == "AS");
-    let list =
-        tokens.iter().zip(&depths).position(|(token, depth)| *depth == 0 && token.token_type == TokenType::RParen);
     let mut chars: Vec<char> = text.chars().collect();
     workaround::unparenthesised(&mut chars, &tokens, &words, &depths);
     workaround::without_grants_and_tags(&mut chars, &tokens, &words, &depths, dialect);
-    let Some(list) = list.filter(|_| declaration) else {
-        return parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot());
-    };
-    let opens = |token: &Token| [TokenType::LParen, TokenType::Comma].contains(&token.token_type);
-    let mut blanked = false;
-    for (at, token) in tokens.iter().enumerate() {
-        let word = words[at];
-        let keyword = word == "ON"
-            && !words.get(at + 1).copied().is_none_or(str::is_empty)
-            && tokens[at + 1].token_type != TokenType::Var;
-        blanked |= at > list && depths[at] == 0 && (keyword || ["FILESTREAM_ON", "WITH"].contains(&word));
-        let attribute = depths[at] > 0 && ["SPARSE", "FILESTREAM"].contains(&word);
-        if (at < list && attribute && !opens(&tokens[at - 1])) || (at > list && blanked) {
-            blank(&mut chars, token.span.start..token.span.end);
-        }
+    if let Some(list) = workaround::declared_list(&tokens, &words, &depths, dialect) {
+        workaround::without_sparse_or_filestream(&mut chars, &tokens, &words, &depths, list);
+        workaround::without_storage_clauses(&mut chars, &tokens, &words, &depths, list);
     }
     parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
-}
-
-/// The characters of `span` in `chars` as spaces, but its newlines, so that every place
-/// stays.
-pub fn blank(chars: &mut [char], span: Range<usize>) {
-    chars[span].iter_mut().filter(|char| **char != '\n').for_each(|char| *char = ' ');
 }

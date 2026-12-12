@@ -48,9 +48,9 @@ Reuses: <operations and types at the base that the steps call or extend>
   without one, from the dialect's documented behaviour that its comment states, never
   from the engine's output nor from `docs/concepts.md`. A row is ignored while the
   engine of our build fails it, its reason saying where the fault is handled: a function
-  of `src/workaround.rs`, the code's general rule, the code in place, a patch on the
-  fork, or nowhere yet; it is active once it passes, and a version that passes it
-  removes its workaround or patch, a mismatch going to the plan's notes.
+  of `src/workaround.rs`, the code's general rule, as the gap that any unknown gives, a
+  patch on the fork, or nowhere yet; it is active once it passes, and a version that
+  passes it removes its workaround or patch, a mismatch going to the plan's notes.
 - The diagrams in `docs/diagrams/` are derived from `docs/concepts.md` and
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.
@@ -163,11 +163,14 @@ docs/performance.md  how the binary's time and memory are measured, and the limi
 docs/work/           plans and their notes, not tracked
 src/                 one module per home of `docs/concepts.md`: relation, write, edge,
                      answer, catalog, request, dialect, describe, script (files read
-                     as scripts), graph (the migration order), command (the command
-                     line and what it prints)
-src/workaround.rs    the workarounds of polyglot-sql's faults, a function each, naming
-                     its faults, their issues if any and their rows of tests/engine.rs;
-                     those of four rows stay in place until plan 021
+                     as scripts), graph (the migration order), lineage (the lineage
+                     and its walks), command (the command line and what it prints);
+                     a module that grows large holds its parts in a folder of its
+                     name, as write's: where a write's clauses reach, and the columns
+                     that a query names through the engine's scopes
+src/workaround.rs    every workaround of polyglot-sql's faults (R26), a function each,
+                     naming its faults, their issues if any and their rows of
+                     tests/engine.rs; no other module holds one
 tests/concepts.rs    the concept check
 tests/engine.rs      the engine's suite: one row per fault of polyglot-sql that bears on
                      the answers, filed or not, calling the engine, never the binary

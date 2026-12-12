@@ -6,7 +6,7 @@
 
 use std::process::Output;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::scenarios::DECLARED;
 use super::{assert_refused, assert_usage_error, command, lacks, lines, printed_json, read, stdout, traced, walked};
@@ -386,26 +386,30 @@ fn view(line: usize) -> String {
     format!("{LINEAGE}/3-views.sql:{line}:1")
 }
 
+/// An end of a walk's edge, as `docs/protocol.md` gives it.
+fn end(relation: &str, column: &str) -> Value {
+    json!({"relation": relation, "column": column})
+}
+
+/// A walk's edge, as `docs/protocol.md` gives it.
+fn edge(parent: Value, child: Value, kind: &str, writes: &[String], depth: usize) -> Value {
+    json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
+}
+
 #[test]
 fn trace_unites_the_edges_of_several_writes() {
     // The first load copies `Amount`, the second derives it: one edge, a copy, of both (R12).
     let found = traced("trace", "tsql", "dbo.Fact.Amount", &[LINEAGE]);
-    let edge = json!({
-        "parent": {"relation": "dbo.Stage", "column": "Amount"},
-        "child": {"relation": "dbo.Fact", "column": "[Amount]"},
-        "kind": "copy",
-        "writes": [load(1), load(2)],
-        "depth": 1,
-    });
-    assert_eq!(found["edges"][0], edge);
+    let copy = edge(end("dbo.Stage", "Amount"), end("dbo.Fact", "[Amount]"), "copy", &[load(1), load(2)], 1);
+    assert_eq!(found["edges"][0], copy);
 }
 
 #[test]
 fn trace_meets_a_declaration_spelled_otherwise() {
     // The view reads `[dbo].[Fact]`, as declared; the loads write `dbo.Fact`: one relation.
     let found = traced("trace", "tsql", "dbo.vBase.Total", &[LINEAGE]);
-    assert_eq!(found["edges"][0]["parent"], json!({"relation": "[dbo].[Fact]", "column": "[Amount]"}));
-    assert_eq!(found["edges"][1]["child"], json!({"relation": "dbo.Fact", "column": "[Amount]"}));
+    assert_eq!(found["edges"][0]["parent"], end("[dbo].[Fact]", "[Amount]"));
+    assert_eq!(found["edges"][1]["child"], end("dbo.Fact", "[Amount]"));
     assert_eq!(found["edges"][1]["depth"], 2);
 }
 
@@ -540,23 +544,16 @@ fn outline_places_clauses_inside_an_existence_check() {
 #[test]
 fn commands_give_json_on_request() {
     let json = |arguments: &[&str]| printed_json(&[arguments, &["--json", LINEAGE]].concat());
-    let end = |relation: &str, column: &str| json!({"relation": relation, "column": column});
     let trace = json(&["trace", "--dialect", "tsql", "dbo.vTop.Total"]);
     assert_eq!(trace["column"], end("dbo.vTop", "Total"));
-    let first = json!({
-        "parent": end("dbo.vBase", "Total"),
-        "child": end("dbo.vTop", "Total"),
-        "kind": "copy",
-        "writes": [view(1)],
-        "depth": 1,
-    });
+    let first = edge(end("dbo.vBase", "Total"), end("dbo.vTop", "Total"), "copy", &[view(1)], 1);
     assert_eq!(trace["edges"][0], first);
     assert_eq!(trace["edges"].as_array().map(Vec::len), Some(4));
     assert_eq!((&trace["gaps"], &trace["cycles"]), (&json!([]), &json!([])));
     assert_eq!(trace["refusals"], json!([{"write": load(4), "reason": "invalid"}]));
     let uses = json(&["uses", "--dialect", "tsql", "dbo.vOther.Id"]);
     // The join's condition decides the rows of `Total`; `Id` is selected.
-    let both = |column: &str, kind: &str| json!({"parent": end("dbo.vOther", "Id"), "child": end("dbo.vBoth", column), "kind": kind, "writes": [view(7)], "depth": 1});
+    let both = |column: &str, kind: &str| edge(end("dbo.vOther", "Id"), end("dbo.vBoth", column), kind, &[view(7)], 1);
     assert_eq!(uses["edges"], json!([both("Total", "rows"), both("Id", "copy")]));
     let gap = json!({"write": view(5), "reason": "unknown_relation", "relation": "dbo.Missing", "column": null});
     assert_eq!(json(&["trace", "--dialect", "tsql", "dbo.vOther.Id"])["gaps"], json!([gap]));
@@ -681,10 +678,9 @@ fn lineage_json_is_a_walk_from_every_child() {
     // meets either, since no edge reaches `t.nope` or `r`.
     let path = "tests/scripts/snowflake/09-lineage.sql";
     let walk = printed_json(&["lineage", "--dialect", "snowflake", "--json", path]);
-    let end = |relation: &str, column: &str| json!({"relation": relation, "column": column});
     let (t, r) = (format!("{path}:2:1"), format!("{path}:3:1"));
-    let edge = json!({"parent": end("s", "a"), "child": end("t", "a"), "kind": "copy", "writes": [&t], "depth": 1});
-    assert_eq!((&walk["column"], &walk["edges"]), (&json!(null), &json!([edge])));
+    let copy = edge(end("s", "a"), end("t", "a"), "copy", std::slice::from_ref(&t), 1);
+    assert_eq!((&walk["column"], &walk["edges"]), (&json!(null), &json!([copy])));
     assert_eq!(
         walk["gaps"],
         json!([{"write": t, "reason": "unresolved_reference", "relation": null, "column": "nope"}])

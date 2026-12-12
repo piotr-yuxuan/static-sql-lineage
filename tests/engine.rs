@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::{Expression, Identifier};
 use polyglot_sql::optimizer::normalize_identifiers::{get_normalization_strategy, normalize_identifier};
-use polyglot_sql::scope::{SourceKind, build_scope, build_scope_for_dialect};
+use polyglot_sql::scope::{SourceKind, build_scope_for_dialect};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::{
     SchemaValidationOptions, mapping_schema_from_validation_schema_with_dialect, validate_with_schema,
@@ -90,6 +90,23 @@ fn named<'a>(references: impl Iterator<Item = &'a ColumnReferenceFact>) -> Vec<S
 /// Each use as the issues print it, `Context: expression`, the expression in lower case.
 fn uses(analysis: &QueryAnalysis) -> Vec<String> {
     analysis.column_uses.iter().map(|u| format!("{:?}: {}", u.context, u.expression_sql.to_lowercase())).collect()
+}
+
+/// Whether the first item of the select list of `sql`, a T-SQL `SELECT`, is an alias named
+/// `total`.
+fn aliased_total(sql: &str) -> bool {
+    let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
+    matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total")
+}
+
+/// Asserts that the first output column of `sql`, a T-SQL query of the CTE `c` over `s.t`,
+/// reads `s.t.k`, and that it and every use resolve each reference.
+#[track_caller]
+fn assert_read_once_from_the_cte(sql: &str) {
+    let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
+    let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
+    assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
+    assert_eq!(upstream(&found, 0), ["s.t.k"]);
 }
 
 cases! {
@@ -263,8 +280,7 @@ cases! {
         assert_eq!(scope.sources.get("C").map(|c| &c.kind), Some(&SourceKind::Table));
     };
     polyglot_577: for sql in ["select total = a from t", "select total = a + 1 from t"] {
-        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
-        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
+        assert!(aliased_total(sql), "{sql}");
     };
     polyglot_578: for sql in [
         "insert t (k, a) select k, x from u",
@@ -361,13 +377,15 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
-    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
-    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
-    // statement that `sp_executesql` runs keeps its comments, but is read for its relations
-    // and its steps' places only, and its answer reads it again through `Write::pieces`.
-    // Removing `uncommented` once a version of polyglot-sql passes this row means having those
-    // functions unwrap the `Annotated` again.
+    // The functions that read select lists, those of `src/write/naming.rs`, `Reach::paths` of
+    // `src/write/reach.rs`, `expressed` of `src/write.rs`, which reads the items that
+    // `Reach::paths` gives it, and `listed_reads`, `listed_holders`, `star_listed`,
+    // `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on `uncommented`,
+    // which leaves them no `Annotated`, polyglot-sql's wrapping of an item after a comment, a
+    // `*` among them; the statement that `sp_executesql` runs keeps its comments, but is read
+    // for its relations and its steps' places only, and its answer reads it again through
+    // `Write::pieces`. Removing `uncommented` once a version of polyglot-sql passes this row
+    // means having those functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     hint_in_an_expression: for dialect in ALL {
         for sql in ["select a /*+ x */ from s.t", "select a + /*+ x */ k as c from s.t"] {
@@ -375,13 +393,15 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, in `src/write.rs`, `wildcard_arguments`,
-    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
-    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
-    // statement that `sp_executesql` runs keeps its comments, but is read for its relations
-    // and its steps' places only, and its answer reads it again through `Write::pieces`.
-    // Removing `uncommented` once a version of polyglot-sql passes this row means having those
-    // functions unwrap the `Annotated` again.
+    // The functions that read select lists, those of `src/write/naming.rs`, `Reach::paths` of
+    // `src/write/reach.rs`, `expressed` of `src/write.rs`, which reads the items that
+    // `Reach::paths` gives it, and `listed_reads`, `listed_holders`, `star_listed`,
+    // `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on `uncommented`,
+    // which leaves them no `Annotated`, polyglot-sql's wrapping of an item after a comment, a
+    // `*` among them; the statement that `sp_executesql` runs keeps its comments, but is read
+    // for its relations and its steps' places only, and its answer reads it again through
+    // `Write::pieces`. Removing `uncommented` once a version of polyglot-sql passes this row
+    // means having those functions unwrap the `Annotated` again.
     #[ignore = "src/workaround.rs uncommented"]
     qualified_star_after_a_comment: for dialect in ALL {
         for comment in ["-- all", "/* all */"] {
@@ -442,7 +462,7 @@ cases! {
     };
     // An inner join's `USING` key is equal on both sides, so its value is each side's
     // (SQL's <named columns join>, the `COALESCE` of equal values).
-    #[ignore = "src/write.rs Write::keys, Reach::kind, Reach::with_lineage"]
+    #[ignore = "src/workaround.rs listed_reads, merged_keys, merged_at, sides_of, own_kind, side_kind, lineage_kind, lineages"]
     inner_using_key: {
         let found = analysis(Snowflake, TU, "select k from s.t join s.u using (k)");
         assert_eq!(upstream(&found, 0), ["s.t.k", "s.u.k"]);
@@ -450,7 +470,7 @@ cases! {
     };
     // `s.u.a` decides which rows of `s.t` the outer `WHERE` keeps, through its subquery: a use
     // of that `WHERE`, in the outermost scope, reads it.
-    #[ignore = "src/write.rs Write::holders"]
+    #[ignore = "src/workaround.rs in_filtering_branch, listed_holders, clause_holders, later_clause_holders, subqueries_held, holders_at"]
     holding_clause: {
         let sql = "select k from s.t where k in (select x from s.u where s.u.a > 0)";
         let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
@@ -458,9 +478,22 @@ cases! {
         assert!(named(top.flat_map(|u| &u.references).map(|r| &r.reference)).contains(&"s.u.a".into()));
     };
     // `EXCEPT` gives its first branch's rows that the second lacks: its values are the first's.
-    #[ignore = "src/write.rs Reach::kind, Reach::with_lineage"]
+    #[ignore = "src/workaround.rs filtering_kind, lineage_kind, lineages"]
     filtering_branch: assert_eq!(
         upstream(&analysis(Snowflake, TU, "select k from s.t except select k from s.u"), 0), ["s.t.k"]);
+    // A scalar subquery gives one value (Snowflake's Working with Subqueries), here `MAX(x)`
+    // over the rows of `s.u`, the CTE's column `m`; the main query reads a CTE's columns by
+    // name (Snowflake's WITH), the outermost `m` reading `c`'s `m`, as the SQL text spells
+    // them. So `m` reads `s.u.x`, and its reference names `c`'s column `m`, which its path
+    // crosses, read through the fact's `Debug` text, in either spelling.
+    #[ignore = "src/workaround.rs passing_through, lineages"]
+    reference_through_a_cte_column: {
+        let sql = "with c as (select k, (select max(x) from s.u where s.u.a > 0) as m from s.t) select m from c";
+        let found = analysis(Snowflake, &[("s.t", &["k"]), ("s.u", &["x", "a"])], sql);
+        assert_eq!(upstream(&found, 0), ["s.u.x"]);
+        let text = format!("{:?}", found.projections[0].upstream[0]).to_lowercase();
+        assert!(text.contains("\"c.m\"") || text.contains("\"c\"") && text.contains("\"m\""), "{text}");
+    };
     // A quoted item of a view's column list names that exact case, quoted, at its place, 15.
     #[ignore = "src/workaround.rs view_columns"]
     view_column_list: {
@@ -470,7 +503,8 @@ cases! {
     // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and 28.
     #[ignore = "src/workaround.rs identifier_literals"]
     snowflake_identifier_literal: {
-        let scope = build_scope(&parse_one("select k from identifier('s.t')", Snowflake).expect("it parses"));
+        let sql = "select k from identifier('s.t')";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(["start: 26,", "start: 28,"].iter().all(|place| format!("{:?}", scope.sources).contains(place)));
     };
     // `été` names the CTE `[Été]`, as T-SQL compares names, ignoring case.
@@ -580,12 +614,19 @@ cases! {
         assert_eq!(checked(Redshift, &[("s.t", &["k", "items SUPER"])], sql), [""; 0]);
     };
     // Snowflake reads an unquoted name in upper case: `amount` names no column of a pivot of
-    // `s.t`, whose one such column is `"Amount"`, nor of one of a query of it; nor does `"x1"`
-    // name the column `X1` of `'x' as x1`, nor `"v"` an unpivot's value column `V`.
-    #[ignore = "src/workaround.rs folded_through_pivots, folded_pivot_columns"]
-    pivot_columns_apart_by_case: for sql in [
+    // `s.t`, whose one such column is `"Amount"`, nor of one of a query of it.
+    #[ignore = "src/workaround.rs folded_through_pivots"]
+    columns_apart_by_case_through_a_pivot: for sql in [
         "select p.amount from s.t pivot (sum(k) for b in ('x')) as p",
         "select p.amount from (select k, b, \"Amount\" from s.t) pivot (sum(k) for b in ('x')) as p",
+    ] {
+        let found = analysis(Snowflake, &[("s.t", &["k", "b", "\"Amount\""])], sql).projections.remove(0).upstream;
+        assert!(found.iter().all(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
+    };
+    // Snowflake reads an unquoted name in upper case: `"x1"` does not name the column `X1` of
+    // `'x' as x1`, nor `"v"` an unpivot's value column `V`.
+    #[ignore = "src/workaround.rs folded_pivot_columns"]
+    pivot_columns_apart_by_case: for sql in [
         "select p.\"x1\" from s.t pivot (sum(k) for b in ('x' as x1)) as p",
         "select \"v\" from s.t unpivot (v for n in (k, b))",
     ] {
@@ -638,7 +679,8 @@ cases! {
     // 1:16, the offset 15.
     #[ignore = "src/workaround.rs unplaced_selects"]
     step_place: {
-        let scope = build_scope(&parse_one("select x from (select a as x from s.t) d", Snowflake).expect("it parses"));
+        let sql = "select x from (select a as x from s.t) d";
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 15,"));
     };
     // A subquery stands at its `SELECT`, as a derived table does: `step_place`, kept as it was,
@@ -678,18 +720,10 @@ cases! {
     // SQL Server reads a string before `=` in a select list as its column's alias, a form that
     // its deprecated features list as "String literals as column aliases", `'string_alias' =
     // expression`.
-    tsql_string_alias_before_its_expression: {
-        let sql = "select 'total' = a from t";
-        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
-        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
-    };
+    tsql_string_alias_before_its_expression: assert!(aliased_total("select 'total' = a from t"));
     // `N'...'` is a national string of the same text: before `=`, the same alias.
     #[ignore = "src/workaround.rs strings_aliased"]
-    tsql_national_string_alias_before_its_expression: {
-        let sql = "select N'total' = a from t";
-        let Ok(Expression::Select(select)) = parse_one(sql, TSQL) else { panic!("{sql} is no select") };
-        assert!(matches!(&select.expressions[0], Expression::Alias(alias) if alias.alias.name == "total"), "{sql}");
-    };
+    tsql_national_string_alias_before_its_expression: assert!(aliased_total("select N'total' = a from t"));
     // A pivot reads only its input (SQL Server's PIVOT: its aggregate's column is a column of the
     // table source): a column that a derived table or a CTE lacks names nothing, as one that a
     // relation lacks.
@@ -704,23 +738,13 @@ cases! {
     // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
     // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
     // under it, in the select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
-    cte_under_a_pivot_is_no_source: {
-        let sql = "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0";
-        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
-        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
-        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
-        assert_eq!(upstream(&found, 0), ["s.t.k"]);
-    };
+    cte_under_a_pivot_is_no_source: assert_read_once_from_the_cte(
+        "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0");
     // An unpivot is the one source of the query around it (SQL Server's FROM: an `<unpivoted_table>`
     // is a `table_source`): `k`, which it does not list, is read once, from the CTE under it, in the
     // select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
-    cte_under_an_unpivot_is_no_source: {
-        let sql = "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0";
-        let found = analysis(TSQL, &[("s.t", &["k", "y", "a"])], sql);
-        let read = found.column_uses.iter().flat_map(|u| &u.references).map(|r| &r.reference);
-        assert!(found.projections[0].upstream.iter().chain(read).all(|r| r.confidence == ReferenceConfidence::Resolved));
-        assert_eq!(upstream(&found, 0), ["s.t.k"]);
-    };
+    cte_under_an_unpivot_is_no_source: assert_read_once_from_the_cte(
+        "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0");
     // SQL Server's FROM takes `user_defined_function [ [ AS ] table_alias ]` as a table source, and
     // PostgreSQL's a function call with an alias and its column list: the alias names the
     // function's rows, so that a column that it qualifies is no unknown alias.
@@ -752,7 +776,7 @@ cases! {
     #[ignore = "src/workaround.rs unplaced_values"]
     values_step_place: {
         let sql = "select v.id from (values (1, 'a')) as v (id, name)";
-        let scope = build_scope(&parse_one(sql, Snowflake).expect("it parses"));
+        let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
         assert!(format!("{:?}", scope.derived_table_scopes[0]).contains("start: 18,"));
     };
     // SQL's derived column list renames a derived table's columns (its <derived column list>):
@@ -787,7 +811,7 @@ cases! {
     };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.
-    #[ignore = "src/script.rs parse"]
+    #[ignore = "src/workaround.rs declared_list, without_sparse_or_filestream, without_storage_clauses"]
     tsql_storage_clauses: for sql in [
         "create table t (a int sparse null)",
         "create table t (a varbinary(max) filestream)",

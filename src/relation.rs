@@ -209,8 +209,9 @@ impl RelationName {
         self.text.to_lowercase() == text.to_lowercase()
     }
 
-    /// Whether two relations differ although the engine's text for one is the other's.
-    pub fn alike(&self, other: &RelationName) -> bool {
+    /// Whether `other` is another relation under the dialect, although the engine, folding
+    /// case, takes its text for this one's.
+    pub fn apart_by_case(&self, other: &RelationName) -> bool {
         apart_by_case(self, other, RelationName::reported_as, &other.text)
     }
 
@@ -280,6 +281,12 @@ fn apart_by_case<T: PartialEq>(one: &T, other: &T, reported_as: fn(&T, &str) -> 
 pub fn repeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> Option<T> {
     let mut seen = HashSet::new();
     items.into_iter().find(|item| !seen.insert(*item))
+}
+
+/// Each of `items` that no earlier one equals, in their order.
+pub fn unrepeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
+    let mut seen = HashSet::new();
+    items.into_iter().filter(move |item| seen.insert(*item))
 }
 
 /// The text of `items`, such as names, each as it displays, separated by `, `.
