@@ -114,10 +114,12 @@ status by script, and left out of what the corpus is then measured over.
 
 ## A plan's change in cost
 
-On an otherwise idle machine, run `make bench SIZES="1000 6000"` on the plan's base, in a
-scratch worktree, and on its tip, back to back, twice, alternating: base, tip, base, tip.
-The plan records the four in `docs/work/performance/NNN.json`, untracked, and its
-pre-merge summary gives the change.
+Where a plan changes what the ways in `protocol1` or `trace` run, it measures its change
+overnight, on an otherwise idle machine: `make bench SIZES="1000 6000"` on the plan's base,
+in a scratch worktree, and on its tip, five times a side, alternating (base, tip, base, and
+so on). The plan records the ten in `docs/work/performance/NNN.json`, untracked, and its
+pre-merge summary gives, for each shape, the change of the medians of `protocol1` and
+`trace`. A plan that changes neither says why in its notes, and runs none.
 
 ## The limit
 

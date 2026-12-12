@@ -166,6 +166,13 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("a file of the repository reads")
 }
 
+/// The first JSON example after `section`, a heading of `docs/protocol.md`.
+fn example(section: &str) -> Value {
+    let document = read("docs/protocol.md");
+    let text = document.split(section).nth(1).and_then(|rest| rest.split("```json").nth(1)?.split("```").next());
+    serde_json::from_str(text.expect("an example")).expect("the example is JSON")
+}
+
 /// The paths of every key in `value`, such as `engine.name`.
 fn keys(value: &Value, prefix: &str, into: &mut BTreeSet<String>) {
     if let Value::Object(fields) = value {
@@ -231,11 +238,8 @@ fn describe_names_the_build() {
 
 #[test]
 fn describe_follows_the_protocol_document() {
-    let document = read("docs/protocol.md");
-    let section = document.split("## `--describe`").nth(1).expect("docs/protocol.md has a section on --describe");
-    let example = section.split("```json").nth(1).and_then(|rest| rest.split("```").next()).expect("an example");
     let (mut documented, mut described) = (BTreeSet::new(), BTreeSet::new());
-    keys(&serde_json::from_str(example).expect("the example is JSON"), "", &mut documented);
+    keys(&example("## `--describe`"), "", &mut documented);
     keys(&printed_json(&["--describe"]), "", &mut described);
     assert_eq!(documented, described);
 }

@@ -59,11 +59,15 @@ kernel-unchanged:
 
 # tokei's count of code, as formatted, which AGENTS.md's budgets read: the Rust
 # of src/ without src/workaround.rs, of src/workaround.rs (R26) and of tests/, and
-# the Python of scripts/ and tests/tools/.
+# the Python of scripts/ and tests/tools/.  tokei reads the character literal
+# '"' as opening a string, so src/ is counted from a copy under target/size/ in
+# which each is written '\u{22}'.
 TOKEI_CODE := python3 -c 'import json, sys; print(sys.argv[1], json.load(sys.stdin)["Total"]["code"])'
+QUOTE_ESCAPED := python3 -c 'import pathlib, sys; q = chr(39); [path.write_text(path.read_text(encoding="utf-8").replace(q + chr(34) + q, q + "\\u{22}" + q), encoding="utf-8") for path in pathlib.Path(sys.argv[1]).rglob("*.rs")]'
 size:
-	@tokei src -t Rust -e workaround.rs -o json | $(TOKEI_CODE) src
-	@tokei src/workaround.rs -t Rust -o json | $(TOKEI_CODE) workaround
+	@rm -rf target/size && mkdir -p target/size && cp -r src target/size/ && $(QUOTE_ESCAPED) target/size/src
+	@cd target/size && tokei src -t Rust -e workaround.rs -o json | $(TOKEI_CODE) src
+	@cd target/size && tokei src/workaround.rs -t Rust -o json | $(TOKEI_CODE) workaround
 	@tokei tests -t Rust -o json | $(TOKEI_CODE) tests
 	@tokei scripts tests/tools -t Python -o json | $(TOKEI_CODE) python
 
