@@ -440,3 +440,13 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the Write entry reads it: polyglot-sql does not parse that lock strength, which
   PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
   (row `postgresql_lock_strengths` of `tests/engine.rs`). Class: a defect of the code.
+- A `WITH` that `Write::clauses` does not find, after `INSERT INTO <relation>` or after
+  T-SQL's leading `;`, before a query in parentheses, as `insert into t with c as (select
+  ...) (select ...)` or `;with c as (select ...) (select ...)`, makes the location part
+  take the CTE's query for the outermost: the outer query's clauses go unlisted or their
+  reads go to the CTE's, and the CTE's select list gives the output columns'
+  expressions, where the Answer entry's part clauses holds a use by the clause whose text
+  holds it and the Write entry's location part places each output column's expression:
+  where the statement's text has no clause of the query, `Clause::outermost` takes the
+  first clause that no `WITH` holds. Its edges, gaps and refusals are the base's. Class:
+  a defect of the code.
