@@ -428,6 +428,11 @@ cases! {
         located("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
         located("snowflake", catalog, "(select a from s where b > 0)", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
         located("snowflake", &[("s", &["a", "b"]), ("t", &["a"])], "insert into t (select a from s where b > 0)", &["WHERE 1:32 1:42 s.b", "-"]);
+        // The parentheses' query is the outermost, before an ORDER BY or a LIMIT, or after its CTEs.
+        located("snowflake", catalog, "(select a from s where b > 0) order by a", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        located("duckdb", catalog, "(select a from s where b > 0) limit 3", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        let ctes = "with c as (select a, b from s) (select a from c where b > 0)";
+        located("duckdb", catalog, ctes, &["WHERE 1:49 1:59 s.b", "1:40 1:40"]);
     };
     clauses_of_contribute_writes: {
         let catalog: &[(&str, &[&str])] = &[("t", &["k", "a", "b"]), ("s", &["k", "a", "b", "x"]), ("u", &["k", "z"])];

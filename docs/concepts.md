@@ -334,7 +334,7 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
   - `Answer::with_location`: an answer to a piece with its write's location part: each clause with the parents of the edges that the uses it holds give, and where the output columns' expressions start and end, where they are as many as its columns.
   - `Clause::holds`: whether a clause's text holds an offset after its first character.
-  - `Clause::outermost`: the first clause but `INTO` and `WITH` of the outermost query among a location part's clauses.
+  - `Clause::outermost`: the first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query among a location part's clauses.
   - `Clause::onwards`: the clauses of the text that holds a clause, from that clause on.
   - `Clause::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Clause::by_join` finds it.
   - `Clause::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
