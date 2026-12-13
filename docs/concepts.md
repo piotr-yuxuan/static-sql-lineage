@@ -493,6 +493,7 @@ The context term *command*:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
   - `Command::graph`: what `graph` prints, each write's reads spelled as the declarations and the replace writes before it spell them, else as it names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
+  - `Command::in_file`: a write's answer as `outline` prints it, each place in the script's file, and its location part's clauses, each with what it reads where the answer lists it.
 
 ## Kept apart
 

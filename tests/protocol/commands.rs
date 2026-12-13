@@ -640,6 +640,19 @@ fn outline_of_a_refused_statement_prints_its_refusal() {
 }
 
 #[test]
+fn outline_gives_clauses_and_expressions() {
+    let found = walked("outline", "tsql", &view(7), &[LINEAGE]);
+    let expressions = ["expression: Total 7:33 to 7:39", "expression: Id 7:42 to 7:45", "clause: SELECT 7:26"];
+    let clauses =
+        ["clause: FROM 7:47", "clause: JOIN 7:67", "clause: ON 7:88 to 7:101 reads dbo.vBase.id, dbo.vOther.Id"];
+    assert_eq!(found[found.len() - 6..], [expressions.as_slice(), &clauses].concat());
+    let json = printed_json(&["outline", "--dialect", "tsql", "--json", &view(7), LINEAGE]);
+    assert_eq!(json["answer"]["expressions"], json!([["7:33", "7:39"], ["7:42", "7:45"]]));
+    let reads = [end("dbo.vBase", "id"), end("dbo.vOther", "Id")];
+    assert_eq!(json["answer"]["clauses"], json!([{"keyword": "ON", "place": "7:88", "end": "7:101", "reads": reads}]));
+}
+
+#[test]
 fn outline_places_clauses() {
     // Outside parentheses and `CASE`: not `CASE`'s `WHEN`, the function `LEFT`, `WITHIN
     // GROUP (ORDER BY ...)`, nor `FROM` in a string; a join at its first word.
@@ -648,7 +661,8 @@ fn outline_places_clauses() {
         let found = walked("outline", "tsql", id, &[path]);
         found.into_iter().filter_map(|line| line.strip_prefix("clause: ").map(str::to_string)).collect()
     };
-    let view = ["WITH 3:1", "SELECT 4:1", "FROM 7:1", "LEFT OUTER JOIN 8:1", "ON 8:33", "CROSS APPLY 9:1"];
+    let view = ["WITH 3:1", "SELECT 3:12", "FROM 3:28", "SELECT 4:1", "FROM 7:1", "LEFT OUTER JOIN 8:1", "ON 8:33"];
+    let view = [view.as_slice(), &["CROSS APPLY 9:1"]].concat();
     let view = [view.as_slice(), &["WHERE 10:1", "GROUP BY 11:1", "HAVING 12:1"]].concat();
     assert_eq!(clauses(&format!("{path}:1:1")), view);
     let merge = ["INTO 14:7", "USING 15:1", "ON 15:22", "WHEN 16:1", "SET 16:26", "WHEN 17:1", "VALUES 17:41"];
@@ -690,7 +704,7 @@ fn commands_give_json_on_request() {
     let answer = json!({
         "write": view(5),
         "columns": ["Id"],
-        "expressions": [["1:34", "1:35"]],
+        "expressions": [["5:34", "5:35"]],
         "steps": [],
         "edges": [],
         "clauses": [],
