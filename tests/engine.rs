@@ -847,4 +847,11 @@ cases! {
     a_query_starts_with_from_only_where_its_dialect_allows: for dialect in [Snowflake, TSQL, PostgreSQL, Redshift] {
         assert!(parse_one("from s.t", dialect).is_err(), "{dialect:?}");
     };
+    // PostgreSQL's locking clause takes the lock strengths UPDATE, NO KEY UPDATE, SHARE and KEY
+    // SHARE (PostgreSQL's *SELECT*, *The Locking Clause*); `Write::trimmed` ends the clause before
+    // each. Not filed.
+    #[ignore = "nowhere yet: refused unparsed"]
+    postgresql_lock_strengths: for strength in ["update", "no key update", "share", "key share"] {
+        assert!(parse_one(&format!("select a from s.t for {strength}"), PostgreSQL).is_ok(), "{strength}");
+    };
 }
