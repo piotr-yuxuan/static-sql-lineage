@@ -565,9 +565,11 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   next clause of its text; a set operation's word, before the next one or its set
   operation's `ORDER BY` or `LIMIT`; and either, before a word at its depth that ends it
   and opens none: `OFFSET` or `FETCH` before a number, `FETCH FIRST` or `NEXT`, T-SQL's
-  `OPTION (` and `FOR XML`, `JSON` or `BROWSE`, PostgreSQL's locking `FOR`. For SSMS's
-  existence check, the places are in the file, past the string's `N'` and each doubled
-  quote.
+  `OPTION (` and `FOR XML`, `JSON` or `BROWSE`, PostgreSQL's locking `FOR`, and `WITH`
+  before a view's `CHECK OPTION`, PostgreSQL's `[NO] DATA` or Redshift's `NO SCHEMA
+  BINDING`; another word, as `RETURNING`, is taken for part of the clause, as
+  `docs/differences.md` lists. For SSMS's existence check, the places are in the file,
+  past the string's `N'` and each doubled quote.
 
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
 one line: for the id of a statement that `graph` lists as refused, a write or a

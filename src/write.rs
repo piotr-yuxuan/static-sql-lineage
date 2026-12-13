@@ -51,8 +51,10 @@ const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], ["*", "EXCEPT"]];
 
 /// Words that close the clause before them, at its depth, and open none of [`CLAUSES`], each with
 /// the word after it: the standard's `FETCH`, T-SQL's `OPTION` and `FOR XML`, `JSON` or
-/// `BROWSE`, and PostgreSQL's locking `FOR`.
-const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE";
+/// `BROWSE`, PostgreSQL's locking `FOR`, and the `WITH` of a view's check option, of
+/// PostgreSQL's `WITH [NO] DATA` and of Redshift's `WITH NO SCHEMA BINDING`.
+const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE,\
+                       WITH CHECK,WITH LOCAL,WITH CASCADED,WITH NO,WITH DATA";
 
 /// The request's form of a write: its id, its target and its SQL, a query or a statement;
 /// and whether its answer gives the paths of its edges, as a request's always does.
