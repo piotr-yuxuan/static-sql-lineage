@@ -9,7 +9,9 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use super::scenarios::DECLARED;
-use super::{assert_refused, assert_usage_error, command, lacks, lines, printed_json, read, stdout, traced, walked};
+use super::{
+    all_of, assert_refused, assert_usage_error, command, fed, lacks, lines, printed_json, read, stdout, traced, walked,
+};
 
 /// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its
 /// arguments split at spaces, prints from the repository's root what follows it there, byte
@@ -27,6 +29,28 @@ fn transcript(text: &str) -> Option<(&str, &str)> {
     let (first, printed) = text.split_once('\n')?;
     Some((first.strip_prefix("$ static-sql-lineage ")?, printed))
 }
+
+/// The command of a `console` block that holds it alone, after `$ static-sql-lineage `, with
+/// the language and the text of the `mermaid` or `dot` block right after it, from `after`, the
+/// text after the `console` block's first line; none for any other block.
+fn drawing(after: &str) -> Option<(&str, &str, &str)> {
+    let (command, rest) = after.split_once("\n```\n\n```")?;
+    let command = command.strip_prefix("$ static-sql-lineage ").filter(|command| !command.contains('\n'))?;
+    let (language, drawn) = rest.split_once('\n')?;
+    ["mermaid", "dot"].contains(&language).then_some((command, language, drawn.split_once("```")?.0))
+}
+
+/// The path of `name` in the tests' scratch directory, written with `sql`.
+fn scratch(name: &str, sql: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, sql).expect("a scratch script");
+    path.display().to_string()
+}
+
+/// A DuckDB script whose names hold a line break, `<` and `>`: a declaration, a view that
+/// reads it, and a view that reads a relation that no script declares.
+const ODD: &str = "create table \"s\nt\" (\"x\ny\" int);\ncreate view \"Odd<b>x\" as select \"x\ny\" from \"s\nt\";\n\
+                   create view w as select z from \"u\nv\";\n";
 
 /// The binary's output for `graph` and `arguments`, run from the repository's root.
 fn graph(arguments: &[&str]) -> Output {
@@ -907,9 +931,16 @@ fn help_ends_with_examples_that_run() {
 fn readme_shows_what_the_binary_prints() {
     // Each `console` block of the README whose first line runs the binary shows, on its other
     // lines, what that command prints from the repository's root; every command is shown.
+    // A block that holds its command alone is followed by the drawing that the command prints.
     let readme = read("README.md");
     let mut shown = Vec::new();
+    let mut drawn = 0;
     for block in readme.split("```console\n").skip(1) {
+        if let Some((command, _, printed)) = drawing(block) {
+            assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), printed, "{command}");
+            drawn += 1;
+            continue;
+        }
         let block = block.split("```").next().expect("a console block ends");
         let Some((command, printed)) = transcript(block) else { continue };
         let arguments: Vec<&str> = command.split_whitespace().collect();
@@ -918,5 +949,122 @@ fn readme_shows_what_the_binary_prints() {
     }
     for verb in ["graph", "trace", "uses", "outline", "lineage"] {
         assert!(shown.contains(&verb), "the README shows no {verb}");
+    }
+    assert_eq!(drawn, readme.matches("```mermaid\n").count());
+}
+
+#[test]
+fn drawings_as_the_protocol_gives() {
+    // D6: each drawing of *The commands' formats* after the command that prints it, two in
+    // Mermaid and two in DOT.
+    let protocol = read("docs/protocol.md");
+    let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
+    for (command, _, drawn) in &drawings {
+        assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");
+    }
+    assert_eq!(
+        drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(),
+        ["mermaid", "dot", "mermaid", "dot"]
+    );
+}
+
+#[test]
+fn drawings_show_every_line() {
+    // D2: each edge of a walk's text, and each relation that a write of `graph` reads, is an
+    // arrow; each other line of the text is a note that holds it as the text prints it, in the
+    // text's order, a line break in a name included.
+    let odd = scratch("every-line.sql", ODD);
+    let cases: [&[&str]; 8] = [
+        &["graph", "--dialect", "duckdb", "examples/tpch"],
+        &["trace", "--dialect", "duckdb", "order_revenue.revenue", "examples/tpch"],
+        &["uses", "--dialect", "duckdb", "lineitem.l_discount", "examples/tpch"],
+        &["lineage", "--dialect", "duckdb", "examples/tpch"],
+        &["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE],
+        &["graph", "--dialect", "databricks", "tests/scripts/databricks/04-merge.sql"],
+        &["graph", "--dialect", "duckdb", &odd],
+        &["lineage", "--dialect", "duckdb", &odd],
+    ];
+    // Mermaid's codes, `#35;` last: every `#` that a label holds is written as a code.
+    let codes =
+        [("#10;", "\n"), ("#34;", "\""), ("#38;", "&"), ("#60;", "<"), ("#62;", ">"), ("#96;", "`"), ("#35;", "#")];
+    let text = |value: &Value| value.as_str().expect("a string").to_string();
+    let listed = |list: &Value| all_of(list).map(text).collect::<Vec<_>>().join(", ");
+    let end = |end: &Value| format!("{}.{}", text(&end["relation"]), text(&end["column"]));
+    for arguments in cases {
+        let json = printed_json(&[arguments, &["--json"]].concat());
+        let drawn = stdout(&[arguments, &["--format", "mermaid"]].concat());
+        let notes = drawn.lines().filter_map(|line| line.strip_prefix('m')?.split_once(">\"")?.1.strip_suffix("\"]"));
+        let mut notes =
+            notes.map(|note| codes.iter().fold(note.to_string(), |note, (code, read)| note.replace(code, read)));
+        // The edges and the writes that read relations as the text prints them, from the JSON.
+        let edges = all_of(&json["edges"]).map(|edge| {
+            let indent = "  ".repeat(edge["depth"].as_u64().expect("a depth") as usize - 1);
+            let (parent, child) = (end(&edge["parent"]), end(&edge["child"]));
+            Some(format!("{indent}{parent} -> {child} {} {}", text(&edge["kind"]), listed(&edge["writes"])))
+        });
+        let writes = all_of(&json["writes"]).map(|write| {
+            let reads = listed(&write["reads"]);
+            (!reads.is_empty()).then(|| format!("{} {} <- {reads}", text(&write["id"]), text(&write["target"])))
+        });
+        let mut found: Vec<String> =
+            edges.chain(writes).map(|line| line.unwrap_or_else(|| notes.next().expect("a note"))).collect();
+        found.extend(notes);
+        assert_eq!(format!("{}\n", found.join("\n")), stdout(arguments), "{arguments:?}");
+        let reads = all_of(&json["writes"]).map(|write| all_of(&write["reads"]).count());
+        let arrows = all_of(&json["edges"]).count() + reads.sum::<usize>();
+        assert_eq!(drawn.lines().filter(|line| line.contains("|\"")).count(), arrows, "{arguments:?}");
+    }
+}
+
+#[test]
+fn drawings_join_spellings() {
+    // D2: `dbo.Fact.[Id]`, met first, `dbo.Fact.[Amount]` and `[dbo].[Fact].[Amount]` name
+    // columns of one relation in T-SQL, the last two one column: one cluster, one node.
+    for (format, node) in [("mermaid", r#"["[Amount]"]"#), ("dot", r#"[label="[Amount]"]"#)] {
+        let drawn = stdout(&["lineage", "--dialect", "tsql", "--format", format, LINEAGE]);
+        let count = |part: &str| drawn.lines().filter(|line| line.contains(part)).count();
+        assert_eq!((count("\"dbo.Fact\""), count("[dbo].[Fact]"), count(node)), (1, 0, 1), "{drawn}");
+    }
+}
+
+#[test]
+fn drawings_keep_names_exact() {
+    // D4: a name as its SQL spells it, brackets and backticks included; in a label, a character
+    // that Mermaid reads written as its code, and `"` and `\` after a `\` in DOT.
+    let odd = scratch("exact.sql", ODD);
+    let cases: [(&[&str], &str, &str); 3] = [
+        (
+            &["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE],
+            r#"subgraph c1["[dbo].[Fact]"]"#,
+            r#"label="[dbo].[Fact]";"#,
+        ),
+        (
+            &["trace", "--dialect", "databricks", "w.b", "tests/scripts/databricks/01-dollar.sql"],
+            r##"n1["#96;B#96;"]"##,
+            "n1 [label=\"`B`\"];",
+        ),
+        (
+            &["lineage", "--dialect", "duckdb", &odd],
+            r##"subgraph c2["#34;Odd#60;b#62;x#34;"]"##,
+            r#"label="\"Odd<b>x\"";"#,
+        ),
+    ];
+    for (arguments, mermaid, dot) in cases {
+        let drawn = |format: &str| stdout(&[arguments, &["--format", format]].concat());
+        assert!(drawn("mermaid").lines().any(|line| line == mermaid), "{mermaid}");
+        assert!(drawn("dot").lines().any(|line| line == dot), "{dot}");
+    }
+}
+
+#[test]
+fn graphviz_reads_the_dot() {
+    // D7: `dot`, which the development shell gives, reads the DOT of each command that draws;
+    // the test fails, rather than skips, where `dot` cannot run.
+    for arguments in
+        [&["graph"][..], &["trace", "order_revenue.revenue"], &["uses", "lineitem.l_discount"], &["lineage"]]
+    {
+        let printed = stdout(&[arguments, &["--dialect", "duckdb", "--format", "dot", "examples/tpch"]].concat());
+        let output = fed(std::process::Command::new("dot").arg("-Tsvg"), printed.as_bytes());
+        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
 }
