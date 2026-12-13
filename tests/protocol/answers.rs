@@ -375,7 +375,7 @@ cases! {
     clauses_end_at_their_last_character: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset", "fetch"])];
         let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"),
-            ("snowflake", "fetch first 3 rows only"), ("snowflake", "fetch 3 rows only")];
+            ("snowflake", "fetch first 3 rows only"), ("snowflake", "fetch 3 rows only"), ("tsql", "for xml path('')"), ("postgresql", "for share")];
         for (dialect, words) in closing {
             clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
         }
