@@ -37,7 +37,8 @@ or to give another tool column lineage over JSON.
   parse, dynamic SQL or a cycle of writes. With `--fail-on-refusal`, `lineage` exits
   with status 1 on a refusal.
 - **Output for people and for programs**: short text by default; JSON, JSON Lines or
-  CSV with `--format`, though `outline` prints text or JSON only.
+  CSV with `--format`; or a drawing, in Mermaid, which GitHub draws, or in DOT, for
+  Graphviz. `outline` prints text or JSON only.
 - **A protocol for other tools**: one JSON request on standard input, one JSON
   response on standard output; `--describe` gives a build's version, protocols and
   dialects.
@@ -123,6 +124,65 @@ stg_order.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
 
 One edge per line: from a column to a column, its kind, and the write that makes it.
 Each indent goes one step further upstream, until tables that no script fills.
+
+**And as a picture?** `--format mermaid` draws the same edges, which GitHub shows below;
+`--format dot` gives them to Graphviz, for a lineage too large for Mermaid:
+
+```console
+$ static-sql-lineage trace --dialect duckdb --format mermaid order_revenue.revenue examples/tpch
+```
+
+```mermaid
+flowchart LR
+subgraph c1["stg_line"]
+n1["net_price"]
+n3["order_key"]
+n4["returned"]
+end
+subgraph c2["order_revenue"]
+n2["revenue"]
+end
+subgraph c3["stg_order"]
+n5["customer_key"]
+n6["order_date"]
+n7["order_key"]
+end
+subgraph c4["lineitem"]
+n8["l_discount"]
+n9["l_extendedprice"]
+n10["l_linestatus"]
+n11["l_orderkey"]
+n12["l_returnflag"]
+end
+subgraph c5["orders"]
+n13["o_custkey"]
+n14["o_orderstatus"]
+n15["o_orderdate"]
+n16["o_orderkey"]
+end
+n1 -->|"derive"| n2
+n3 -.->|"rows"| n2
+n4 -.->|"rows"| n2
+n5 -.->|"rows"| n2
+n6 -.->|"rows"| n2
+n7 -.->|"rows"| n2
+n8 -->|"derive"| n1
+n9 -->|"derive"| n1
+n10 -.->|"rows"| n1
+n10 -.->|"rows"| n3
+n11 ==>|"copy"| n3
+n10 -.->|"rows"| n4
+n12 -->|"derive"| n4
+n13 ==>|"copy"| n5
+n14 -.->|"rows"| n5
+n15 ==>|"copy"| n6
+n14 -.->|"rows"| n6
+n16 ==>|"copy"| n7
+n14 -.->|"rows"| n7
+```
+
+Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
+and a dotted one only decides the rows.
 
 **What would a change to `lineitem.l_discount` reach?**
 
