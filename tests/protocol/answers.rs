@@ -7,7 +7,8 @@
 use serde_json::json;
 
 use super::{
-    answered, lacks, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces, traces_in,
+    answered, lacks, located, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces,
+    traces_in,
 };
 
 cases! {
@@ -349,4 +350,123 @@ fn tsql_edges_keep_their_spellings() {
         outline(&found[1]),
         ["[dbo].[Orders].[OrderId] -> u.[OrderId] copy", "[dbo].[Orders].Amount -> u.Amount copy"]
     );
+}
+
+// The Answer entry's part clauses and the Write entry's location part (T3), in Snowflake but
+// where a row names its dialect.
+cases! {
+    clauses_of_joins: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k"]), ("w", &["k"])];
+        located("snowflake", catalog, "select s.a from s join u using (k)", &["USING 1:26 1:34 s.k, u.k", "1:8 1:10"]);
+        located("snowflake", catalog, "select s.a from s natural join u", &["NATURAL JOIN 1:19 1:32 s.k, u.k", "1:8 1:10"]);
+        let comma = "select s.a from s, u left join w on u.k = w.k where s.k = u.k";
+        located("snowflake", catalog, comma, &["ON 1:34 1:45 u.k, w.k", "WHERE 1:47 1:61 s.k, u.k", "1:8 1:10"]);
+    };
+    clauses_of_selects: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "c"])];
+        located("snowflake", catalog, "select distinct a, b from s", &["SELECT 1:1 1:20 s.a, s.b", "1:17 1:17", "1:20 1:20"]);
+        located("snowflake", catalog, "select a, count(*) as n from s group by all", &["SELECT 1:1 1:23 s.a", "1:8 1:8", "1:11 1:18"]);
+        let grouped = "select a, count(*) as n from s group by a having max(b) > 0 qualify row_number() over (order by c) = 1";
+        let clauses = ["GROUP BY 1:32 1:41 s.a", "HAVING 1:43 1:59 s.b", "QUALIFY 1:61 1:102 s.c", "1:8 1:8", "1:11 1:18"];
+        located("snowflake", catalog, grouped, &clauses);
+        located("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
+        located("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
+    };
+    clauses_around_subqueries: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["id", "a", "b"]), ("u", &["k", "j", "x"]), ("w", &["j", "k"])];
+        let exists = "select id from s where exists (select 1 from u where u.k = s.id)";
+        located("snowflake", catalog, exists, &["WHERE 1:18 1:64 s.id, u.k", "1:8 1:9"]);
+        located("snowflake", catalog, "select a from s where a > any (select k from u)", &["WHERE 1:17 1:47 s.a, u.k", "1:8 1:8"]);
+        let scalar = "select a, (select max(x) from u where u.k = s.b) as m from s";
+        located("snowflake", catalog, scalar, &["SELECT 1:1 1:53 s.b, u.k", "1:8 1:8", "1:11 1:48"]);
+        let nested = "select a from s where a in (select k from u where j in (select j from w))";
+        located("snowflake", catalog, nested, &["WHERE 1:17 1:73 s.a, u.j, u.k, w.j", "1:8 1:8"]);
+        let joined = "select s.a from s join u on s.id = u.k join w on w.k = u.k and w.j in (select k from u)";
+        located("snowflake", catalog, joined, &["ON 1:26 1:38 s.id, u.k", "ON 1:47 1:87 u.k, w.j, w.k", "1:8 1:10"]);
+        let distinct = "select a from s where a is not distinct from (select max(k) from u where u.x > 0) and id > 0";
+        located("snowflake", catalog, distinct, &["WHERE 1:17 1:92 s.a, s.id, u.k, u.x", "1:8 1:8"]);
+        // A subquery without a place: no clause reads its uses (docs/differences.md).
+        let unplaced = "select a from s where exists (select 1 union select k from u where u.k = s.b)";
+        located("snowflake", catalog, unplaced, &["1:8 1:8"]);
+    };
+    clauses_of_pivots_and_table_functions: {
+        let pivot = "select * from s pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p";
+        located("snowflake", &[("s", &["region", "quarter", "amount"])], pivot, &["FROM 1:10 1:68 s.region", "-"]);
+        let flatten = "select s.id, f.value from s, lateral flatten(input => s.v) f";
+        located("snowflake", &[("s", &["id", "v"])], flatten, &["FROM 1:22 1:60 s.v", "1:8 1:11", "1:14 1:20"]);
+        let apply = "select s.a from s cross apply dbo.f(s.k) as f";
+        located("tsql", &[("s", &["a", "k"])], apply, &["CROSS APPLY 1:19 1:45 s.k", "1:8 1:10"]);
+    };
+    clauses_of_set_operations: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["a", "b"]), ("w", &["a"])];
+        located("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 u.a", "1:8 1:8"]);
+        let derived = "select a from s except select a from (select a from u where b > 0) d";
+        located("snowflake", catalog, derived, &["EXCEPT 1:17 1:68 u.a, u.b", "1:8 1:8"]);
+        let union = "select a from s except (select a from u union select a from w)";
+        located("snowflake", catalog, union, &["EXCEPT 1:17 1:62 u.a, w.a", "1:8 1:8"]);
+        let minus = "select a from s minus select a from u where u.a > 0";
+        for dialect in ["snowflake", "redshift", "databricks"] {
+            located(dialect, catalog, minus, &["MINUS 1:17 1:51 u.a", "1:8 1:8"]);
+        }
+        let ordered = "select a from s where b > 0 union all select a from u where b < 0 order by a limit 5";
+        let clauses = ["WHERE 1:17 1:27 s.b", "WHERE 1:55 1:65 u.b", "ORDER BY 1:67 1:76 s.a, u.a", "1:8 1:8"];
+        located("snowflake", catalog, ordered, &clauses);
+    };
+    clauses_in_steps: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k", "a", "b"])];
+        let derived = "select a from (select a, b from s where b > 0) d where a > 1";
+        located("snowflake", catalog, derived, &["WHERE 1:35 1:45 s.b", "WHERE 1:50 1:60 s.a", "1:8 1:8"]);
+        let union = "with c as (select a from s where b > 0 union all select a from u where b < 0) select a from c";
+        located("snowflake", catalog, union, &["WHERE 1:28 1:38 s.b", "WHERE 1:66 1:76 u.b", "1:86 1:86"]);
+        let joined = "select d.a from (select a, b from s where b > 0) d join u on u.k = d.b";
+        located("snowflake", catalog, joined, &["WHERE 1:37 1:47 s.b", "ON 1:59 1:70 s.b, u.k", "1:8 1:10"]);
+        let except = "select * except (b) from (select a, b from s where a > 0) d";
+        located("databricks", catalog, except, &["WHERE 1:46 1:56 s.a", "-"]);
+    };
+    clauses_of_parenthesised_queries: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
+        located("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
+        located("snowflake", catalog, "(select a from s where b > 0)", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        located("snowflake", &[("s", &["a", "b"]), ("t", &["a"])], "insert into t (select a from s where b > 0)", &["WHERE 1:32 1:42 s.b", "-"]);
+    };
+    clauses_of_contribute_writes: {
+        let catalog: &[(&str, &[&str])] = &[("t", &["k", "a", "b"]), ("s", &["k", "a", "b", "x"]), ("u", &["k", "z"])];
+        let merge = "merge into t using s on t.a = s.k when matched and s.b > 0 then update set b = s.b";
+        located("snowflake", catalog, merge, &["ON 1:22 1:33 s.k", "WHEN 1:35 1:70 s.b", "-"]);
+        located("snowflake", &[("s", &["k", "b"])], merge, &["WHEN 1:35 1:70 s.b", "-"]);
+        let derived = "merge into t using (select k, b from s where b > 1) d on t.a = d.k when matched and d.b > 0 then update set b = d.b";
+        located("snowflake", catalog, derived, &["WHERE 1:40 1:50 s.b", "ON 1:55 1:66 s.k", "WHEN 1:68 1:103 s.b", "-"]);
+        let set = "merge into t using u on t.k = u.k when matched then update set a = (select max(x) from s where s.k = u.z)";
+        located("snowflake", catalog, set, &["ON 1:22 1:33 u.k", "SET 1:60 1:105 s.k, u.z", "-"]);
+        located("snowflake", catalog, "update t set a = (select max(x) from s where s.k = t.k)", &["SET 1:10 1:55 s.k", "-"]);
+        let update = "update t set b = s.a from s join u on s.k = u.k where s.a > 0";
+        located("snowflake", catalog, update, &["ON 1:36 1:47 s.k, u.k", "WHERE 1:49 1:61 s.a", "-"]);
+        let aliased = "update a set b = s.a from t as a join s on a.a = s.k join u on s.k = u.k where u.k > 0";
+        located("tsql", catalog, aliased, &["ON 1:41 1:52 s.k", "ON 1:61 1:72 s.k, u.k", "WHERE 1:74 1:86 u.k", "-"]);
+        located("snowflake", catalog, "delete from t where a in (select k from s)", &["WHERE 1:15 1:42 s.k", "-"]);
+        located("snowflake", catalog, "delete from t using s where t.a = s.k", &["WHERE 1:23 1:37 s.k", "-"]);
+        located("tsql", catalog, "delete t from t join s on t.a = s.k where s.k > 0", &["ON 1:24 1:35 s.k", "WHERE 1:37 1:49 s.k", "-"]);
+        located("snowflake", catalog, "delete from t where b < 0", &["-"]);
+        // A column that the target lacks: no edge, so no clause (Answer::merged).
+        located("snowflake", catalog, "update t set nope = s.x from s where s.k = t.k", &["-"]);
+    };
+    expressions_of_output_columns: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "x"]), ("u", &["a", "b"])];
+        located("snowflake", catalog, "select a, b c, a + 1 as d from s", &["1:8 1:8", "1:11 1:11", "1:16 1:20"]);
+        located("tsql", catalog, "select top 3 a, x = a + 1 from s", &["1:14 1:14", "1:21 1:25"]);
+        located("snowflake", catalog, "select a from s union select a from u", &["1:8 1:8"]);
+        located("snowflake", catalog, "create view t (c) as select a from s", &["1:29 1:29"]);
+        for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
+            located("duckdb", catalog, star, &["-"]);
+        }
+        located("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
+        located("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
+        located("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
+        let first = "create view t as (select a from s where b > 0) union select b as a from u";
+        located("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);
+        // A name spelt as a clause's word cuts the select list (docs/differences.md).
+        located("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
+        located("snowflake", catalog, "select a, a from s", &["-"]);
+        located("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["-"]);
+    };
 }

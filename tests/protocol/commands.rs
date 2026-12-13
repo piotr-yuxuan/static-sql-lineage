@@ -690,8 +690,10 @@ fn commands_give_json_on_request() {
     let answer = json!({
         "write": view(5),
         "columns": ["Id"],
+        "expressions": [["1:34", "1:35"]],
         "steps": [],
         "edges": [],
+        "clauses": [],
         "gaps": [{"reason": "unknown_relation", "relation": "dbo.Missing", "column": null, "detail": "unknown to the catalog"}],
         "refusal": null,
     });

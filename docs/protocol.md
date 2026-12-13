@@ -144,6 +144,7 @@ response to the request above:
     {
       "write": "model.shop.stg_orders",
       "columns": ["order_id", "amount"],
+      "expressions": [["1:8", "1:9"], ["1:24", "1:41"]],
       "steps": [],
       "edges": [
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
@@ -156,12 +157,17 @@ response to the request above:
          "child": {"relation": "STG_ORDERS", "column": "amount"}, "kind": "derive",
          "paths": []}
       ],
+      "clauses": [
+        {"keyword": "WHERE", "place": "1:69", "end": "1:90",
+         "reads": [{"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"}]}
+      ],
       "gaps": [],
       "refusal": null
     },
     {
       "write": "model.shop.orders",
       "columns": ["order_id", "method"],
+      "expressions": [["1:8", "1:17"], ["1:20", "1:27"]],
       "steps": [],
       "edges": [
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
@@ -170,6 +176,10 @@ response to the request above:
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
          "child": {"relation": "ORDERS", "column": "method"}, "kind": "rows",
          "paths": []}
+      ],
+      "clauses": [
+        {"keyword": "ON", "place": "1:63", "end": "1:88",
+         "reads": [{"relation": "STG_ORDERS", "column": "order_id"}]}
       ],
       "gaps": [
         {"reason": "unknown_relation", "relation": "payments", "column": null,
@@ -186,6 +196,13 @@ response to the request above:
   statement's column list, names it, or `null` when they are not all known or the write
   is refused; for a contribute statement, the target's columns that it writes, in the
   target's order, or `null` when the catalog does not know the target.
+- `expressions`: where each output column's expression starts and ends in the write's
+  `sql`, `[<place>, <end>]`, each `<line>:<column>`, the end the place of its last
+  character, in the order of `columns`, an alias at its end and the `AS` before it left
+  out, as is T-SQL's `x =` before it; for a traced answer to a replace write, else `null`;
+  `null` too where one is not placed (`docs/differences.md`): a select list with an item
+  that starts with `*` or has one third or last, or with `DISTINCT ON`, and a query whose
+  first branch is in parentheses.
 - `steps`: the CTEs, derived tables, subqueries and branches of set operations of the
   write's query, in the order of their places, those without one last; each a `kind`,
   `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
@@ -216,6 +233,18 @@ response to the request above:
             {"parent": {"relation": "s", "column": "id"}, "child": {"relation": "t", "column": "id"}, "kind": "copy",
              "paths": [[{"step": 0, "column": "id", "kind": "copy"}, {"step": 1, "column": "id", "kind": "copy"}]]}]
   ```
+- `clauses`: each clause of the write that holds a use from which an edge of `rows` comes,
+  whatever the kind of the edge that its pair of columns keeps, in the order of their
+  places, its steps' included: its `keyword`, its words as `outline` names a clause; its
+  `place` and its `end`, `<line>:<column>` in the write's `sql`, the end the place of its
+  last character; and its `reads`, each a `relation` and a `column` spelled as an edge's
+  `parent`, ordered by relation then column, each once: the parents of the answer's edges
+  that its uses give. A use is held by the clause whose text holds it: a subquery's by the
+  clause around it, `DISTINCT` by its `SELECT`, a join's condition by its `ON` or `USING`, a
+  natural join's keys by the join, a pivot's grouping and a lateral table function's input
+  by the `FROM` or the join that holds them, the second branch of `INTERSECT`, `EXCEPT` or
+  `MINUS` by that word's clause. A clause whose uses give no edge, as a condition on the
+  target's own row, is not listed. `[]` for a refused answer.
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
   `unattributed_use` or `analysis_failed`; the `relation` it concerns, or the table
