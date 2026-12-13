@@ -436,3 +436,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
   `order_of_a_parenthesised_query` of `tests/engine.rs`), and the tool reads a limit on a
   `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the code.
+- In PostgreSQL, a query that locks its rows `FOR NO KEY UPDATE` is refused `unparsed`,
+  where the Write entry reads it: polyglot-sql does not parse that lock strength, which
+  PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
+  (row `postgresql_lock_strengths` of `tests/engine.rs`). Class: a defect of the code.
