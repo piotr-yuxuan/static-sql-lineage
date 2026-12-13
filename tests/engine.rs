@@ -862,4 +862,9 @@ cases! {
         let found = analysis(PostgreSQL, &[("s.t", &["a", "c"])], "(select a, c from s.t) order by c limit 3");
         assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::Order), "{:?}", uses(&found));
     };
+    // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
+    // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
+    // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.
+    #[ignore = "nowhere yet: an unknown_relation gap (docs/differences.md)"]
+    ctes_before_a_parenthesised_query_with_a_tail: assert_eq!(upstream(&analysis(PostgreSQL, &[("s.t", &["a", "b"])], "with c as (select a, b from s.t) (select a from c where b > 0) offset 1"), 0), ["s.t.a"]);
 }

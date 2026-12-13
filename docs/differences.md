@@ -450,3 +450,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the statement's text has no clause of the query, `Clause::outermost` takes the
   first clause that no `WITH` holds. Its edges, gaps and refusals are the base's. Class:
   a defect of the code.
+- A query in parentheses past the CTEs of a `WITH`, with its own `ORDER BY`, `LIMIT` or
+  `OFFSET` after the parentheses, as `with c as (select a, b from s) (select a from c
+  where b > 0) offset 1`, gives an `unknown_relation` gap for the CTE and no edge, where
+  the Write entry reads a CTE as a relation of the write: polyglot-sql's tree of the
+  statement holds no `WITH` there, and its analysis takes the CTE for a table (row
+  `ctes_before_a_parenthesised_query_with_a_tail` of `tests/engine.rs`). Class: a defect
+  of the code.
