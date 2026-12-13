@@ -620,8 +620,7 @@ impl Write {
     /// its depth that ends it and opens no clause, one of [`ENDS`] with the word after it or
     /// `OFFSET` before a number, else its own.
     pub fn trimmed(clause: &Clause, tokens: &[Token], (upper, depths): (&[String], &[i32])) -> usize {
-        let opened = tokens.partition_point(|token| token.span.start < clause.first);
-        let closed = tokens.partition_point(|token| token.span.start <= clause.last);
+        let (opened, closed) = clause.tokens(tokens);
         let ending = (opened + 1..closed).find(|&at| {
             let pair = format!("{} {}", upper[at], upper.get(at + 1).map_or("", String::as_str));
             let number = tokens.get(at + 1).is_some_and(|next| next.token_type == TokenType::Number);
@@ -668,8 +667,7 @@ impl Write {
     /// `SELECT`, `DISTINCT` or `ALL`; then `TOP`, its count, one token or the parentheses around
     /// it, `PERCENT` and `WITH TIES`, each where the one before it is.
     pub fn select_list(tokens: &[Token], (upper, depths): (&[String], &[i32]), select: &Clause) -> Vec<usize> {
-        let opened = tokens.partition_point(|token| token.span.start < select.first);
-        let closed = tokens.partition_point(|token| token.span.start <= select.last);
+        let (opened, closed) = select.tokens(tokens);
         let listed: Vec<usize> = (opened..closed).filter(|&at| depths[at] == depths[opened]).collect();
         let words: Vec<&str> = listed.iter().map(|&at| upper[at].as_str()).collect();
         let mut rest = words.get(1..).unwrap_or_default();

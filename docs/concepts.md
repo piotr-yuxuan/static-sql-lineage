@@ -340,6 +340,7 @@ have. A reject scenario names an answer that must not be given.
   - `Clause::onwards`: the clauses of the text that holds a clause, from that clause on.
   - `Clause::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Clause::by_join` finds it.
   - `Clause::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
+  - `Clause::tokens`: the indices of a clause's first token and of the token after its last, among its statement's.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
