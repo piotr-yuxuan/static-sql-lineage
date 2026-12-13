@@ -215,38 +215,46 @@ impl Graph {
 
     /// The graph in `format`: as JSON, JSON Lines or CSV, by [`Format::rendered`] under its
     /// headings, its fields in the order of their names, `skipped` the number of statements
-    /// skipped and `skipped_by` each keyword with its count; or as text: one line per write
-    /// in migration order, `<id> <target> <- <relation>, ...`; one per finding; then the
-    /// number of statements skipped, with the count of each keyword, and, where `SELECT` or
-    /// `WITH` is among them, a line on those queries without a target. The keywords come in
-    /// their byte order.
+    /// skipped and `skipped_by` each keyword with its count, as [`Graph::counts`] gives them;
+    /// or as text, its [`Graph::lines`].
     pub fn printed(&self, format: Format) -> String {
+        match format {
+            Format::Text => self.lines().join("\n"),
+            other => {
+                let mut value = serde_json::to_value(self).expect("a graph serialises");
+                value["skipped"] = json!(self.skipped.len());
+                value["skipped_by"] = (self.counts().iter())
+                    .map(|(keyword, count)| json!({"keyword": keyword, "count": count}))
+                    .collect();
+                other.rendered(value, HEADINGS)
+            }
+        }
+    }
+
+    /// The lines of the graph's text: one per write in migration order,
+    /// `<id> <target> <- <relation>, ...`; one per finding; then the number of statements
+    /// skipped, with the count of each keyword, and, where `SELECT` or `WITH` is among them, a
+    /// line on those queries without a target.
+    pub fn lines(&self) -> Vec<String> {
+        let counts = self.counts();
+        let writes = (self.writes.iter())
+            .map(|write| format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string());
+        let findings = self.findings.iter().map(ToString::to_string);
+        let listed = listing(counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
+        let listed = (!counts.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
+        let skipped = format!("skipped: {}{listed}", self.skipped.len());
+        let queries = counts.get("SELECT").unwrap_or(&0) + counts.get("WITH").unwrap_or(&0);
+        let advice = format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
+        let advice = (queries > 0).then_some(advice);
+        writes.chain(findings).chain([skipped]).chain(advice).collect()
+    }
+
+    /// The count of each keyword of the statements skipped, the keywords in their byte order.
+    fn counts(&self) -> BTreeMap<&str, usize> {
         let mut counts = BTreeMap::<&str, usize>::new();
         for keyword in &self.skipped {
             *counts.entry(keyword.as_str()).or_default() += 1;
         }
-        match format {
-            Format::Text => {
-                let writes = (self.writes.iter()).map(|write| {
-                    format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
-                });
-                let findings = self.findings.iter().map(ToString::to_string);
-                let listed = listing(counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
-                let listed = (!counts.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
-                let skipped = format!("skipped: {}{listed}", self.skipped.len());
-                let queries = counts.get("SELECT").unwrap_or(&0) + counts.get("WITH").unwrap_or(&0);
-                let advice =
-                    format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
-                let advice = (queries > 0).then_some(advice);
-                writes.chain(findings).chain([skipped]).chain(advice).collect::<Vec<_>>().join("\n")
-            }
-            other => {
-                let mut value = serde_json::to_value(self).expect("a graph serialises");
-                value["skipped"] = json!(self.skipped.len());
-                value["skipped_by"] =
-                    (counts.iter()).map(|(keyword, count)| json!({"keyword": keyword, "count": count})).collect();
-                other.rendered(value, HEADINGS)
-            }
-        }
+        counts
     }
 }
