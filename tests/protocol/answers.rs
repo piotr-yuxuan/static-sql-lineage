@@ -396,8 +396,7 @@ cases! {
         clauses_and_expressions("postgresql", catalog, "create view t as select a from s where b > 0 with local check option", &["WHERE 1:34 1:68 s.b", "1:25 1:25"]);
         let returning = "insert into t select a from s where b > 0 returning a";
         clauses_and_expressions("postgresql", &[("s", &["a", "b"]), ("t", &["a"])], returning, &["WHERE 1:31 1:53 s.b", "-"]);
-        let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a"),
-            ("snowflake", "start with a = 1 connect by prior a = b")];
+        let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a"), ("snowflake", "start with a = 1 connect by prior a = b")];
         for (dialect, words) in unread {
             let sql = format!("select a from s where b > 0 {words}");
             clauses_and_expressions(dialect, catalog, &sql, &[&format!("WHERE 1:17 1:{} s.b", sql.len()), "1:8 1:8"]);
