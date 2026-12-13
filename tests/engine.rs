@@ -830,4 +830,20 @@ cases! {
         let tree = parse_one("if (1 = 1) insert into t select k from u", TSQL).expect("it parses");
         assert!(tree.dfs().any(|expression| matches!(expression, Expression::Insert(_))));
     };
+    // MINUS is no set operator of DuckDB, PostgreSQL or T-SQL, whose set operators are UNION,
+    // INTERSECT and EXCEPT (DuckDB's *Set Operations*, PostgreSQL's *Combining Queries*, SQL
+    // Server's *Set Operators*), nor a reserved word of any: after an expression, it is its alias.
+    // Not filed; handled by the fork, 34e1de7, whose tokenizer of these three dialects has no
+    // keyword MINUS.
+    minus_is_a_name: for dialect in [TSQL, DuckDB, PostgreSQL] {
+        let tree = parse_one("select a minus from s.t", dialect).expect("it parses");
+        assert!(!tree.dfs().any(|expression| matches!(expression, Expression::Except(_))), "{dialect:?}");
+    };
+    // A query of Snowflake, SQL Server, PostgreSQL or Redshift starts with no FROM (the syntax of
+    // each one's SELECT); one that starts with FROM is DuckDB's FROM-first syntax (DuckDB's *FROM
+    // and JOIN Clauses*). Not filed.
+    #[ignore = "nowhere yet: no answer to SQL that the dialect accepts is wrong, as none starts a query with FROM"]
+    a_query_starts_with_from_in_duckdb_alone: for dialect in [Snowflake, TSQL, PostgreSQL, Redshift] {
+        assert!(parse_one("from s.t", dialect).is_err(), "{dialect:?}");
+    };
 }
