@@ -413,3 +413,9 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   entry's part clauses reads. Proposed for the owner: "`Edge::of_analysis`: the edges
   and gaps of a write's projections and uses, from the engine's analysis, with each use
   from which it keeps an edge". Class: a defect of the definition.
+- An `OFFSET` whose count is no number, as `offset (5)` or T-SQL's `offset @n rows`, is
+  taken for part of the clause before it, where the Write entry's location part ends
+  each clause at the place of its last character: the location part ends a clause before
+  a word that ends it and opens none only where the word after it shows that word's
+  grammar, a number after `OFFSET`, so that a column named `offset` ends no clause (row
+  `clauses_end_at_their_last_character`). Class: a defect of the code.

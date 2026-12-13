@@ -372,6 +372,16 @@ cases! {
         located("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
         located("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
     };
+    clauses_end_at_their_last_character: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset"])];
+        let ends = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"), ("snowflake", "fetch first 3 rows only")];
+        for (dialect, words) in ends {
+            located(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
+        }
+        located("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
+        // An OFFSET whose count is no number is taken for part of the clause (docs/differences.md).
+        located("postgresql", catalog, "select a from s where b > 0 offset (5)", &["WHERE 1:17 1:38 s.b", "1:8 1:8"]);
+    };
     clauses_around_subqueries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["id", "a", "b"]), ("u", &["k", "j", "x"]), ("w", &["j", "k"])];
         let exists = "select id from s where exists (select 1 from u where u.k = s.id)";
