@@ -275,10 +275,7 @@ const HEADINGS: &[&str] = &[
 
 impl Walk<'_> {
     /// The walk in `format`: as JSON, or as JSON Lines or CSV by [`Format::rendered`] under its
-    /// headings; or as text: one line per edge, indented by two spaces for each depth after
-    /// the first, with the ids of its writes; then one line per gap, per refusal, of the
-    /// writes met then of the scripts, per finding not read, and per cycle, after its kind and
-    /// a colon.
+    /// headings; or as text, its [`Walk::lines`].
     pub fn printed(&self, format: Format) -> String {
         if format != Format::Text {
             let edges = self.edges.iter().map(|(edge, writes, depth)| {
@@ -307,6 +304,13 @@ impl Walk<'_> {
             });
             return format.rendered(value, HEADINGS);
         }
+        self.lines().join("\n")
+    }
+
+    /// The lines of the walk's text: one per edge, indented by two spaces for each depth after
+    /// the first, with the ids of its writes; then one per gap, per refusal, of the writes met
+    /// then of the scripts, per finding not read, and per cycle, after its kind and a colon.
+    pub fn lines(&self) -> Vec<String> {
         let edges = self
             .edges
             .iter()
@@ -316,6 +320,6 @@ impl Walk<'_> {
             self.refusals.iter().map(|(write, refusal)| format!("refused: {write} {}", spelled(&refusal.reason)));
         let refused = self.refused.iter().chain(&self.not_read).map(ToString::to_string);
         let cycles = self.cycles.iter().map(|cycle| format!("cycle: {}", listing(cycle)));
-        edges.chain(gaps).chain(refusals).chain(refused).chain(cycles).collect::<Vec<_>>().join("\n")
+        edges.chain(gaps).chain(refusals).chain(refused).chain(cycles).collect()
     }
 }
