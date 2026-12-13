@@ -459,7 +459,7 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["1:8 1:8"]);
     };
     clauses_of_parenthesised_queries: {
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
         clauses_and_expressions("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
         clauses_and_expressions("snowflake", catalog, "(select a from s where b > 0)", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
         clauses_and_expressions("snowflake", &[("s", &["a", "b"]), ("t", &["a"])], "insert into t (select a from s where b > 0)", &["WHERE 1:32 1:42 s.b", "-"]);
@@ -469,7 +469,6 @@ cases! {
         let ctes = "with c as (select a, b from s) (select a from c where b > 0)";
         clauses_and_expressions("duckdb", catalog, ctes, &["WHERE 1:49 1:59 s.b", "1:40 1:40"]);
         // A subquery of an ORDER BY or a LIMIT, after the parentheses or inside them, is none.
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
         for (dialect, after) in [("snowflake", "order by"), ("duckdb", "limit")] {
             let sql = format!("(select a from s where b > 0) {after} (select max(k) from u where k > 0)");
             clauses_and_expressions(dialect, catalog, &sql, &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
