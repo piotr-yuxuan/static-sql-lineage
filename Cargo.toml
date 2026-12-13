@@ -6,6 +6,7 @@ edition = "2024"
 rust-version = "1.99"
 description = "The column lineage of SQL that writes relations"
 license = "EUPL-1.2"
+repository = "https://github.com/piotr-yuxuan/static-sql-lineage"
 publish = false
 
 [features]

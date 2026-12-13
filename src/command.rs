@@ -16,7 +16,7 @@ use crate::graph::Graph;
 use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::Defaults;
-use crate::script::Script;
+use crate::script::{Finding, Script};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -125,20 +125,60 @@ pub struct Argument {
     options: Options,
 }
 
+/// The end of a command's help: its examples, each a question and, on the next line, the
+/// command that answers it, both indented, run from the root of a clone of the repository.
+macro_rules! examples {
+    ($($line:literal),+) => {
+        concat!("Examples, from the root of a clone of the repository:", $("\n  ", $line),+)
+    };
+}
+
 /// What follows `static-sql-lineage`: a command, with its argument, its options and its
 /// paths; `completions` and its shell; or `-`.
 #[derive(Subcommand)]
 pub enum Verb {
     /// The writes of the scripts, in the order to migrate them in.
+    #[command(after_help = examples!(
+        "In what order should the statements run, so that each comes after what it reads?",
+        "$ static-sql-lineage graph --dialect duckdb examples/tpch",
+        "The same of a T-SQL estate, as JSON for a program:",
+        "$ static-sql-lineage graph --dialect tsql --json examples/legacy-estate",
+        "What does the tool refuse, and what does it miss? `lineage` gives every refusal:",
+        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql"
+    ))]
     Graph(Options),
     /// A column's edges upstream, through the writes that fill its relation.
+    #[command(after_help = examples!(
+        "Where does `revenue` in `order_revenue` come from?",
+        "$ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch",
+        "Where does `AverageOrder` in the T-SQL view `dbo.vRegionReport` come from?",
+        "$ static-sql-lineage trace --dialect tsql dbo.vRegionReport.AverageOrder examples/legacy-estate"
+    ))]
     Trace(Argument),
     /// A column's edges downstream, through the writes that read it.
+    #[command(after_help = examples!(
+        "What would a change to `l_discount` in `lineitem` reach?",
+        "$ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch",
+        "What would a change to `Amount` in the T-SQL table `dbo.Sales` reach?",
+        "$ static-sql-lineage uses --dialect tsql dbo.Sales.Amount examples/legacy-estate"
+    ))]
     Uses(Argument),
     /// One write in brief, by its id as `graph` prints it.
     #[command(mut_args(|arg| if arg.get_id() == "argument" { arg.value_name("ID") } else { arg }))]
+    #[command(after_help = examples!(
+        "What does `region_report` do, in brief?",
+        "$ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch",
+        "The same, as JSON for a program:",
+        "$ static-sql-lineage outline --dialect duckdb --json examples/tpch/reports.sql:8:1 examples/tpch"
+    ))]
     Outline(Argument),
     /// Every write's edges, as one lineage, with every gap and every refusal of the scripts.
+    #[command(after_help = examples!(
+        "What does the tool refuse, and what does it miss, in `reports.sql` read alone?",
+        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql",
+        "Every edge of a T-SQL estate, as CSV for a spreadsheet:",
+        "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
+    ))]
     Lineage {
         /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused write.
         #[arg(long)]
@@ -198,7 +238,7 @@ impl Command {
     /// in the order given, a directory's files ending `.sql`, in any case, sorted by path,
     /// each file alone and in parallel, up to the first whose bytes do not read, into the
     /// graph of their writes and the catalog of their declarations; then `graph` prints the
-    /// graph, `lineage` the whole lineage of every write, its status 1 where
+    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its status 1 where
     /// `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk from the
     /// argument's column, upstream or downstream, over the lineage of the writes, and
     /// `outline` the argument's write in brief.
@@ -246,7 +286,7 @@ impl Command {
         let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
-            Verb::Graph(_) => Ok((graph.printed(self.format), ExitCode::SUCCESS)),
+            Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
             Verb::Lineage { fail_on_refusal, .. } => {
                 let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, self.dialect, false);
                 let (walk, refused) = lineage.whole(fail_on_refusal);
@@ -256,6 +296,22 @@ impl Command {
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
+    }
+
+    /// What `graph` prints: `graph` in the command's format, each write's reads spelled as
+    /// `catalog`, the declarations', then each replace write before it in migration order
+    /// spell them, else as it names them. A graph knows no columns, so a replace write makes
+    /// its target known whatever its answer would be.
+    pub fn graph(&self, mut graph: Graph, mut catalog: Catalog) -> String {
+        for write in &mut graph.writes {
+            for read in &mut write.reads {
+                if let Some((known, _)) = catalog.get(read) {
+                    *read = known.clone();
+                }
+            }
+            catalog.record(write.target.clone(), write.replaces, Some(Vec::new()));
+        }
+        graph.printed(self.format)
     }
 
     /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
@@ -282,10 +338,10 @@ impl Command {
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
     /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
     /// its answer as it displays, each step at its place in the file, then the words and the
-    /// place of each of its clauses. Why not: no script has that write.
+    /// place of each of its clauses. Why not: [`Command::no_write`].
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
         let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
-            return Err(format!("no script has the write {argument}"));
+            return Err(Command::no_write(graph, argument));
         };
         let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
         let write = &graph.writes[at];
@@ -315,5 +371,15 @@ impl Command {
         ];
         let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
         Ok((fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
+    }
+
+    /// Why no write of `graph` has the id `argument`: the statement at that place is refused,
+    /// a write or a declaration, as its finding prints; else no script has that write.
+    pub fn no_write(graph: &Graph, argument: &str) -> String {
+        let refused = graph
+            .findings
+            .iter()
+            .find(|finding| matches!(finding, Finding::Refused { place, .. } if place == argument));
+        refused.map_or(format!("no script has the write {argument}"), ToString::to_string)
     }
 }

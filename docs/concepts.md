@@ -429,6 +429,7 @@ The derived term *lineage*:
 
 - operations:
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
+  - `Lineage::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
 
 ## Context
 
@@ -446,6 +447,8 @@ The context term *command*:
 
 - operations:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
+  - `Command::graph`: what `graph` prints, each write's reads spelled as the declarations and the replace writes before it spell them, else as it names them.
+  - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
 
 ## Kept apart
 
