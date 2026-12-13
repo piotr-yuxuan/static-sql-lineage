@@ -432,6 +432,8 @@ cases! {
         clauses_and_expressions("snowflake", catalog, joined, &["WHERE 1:37 1:47 s.b", "ON 1:59 1:70 s.b, u.k", "1:8 1:10"]);
         let except = "select * except (b) from (select a, b from s where a > 0) d";
         clauses_and_expressions("databricks", catalog, except, &["WHERE 1:46 1:56 s.a", "-"]);
+        // A derived table in two pairs of parentheses has no place: no clause reads its uses (docs/differences.md).
+        clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["1:8 1:8"]);
     };
     clauses_of_parenthesised_queries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
