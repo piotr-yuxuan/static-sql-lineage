@@ -67,12 +67,15 @@ impl Clause {
         self.first < at && at <= self.last
     }
 
-    /// The first clause but `INTO` and `WITH` of the outermost query among `clauses`, a location
-    /// part in the order of their places: of the statement's text where it has such a clause,
-    /// else of the text inside the first parentheses that hold a query.
+    /// The first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query among
+    /// `clauses`, a location part in the order of their places: of the statement's text where it
+    /// has such a clause, else of the text that holds the one that ends last, as a query in
+    /// parentheses after the CTEs of a `WITH` or before an `ORDER BY` or a `LIMIT`.
     pub fn outermost(clauses: &[Clause]) -> Option<&Clause> {
-        let opening = clauses.iter().filter(|clause| !["INTO", "WITH"].contains(&clause.keyword.as_str()));
-        opening.min_by_key(|clause| clause.within)
+        let mut opening =
+            clauses.iter().filter(|clause| !["INTO", "WITH", "ORDER BY", "LIMIT"].contains(&clause.keyword.as_str()));
+        let last = opening.clone().max_by_key(|clause| clause.last)?;
+        opening.find(|clause| clause.within == 0 || clause.within == last.within)
     }
 
     /// The indices of `clauses`, a location part in the order of their places, of the text that
