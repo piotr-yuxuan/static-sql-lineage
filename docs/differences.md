@@ -357,3 +357,59 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   which the definition of *describe* does not list. Proposed for the owner: "what the build
   is: its version, protocols, engine, dialects and the address of its documentation".
   Class: a defect of the definition.
+- A use in a CTE of the outermost `WITH` that the outermost query does not read,
+  directly or through another CTE, gives an `unattributed_use` gap, where the Edge entry
+  gives no edge, since no route reaches the target, and the Answer entry's gap is for "a
+  clause whose reach the analysis cannot place": the tool attributes the reach of a use
+  only in a CTE that the outermost query reads (row
+  `a_clause_in_an_unread_cte_is_a_gap`). Class: an aspiration.
+- A select list with an item that starts with `*`, or has one third or last, as `t.*`,
+  `* exclude (...)` or `-a * b`, gives none of its output columns where its expression
+  starts and ends, where the Write entry's location part places each: a `*`'s columns
+  are not told apart in the list, and `-a * b` is not told from `t.*`. Class: an
+  aspiration.
+- A contribute write gives none of its columns where its expression starts and ends,
+  where the Write entry's location part places each output column's: the location part
+  places the items of the outermost select list alone, not the values of `SET`, of a
+  `MERGE`'s actions or of an `INSERT`'s query, which reach the target's columns through
+  its pieces. Class: an aspiration.
+- An answer that is not traced, as where its analysis fails or its pivot is misread, or
+  that is refused, gives none of its output columns where its expression starts and
+  ends, where the Write entry's location part places each: protocol 1 gives the
+  expressions beside a traced answer's clauses. Class: an aspiration.
+- A select list with `DISTINCT ON (...)`, of DuckDB or PostgreSQL, gives none of its
+  output columns where its expression starts and ends, and the location part takes its
+  `ON` for a clause, where the Write entry places each output column's expression and
+  clauses alone: `Write::clauses` reads that `ON` as a join's, as `outline` listed it
+  before 038, so that the select list ends before it. Class: a defect of the code.
+- A set operation whose first branch is in parentheses, as `(select a from s) union
+  select a from u` or `(select a from s) union (select a from u)`, gives none of its
+  output columns where its expression starts and ends, where the Write entry's location
+  part places each: the location part reads the select list of the outermost query's
+  first clause, which is then the set operation's word, not the first branch's `SELECT`
+  inside its parentheses. Class: an aspiration.
+- A use in a subquery that has no place, as one whose first branch writes no name
+  (`exists (select 1 union select k from u where ...)`), is read by no clause, where the
+  Answer entry's part clauses holds it by the clause whose text holds the subquery: the
+  location part finds that clause from the subquery's first clause, at its place, which
+  such a subquery lacks, as a step whose own scope writes no name does. Class: a defect
+  of the code.
+- A name spelt as a word that opens a clause, as a column `output` or `window` in
+  Snowflake, and the `FROM` of T-SQL's `FOR SYSTEM_TIME FROM ... TO ...`, are taken for
+  clauses, where the Write entry's location part places clauses alone: `Write::clauses`
+  reads the words of SQL outside parentheses and `CASE`, not their grammar, so that the
+  clause before such a word ends before it, `outline` lists it, and a select list that
+  holds it places none of its output columns' expressions. Class: a defect of the code.
+- Write's operations item "`Write::clauses`: the words and the offset of each clause of
+  a statement, its location part" no longer says what the function does: since T3 the
+  location part holds its steps' clauses, their ends and the output columns'
+  expressions, and `Write::clauses` gives the clauses of one text outside its
+  parentheses. Proposed for the owner: "`Write::clauses`: the words and the offset of
+  each clause of one text outside its parentheses, which `Write::bounds` reads for each
+  text of a write's SQL that holds a query". Class: a defect of the definition.
+- Edge's operations item "`Edge::of_analysis`: the edges and gaps of a write's
+  projections and uses, from the engine's analysis" no longer says all that the function
+  does: since 038 it also gives each use from which it keeps an edge, which the Answer
+  entry's part clauses reads. Proposed for the owner: "`Edge::of_analysis`: the edges
+  and gaps of a write's projections and uses, from the engine's analysis, with each use
+  from which it keeps an edge". Class: a defect of the definition.
