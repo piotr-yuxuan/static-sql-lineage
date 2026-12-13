@@ -138,7 +138,7 @@ fn all_of(value: &Value) -> impl Iterator<Item = &Value> {
 /// with `, ` between two, then where each output column's expression starts and ends,
 /// `<place> <end>`, or `-` for none.
 #[track_caller]
-fn located(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, expected: &[&str]) {
+fn clauses_and_expressions(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, expected: &[&str]) {
     let answer = &respond(&request_in(dialect, catalog, &[("t", sql)]))[0];
     let text = |value: &Value| value.as_str().unwrap_or("-").to_string();
     let read = |read: &Value| format!("{}.{}", text(&read["relation"]), text(&read["column"]));
