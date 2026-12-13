@@ -618,13 +618,13 @@ impl Write {
     /// The offset of the last character of `clause`, a clause of a statement whose tokens are
     /// `tokens`, their words and their depths `words`: that of its last token before the first at
     /// its depth that closes it and opens no clause, one of [`CLOSING`] with the word after it or
-    /// `OFFSET` before a number, else its own.
+    /// `OFFSET` or `FETCH` before a number, else its own.
     pub fn trimmed(clause: &Clause, tokens: &[Token], (upper, depths): (&[String], &[i32])) -> usize {
         let (opened, closed) = clause.tokens(tokens);
         let closer = (opened + 1..closed).find(|&at| {
             let pair = format!("{} {}", upper[at], upper.get(at + 1).map_or("", String::as_str));
             let number = tokens.get(at + 1).is_some_and(|next| next.token_type == TokenType::Number);
-            let counted = upper[at] == "OFFSET" && number;
+            let counted = ["OFFSET", "FETCH"].contains(&upper[at].as_str()) && number;
             depths[at] == depths[opened] && (CLOSING.split(',').any(|words| words == pair) || counted)
         });
         tokens[closer.unwrap_or(closed) - 1].span.end - 1

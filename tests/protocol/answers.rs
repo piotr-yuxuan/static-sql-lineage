@@ -373,12 +373,14 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
     };
     clauses_end_at_their_last_character: {
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset"])];
-        let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"), ("snowflake", "fetch first 3 rows only")];
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset", "fetch"])];
+        let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"),
+            ("snowflake", "fetch first 3 rows only"), ("snowflake", "fetch 3 rows only")];
         for (dialect, words) in closing {
             clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
         }
         clauses_and_expressions("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
+        clauses_and_expressions("snowflake", catalog, "select a, fetch from s where fetch > 0", &["WHERE 1:24 1:38 s.fetch", "1:8 1:8", "1:11 1:15"]);
         // An OFFSET whose count is no number is taken for part of the clause (docs/differences.md).
         clauses_and_expressions("postgresql", catalog, "select a from s where b > 0 offset (5)", &["WHERE 1:17 1:38 s.b", "1:8 1:8"]);
     };
