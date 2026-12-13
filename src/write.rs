@@ -42,9 +42,6 @@ const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
 /// `workaround::HELD` reads too, then the clauses of the set operation's own order and limit.
 pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY", "LIMIT"];
 
-/// The words of a select list before its first item, with the count after `TOP`.
-const SELECTED: [&str; 8] = ["SELECT", "DISTINCT", "ALL", "TOP", "PERCENT", "WITH", "TIES", ")"];
-
 /// The words after a `(` that open a query inside its parentheses.
 const QUERIES: [&str; 3] = ["SELECT", "WITH", "("];
 
@@ -668,13 +665,21 @@ impl Write {
 
     /// The tokens at its depth of the select list of `select`, a `SELECT` of a statement whose
     /// tokens are `tokens`, their words and their depths `words`, from its first item on: after
-    /// the words of [`SELECTED`] and the count after `TOP`.
+    /// `SELECT`, `DISTINCT` or `ALL`; then `TOP`, its count, one token or the parentheses around
+    /// it, `PERCENT` and `WITH TIES`, each where the one before it is.
     pub fn select_list(tokens: &[Token], (upper, depths): (&[String], &[i32]), select: &Clause) -> Vec<usize> {
         let opened = tokens.partition_point(|token| token.span.start < select.first);
         let closed = tokens.partition_point(|token| token.span.start <= select.last);
         let listed: Vec<usize> = (opened..closed).filter(|&at| depths[at] == depths[opened]).collect();
-        let lead = listed.iter().take_while(|&&at| SELECTED.contains(&upper[at].as_str()) || upper[at - 1] == "TOP");
-        listed[lead.count()..].to_vec()
+        let words: Vec<&str> = listed.iter().map(|&at| upper[at].as_str()).collect();
+        let mut rest = words.get(1..).unwrap_or_default();
+        rest = rest.strip_prefix(&["DISTINCT"]).or(rest.strip_prefix(&["ALL"])).unwrap_or(rest);
+        if let Some(top) = rest.strip_prefix(&["TOP"]) {
+            rest = top.strip_prefix(&["(", ")"]).unwrap_or(top.get(1..).unwrap_or_default());
+            rest = rest.strip_prefix(&["PERCENT"]).unwrap_or(rest);
+            rest = rest.strip_prefix(&["WITH", "TIES"]).unwrap_or(rest);
+        }
+        listed[listed.len() - rest.len()..].to_vec()
     }
 }
 

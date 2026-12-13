@@ -472,6 +472,12 @@ cases! {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "x"]), ("u", &["a", "b"])];
         located("snowflake", catalog, "select a, b c, a + 1 as d from s", &["1:8 1:8", "1:11 1:11", "1:16 1:20"]);
         located("tsql", catalog, "select top 3 a, x = a + 1 from s", &["1:14 1:14", "1:21 1:25"]);
+        // TOP's words only after TOP, each after the one before it: a column percent or ties is an item.
+        let named: &[(&str, &[&str])] = &[("s", &["a", "percent", "ties"])];
+        located("snowflake", named, "select percent as p, a from s", &["1:8 1:14", "1:22 1:22"]);
+        located("snowflake", named, "select ties, a from s", &["1:8 1:11", "1:14 1:14"]);
+        located("tsql", named, "select top 3 ties, a from s", &["1:14 1:17", "1:20 1:20"]);
+        located("tsql", named, "select top (3) percent with ties a from s", &["1:34 1:34"]);
         located("snowflake", catalog, "select a from s union select a from u", &["1:8 1:8"]);
         located("snowflake", catalog, "create view t (c) as select a from s", &["1:29 1:29"]);
         for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
