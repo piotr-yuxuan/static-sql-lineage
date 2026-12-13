@@ -972,7 +972,8 @@ fn drawings_as_the_protocol_gives() {
 fn drawings_show_every_line() {
     // D2: each edge of a walk's text, and each relation that a write of `graph` reads, is an
     // arrow; each other line of the text is a note that holds it as the text prints it, in the
-    // text's order, a line break in a name included.
+    // text's order, a line break in a name included. D4: an edge's arrow is marked by its kind,
+    // in Mermaid and in DOT, and `graph`'s is plain, labelled with its write's id.
     let odd = scratch("every-line.sql", ODD);
     let cases: [&[&str]; 8] = [
         &["graph", "--dialect", "duckdb", "examples/tpch"],
@@ -990,6 +991,8 @@ fn drawings_show_every_line() {
     let text = |value: &Value| value.as_str().expect("a string").to_string();
     let listed = |list: &Value| all_of(list).map(text).collect::<Vec<_>>().join(", ");
     let end = |end: &Value| format!("{}.{}", text(&end["relation"]), text(&end["column"]));
+    // Each kind's arrow in Mermaid and its style in DOT, as D4 gives them.
+    let marks = [("copy", "==>", "bold"), ("derive", "-->", "solid"), ("rows", "-.->", "dotted")];
     for arguments in cases {
         let json = printed_json(&[arguments, &["--json"]].concat());
         let drawn = stdout(&[arguments, &["--format", "mermaid"]].concat());
@@ -1010,9 +1013,27 @@ fn drawings_show_every_line() {
             edges.chain(writes).map(|line| line.unwrap_or_else(|| notes.next().expect("a note"))).collect();
         found.extend(notes);
         assert_eq!(format!("{}\n", found.join("\n")), stdout(arguments), "{arguments:?}");
-        let reads = all_of(&json["writes"]).map(|write| all_of(&write["reads"]).count());
-        let arrows = all_of(&json["edges"]).count() + reads.sum::<usize>();
-        assert_eq!(drawn.lines().filter(|line| line.contains("|\"")).count(), arrows, "{arguments:?}");
+        // Each arrow, between its nodes in Mermaid and after them in DOT, in the text's order.
+        let kinds = all_of(&json["edges"]).map(|edge| {
+            let kind = text(&edge["kind"]);
+            let (_, arrow, style) = marks.iter().find(|(name, ..)| *name == kind).expect("a kind");
+            (format!("{arrow}|\"{kind}\"|"), format!("label=\"{kind}\", style={style}];"))
+        });
+        let ids = all_of(&json["writes"]).flat_map(|write| {
+            let id = text(&write["id"]);
+            all_of(&write["reads"]).map(move |_| (format!("-->|\"{id}\"|"), format!("label=\"{id}\"];")))
+        });
+        let (mermaid, dot): (Vec<String>, Vec<String>) = kinds.chain(ids).unzip();
+        let arrows = drawn.lines().filter(|line| line.contains("|\""));
+        let arrows: Vec<&str> = arrows.filter_map(|line| Some(line.split_once(' ')?.1.rsplit_once(' ')?.0)).collect();
+        assert_eq!(arrows, mermaid, "{arguments:?}");
+        let dotted = stdout(&[arguments, &["--format", "dot"]].concat());
+        let arrows: Vec<&str> = dotted
+            .lines()
+            .filter(|line| line.contains(" -> "))
+            .filter_map(|line| Some(line.split_once(" [")?.1))
+            .collect();
+        assert_eq!(arrows, dot, "{arguments:?}");
     }
 }
 
