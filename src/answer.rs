@@ -41,15 +41,18 @@ pub struct Answer {
 
 /// A clause of a write, as its location part places it: its words, as `outline` names a
 /// clause; the places of its first and its last character; and the columns of relations that
-/// it reads, each the parent of an edge that one of its uses gives. Not serialised: the offsets
-/// in its statement of its first and its last character, and of the first character of the
-/// text that holds it, the statement's or that inside the parentheses of a query.
+/// it reads, each the parent of an edge that one of its uses gives. Not serialised: the edges
+/// that its uses give; the offsets in its statement of its first and its last character, and
+/// of the first character of the text that holds it, the statement's or that inside the
+/// parentheses of a query.
 #[derive(Clone, Serialize)]
 pub struct Clause {
     pub keyword: String,
     pub place: String,
     pub end: String,
     pub reads: Vec<End>,
+    #[serde(skip)]
+    pub edges: Vec<Edge>,
     #[serde(skip)]
     pub first: usize,
     #[serde(skip)]
@@ -369,24 +372,24 @@ impl Answer {
     /// This answer, to `piece`, one of `write`'s, with the write's location part under
     /// `dialect`, as [`Write::location`] gives it from `tree`, the piece's in the statement:
     /// where its output columns' expressions start and end, where they are as many as its
-    /// columns; and its clauses, each with the parents that `uses` give it, each the path of a
-    /// use's scope, as [`scopes`](crate::write::scopes) writes it, its expression path and the
-    /// parent of an edge that it gives, in the clause that [`Reach::clause`] finds, `reach`
-    /// being the piece's.
+    /// columns; and its clauses, each with the edges that `uses` give it, each the path of a
+    /// use's scope, as [`scopes`](crate::write::scopes) writes it, its expression path and an
+    /// edge that it gives, in the clause that [`Reach::clause`] finds, `reach` being the
+    /// piece's.
     pub fn with_location(
         self,
         write: &Write,
         piece: &Piece,
         dialect: Dialect,
         reach: &Reach,
-        uses: Vec<((String, &str), End)>,
+        uses: Vec<((String, &str), Edge)>,
         tree: &Expression,
     ) -> Answer {
         let starts = Place::starts(&write.sql.chars().collect::<Vec<_>>());
         let (mut clauses, expressions) = Write::location(&write.sql, dialect, tree, &|at| Place::at(&starts, at));
-        for ((path, head), parent) in uses {
+        for ((path, head), edge) in uses {
             if let Some(at) = reach.clause(&path, head, &clauses, piece.index) {
-                clauses[at].reads.push(parent);
+                clauses[at].edges.push(edge);
             }
         }
         let count = self.columns.as_ref().map(Vec::len);
@@ -412,19 +415,22 @@ impl Answer {
     }
 
     /// This answer with `gaps`, in their order, each once; and its clauses in the order of
-    /// their places, each once with what all its uses read that is the parent of one of its
-    /// edges, ordered as edges' parents are, each once, a clause that reads none left out.
+    /// their places, each once with the edges of all its uses whose ends are those of one of its
+    /// edges, and their parents as what it reads, ordered as edges' parents are, each once, a
+    /// clause that reads none left out.
     fn ended(mut self, mut gaps: Vec<Gap>) -> Answer {
         gaps.sort();
         gaps.dedup();
         self.gaps = gaps;
         self.clauses.sort_by_key(|clause| clause.first);
+        let ends: Vec<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
         let alike = self.clauses.chunk_by(|one, other| one.first == other.first).map(|alike| {
-            let reads = alike.iter().flat_map(|clause| clause.reads.clone());
-            let mut reads: Vec<End> = reads.filter(|read| self.edges.iter().any(|edge| edge.parent == *read)).collect();
+            let edges = alike.iter().flat_map(|clause| clause.edges.clone());
+            let edges: Vec<Edge> = edges.filter(|edge| ends.contains(&(&edge.parent, &edge.child))).collect();
+            let mut reads: Vec<End> = edges.iter().map(|edge| edge.parent.clone()).collect();
             reads.sort_by_cached_key(End::key);
             reads.dedup();
-            Clause { reads, ..alike[0].clone() }
+            Clause { reads, edges, ..alike[0].clone() }
         });
         self.clauses = alike.filter(|clause| !clause.reads.is_empty()).collect();
         self

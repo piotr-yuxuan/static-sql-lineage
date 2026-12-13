@@ -607,7 +607,7 @@ impl Write {
             let last = before.iter().rfind(|token| token.token_type != TokenType::Semicolon);
             let last = last.map_or(0, |token| token.span.end - 1);
             let (keyword, first, place, end) = (keyword.clone(), start + offset, String::new(), String::new());
-            Clause { keyword, place, end, reads: Vec::new(), first, last, within: start }
+            Clause { keyword, place, end, reads: Vec::new(), edges: Vec::new(), first, last, within: start }
         });
         bounded.collect()
     }

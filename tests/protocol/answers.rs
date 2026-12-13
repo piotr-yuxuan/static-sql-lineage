@@ -449,6 +449,9 @@ cases! {
         located("snowflake", catalog, "delete from t where b < 0", &["-"]);
         // A column that the target lacks: no edge, so no clause (Answer::merged).
         located("snowflake", catalog, "update t set nope = s.x from s where s.k = t.k", &["-"]);
+        // The first WHEN's use gives an edge to that column alone; its s.b reaches t.a through the VALUES only.
+        let nope = "merge into t using s on t.k = s.k when matched and s.b > 0 then update set nope = s.x when not matched then insert (a) values (s.b)";
+        located("snowflake", &[("t", &["k", "a"]), ("s", &["k", "a", "b", "x"])], nope, &["ON 1:22 1:33 s.k", "-"]);
     };
     expressions_of_output_columns: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "x"]), ("u", &["a", "b"])];
