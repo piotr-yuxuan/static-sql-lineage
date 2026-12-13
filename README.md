@@ -1,37 +1,79 @@
 # static-sql-lineage
 
-For every column that a SQL statement writes, static-sql-lineage tells you which
-columns of which tables and views it comes from, and how: copied, computed, or only
-used to choose the rows. It needs nothing but the SQL text: no database, no warehouse,
-no running pipeline.
+Column lineage from SQL text alone. For every column that a SQL statement writes,
+static-sql-lineage says which columns of which tables and views reach it, and how:
+copied, computed, or only used to choose the rows. It needs no database, no warehouse
+and no running pipeline. Use it to plan the port of a SQL Server estate to Snowflake,
+or to give another tool column lineage over JSON.
 
 [![CI](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml)
-[![CD](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/cd.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/cd.yml)
 [![Latest release](https://img.shields.io/github/v/release/piotr-yuxuan/static-sql-lineage?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
-[![Commits since the latest release](https://img.shields.io/github/commits-since/piotr-yuxuan/static-sql-lineage/latest?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/commits/main)
-[![Last commit](https://img.shields.io/github/last-commit/piotr-yuxuan/static-sql-lineage)](https://github.com/piotr-yuxuan/static-sql-lineage/commits/main)
 [![Licence](https://img.shields.io/github/license/piotr-yuxuan/static-sql-lineage)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/LICENSE)
-[![Issues](https://img.shields.io/github/issues/piotr-yuxuan/static-sql-lineage)](https://github.com/piotr-yuxuan/static-sql-lineage/issues)
 [![Minimum Rust](https://img.shields.io/badge/rust-1.99%2B-informational)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/Cargo.toml)
 [![Dialects](https://img.shields.io/badge/dialects-Databricks%20%7C%20DuckDB%20%7C%20PostgreSQL%20%7C%20Redshift%20%7C%20Snowflake%20%7C%20T--SQL-blue)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/docs/protocol.md)
-[![SQL engine](https://img.shields.io/badge/SQL%20engine-polyglot--sql-informational)](https://crates.io/crates/polyglot-sql)
-[![Nix flake](https://img.shields.io/badge/nix-flake-5277C3?logo=nixos&logoColor=white)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/flake.nix)
 
 ![static-sql-lineage: the columns of two tables run into a third, marked copy, derive and rows](./docs/social-media-preview.png)
 
-## See it
+## Features
 
-[`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the eight tables of
-TPC-H, the standard benchmark of orders, customers and suppliers. `tables.sql` declares
-the tables. `staging.sql` gives them plain names, `marts.sql` adds up orders, customers
-and suppliers, `reports.sql` builds what the business reads, and `loads.sql` fills a
-table of revenue by day. The tool needs only their text; to run them on data, DuckDB's
-`tpch` extension makes the tables with `CALL dbgen(sf = 0.01)`. Each command below runs
-from the root of a clone, and `--dialect duckdb` tells it to read the scripts as
-DuckDB's SQL.
+- **Column-to-column edges, each with its kind**: `copy` passes the value as it is,
+  `derive` computes a new value from it, `rows` only decides which rows there are, as
+  `WHERE`, `JOIN ... ON` and `GROUP BY` do.
+- **Every write that reads relations**: `CREATE VIEW`, `ALTER VIEW ... AS`,
+  `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, dynamic tables,
+  `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE` and `MERGE`.
+- **Six dialects** in the default build, each with its own rules for quoting and case:
+  Snowflake, T-SQL, DuckDB, PostgreSQL, Redshift and Databricks.
+- **Scripts as they are written**: folders of `.sql` files; T-SQL's `GO` batches,
+  SQLCMD lines, bracketed names and statements without semicolons; UTF-8, or UTF-16
+  after a byte order mark; `USE`, and `--database` and `--schema`, to complete short
+  names; `CREATE TABLE` declarations for the columns of base tables.
+- **Five commands, one question each**: `graph`, the order to migrate the writes in;
+  `trace`, where a column comes from; `uses`, what a change to a column reaches;
+  `outline`, one write in brief; `lineage`, every write's edges at once. `trace` and
+  `uses` also start from a column of a CTE.
+- **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
+  what it cannot read is a refusal or a finding, such as a statement that does not
+  parse, dynamic SQL or a cycle of writes. With `--fail-on-refusal`, `lineage` exits
+  with status 1 on a refusal.
+- **Output for people and for programs**: short text by default; JSON, JSON Lines or
+  CSV with `--format`, though `outline` prints text or JSON only.
+- **A protocol for other tools**: one JSON request on standard input, one JSON
+  response on standard output; `--describe` gives a build's version, protocols and
+  dialects.
+- **Offline and deterministic**: no network, and the same input gives the same output.
+- **Shell completion** for bash, zsh and fish.
 
-In what order should these statements run, so that each comes after the tables and
-views that it reads?
+## Install
+
+With Rust 1.99 or later and a C linker:
+
+```sh
+cargo install --locked --git https://github.com/piotr-yuxuan/static-sql-lineage
+```
+
+In a clone, `nix develop` gives Rust, and `cargo install --locked --path .` installs
+from it. On macOS under Nix, `library not found for -liconv` comes from Nix's `cc`,
+which does not see the SDK's `libiconv`: set
+`CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/cc`.
+
+`static-sql-lineage --help` lists the commands, and `static-sql-lineage help trace`
+gives one in full, with examples. To complete the command line, load the script that
+`completions` prints:
+
+```sh
+source <(static-sql-lineage completions bash)    # in ~/.bashrc
+source <(static-sql-lineage completions zsh)     # in ~/.zshrc, after compinit
+static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
+```
+
+## Examples
+
+[`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the tables of TPC-H:
+staging views, marts, reports and a nightly load. Each command runs from the root of a
+clone; `--dialect`, which every command needs, names the SQL that the scripts are in.
+
+**In what order should the writes run?**
 
 ```console
 $ static-sql-lineage graph --dialect duckdb examples/tpch
@@ -50,14 +92,11 @@ examples/tpch/marts.sql:37:1 nation_party <- stg_customer, stg_supplier
 skipped: 0
 ```
 
-Each line is a statement: its file, line and column, then the table or view that it
-fills, then what it reads. The order is not the files' order: `marts.sql` and
-`reports.sql` come before `staging.sql` in the folder, yet each of their views waits
-for the views that it reads. `tables.sql` only declares tables, so it has no line. The
-last line counts the statements that the tool skipped, by their keywords, such as
-`CREATE PROCEDURE` for a stored procedure, which it does not read yet.
+One line per write: its id (file, line, column), the table or view that it fills, and
+what it reads. Each write comes after those it depends on, whatever the files' order.
+`skipped` counts the statements that it does not read, such as stored procedures.
 
-Where does `revenue` in `order_revenue` come from?
+**Where does `order_revenue.revenue` come from?**
 
 ```console
 $ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch
@@ -82,14 +121,10 @@ stg_order.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
   orders.o_orderstatus -> stg_order.order_key rows examples/tpch/staging.sql:16:1
 ```
 
-Each line is an edge from one column to another, then its kind, then the statement
-that makes it. `copy` passes the value as it is. `derive` computes a new value from it,
-as `sum(l.net_price)` does. `rows` only decides which rows there are, as `WHERE`,
-`JOIN ... ON` and `GROUP BY` do. Each indent goes one step further back, until a table
-that no script fills, here `lineitem` and `orders`. A column of a report has a longer
-story: `trace region_report.revenue` goes five steps back.
+One edge per line: from a column to a column, its kind, and the write that makes it.
+Each indent goes one step further upstream, until tables that no script fills.
 
-What would a change to `l_discount` in `lineitem` reach?
+**What would a change to `lineitem.l_discount` reach?**
 
 ```console
 $ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch
@@ -108,11 +143,9 @@ lineitem.l_discount -> stg_line.gross_price derive examples/tpch/staging.sql:3:1
         nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
 ```
 
-The walk goes the other way here: each indent goes one step further forward, through
-the margins, the nightly load, the ranking of the top customers, and the report by
-region.
+The same edges, walked downstream.
 
-What does `region_report` do, in brief?
+**What does `region_report` do?**
 
 ```console
 $ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch
@@ -135,15 +168,12 @@ clause: FROM 10:1
 clause: GROUP BY 11:1 to 11:15 reads nation_revenue.region
 ```
 
-The statement is named by the id that `graph` printed. `mode: replace` says that it
-replaces whatever was there, as a `CREATE VIEW` does; an `INSERT` would say
-`contribute`, since it changes the rows of a table that is already there. Each `expression`
-gives where an output column's expression starts and ends. Each `clause` gives the line and
-the column where a keyword starts; a clause that decides which rows reach the target, here
-the `GROUP BY`, also gives where it ends and the columns that it reads.
+The write is named by the id that `graph` printed. `mode: replace` says that it
+replaces its target, as a `CREATE VIEW` does; an `INSERT` would say `contribute`. Then
+come where each output column's expression lies, and where each clause starts, with the
+columns that a clause choosing rows reads.
 
-What does the tool refuse, and what does it miss? `lineage` answers every write at once,
-with every gap and every refusal:
+**What does it miss?**
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
@@ -157,20 +187,11 @@ gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -
 gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -
 ```
 
-`reports.sql` read alone, `customer_revenue` is unknown, so each view that reads it has
-a gap: the tool says what it does not know rather than guess. With
-`--fail-on-refusal`, `lineage` exits with status 1 when it lists a refusal. Add
-`--format json`, `jsonl` or `csv` to any of these commands for output that a program
-can read; `outline` takes `json` alone.
+Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads it
+has a gap: the tool says what it does not know rather than guess.
 
-## Who it is for
-
-**Porting a SQL Server estate to Snowflake.** Whether a person or an agent does the
-port, the five commands above answer the questions that come up again and again: what
-to port first, where a column comes from, what a change would reach, what one statement
-does, and what the tool refuses or misses. They read T-SQL as SQL Server's tools script it: `GO` batches,
-bracketed names, statements without semicolons, UTF-16 files.
-[`examples/legacy-estate/`](examples/legacy-estate/) is a small estate in T-SQL:
+**And on SQL Server?** [`examples/legacy-estate/`](examples/legacy-estate/) is a small
+estate in T-SQL, with `GO` batches and no semicolons:
 
 ```console
 $ static-sql-lineage graph --dialect tsql examples/legacy-estate
@@ -181,54 +202,21 @@ examples/legacy-estate/report.sql:1:1 dbo.vRegionReport <- dbo.vRegionOrders, db
 skipped: 0
 ```
 
-The text is short enough for an agent to read in full, and `--json` gives the same to a
-program.
-
-**Column lineage for another tool.** A tool that has SQL in hand, such as a dbt
-project's compiled SQL, sends one JSON request on standard input and reads one JSON
-response: each statement's edges, and a note of whatever it could not trace, so that
-unknown is never taken for none. dbt-lsp-plus, a language server for dbt, plans to use
-it this way, but nothing calls it yet. [The protocol](docs/protocol.md) gives the
-request and the response.
-
-## Install
-
-With Rust 1.99 or later and a C linker:
-
-```sh
-cargo install --locked --git https://github.com/piotr-yuxuan/static-sql-lineage
-```
-
-On macOS with Nix, `library not found for -liconv` comes from Nix's `cc`, which does not
-see the SDK's `libiconv`: give Cargo the system's linker, as
-`CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/cc`.
-
-In a clone, `nix develop` gives Rust, and `cargo install --locked --path .` installs
-from it. The default build reads Snowflake, T-SQL, DuckDB, PostgreSQL, Redshift and
-Databricks; `static-sql-lineage --describe` says which dialects a build reads.
-
-`static-sql-lineage --help` lists the commands, and `static-sql-lineage help trace`
-gives one in full. A shell completes the commands, the options and the dialects once it
-loads the script that `completions` prints, for instance from its startup file:
-
-```sh
-source <(static-sql-lineage completions bash)    # in ~/.bashrc
-source <(static-sql-lineage completions zsh)     # in ~/.zshrc, after compinit
-static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
-```
-
 ## What it does not do
 
-- It never connects to a database or a warehouse.
-- It knows nothing of dbt or Jinja: give it compiled SQL.
+- It knows nothing of dbt or Jinja: give it compiled SQL, which
+  [the protocol](docs/protocol.md) takes as writes, each with its target.
 - It does not translate SQL from one dialect to another.
-- It does not read stored procedures yet, and counts them as skipped.
+- It does not read stored procedures or the bodies of functions yet, and counts them
+  as skipped. Dynamic SQL is a finding, save SSMS's existence check.
+- It does not read BigQuery or ClickHouse yet.
 
 ## Status and licence
 
-It is early: each change to `main` that passes its checks is published as a
-[release](https://github.com/piotr-yuxuan/static-sql-lineage/releases), the first being
-0.1.0. Its licence is the European Union Public Licence 1.2 ([`LICENSE`](LICENSE)).
+Early: each change to `main` that passes its checks is published as a
+[release](https://github.com/piotr-yuxuan/static-sql-lineage/releases). It is written
+in Rust on [polyglot-sql](https://crates.io/crates/polyglot-sql), under the European
+Union Public Licence 1.2 ([`LICENSE`](LICENSE)).
 
 ## Further reading
 
