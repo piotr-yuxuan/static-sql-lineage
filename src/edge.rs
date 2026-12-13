@@ -161,7 +161,7 @@ impl Edge {
     /// references; one edge per pair of columns, of the first kind. No `rows` edge comes
     /// from `own`, a target whose own row the query reads (Q4), and no edge from `folded`,
     /// as [`Edge::of_reference`] says. Each use from which it keeps an edge goes to `uses`:
-    /// the path of its scope, its expression path, polyglot-sql's, and the edge's parent.
+    /// the path of its scope, its expression path, polyglot-sql's, and the edge.
     pub fn of_analysis<'a>(
         analysis: &'a QueryAnalysis,
         reach: &Reach,
@@ -169,7 +169,7 @@ impl Edge {
         catalog: &Catalog,
         own: Option<&RelationName>,
         folded: &[(End, Name)],
-        uses: &mut Vec<((String, &'a str), End)>,
+        uses: &mut Vec<((String, &'a str), Edge)>,
     ) -> (Vec<Edge>, Vec<Gap>) {
         let mut gaps = Vec::new();
         // Each reference with its place and, for a projection's, its kind; a use's is rows,
@@ -212,7 +212,7 @@ impl Edge {
             match value.map_or(Some(Kind::Rows), |kind| reach.kind(place, &edge.parent, kind, catalog)) {
                 Some(Kind::Rows) if own.is_some_and(|own| own.reported_as(source)) => {}
                 Some(kind) => {
-                    uses.extend(held.zip(Some(edge.parent.clone())));
+                    uses.extend(held.zip(Some(edge.clone())));
                     let used = used.as_ref().map(|(path, at)| (path.as_str(), *at));
                     let paths = reach.paths(place, &edge.parent, used, catalog);
                     edges.push((Some(place), Edge { kind, paths, ..edge }));
