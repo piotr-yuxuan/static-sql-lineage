@@ -568,8 +568,9 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   `OPTION (` and `FOR XML`, `JSON` or `BROWSE`, PostgreSQL's locking `FOR`, and `WITH`
   before a view's `CHECK OPTION`, PostgreSQL's `[NO] DATA` or Redshift's `NO SCHEMA
   BINDING`; another word, as `RETURNING`, is taken for part of the clause, as
-  `docs/differences.md` lists. For SSMS's existence check, the places are in the file,
-  past the string's `N'` and each doubled quote.
+  `docs/differences.md` lists. A `WITH` also ends before the `(` after a `)` that opens its
+  query past its CTEs. For SSMS's existence check, the places are in the file, past the
+  string's `N'` and each doubled quote.
 
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
 one line: for the id of a statement that `graph` lists as refused, a write or a
