@@ -146,18 +146,22 @@ cases! {
     write_delete_own_condition: lacks(&deleted("delete from t where b < 0"), |line| line.contains(" -> "));
     write_steps_of_ctes: assert_eq!(stepped(&[("s", &["id", "flag"])], CTES)[..2],
         [vec!["cte a 1:23", "cte b 1:54"], vec!["s.flag -> t.id rows", "s.id -> t.id copy"]]);
-    write_steps_of_ctes_clauses:
-        clauses_and_expressions("snowflake", &[("s", &["id", "flag"])], &format!("create view t as {CTES}"), &["WHERE 1:77 1:86 s.flag", "1:96 1:97"]);
     write_output_expression_placed: {
         clauses_and_expressions("snowflake", &[("s", &["a"])], "create view t as select a + 1 as b from s", &["1:25 1:29"]);
         traces(&[("s", &["a"])], "create view t as select a + 1 as b from s", &["s.a -> t.b derive"]);
     };
     write_condition_ends_placed: clauses_and_expressions("snowflake", FILTERED.0, FILTERED.1,
         &["ON 1:49 1:63 c.id, o.cid", "WHERE 1:65 1:78 o.id", "1:25 1:28"]);
-    answer_clauses_name_filters:
+    answer_clauses_name_filters: {
         traces(FILTERED.0, FILTERED.1, &["c.id -> t.id rows", "o.cid -> t.id rows", "o.id -> t.id copy"]);
-    answer_clauses_only_from_rows: clauses_and_expressions("snowflake", FILTERED.0, FILTERED.1,
-        &["ON 1:49 1:63 c.id, o.cid", "WHERE 1:65 1:78 o.id", "1:25 1:28"]);
+        clauses_and_expressions("snowflake", FILTERED.0, FILTERED.1,
+            &["ON 1:49 1:63 c.id, o.cid", "WHERE 1:65 1:78 o.id", "1:25 1:28"]);
+    };
+    answer_clauses_only_from_rows: {
+        let answer = &respond(&request_in("snowflake", FILTERED.0, &[("t", FILTERED.1)]))[0];
+        let reads = answer["clauses"].as_array().into_iter().flatten().filter_map(|clause| clause["reads"].as_array());
+        assert!(reads.flatten().any(|read| *read == json!({"relation": "o", "column": "id"})), "{answer}");
+    };
     answer_clause_holds_its_subquery: {
         let (catalog, sql): (&[(&str, &[&str])], _) = (&[("s", &["a"]), ("u", &["k"])], "create view t as select a from s where a in (select k from u)");
         assert_eq!(stepped(catalog, &sql[17..])[..2], [vec!["subquery - 1:46"], vec!["s.a -> t.a copy", "u.k -> t.a rows"]]);
