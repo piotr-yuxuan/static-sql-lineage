@@ -664,18 +664,20 @@ impl Write {
 
     /// The tokens at its depth of the select list of `select`, a `SELECT` of a statement whose
     /// tokens are `tokens`, their words and their depths `words`, from its first item on: after
-    /// `SELECT`, `DISTINCT` or `ALL`; then `TOP`, its count, one token or the parentheses around
-    /// it, `PERCENT` and `WITH TIES`, each where the one before it is.
+    /// `SELECT`, `DISTINCT` and `ALL` where they are; then, after `TOP` alone, its count, one
+    /// token or the parentheses around it, and `PERCENT` and `WITH TIES` where they are.
     pub fn select_list(tokens: &[Token], (upper, depths): (&[String], &[i32]), select: &Clause) -> Vec<usize> {
         let (opened, closed) = select.tokens(tokens);
         let listed: Vec<usize> = (opened..closed).filter(|&at| depths[at] == depths[opened]).collect();
         let words: Vec<&str> = listed.iter().map(|&at| upper[at].as_str()).collect();
         let mut rest = words.get(1..).unwrap_or_default();
-        rest = rest.strip_prefix(&["DISTINCT"]).or(rest.strip_prefix(&["ALL"])).unwrap_or(rest);
+        rest = if let Some(after) = rest.strip_prefix(&["DISTINCT"]) { after } else { rest };
+        rest = if let Some(after) = rest.strip_prefix(&["ALL"]) { after } else { rest };
         if let Some(top) = rest.strip_prefix(&["TOP"]) {
-            rest = top.strip_prefix(&["(", ")"]).unwrap_or(top.get(1..).unwrap_or_default());
-            rest = rest.strip_prefix(&["PERCENT"]).unwrap_or(rest);
-            rest = rest.strip_prefix(&["WITH", "TIES"]).unwrap_or(rest);
+            rest =
+                if let Some(after) = top.strip_prefix(&["(", ")"]) { after } else { top.get(1..).unwrap_or_default() };
+            rest = if let Some(after) = rest.strip_prefix(&["PERCENT"]) { after } else { rest };
+            rest = if let Some(after) = rest.strip_prefix(&["WITH", "TIES"]) { after } else { rest };
         }
         listed[listed.len() - rest.len()..].to_vec()
     }
