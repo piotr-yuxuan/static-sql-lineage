@@ -229,6 +229,7 @@ have. A reject scenario names an answer that must not be given.
   - `Edge::of_reference`: the edge from what a reference of the engine reads.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
+  - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
   `s.id -> t.order_id`, `copy`; no gap.
 - accept `edge.coalesce-is-derive`: query `select coalesce(a, 0) as a from s`: the

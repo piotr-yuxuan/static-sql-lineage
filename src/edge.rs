@@ -88,6 +88,11 @@ impl End {
     pub fn of_columns(relation: &RelationName, columns: &[Name]) -> Vec<End> {
         columns.iter().map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
     }
+
+    /// The spellings of its relation and of its column, by which ends are ordered.
+    pub fn key(&self) -> (String, String) {
+        (self.relation.to_string(), self.column.to_string())
+    }
 }
 
 /// `(parent relation, column) -> (child relation, column)`, with its kind and its paths:
@@ -226,7 +231,7 @@ impl Edge {
     pub fn ordered(mut edges: Vec<(Option<usize>, Edge)>) -> Vec<Edge> {
         edges.retain(|(place, _)| place.is_some());
         edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
-            (*place, parent.relation.to_string(), parent.column.to_string(), child.column.to_string(), *kind)
+            (*place, parent.key(), child.column.to_string(), *kind)
         });
         let hops = |path: &Vec<Hop>| {
             path.iter().map(|hop| (hop.step, hop.column.as_ref().map(Name::to_string), hop.kind)).collect::<Vec<_>>()
