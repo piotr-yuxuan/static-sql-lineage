@@ -566,8 +566,9 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   operation's `ORDER BY` or `LIMIT`; and either, before a word at its depth that ends it
   and opens none: `OFFSET` or `FETCH` before a number, `FETCH FIRST` or `NEXT`, T-SQL's
   `OPTION (` and `FOR XML`, `JSON` or `BROWSE`, PostgreSQL's locking `FOR`, and `WITH`
-  before a view's `CHECK OPTION`, PostgreSQL's `[NO] DATA` or Redshift's `NO SCHEMA
-  BINDING`; another word, as `RETURNING`, is taken for part of the clause, as
+  before a view's `CHECK OPTION` or `CASCADED CHECK OPTION`, PostgreSQL's `[NO] DATA` or
+  Redshift's `NO SCHEMA BINDING`; another word, as `RETURNING` or the `WITH` of
+  PostgreSQL's `WITH LOCAL CHECK OPTION`, is taken for part of the clause, as
   `docs/differences.md` lists. A `WITH` also ends before the `(` after a `)` that opens its
   query past its CTEs. For SSMS's existence check, the places are in the file, past the
   string's `N'` and each doubled quote.
