@@ -150,8 +150,12 @@ cases! {
         clauses_and_expressions("snowflake", &[("s", &["a"])], "create view t as select a + 1 as b from s", &["1:25 1:29"]);
         traces(&[("s", &["a"])], "create view t as select a + 1 as b from s", &["s.a -> t.b derive"]);
     };
-    write_condition_ends_placed: clauses_and_expressions("snowflake", FILTERED.0, FILTERED.1,
-        &["ON 1:49 1:63 c.id, o.cid", "WHERE 1:65 1:78 o.id", "1:25 1:28"]);
+    write_condition_ends_placed: {
+        let answer = &respond(&request_in("snowflake", FILTERED.0, &[("t", FILTERED.1)]))[0];
+        let words = |clause: &Value| ["keyword", "place", "end"].map(|key| clause[key].as_str().unwrap_or("-")).join(" ");
+        let listed: Vec<String> = answer["clauses"].as_array().into_iter().flatten().map(words).collect();
+        assert!(["ON 1:49 1:63", "WHERE 1:65 1:78"].iter().all(|clause| listed.contains(&clause.to_string())), "{listed:?}");
+    };
     answer_clauses_name_filters: {
         traces(FILTERED.0, FILTERED.1, &["c.id -> t.id rows", "o.cid -> t.id rows", "o.id -> t.id copy"]);
         clauses_and_expressions("snowflake", FILTERED.0, FILTERED.1,
