@@ -388,12 +388,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   part places each: the location part reads the select list of the outermost query's
   first clause, which is then the set operation's word, not the first branch's `SELECT`
   inside its parentheses. Class: an aspiration.
-- A use in a subquery that has no place, as one whose first branch writes no name
-  (`exists (select 1 union select k from u where ...)`), is read by no clause, where the
-  Answer entry's part clauses holds it by the clause whose text holds the subquery: the
-  location part finds that clause from the subquery's first clause, at its place, which
-  such a subquery lacks, as a step whose own scope writes no name does. Class: a defect
-  of the code.
+- A use in a step that has no place, as a subquery whose first branch writes no name
+  (`exists (select 1 union select k from u where ...)`) or a derived table in two pairs
+  of parentheses (`from ((select a from s where ...)) d`), is read by no clause, where
+  the Answer entry's part clauses holds it by the clause whose text holds it: the
+  location part finds that clause from the step's first clause, at its place, which such
+  a step lacks. Class: a defect of the code.
 - A name spelt as a word that opens a clause, as a column `output` or `window` in
   Snowflake, and the `FROM` of T-SQL's `FOR SYSTEM_TIME FROM ... TO ...`, are taken for
   clauses, where the Write entry's location part places clauses alone: `Write::clauses`
