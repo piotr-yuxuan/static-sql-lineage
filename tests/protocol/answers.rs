@@ -375,18 +375,17 @@ cases! {
     clauses_end_at_their_last_character: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset", "fetch"])];
         let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"),
-            ("snowflake", "fetch first 3 rows only"), ("snowflake", "fetch 3 rows only"), ("tsql", "for xml path('')"), ("postgresql", "for share")];
+            ("snowflake", "fetch first 3 rows only"), ("snowflake", "fetch 3 rows only"), ("tsql", "for xml path('')"), ("postgresql", "for share"),
+            ("snowflake", "fetch next 3 rows only"), ("tsql", "for json auto"), ("tsql", "for browse"), ("postgresql", "for key share")];
         for (dialect, words) in closing {
             clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
         }
         let options = [("tsql", "with check option"), ("postgresql", "with cascaded check option"), ("redshift", "with no schema binding")];
         for (dialect, words) in options {
-            let view = format!("create view t as select a from s where b > 0 {words}");
-            clauses_and_expressions(dialect, catalog, &view, &["WHERE 1:34 1:44 s.b", "1:25 1:25"]);
+            clauses_and_expressions(dialect, catalog, &format!("create view t as select a from s where b > 0 {words}"), &["WHERE 1:34 1:44 s.b", "1:25 1:25"]);
         }
         for words in ["with data", "with no data"] {
-            let table = format!("create table t as select a from s where b > 0 {words}");
-            clauses_and_expressions("postgresql", catalog, &table, &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
+            clauses_and_expressions("postgresql", catalog, &format!("create table t as select a from s where b > 0 {words}"), &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
         }
         clauses_and_expressions("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
         clauses_and_expressions("snowflake", catalog, "select a, fetch from s where fetch > 0", &["WHERE 1:24 1:38 s.fetch", "1:8 1:8", "1:11 1:15"]);
@@ -467,8 +466,9 @@ cases! {
         // The parentheses' query is the outermost, before an ORDER BY or a LIMIT, or after its CTEs.
         clauses_and_expressions("snowflake", catalog, "(select a from s where b > 0) order by a", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
         clauses_and_expressions("duckdb", catalog, "(select a from s where b > 0) limit 3", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
-        let ctes = "with c as (select a, b from s) (select a from c where b > 0)";
-        clauses_and_expressions("duckdb", catalog, ctes, &["WHERE 1:49 1:59 s.b", "1:40 1:40"]);
+        // A CTE named as a pair that closes a clause, `with data`, after the clause's first word.
+        let ctes = "with data as (select a, b from s) (select a from data where b > 0)";
+        clauses_and_expressions("duckdb", catalog, ctes, &["WHERE 1:55 1:65 s.b", "1:43 1:43"]);
         // A subquery of an ORDER BY, a LIMIT, an OFFSET or a FETCH, after the parentheses or inside them, is none.
         for (dialect, after) in [("snowflake", "order by"), ("duckdb", "limit"), ("postgresql", "offset")] {
             clauses_and_expressions(dialect, catalog, &format!("(select a from s where b > 0) {after} (select max(k) from u where k > 0)"), &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
