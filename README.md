@@ -19,7 +19,7 @@ or to give another tool column lineage over JSON.
 - **Column-to-column edges, each with its kind**: `copy` passes the value as it is,
   `derive` computes a new value from it, `rows` only decides which rows there are, as
   `WHERE`, `JOIN ... ON` and `GROUP BY` do.
-- **Every kind of write**: `CREATE VIEW`, `ALTER VIEW ... AS`,
+- **Every write that reads relations**: `CREATE VIEW`, `ALTER VIEW ... AS`,
   `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, dynamic tables,
   `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE` and `MERGE`.
 - **Six dialects** in the default build, each with its own rules for quoting and case:
@@ -37,7 +37,7 @@ or to give another tool column lineage over JSON.
   parse, dynamic SQL or a cycle of writes. With `--fail-on-refusal`, `lineage` exits
   with status 1 on a refusal.
 - **Output for people and for programs**: short text by default; JSON, JSON Lines or
-  CSV with `--format`, `outline` taking JSON alone.
+  CSV with `--format`, though `outline` prints text or JSON only.
 - **A protocol for other tools**: one JSON request on standard input, one JSON
   response on standard output; `--describe` gives a build's version, protocols and
   dialects.
@@ -71,7 +71,7 @@ static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
 
 [`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the tables of TPC-H:
 staging views, marts, reports and a nightly load. Each command runs from the root of a
-clone.
+clone; `--dialect`, which every command needs, names the SQL that the scripts are in.
 
 **In what order should the writes run?**
 
