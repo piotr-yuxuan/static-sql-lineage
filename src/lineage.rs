@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
-use crate::command::Format;
+use crate::command::{Drawing, Format};
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::graph::{Graph, Search};
@@ -274,9 +274,13 @@ const HEADINGS: &[&str] = &[
 ];
 
 impl Walk<'_> {
-    /// The walk in `format`: as JSON, or as JSON Lines or CSV by [`Format::rendered`] under its
-    /// headings; or as text, its [`Walk::lines`].
+    /// The walk in `format`: drawn, as [`Drawing::of_walk`] draws it; as JSON, or as JSON
+    /// Lines or CSV by [`Format::rendered`] under its headings; or as text, its
+    /// [`Walk::lines`].
     pub fn printed(&self, format: Format) -> String {
+        if let Some(marks) = format.marks() {
+            return Drawing::of_walk(self).printed(&marks);
+        }
         if format != Format::Text {
             let edges = self.edges.iter().map(|(edge, writes, depth)| {
                 let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);
