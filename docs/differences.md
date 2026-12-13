@@ -420,3 +420,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   word after it shows that word's grammar, a number after `OFFSET` or `FETCH`, so that a
   column named `offset` or `fetch` ends no clause (row
   `clauses_end_at_their_last_character`). Class: a defect of the code.
+- A word that ends the clause before it but that the location part does not read, as
+  PostgreSQL's and DuckDB's `RETURNING`, Databricks's `CLUSTER BY`, `DISTRIBUTE BY` and
+  `SORT BY`, and Snowflake's `START WITH` and `CONNECT BY`, is taken for part of that
+  clause, with the words after it up to the next clause, where the Write entry's location
+  part ends each clause at the place of its last character: `RETURNING` is one word,
+  which the word after it does not show to be the keyword, as a column may be named
+  `returning` in Snowflake, and the others open clauses of their dialects that
+  `Write::clauses` does not read (row `clauses_end_at_their_last_character`). Class: a
+  defect of the code.

@@ -379,10 +379,29 @@ cases! {
         for (dialect, words) in closing {
             clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
         }
+        let options = [("tsql", "with check option"), ("postgresql", "with local check option"),
+            ("postgresql", "with cascaded check option"), ("redshift", "with no schema binding")];
+        for (dialect, words) in options {
+            let view = format!("create view t as select a from s where b > 0 {words}");
+            clauses_and_expressions(dialect, catalog, &view, &["WHERE 1:34 1:44 s.b", "1:25 1:25"]);
+        }
+        for words in ["with data", "with no data"] {
+            let table = format!("create table t as select a from s where b > 0 {words}");
+            clauses_and_expressions("postgresql", catalog, &table, &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
+        }
         clauses_and_expressions("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
         clauses_and_expressions("snowflake", catalog, "select a, fetch from s where fetch > 0", &["WHERE 1:24 1:38 s.fetch", "1:8 1:8", "1:11 1:15"]);
-        // An OFFSET whose count is no number is taken for part of the clause (docs/differences.md).
+        // An OFFSET whose count is no number, or a word that the location part does not read, is
+        // taken for part of the clause before it, which runs to the text's end (docs/differences.md).
         clauses_and_expressions("postgresql", catalog, "select a from s where b > 0 offset (5)", &["WHERE 1:17 1:38 s.b", "1:8 1:8"]);
+        let returning = "insert into t select a from s where b > 0 returning a";
+        clauses_and_expressions("postgresql", &[("s", &["a", "b"]), ("t", &["a"])], returning, &["WHERE 1:31 1:53 s.b", "-"]);
+        let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a"),
+            ("snowflake", "start with a = 1 connect by prior a = b")];
+        for (dialect, words) in unread {
+            let sql = format!("select a from s where b > 0 {words}");
+            clauses_and_expressions(dialect, catalog, &sql, &[&format!("WHERE 1:17 1:{} s.b", sql.len()), "1:8 1:8"]);
+        }
     };
     clauses_around_subqueries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["id", "a", "b"]), ("u", &["k", "j", "x"]), ("w", &["j", "k"])];
