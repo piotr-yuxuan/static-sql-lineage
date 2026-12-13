@@ -166,6 +166,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::location`: the clauses of a write's location part, each with the places of its first and its last character, and, given its tree, where its output columns' expressions start and end.
   - `Write::spans`: the offsets that bound each text of a write's SQL that holds a query: the whole, and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.
   - `Write::bounds`: the clauses of one such text, as `Write::clauses` finds them but `FROM` after `DISTINCT` and `EXCEPT` after `*`, which open none, each with the offsets of its first and its last character.
+  - `Write::trimmed`: the offset of a clause's last character, before a word at its depth that ends it and opens no clause, as `OFFSET` before a number, `FETCH FIRST`, T-SQL's `OPTION (` or PostgreSQL's `FOR UPDATE`.
   - `Write::expression_bounds`: where each item of a select list starts and ends, without its alias; none where an item starts with `*` or has one third or last, or where the list has no item.
   - `Reach::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
   - `Reach::opening`: the first clause of a scope of a write's query, among its location part's clauses.
