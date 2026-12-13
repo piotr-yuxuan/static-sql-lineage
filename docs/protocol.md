@@ -200,9 +200,10 @@ response to the request above:
   `sql`, `[<place>, <end>]`, each `<line>:<column>`, the end the place of its last
   character, in the order of `columns`, an alias at its end and the `AS` before it left
   out, as is T-SQL's `x =` before it; for a traced answer to a replace write, else `null`;
-  `null` too where one is not placed (`docs/differences.md`): a select list with an item
-  that starts with `*` or has one third or last, or with `DISTINCT ON`, and a query whose
-  first branch is in parentheses.
+  `null` too where one is not placed, as `docs/differences.md` lists, such as a select list
+  with an item that starts with `*` or has one third or last, with `DISTINCT ON`, or with a
+  name spelt as a word that opens a clause, and a query whose first branch is in
+  parentheses.
 - `steps`: the CTEs, derived tables, subqueries and branches of set operations of the
   write's query, in the order of their places, those without one last; each a `kind`,
   `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
