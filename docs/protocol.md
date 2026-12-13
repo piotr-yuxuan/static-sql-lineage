@@ -39,7 +39,10 @@ before a command or beside `--describe`, which they win over; after a command, `
 `--help` print that command's help, and `-V` and `--version` are an unknown option.
 `--` ends the options: what follows it is an argument or a path, even if it starts with
 `-`. The help and the completion scripts list the commands, the options and the build's
-dialects.
+dialects. The help of `graph`, `trace`, `uses`, `outline` and `lineage` ends with two or three
+examples, after the line `Examples, from the root of a clone of the repository:`, each a
+question and, on the next line, the command that answers it, `$ static-sql-lineage ...`;
+each runs from the root of a clone of the repository, on `examples/`, and succeeds.
 
 ## Logging
 
@@ -305,7 +308,15 @@ Each file is a script, read in order:
   outside parentheses is not touched.
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
   when its first words make it a write or a declaration; any other statement is skipped,
-  and counted.
+  and counted under its keyword. A statement's keyword, a term of this count named as
+  `outline` names a clause's opening words, and not always a keyword of SQL, is its first
+  word past any `(`, in upper case; after `CREATE`, `ALTER` or
+  `DROP`, also the first word after it that is none of `OR`, `REPLACE`, `ALTER`, `UNIQUE`,
+  `CLUSTERED` and `NONCLUSTERED`: `CREATE PROCEDURE` for `CREATE OR ALTER PROCEDURE`,
+  `CREATE INDEX` for `CREATE UNIQUE NONCLUSTERED INDEX`, `SELECT` for `(select a from s)
+  union (select a from s)`. A quoted name or a string is no word: a statement whose first
+  token past any `(` is none, as a procedure called by its bracketed name, is counted under
+  `-`. A statement read from SSMS's existence check is counted under its own keyword.
 
 A write depends on every write of each relation that it reads, other than its own
 target, and on the writes of its own target before it. Among the writes whose
@@ -315,8 +326,14 @@ order, and are a finding, `cycle`, with the relations that they write. A relatio
 more than one replace write is a finding, `replaced_twice`.
 
 The text, by default: one line per write, in migration order, its id, its target as its
-statement names it, then the relations that it reads, as it names them, without repeats;
-one line per finding, after its kind and a colon; then the number of statements skipped:
+statement names it, then the relations that it reads, without repeats, each spelt as the
+catalog of the commands knows it just before the write, as its declarations, then each
+replace write before it in migration order, spell it, whether or not that write's answer
+would know its columns, else as the write names it; one line per finding, after its kind
+and a colon; then the number of statements skipped, `skipped: <n>`, and, when it is above 0,
+the count of each keyword, `(<keyword> <count>, ...)`, the keywords in their byte order; when
+`SELECT` or `WITH` is among them, a line after it, `queries without a target: <k>; create
+view <target> as <query> makes each a write`, `<k>` the two counts together:
 
 ```
 load.sql:1:1 dbo.Fact <- dbo.Stage
@@ -328,22 +345,26 @@ not_read: legacy.sql not UTF-8, nor UTF-16 after a byte order mark
 declared_twice: tables.sql:7:1 [dbo].[Stage]
 cycle: load.sql:5:1, load.sql:6:1 (dbo.Loop1, dbo.Loop2)
 replaced_twice: [dbo].[vA] (views.sql:3:1, redefine.sql:1:1)
-skipped: 3
+skipped: 3 (EXEC 1, SELECT 1, SET 1)
+queries without a target: 1; create view <target> as <query> makes each a write
 ```
 
-With `--json`, the same as one object:
+With `--json`, the same as one object, the keys of each object in it, at every depth, in the
+order of their names; `skipped`, the number, and `skipped_by`, each keyword with its count,
+in the keywords' order:
 
 ```json
 {
-  "writes": [{"id": "load.sql:1:1", "target": "dbo.Fact", "reads": ["dbo.Stage"]}],
   "findings": [
-    {"kind": "refused", "place": "load.sql:2:1", "detail": "Expected Into, ..., at 2:8"},
-    {"kind": "not_read", "place": "legacy.sql", "detail": "not UTF-8, nor UTF-16 ..."},
+    {"detail": "Expected Into, ..., at 2:8", "kind": "refused", "place": "load.sql:2:1"},
+    {"detail": "not UTF-8, nor UTF-16 ...", "kind": "not_read", "place": "legacy.sql"},
     {"kind": "declared_twice", "place": "tables.sql:7:1", "relation": "[dbo].[Stage]"},
-    {"kind": "cycle", "writes": ["load.sql:5:1", "load.sql:6:1"], "relations": ["dbo.Loop1", "dbo.Loop2"]},
+    {"kind": "cycle", "relations": ["dbo.Loop1", "dbo.Loop2"], "writes": ["load.sql:5:1", "load.sql:6:1"]},
     {"kind": "replaced_twice", "relation": "[dbo].[vA]", "writes": ["views.sql:3:1", "redefine.sql:1:1"]}
   ],
-  "skipped": 3
+  "skipped": 3,
+  "skipped_by": [{"count": 1, "keyword": "EXEC"}, {"count": 1, "keyword": "SELECT"}, {"count": 1, "keyword": "SET"}],
+  "writes": [{"id": "load.sql:1:1", "reads": ["dbo.Stage"], "target": "dbo.Fact"}]
 }
 ```
 
@@ -406,8 +427,11 @@ each of which reaches the others, or one that reaches itself.
 A usage error, or unable to run, as `graph` is, without its argument too; and unable to
 run, on one line, for an argument that is not `<relation>.<column>`, a column that no
 declaration, edge or answer's output column names, or a step's column that no path of its
-write has a hop at, the step or the column named. A column that one names, with no edge
-and nothing met, gives an empty line.
+write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
+<step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
+has no such step`, `the paths of <n> of its edges are unknown`, and `the step lacks the
+column, or the column reaches no column of the target`. A column that one names, with no
+edge and nothing met, gives an empty line.
 
 The text, by default: one line per edge, in the walk's order, indented by two spaces for
 each depth after the first, `<parent> -> <child> <kind> <id>, ...`, each end as
@@ -507,12 +531,16 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   string's `N'` and each doubled quote.
 
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
-one line, for an id that no write of the scripts has.
+one line: for the id of a statement that `graph` lists as refused, a write or a
+declaration, that finding as `graph` prints it, `refused: <place> <detail>`; for any other
+id that no write of the scripts has, `no script has the write <id>`.
 
 The text, by default: one field per line, then the answer's steps, `step: <kind> <name>
 <place>`, its edges, `edge: <parent> -> <child> <kind>`, each followed by one line per path,
 `via: <hop>, ...`, a hop `<step>.<column> <kind>`, the step by its name, or, without one,
-`<kind>@<place>`, its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
+`<kind>@<place>`, or one line `via: unknown` where its paths are unknown, which is no hop,
+so that the number of these lines is the number of edges whose paths are unknown, as
+JSON's `paths: null` gives them; its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
 refusal, `refused: <reason> <detail>`, then the clauses, `clause: <words> <place>`:
 
 ```
@@ -553,7 +581,7 @@ A command's text and JSON are as its section gives them.
 JSON Lines and CSV list the items of the command's JSON: each element of each field that
 holds a list, and the value of each other field that is not `null`, the fields in the order
 of their names. An item is named after its field, less a final `s`: `cycle`, `edge`, `gap`,
-`refusal`, `finding`, `write`; `column`, `not_read` and `skipped` keep theirs. JSON Lines: a
+`refusal`, `finding`, `write`; `column`, `not_read`, `skipped` and `skipped_by` keep theirs. JSON Lines: a
 line per item, `{"<name>": <value>}`.
 
 CSV, quoted as RFC 4180 says: a line of headings, then a record per item. The first
@@ -564,12 +592,13 @@ string's text; nothing for `null` or a field that the value lacks; else its JSON
 of ids. A walk's headings, for `trace`, `uses` and `lineage`: `item`, `parent_relation`,
 `parent_column`, `child_relation`, `child_column`, `kind`, `writes`, `depth`, `write`,
 `step`, `relation`, `column`, `reason`, `place`, `detail`, `value`. `graph`'s: `item`, `id`,
-`target`, `reads`, `kind`, `place`, `detail`, `relation`, `writes`, `relations`, `value`.
+`target`, `reads`, `kind`, `place`, `detail`, `relation`, `writes`, `relations`, `keyword`,
+`count`, `value`.
 
 Every line ends with LF. In JSON Lines and CSV, a walk lists its `column` first, then its
 cycles, edges, gaps, findings not read and refusals, and `lineage`, whose `column` is
 `null`, the same without it; `graph` lists its findings, then its count of statements
-skipped, then its writes. A `lineage` that lists nothing prints one empty line in JSON
+skipped, then each keyword with its count, then its writes. A `lineage` that lists nothing prints one empty line in JSON
 Lines, and the line of headings alone in CSV.
 
 The walk of the example of `trace` and `uses`, with `--format jsonl`:
@@ -611,7 +640,8 @@ What this build is:
     "version": "0.14.6",
     "source": "registry+https://github.com/rust-lang/crates.io-index"
   },
-  "dialects": ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"]
+  "dialects": ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"],
+  "documentation": "https://github.com/piotr-yuxuan/static-sql-lineage/tree/0.1.0"
 }
 ```
 
@@ -622,3 +652,5 @@ What this build is:
   source is given verbatim, so a fork would show its commit.
 - `dialects`: the dialects of this build, in this order; a request may name no other.
   A build may leave some out, by its Cargo features.
+- `documentation`: the address of this version's documentation, the repository's tree at
+  the version's release tag, `https://github.com/piotr-yuxuan/static-sql-lineage/tree/<version>`.

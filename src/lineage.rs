@@ -97,8 +97,8 @@ impl<'w> Lineage<'w> {
     /// follows. From a step's column, the walk takes at depth 1 the edges of its write whose
     /// paths have a hop at that column, in its answer's order, then goes on from their
     /// parents upstream, or their children downstream. Why not: no declaration, edge's end or
-    /// answer's output names a relation's column; the write has no step of that name, or no
-    /// path has a hop at that column of it.
+    /// answer's output names a relation's column; or no path has a hop at that column of the
+    /// step, and why, as [`Lineage::no_hop`] says.
     pub fn walk<'l>(&'l self, from: &'l Start, upstream: bool) -> Result<Walk<'l>, String> {
         let (write, step, column) = match from {
             Start::Step(write, step, column) => (write, step, column),
@@ -122,13 +122,30 @@ impl<'w> Lineage<'w> {
         let edges = answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
         let edges: Vec<_> = edges.map(|edge| (edge, ids, 1)).collect();
         if edges.is_empty() {
-            return Err(format!("no path of the write {} has a hop at the column {column} of a step {step}", write.id));
+            return Err(self.no_hop(at, index, step, column));
         }
         let start = edges.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
         let start = unrepeated(start).map(|end| (end, 1)).collect();
         let mut walk = self.search(json!({"write": write.id, "step": step, "column": column}), start, upstream);
         walk.edges.splice(0..0, edges);
         Ok(walk)
+    }
+
+    /// Why no path of the write at `at` has a hop at the column `column` of its step `step`,
+    /// at `index` among its answer's steps if it has one: the write refused, with its reason;
+    /// no such step; the paths of some of its edges unknown, with their number; else the step
+    /// lacks the column, or the column reaches no column of the target.
+    pub fn no_hop(&self, at: usize, index: Option<usize>, step: &Name, column: &Name) -> String {
+        let answer = &self.answers[at];
+        let unknown = answer.edges.iter().filter(|edge| edge.paths.is_none()).count();
+        let why = match (&answer.refusal, index) {
+            (Some(refusal), _) => format!("the write is refused, {}", spelled(&refusal.reason)),
+            (None, None) => "the write has no such step".to_string(),
+            (None, Some(_)) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
+            (None, Some(_)) => "the step lacks the column, or the column reaches no column of the target".to_string(),
+        };
+        let id = &self.writes[at].id;
+        format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}")
     }
 
     /// The whole lineage as a walk from every child of its edges, upstream, each edge at depth

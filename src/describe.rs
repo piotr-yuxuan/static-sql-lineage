@@ -9,8 +9,8 @@ use crate::request::Protocol;
 /// The engine, by its name in `Cargo.lock`.
 const ENGINE: &str = "polyglot-sql";
 
-/// What this build is: its version, the protocols it serves, its engine and its
-/// dialects.
+/// What this build is: its version, the protocols it serves, its engine, its dialects
+/// and the address of its version's documentation, the repository's tree at its tag.
 #[derive(Serialize)]
 pub struct Description {
     tool: &'static str,
@@ -18,6 +18,7 @@ pub struct Description {
     protocols: Vec<Protocol>,
     engine: Engine,
     dialects: Vec<Dialect>,
+    documentation: String,
 }
 
 /// The SQL engine of this build, as `Cargo.lock` pins it.
@@ -52,6 +53,7 @@ impl Description {
                 source: field("source").unwrap_or_default(),
             },
             dialects: Dialect::built(),
+            documentation: format!("{}/tree/{}", env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION")),
         }
     }
 }

@@ -237,6 +237,12 @@ fn describe_names_the_build() {
 }
 
 #[test]
+fn describe_gives_the_documentation_of_its_version() {
+    let address = format!("https://github.com/piotr-yuxuan/static-sql-lineage/tree/{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(printed_json(&["--describe"])["documentation"], address);
+}
+
+#[test]
 fn describe_follows_the_protocol_document() {
     let (mut documented, mut described) = (BTreeSet::new(), BTreeSet::new());
     keys(&example("## `--describe`"), "", &mut documented);

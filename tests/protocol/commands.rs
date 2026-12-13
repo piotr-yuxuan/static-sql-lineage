@@ -104,7 +104,7 @@ cases! {
         // At the place in the file where polyglot stops, on the `UPDATE`'s line, not its place in
         // the statement.
         assert!(found[3].contains(", at 7:") && !found[3].contains("line 1"), "{found:?}");
-        assert_eq!(found[4..], ["skipped: 3"]);
+        assert_eq!(found[4..], ["skipped: 3 (ALTER TABLE 1, DROP VIEW 1, IF 1)"]);
     };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
@@ -220,7 +220,7 @@ fn statements_split_at_semicolons() {
     // The procedure is skipped; a table that polyglot refuses is a refused declaration.
     assert_eq!(snowflake[..3], [writes.as_slice(), &[format!("{path}:13:1 FACT <- FACT")]].concat());
     assert!(snowflake[3].starts_with(&format!("refused: {path}:12:1 ")), "{snowflake:?}");
-    assert_eq!(snowflake[4..], ["skipped: 1"]);
+    assert_eq!(snowflake[4..], ["skipped: 1 (CREATE PROCEDURE 1)"]);
     // The declaration of `raw_orders` is not skipped; its `INSERT ... VALUES` is.
     prints("graph-duckdb-01-fixture");
 }
@@ -333,7 +333,52 @@ fn graph_json_lists_writes_and_findings() {
         json!({"kind": "cycle", "writes": [format!("{a}:5:1"), format!("{a}:6:1")], "relations": ["dbo.Loop1", "dbo.Loop2"]}),
         json!({"kind": "replaced_twice", "relation": "[dbo].[vA]", "writes": [format!("{c}:3:1"), format!("{d}:1:1")]}),
     ];
-    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3}));
+    let skipped_by = [("ALTER TABLE", 1), ("DROP VIEW", 1), ("IF", 1)]
+        .map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
+    assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3, "skipped_by": skipped_by}));
+}
+
+/// The scripts whose statements are skipped under each keyword that the protocol names.
+const SKIPPED: [&str; 2] = ["tests/scripts/tsql/27-skipped.sql", "tests/scripts/snowflake/10-skipped.sql"];
+
+#[test]
+fn graph_counts_skipped_statements_by_their_keywords() {
+    // `CREATE OR ALTER PROCEDURE`, SSMS's `CREATE UNIQUE NONCLUSTERED INDEX`, a procedure
+    // called by its bracketed name, `-`, and by an unquoted one, its first part; an existence
+    // check counted at its `IF` and under its own statement's keyword. The declaration is no
+    // statement skipped.
+    let keywords = "- 1, ALTER TABLE 1, CREATE INDEX 1, CREATE PROCEDURE 1, DBO 1, DROP TABLE 1, IF 1, PRINT 1, SELECT 1, SET 1, WITH 1";
+    assert_eq!(tsql(&[SKIPPED[0]])[0], format!("skipped: 11 ({keywords})"));
+    // A parenthesised union is a `SELECT`; `CREATE OR REPLACE FUNCTION`, a `CREATE FUNCTION`.
+    let snowflake = |format: &str| lines(&["graph", "--dialect", "snowflake", "--format", format, SKIPPED[1]]);
+    let counts =
+        [("ALTER TABLE", 1), ("CREATE FUNCTION", 1), ("DROP TABLE", 1), ("GRANT", 1), ("SELECT", 2), ("WITH", 1)];
+    let listed = counts.map(|(keyword, count)| format!("{keyword} {count}")).join(", ");
+    assert_eq!(snowflake("text")[0], format!("skipped: 7 ({listed})"));
+    let by = counts.map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
+    let json: Value = serde_json::from_str(&snowflake("json").join("\n")).expect("the output is JSON");
+    assert_eq!(json, json!({"findings": [], "skipped": 7, "skipped_by": by, "writes": []}));
+    // JSON Lines and CSV: the number, then an item per keyword, in the keywords' order.
+    let items = [json!({"skipped": 7})].into_iter().chain(by.map(|item| json!({"skipped_by": item})));
+    let jsonl = snowflake("jsonl")
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("a line of JSON"))
+        .collect::<Vec<Value>>();
+    assert_eq!(jsonl, items.collect::<Vec<_>>());
+    let records = counts.map(|(keyword, count)| format!("skipped_by,,,,,,,,,,{keyword},{count},"));
+    assert_eq!(snowflake("csv")[1..], [&["skipped,,,,,,,,,,,,7".to_string()], records.as_slice()].concat());
+}
+
+#[test]
+fn graph_says_a_query_without_a_target_becomes_a_write() {
+    // Q8 of 2026-11-24: after the count, the queries counted under `SELECT` and `WITH`.
+    let advice =
+        |count: usize| format!("queries without a target: {count}; create view <target> as <query> makes each a write");
+    assert_eq!(tsql(&[SKIPPED[0]])[1..], [advice(2)]);
+    assert_eq!(printed(&["--dialect", "snowflake", SKIPPED[1]])[1..], [advice(3)]);
+    // None where no statement skipped is a query.
+    let found = tsql(&["tests/scripts/tsql/02-views.sql"]);
+    assert_eq!(found.last().map(String::as_str), Some("skipped: 4 (DROP VIEW 1, IF 1, SET 2)"));
 }
 
 #[test]
@@ -344,7 +389,7 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     assert!(found[1].starts_with(&format!("refused: {path}:1:1 ")) && found[1].contains("no column"), "{found:?}");
     assert!(found[2].starts_with(&format!("refused: {path}:3:1 ")) && found[2].contains("twice"), "{found:?}");
     // `dbo.Stage`, then `[dbo].[Stage]`: one relation, declared again, the later kept.
-    assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- dbo.Stage"));
+    assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- [dbo].[Stage]"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
     let note = format!("[dbo].[Stage].[Note] -> dbo.vStage.[Note] copy {path}:9:1");
     assert_eq!(walked("trace", "tsql", "dbo.vStage.Note", &[path]), [note]);
@@ -370,6 +415,29 @@ fn tsql_storage_clauses_are_ignored() {
             format!("{path}:14:1 dbo.Spread <- dbo.Other, dbo.Stage")
         ]
     );
+}
+
+#[test]
+fn graph_spells_reads_as_the_catalog_does() {
+    // Q8 of 2026-11-28: a read as its declaration spells it, then as the replace write before
+    // it does; one that a contribute write alone fills, and one unknown, as the write names it.
+    let path = "tests/scripts/tsql/28-spellings.sql";
+    let writes = [
+        (3, "[dbo].[vBase]", "[dbo].[Entity]"),
+        (5, "dbo.Fact", "[dbo].[Entity]"),
+        (7, "dbo.vTop", "[dbo].[vBase]"),
+        (9, "dbo.vFact", "DBO.FACT"),
+        (11, "dbo.vMissing", "dbo.MISSING"),
+    ];
+    let text = writes.map(|(line, target, read)| format!("{path}:{line}:1 {target} <- {read}"));
+    assert_eq!(tsql(&[path]), [text.as_slice(), &["skipped: 0".to_string()]].concat());
+    let json =
+        writes.map(|(line, target, read)| json!({"id": format!("{path}:{line}:1"), "target": target, "reads": [read]}));
+    assert_eq!(printed_json(&["graph", "--dialect", "tsql", "--json", path])["writes"], json!(json));
+    // Just before the write: a replace write after it does not respell its read.
+    let path = "tests/scripts/duckdb/03-before.sql";
+    let expected = [format!("{path}:2:1 t <- t"), format!("{path}:3:1 T <- s"), "skipped: 0".to_string()];
+    assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
 }
 
 /// The scripts of a load and its views: three tables, four loads of `dbo.Fact`, the last
@@ -475,6 +543,45 @@ fn trace_and_uses_start_at_a_step() {
     prints("trace-duckdb-incremental-c-a");
 }
 
+/// The script of a view of twelve CTEs whose paths are unknown, at 2:1; a view whose step
+/// selects a column that nothing after it reads, at 3:1; and a refused view, at 4:1.
+const HOPS: &str = "tests/scripts/snowflake/11-hops.sql";
+
+#[test]
+fn trace_from_a_step_says_why_it_finds_nothing() {
+    // The first reason that holds: the write refused, no such step, paths unknown, else none
+    // through the column, which a step may select with nothing after it reading it.
+    let reasons = [
+        (4, "k.a", "the write is refused, duplicate_column"),
+        (3, "z.a", "the write has no such step"),
+        (2, "z.a", "the write has no such step"),
+        (2, "c3.a", "the paths of 2 of its edges are unknown"),
+        (3, "k.x", "the step lacks the column, or the column reaches no column of the target"),
+    ];
+    for (line, start, why) in reasons {
+        let (id, (step, column)) = (format!("{HOPS}:{line}:1"), start.split_once('.').expect("a step's column"));
+        let output = command(&["trace", "--dialect", "snowflake", &format!("{id}/{start}"), HOPS]);
+        let message = format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}");
+        assert_refused(&output, &message);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {message}\n"));
+    }
+}
+
+#[test]
+fn outline_says_which_paths_are_unknown() {
+    // A line `via: unknown` after each edge whose paths are unknown, which is no hop; none
+    // where they are known.
+    let found = walked("outline", "snowflake", &format!("{HOPS}:2:1"), &[HOPS]);
+    let lines: Vec<&str> = found
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("edge: ") || line.starts_with("via: "))
+        .collect();
+    assert_eq!(lines.iter().map(|line| line.starts_with("edge: ")).collect::<Vec<_>>(), [true, false, true, false]);
+    assert_eq!(lines.iter().filter(|line| **line == "via: unknown").count(), 2, "{found:?}");
+    lacks(&walked("outline", "snowflake", &format!("{STEPS}:2:1"), &[STEPS]), |line| line == "via: unknown");
+}
+
 #[test]
 fn outline_gives_steps_and_their_paths() {
     // D10: a line per step after the columns, a line per path after its edge; a step with no
@@ -509,6 +616,27 @@ fn outline_gives_a_write_in_brief() {
     assert_eq!(refused[..3], fields);
     assert_eq!(refused[3..5], ["place: 4:1", "columns: -"]);
     assert!(refused[5].starts_with("refused: invalid "), "{refused:?}");
+}
+
+#[test]
+fn outline_of_a_refused_statement_prints_its_refusal() {
+    // A refused write and a declaration refused by the catalog's rule: that finding as `graph`
+    // prints it, the one line of a command that cannot run.
+    let declared = "tests/scripts/duckdb/declared";
+    let found = lines(&["graph", "--dialect", "duckdb", declared]);
+    for place in ["2.sql:2:1", "1.sql:2:1"] {
+        let id = format!("{declared}/{place}");
+        let finding = found.iter().find(|line| line.starts_with(&format!("refused: {id} "))).expect("graph lists it");
+        let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
+        assert_refused(&output, finding);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {finding}\n"));
+    }
+    // An id where `graph` lists a finding that is no refusal, `declared_twice`: the message of an
+    // id that no write has, as the protocol gives it.
+    let id = format!("{declared}/2.sql:1:1");
+    let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
+    assert_refused(&output, &id);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: no script has the write {id}\n"));
 }
 
 #[test]
@@ -630,7 +758,10 @@ fn json_lines_are_the_items_of_the_json() {
 #[test]
 fn csv_has_the_protocols_headings() {
     let graph = stdout(&["graph", "--dialect", "tsql", "--format", "csv", LINEAGE]);
-    assert_eq!(graph.lines().next(), Some("item,id,target,reads,kind,place,detail,relation,writes,relations,value"));
+    assert_eq!(
+        graph.lines().next(),
+        Some("item,id,target,reads,kind,place,detail,relation,writes,relations,keyword,count,value")
+    );
     // The ids of a write, a JSON list, in quotes, each `"` doubled.
     prints("trace-lineage-vTop-Total-csv");
     assert_eq!(stdout(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), format!("{WALK_HEADINGS}\n"));
@@ -644,8 +775,8 @@ fn csv_has_the_protocols_headings() {
     // A finding and a write of graph-duckdb-declared.txt, by graph's headings.
     let declared = "tests/scripts/duckdb/declared";
     let graph = lines(&["graph", "--dialect", "duckdb", "--format", "csv", declared]);
-    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,");
-    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""s""]",,,,,,,"#);
+    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,,,");
+    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""S""]",,,,,,,,,"#);
     assert!(graph.contains(&finding) && graph.contains(&write), "{graph:?}");
 }
 
@@ -731,6 +862,29 @@ fn walks_report_dynamic_sql_not_read() {
     let walk = traced("uses", "tsql", "dbo.O.Id", &[path]);
     assert_eq!(walk["not_read"], json!([{"place": format!("{path}:2:1"), "detail": "dynamic SQL"}]));
     assert_eq!(walk["refusals"], json!([]));
+}
+
+#[test]
+fn help_ends_with_examples_that_run() {
+    // Two or three examples after the line that says where they run, each of which succeeds
+    // from the root of the repository and prints a line that is not empty; `graph`'s name
+    // `lineage` for every refusal.
+    for verb in ["graph", "trace", "uses", "outline", "lineage"] {
+        let help = stdout(&["help", verb]);
+        let (_, examples) = help.split_once("Examples, from the root of a clone of the repository:\n").expect(verb);
+        let commands: Vec<&str> =
+            examples.lines().filter_map(|line| line.strip_prefix("  $ static-sql-lineage ")).collect();
+        assert!((2..=3).contains(&commands.len()), "{help}");
+        for command in commands {
+            let printed = stdout(&command.split_whitespace().collect::<Vec<_>>());
+            assert!(printed.lines().any(|line| !line.is_empty()), "{command}");
+        }
+    }
+    let graph = stdout(&["help", "graph"]);
+    assert!(
+        graph.contains("`lineage` gives every refusal") && graph.contains("$ static-sql-lineage lineage "),
+        "{graph}"
+    );
 }
 
 #[test]
