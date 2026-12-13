@@ -830,4 +830,41 @@ cases! {
         let tree = parse_one("if (1 = 1) insert into t select k from u", TSQL).expect("it parses");
         assert!(tree.dfs().any(|expression| matches!(expression, Expression::Insert(_))));
     };
+    // MINUS is no set operator of DuckDB, PostgreSQL or T-SQL, whose set operators are UNION,
+    // INTERSECT and EXCEPT (DuckDB's *Set Operations*, PostgreSQL's *Combining Queries*, SQL
+    // Server's *Set Operators*), nor a reserved word of any: after an expression, it is its alias.
+    // Not filed; handled by the fork, 34e1de7, whose tokenizer of these three dialects has no
+    // keyword MINUS.
+    minus_is_a_name: for dialect in [TSQL, DuckDB, PostgreSQL] {
+        let tree = parse_one("select a minus from s.t", dialect).expect("it parses");
+        assert!(!tree.dfs().any(|expression| matches!(expression, Expression::Except(_))), "{dialect:?}");
+    };
+    // A query of Snowflake, SQL Server, PostgreSQL or Redshift starts with no FROM (the syntax of
+    // each one's SELECT); one that starts with FROM is DuckDB's FROM-first syntax (DuckDB's *FROM
+    // and JOIN Clauses*). Databricks is left out: its SQL pipe syntax starts a query with FROM.
+    // Not filed.
+    #[ignore = "nowhere yet: no answer to SQL that the dialect accepts is wrong, as none starts a query with FROM"]
+    a_query_starts_with_from_only_where_its_dialect_allows: for dialect in [Snowflake, TSQL, PostgreSQL, Redshift] {
+        assert!(parse_one("from s.t", dialect).is_err(), "{dialect:?}");
+    };
+    // PostgreSQL's locking clause takes the lock strengths UPDATE, NO KEY UPDATE, SHARE and KEY
+    // SHARE (PostgreSQL's *SELECT*, *The Locking Clause*); `Write::trimmed` ends the clause before
+    // each. Not filed.
+    #[ignore = "nowhere yet: refused unparsed"]
+    postgresql_lock_strengths: for strength in ["update", "no key update", "share", "key share"] {
+        assert!(parse_one(&format!("select a from s.t for {strength}"), PostgreSQL).is_ok(), "{strength}");
+    };
+    // ORDER BY and LIMIT may be attached to a query in parentheses (PostgreSQL's *Combining
+    // Queries*), whose ORDER BY then decides which rows the LIMIT keeps: a use of the column that
+    // it orders by, as without the parentheses. Not filed.
+    #[ignore = "nowhere yet: no rows edge from its ORDER BY (docs/differences.md)"]
+    order_of_a_parenthesised_query: {
+        let found = analysis(PostgreSQL, &[("s.t", &["a", "c"])], "(select a, c from s.t) order by c limit 3");
+        assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::Order), "{:?}", uses(&found));
+    };
+    // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
+    // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
+    // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.
+    #[ignore = "nowhere yet: an unknown_relation gap (docs/differences.md)"]
+    ctes_before_a_parenthesised_query_with_a_tail: assert_eq!(upstream(&analysis(PostgreSQL, &[("s.t", &["a", "b"])], "with c as (select a, b from s.t) (select a from c where b > 0) offset 1"), 0), ["s.t.a"]);
 }

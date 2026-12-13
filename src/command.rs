@@ -10,13 +10,14 @@ use clap_complete::Shell;
 use serde_json::{Value, json};
 use tracing::field::Empty;
 
+use crate::answer::{Answer, Clause};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::graph::Graph;
 use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
-use crate::relation::Defaults;
-use crate::script::{Finding, Script};
+use crate::relation::{Defaults, listing};
+use crate::script::{Finding, Script, Scripted};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -337,24 +338,21 @@ impl Command {
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
     /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
-    /// its answer as it displays, each step at its place in the file, then the words and the
-    /// place of each of its clauses. Why not: [`Command::no_write`].
+    /// its answer as it displays, each step at its place in the file, then where each output
+    /// column's expression starts and ends, then the words and the place of each of its
+    /// clauses, with where it ends and what it reads where the answer lists it, as
+    /// [`Command::in_file`] places them. Why not: [`Command::no_write`].
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
         let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
             return Err(Command::no_write(graph, argument));
         };
         let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
         let write = &graph.writes[at];
-        let mut answer =
-            lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
-        // Each step at its place in the script's file.
-        for step in &mut answer.steps {
-            step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
-        }
+        let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
+        let (answer, clauses) = Command::in_file(write, answer);
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.format == Format::Json {
-            let clauses =
-                write.clauses.iter().map(|(words, place)| json!({"keyword": words, "place": place.to_string()}));
+            let clauses = clauses.iter().map(|clause| json!({"keyword": clause.keyword, "place": clause.place}));
             let clauses: Vec<_> = clauses.collect();
             let (id, target, place) = (&write.id, &write.target, write.place.to_string());
             let value = json!({
@@ -369,8 +367,32 @@ impl Command {
             format!("place: {}", write.place),
             answer.to_string(),
         ];
-        let clauses = write.clauses.iter().map(|(words, place)| format!("clause: {words} {place}"));
-        Ok((fields.into_iter().chain(clauses).collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
+        let expressions = answer.expressions.iter().flatten().zip(answer.columns.iter().flatten());
+        let expressions = expressions.map(|((place, end), column)| format!("expression: {column} {place} to {end}"));
+        let clauses = clauses.iter().map(|clause| {
+            let reads = clause.reads.first().map(|_| format!(" to {} reads {}", clause.end, listing(&clause.reads)));
+            format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
+        });
+        let lines = fields.into_iter().chain(expressions).chain(clauses);
+        Ok((lines.collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
+    }
+
+    /// `answer`, `write`'s, with each place in the script's file, its steps', its clauses' and
+    /// its expressions'; and the clauses of `write`'s location part, each with what it reads
+    /// where the answer lists it.
+    pub fn in_file(write: &Scripted, mut answer: Answer) -> (Answer, Vec<Clause>) {
+        for step in &mut answer.steps {
+            step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
+        }
+        let mut clauses = write.clauses.clone();
+        for clause in &mut clauses {
+            if let Some(listed) = answer.clauses.iter_mut().find(|listed| listed.first == clause.first) {
+                (listed.place, listed.end, clause.reads) =
+                    (clause.place.clone(), clause.end.clone(), listed.reads.clone());
+            }
+        }
+        answer.expressions = answer.expressions.and(write.expressions.clone());
+        (answer, clauses)
     }
 
     /// Why no write of `graph` has the id `argument`: the statement at that place is refused,

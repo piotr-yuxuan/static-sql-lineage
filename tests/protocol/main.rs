@@ -115,7 +115,40 @@ fn outline(answer: &Value) -> Vec<String> {
     let gaps = (all("gaps").into_iter())
         .map(|gap| format!("gap {} {} {}", text(&gap["reason"]), text(&gap["relation"]), text(&gap["column"])));
     let refusal = answer["refusal"]["reason"].as_str().map(|reason| format!("refused {reason}"));
+    // Each clause's reads, by relation then column, each once, each the parent of an edge, and
+    // each parent of a `rows` edge among them (the Answer entry's part clauses).
+    let parent = |end: &Value| (text(&end["relation"]), text(&end["column"]));
+    let reads: Vec<Vec<_>> =
+        all("clauses").iter().map(|clause| all_of(&clause["reads"]).map(parent).collect()).collect();
+    let parents: BTreeSet<_> = all("edges").iter().map(|edge| parent(&edge["parent"])).collect();
+    let rows = all("edges").into_iter().filter(|edge| edge["kind"] == "rows").map(|edge| parent(&edge["parent"]));
+    assert!(reads.iter().all(|reads| reads.windows(2).all(|pair| pair[0] < pair[1])), "{answer}");
+    assert!(reads.iter().flatten().all(|read| parents.contains(read)), "{answer}");
+    assert!(rows.collect::<BTreeSet<_>>().iter().all(|row| reads.iter().flatten().any(|read| read == row)), "{answer}");
     edges.chain(gaps).chain(refusal).collect()
+}
+
+/// The items of `value`, an array, or none.
+fn all_of(value: &Value) -> impl Iterator<Item = &Value> {
+    value.as_array().into_iter().flatten()
+}
+
+/// Asserts that the answer to `sql` against `catalog` in `dialect`, its target `t`, lists the
+/// clauses `expected`, each `<keyword> <place> <end> <reads>`, its reads `<relation>.<column>`
+/// with `, ` between two, then where each output column's expression starts and ends,
+/// `<place> <end>`, or `-` for none.
+#[track_caller]
+fn clauses_and_expressions(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, expected: &[&str]) {
+    let answer = &respond(&request_in(dialect, catalog, &[("t", sql)]))[0];
+    let text = |value: &Value| value.as_str().unwrap_or("-").to_string();
+    let read = |read: &Value| format!("{}.{}", text(&read["relation"]), text(&read["column"]));
+    let clauses = all_of(&answer["clauses"]).map(|clause| {
+        let reads = all_of(&clause["reads"]).map(read).collect::<Vec<_>>().join(", ");
+        format!("{} {} {} {reads}", text(&clause["keyword"]), text(&clause["place"]), text(&clause["end"]))
+    });
+    let pairs = all_of(&answer["expressions"]).map(|pair| format!("{} {}", text(&pair[0]), text(&pair[1])));
+    let none = answer["expressions"].is_null().then(|| "-".to_string());
+    assert_eq!(clauses.chain(pairs).chain(none).collect::<Vec<_>>(), expected, "{sql}");
 }
 
 /// The outline of each answer to `request`.

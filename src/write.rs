@@ -18,7 +18,7 @@ use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_
 use polyglot_sql::{ColumnUseContext, LineageNode, Token, TokenType, generate, parse_one};
 use serde::{Deserialize, Serialize};
 
-use crate::answer::{Refusal, RefusalReason};
+use crate::answer::{Clause, Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Hop, Kind, Paths};
@@ -37,6 +37,25 @@ const CLAUSES: &str =
 
 /// The words of a join before its `JOIN` or `APPLY`.
 const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
+
+/// The words of a set operation, whose clause holds its second branch, the first four, which
+/// `workaround::HELD` reads too, then the clauses of the set operation's own order and limit.
+pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY", "LIMIT"];
+
+/// The words after a `(` that open a query inside its parentheses.
+const QUERIES: [&str; 3] = ["SELECT", "WITH", "("];
+
+/// Words of [`CLAUSES`] that open no clause after the word before them: `FROM` in `IS [NOT]
+/// DISTINCT FROM`, and `EXCEPT` in Databricks's `* EXCEPT (...)`, the columns that a `*` leaves out.
+const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], ["*", "EXCEPT"]];
+
+/// Words that close the clause before them, at its depth, and open none of [`CLAUSES`], each with
+/// the word after it: the standard's `FETCH`, T-SQL's `OPTION` and `FOR XML`, `JSON` or
+/// `BROWSE`, PostgreSQL's locking `FOR`, and the `WITH` of a view's `CHECK OPTION` or
+/// `CASCADED CHECK OPTION`, of PostgreSQL's `[NO] DATA` and of Redshift's `NO SCHEMA BINDING`;
+/// not `WITH LOCAL`, which Snowflake's `TIMESTAMP WITH LOCAL TIME ZONE` also writes.
+const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE,\
+                       WITH CHECK,WITH CASCADED,WITH NO,WITH DATA";
 
 /// The request's form of a write: its id, its target and its SQL, a query or a statement;
 /// and whether its answer gives the paths of its edges, as a request's always does.
@@ -87,12 +106,14 @@ pub struct Key {
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
 /// output columns map by position, or none where its query names them; whether it reads
 /// the target's own row, whose conditions then give no edge; and its tree in the
-/// statement, before generation, none where its text is the statement's.
+/// statement, before generation, none where its text is the statement's; and its index among
+/// the pieces that [`Write::read`] reads its statement into.
 pub struct Piece {
     pub text: String,
     pub columns: Option<Vec<Name>>,
     pub own: bool,
     pub tree: Option<Expression>,
+    pub index: usize,
 }
 
 impl Piece {
@@ -260,7 +281,7 @@ impl Write {
                 .ok_or_else(|| refused(RefusalReason::OtherTarget, format!("the statement does not write {target}")))?,
         };
         let mut pieces = Vec::new();
-        for (tree, named) in reading.pieces {
+        for (index, (tree, named)) in reading.pieces.into_iter().enumerate() {
             let columns = match named {
                 Columns::Named(columns) => columns?,
                 Columns::Listed(identifiers) => columns(&identifiers, known, &sql, dialect)?,
@@ -270,7 +291,7 @@ impl Write {
             }
             let tree = workaround::strings_aliased(tree, &statement, dialect);
             let text = Write::text(tree.as_ref(), &blanked, dialect)?;
-            pieces.push(Piece { text, columns, own: reading.own, tree });
+            pieces.push(Piece { text, columns, own: reading.own, tree, index });
         }
         Ok((found, reading.replaces, pieces))
     }
@@ -516,7 +537,7 @@ impl Write {
                         (0..at).rev().take_while(|&earlier| JOINS.split(' ').any(|join| join == upper[earlier]));
                     joined.last().unwrap_or(at)
                 }
-                clause if CLAUSES.split(' ').any(|other| other == clause) => at,
+                clause if CLAUSES.split(' ').chain(dialect.minus()).any(|other| other == clause) => at,
                 _ => continue,
             };
             if depth == 0 && cases == 0 {
@@ -524,6 +545,146 @@ impl Write {
             }
         }
         found
+    }
+
+    /// The location part of the statement `sql` under `dialect`, each place given by `place`:
+    /// its clauses, in the order of their places, as [`Write::bounds`] finds them in each text
+    /// that [`Write::spans`] gives, each ending as [`Write::trimmed`] says; and, given `tree`, the
+    /// statement's, where the expressions of its output columns start and end, as
+    /// [`Write::expression_bounds`] finds them in the select list of the outermost query's first
+    /// clause, as [`Clause::outermost`] finds it, where that clause is a `SELECT`.
+    pub fn location(
+        sql: &str,
+        dialect: Dialect,
+        tree: &Expression,
+        place: &dyn Fn(usize) -> Place,
+    ) -> (Vec<Clause>, Option<Vec<(String, String)>>) {
+        let (chars, tokens) = (sql.chars().collect::<Vec<_>>(), dialect.tokens(sql).unwrap_or_default());
+        let (upper, depths) = (upper_words(&tokens), depths(&tokens));
+        let texts = Write::spans(&tokens, &upper, &depths, chars.len()).into_iter();
+        let mut found: Vec<Clause> = texts.flat_map(|text| Write::bounds(&chars, text, &tokens, dialect)).collect();
+        found.sort_by_key(|clause| clause.first);
+        for clause in &mut found {
+            clause.last = Write::trimmed(clause, &tokens, (&upper, &depths));
+            (clause.place, clause.end) = (place(clause.first).to_string(), place(clause.last).to_string());
+        }
+        let select = Clause::outermost(&found).filter(|outer| outer.keyword == "SELECT");
+        let aliases =
+            tree.dfs().filter_map(|node| if let Expression::Alias(alias) = node { alias.alias.span } else { None });
+        let aliases: Vec<usize> = aliases.map(|span| span.start).collect();
+        let expressions =
+            select.and_then(|select| Write::expression_bounds(&tokens, (&upper, &depths), select, &aliases, place));
+        (found, expressions)
+    }
+
+    /// The texts of a statement whose tokens are `tokens`, their words `upper` and their depths
+    /// `depths`, as [`upper_words`] and [`depths`] give them, and whose length is `length`, that
+    /// hold a query, each the offsets of its first character and of the one after its last: the
+    /// statement's, then that inside each `(` before one of [`QUERIES`], up to its `)`.
+    pub fn spans(tokens: &[Token], upper: &[String], depths: &[i32], length: usize) -> Vec<(usize, usize)> {
+        let opens = (0..tokens.len())
+            .filter(|&at| upper[at] == "(" && QUERIES.contains(&upper.get(at + 1).map_or("", String::as_str)));
+        let inside = opens.map(|open| {
+            let close = (open + 1..tokens.len()).find(|&at| depths[at] == depths[open]);
+            (tokens[open].span.end, close.map_or(length, |close| tokens[close].span.start))
+        });
+        std::iter::once((0, length)).chain(inside).collect()
+    }
+
+    /// The clauses of the text from the offset `start` to `after`, that after its last character,
+    /// of a statement whose characters are `chars` and whose tokens are `tokens`, as
+    /// [`Write::clauses`] finds them under `dialect`, but a word that the word before it makes one
+    /// of [`NO_CLAUSE`]: each with the offsets of its first character and of its last, that of
+    /// the last token, but a `;`, before the next clause of the text, or, for a set operation's
+    /// word, before the next such word or the set operation's `ORDER BY` or `LIMIT`, else before
+    /// the text's end.
+    pub fn bounds(chars: &[char], (start, after): (usize, usize), tokens: &[Token], dialect: Dialect) -> Vec<Clause> {
+        let mut words = Write::clauses(&String::from_iter(&chars[start..after.min(chars.len())]), dialect);
+        words.retain(|(keyword, offset)| {
+            let at = tokens.partition_point(|token| token.span.start < start + offset);
+            let before = word(&tokens[at.saturating_sub(1)]).unwrap_or_default().to_uppercase();
+            !NO_CLAUSE.contains(&[before.as_str(), keyword.as_str()])
+        });
+        let bounded = words.iter().enumerate().map(|(at, (keyword, offset))| {
+            let operation = SETS[..4].contains(&keyword.as_str());
+            let next = words[at + 1..].iter().find(|(word, _)| !operation || SETS.contains(&word.as_str()));
+            let next = next.map_or(after, |(_, next)| start + next);
+            let before = &tokens[..tokens.partition_point(|token| token.span.start < next)];
+            let last = before.iter().rfind(|token| token.token_type != TokenType::Semicolon);
+            let last = last.map_or(0, |token| token.span.end - 1);
+            let (keyword, first, place, end) = (keyword.clone(), start + offset, String::new(), String::new());
+            Clause { keyword, place, end, reads: Vec::new(), edges: Vec::new(), first, last, within: start }
+        });
+        bounded.collect()
+    }
+
+    /// The offset of the last character of `clause`, a clause of a statement whose tokens are
+    /// `tokens`, their words and their depths `words`: that of its last token before the first at
+    /// its depth that closes it and opens no clause, one of [`CLOSING`] with the word after it,
+    /// `OFFSET` or `FETCH` before a number, or, in a `WITH`, a `(` after a `)`, which opens its
+    /// query past its CTEs; else its own.
+    pub fn trimmed(clause: &Clause, tokens: &[Token], (upper, depths): (&[String], &[i32])) -> usize {
+        let (opened, closed) = clause.tokens(tokens);
+        let closer = (opened + 1..closed).find(|&at| {
+            let pair = format!("{} {}", upper[at], upper.get(at + 1).map_or("", String::as_str));
+            let number = tokens.get(at + 1).is_some_and(|next| next.token_type == TokenType::Number);
+            let counted = ["OFFSET", "FETCH"].contains(&upper[at].as_str()) && number;
+            let queried = clause.keyword == "WITH" && upper[at - 1] == ")" && upper[at] == "(";
+            depths[at] == depths[opened] && (CLOSING.split(',').any(|words| words == pair) || counted || queried)
+        });
+        tokens[closer.unwrap_or(closed) - 1].span.end - 1
+    }
+
+    /// The offsets of the first and the last character of each item of the select list of
+    /// `select`, a `SELECT` of a statement whose tokens are `tokens`, their words and their
+    /// depths `words`, as [`Write::select_list`] gives its tokens: from its first token at the
+    /// list's depth to its last, but an alias at its end, one of `aliases`, with the `AS` before
+    /// it, or, in T-SQL, an alias and the `=` after it at its start. None where an item is a `*`
+    /// or ends with one, or the list has no item.
+    pub fn expression_bounds(
+        tokens: &[Token],
+        (upper, depths): (&[String], &[i32]),
+        select: &Clause,
+        aliases: &[usize],
+        place: &dyn Fn(usize) -> Place,
+    ) -> Option<Vec<(String, String)>> {
+        let listed = Write::select_list(tokens, (upper, depths), select);
+        let bounds = listed.split(|&at| tokens[at].token_type == TokenType::Comma).map(|item| {
+            let (mut from, mut to) = (0, item.len().checked_sub(1)?);
+            if aliases.contains(&tokens[item[to]].span.start) {
+                to = to.saturating_sub(1);
+                if upper[item[to]] == "AS" {
+                    to = to.saturating_sub(1);
+                }
+            } else if upper[item[1.min(to)]] == "=" {
+                from = 2;
+            }
+            let (first, last) = (&tokens[item[from]], &tokens[item[to]]);
+            let bounds = (place(first.span.start).to_string(), place(last.span.end - 1).to_string());
+            let star = [0, 2, item.len() - 1].map(|at| tokens[item[at.min(item.len() - 1)]].token_type);
+            (!star.contains(&TokenType::Star)).then_some(bounds)
+        });
+        bounds.collect()
+    }
+
+    /// The tokens at its depth of the select list of `select`, a `SELECT` of a statement whose
+    /// tokens are `tokens`, their words and their depths `words`, from its first item on: after
+    /// `SELECT`, `DISTINCT` and `ALL` where they are; then, after `TOP` alone, its count, one
+    /// token or the parentheses around it, and `PERCENT` and `WITH TIES` where they are.
+    pub fn select_list(tokens: &[Token], (upper, depths): (&[String], &[i32]), select: &Clause) -> Vec<usize> {
+        let (opened, closed) = select.tokens(tokens);
+        let listed: Vec<usize> = (opened..closed).filter(|&at| depths[at] == depths[opened]).collect();
+        let words: Vec<&str> = listed.iter().map(|&at| upper[at].as_str()).collect();
+        let mut rest = words.get(1..).unwrap_or_default();
+        rest = if let Some(after) = rest.strip_prefix(&["DISTINCT"]) { after } else { rest };
+        rest = if let Some(after) = rest.strip_prefix(&["ALL"]) { after } else { rest };
+        if let Some(top) = rest.strip_prefix(&["TOP"]) {
+            rest =
+                if let Some(after) = top.strip_prefix(&["(", ")"]) { after } else { top.get(1..).unwrap_or_default() };
+            rest = if let Some(after) = rest.strip_prefix(&["PERCENT"]) { after } else { rest };
+            rest = if let Some(after) = rest.strip_prefix(&["WITH", "TIES"]) { after } else { rest };
+        }
+        listed[listed.len() - rest.len()..].to_vec()
     }
 }
 

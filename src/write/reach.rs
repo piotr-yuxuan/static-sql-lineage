@@ -231,6 +231,34 @@ impl Reach {
         }
     }
 
+    /// The clause among `clauses`, a write's location part, as [`Write::location`] gives it,
+    /// that holds a use in the scope at `path`, as [`scopes`] writes it, whose expression path,
+    /// polyglot-sql's, is `head`, in the piece at `piece` among its statement's: the first
+    /// `INTERSECT`, `EXCEPT` or `MINUS` whose text holds the scope's first clause, as
+    /// [`Reach::opening`] finds it; in a subquery, the clause whose text holds the outermost
+    /// subquery's first clause, the innermost; else the clause of the scope that
+    /// [`Clause::by_head`] finds.
+    pub fn clause(&self, path: &str, head: &str, clauses: &[Clause], piece: usize) -> Option<usize> {
+        let scope = self.opening(path, clauses)?;
+        let filtering = |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.first);
+        let held = match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
+            Some((parent, kind, index)) => self
+                .opening(&format!("{parent}.{kind}[{index}]"), clauses)
+                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.first))),
+            None => scope.by_head(clauses, head, piece),
+        };
+        clauses.iter().position(filtering).or(held)
+    }
+
+    /// The first clause of the scope at `path`, as [`scopes`] writes it, among `clauses`, a
+    /// location part in the order of their places: of a step, the first at or after its place;
+    /// of the outermost query, as [`Clause::outermost`] finds it; none for a step without a
+    /// place.
+    pub fn opening<'c>(&self, path: &str, clauses: &'c [Clause]) -> Option<&'c Clause> {
+        let step = self.steps.iter().find(|step| step.scope == path);
+        step.map_or(Clause::outermost(clauses), |step| step.at.and_then(|at| clauses.iter().find(|c| c.first >= at)))
+    }
+
     /// The kind with which a projection's reference of `kind`, from `parent`, reaches the
     /// output column at `place`, by the engine's lineage of that column where the write
     /// needs it, as [`workaround::lineage_kind`] walks it: the weaker of its own and that

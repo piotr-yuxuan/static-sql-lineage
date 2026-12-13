@@ -88,6 +88,11 @@ impl End {
     pub fn of_columns(relation: &RelationName, columns: &[Name]) -> Vec<End> {
         columns.iter().map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
     }
+
+    /// The spellings of its relation and of its column, by which ends are ordered.
+    pub fn key(&self) -> (String, String) {
+        (self.relation.to_string(), self.column.to_string())
+    }
 }
 
 /// `(parent relation, column) -> (child relation, column)`, with its kind and its paths:
@@ -155,14 +160,16 @@ impl Edge {
     /// that `reach` places it at, each edge with the paths that `reach` gives its
     /// references; one edge per pair of columns, of the first kind. No `rows` edge comes
     /// from `own`, a target whose own row the query reads (Q4), and no edge from `folded`,
-    /// as [`Edge::of_reference`] says.
-    pub fn of_analysis(
-        analysis: &QueryAnalysis,
+    /// as [`Edge::of_reference`] says. Each use from which it keeps an edge goes to `uses`:
+    /// the path of its scope, its expression path, polyglot-sql's, and the edge.
+    pub fn of_analysis<'a>(
+        analysis: &'a QueryAnalysis,
         reach: &Reach,
         children: &[End],
         catalog: &Catalog,
         own: Option<&RelationName>,
         folded: &[(End, Name)],
+        uses: &mut Vec<((String, &'a str), Edge)>,
     ) -> (Vec<Edge>, Vec<Gap>) {
         let mut gaps = Vec::new();
         // Each reference with its place and, for a projection's, its kind; a use's is rows,
@@ -171,7 +178,7 @@ impl Edge {
             .flat_map(|(place, &at)| {
                 let values = analysis.projections[at].upstream.iter();
                 values.filter_map(move |reference| {
-                    Some((place, reference, Some(Kind::of(reference.path_transform_kind?)?), None))
+                    Some((place, reference, Some(Kind::of(reference.path_transform_kind?)?), None, None))
                 })
             })
             .collect();
@@ -186,10 +193,11 @@ impl Edge {
             };
             let used = places.into_iter().flat_map(|place| use_.references.iter().map(move |used| (place, used)));
             let at = |used: &ColumnUseReferenceFact| Some((path.clone(), used.span.map(|span| span.start)));
-            found.extend(used.map(|(place, used)| (place, &used.reference, None, at(used))));
+            let held = Some((path.clone(), use_.expression_path.as_str()));
+            found.extend(used.map(|(place, used)| (place, &used.reference, None, at(used), held.clone())));
         }
         let mut edges = Vec::new();
-        for (place, reference, value, used) in found {
+        for (place, reference, value, used, held) in found {
             let child = &children[place];
             let read = Edge::of_reference(reference, Kind::Rows, child.clone(), &reach.relations, catalog, folded);
             let edge = match read {
@@ -204,6 +212,7 @@ impl Edge {
             match value.map_or(Some(Kind::Rows), |kind| reach.kind(place, &edge.parent, kind, catalog)) {
                 Some(Kind::Rows) if own.is_some_and(|own| own.reported_as(source)) => {}
                 Some(kind) => {
+                    uses.extend(held.zip(Some(edge.clone())));
                     let used = used.as_ref().map(|(path, at)| (path.as_str(), *at));
                     let paths = reach.paths(place, &edge.parent, used, catalog);
                     edges.push((Some(place), Edge { kind, paths, ..edge }));
@@ -226,7 +235,7 @@ impl Edge {
     pub fn ordered(mut edges: Vec<(Option<usize>, Edge)>) -> Vec<Edge> {
         edges.retain(|(place, _)| place.is_some());
         edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
-            (*place, parent.relation.to_string(), parent.column.to_string(), child.column.to_string(), *kind)
+            (*place, parent.key(), child.column.to_string(), *kind)
         });
         let hops = |path: &Vec<Hop>| {
             path.iter().map(|hop| (hop.step, hop.column.as_ref().map(Name::to_string), hop.kind)).collect::<Vec<_>>()

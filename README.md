@@ -127,15 +127,20 @@ edge: nation_revenue.revenue -> region_report.revenue derive
 edge: nation_revenue.orders -> region_report.average_order derive
 edge: nation_revenue.region -> region_report.average_order rows
 edge: nation_revenue.revenue -> region_report.average_order derive
+expression: region 9:8 to 9:13
+expression: revenue 9:16 to 9:27
+expression: average_order 9:41 to 9:66
 clause: SELECT 9:1
 clause: FROM 10:1
-clause: GROUP BY 11:1
+clause: GROUP BY 11:1 to 11:15 reads nation_revenue.region
 ```
 
 The statement is named by the id that `graph` printed. `mode: replace` says that it
 replaces whatever was there, as a `CREATE VIEW` does; an `INSERT` would say
-`contribute`, since it changes the rows of a table that is already there. Each `clause`
-gives the line and the column where a keyword starts.
+`contribute`, since it changes the rows of a table that is already there. Each `expression`
+gives where an output column's expression starts and ends. Each `clause` gives the line and
+the column where a keyword starts; a clause that decides which rows reach the target, here
+the `GROUP BY`, also gives where it ends and the columns that it reads.
 
 What does the tool refuse, and what does it miss? `lineage` answers every write at once,
 with every gap and every refusal:

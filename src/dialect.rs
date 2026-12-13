@@ -121,4 +121,12 @@ impl Dialect {
     pub fn keys_first(self) -> bool {
         self.rules().keys_first
     }
+
+    /// `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none: Snowflake's
+    /// (*Set operators*), Redshift's (`r_UNION`) and Databricks's
+    /// (`sql-ref-syntax-qry-select-setops`), each a synonym of `EXCEPT`; not DuckDB's,
+    /// PostgreSQL's or T-SQL's, whose set operators are `UNION`, `INTERSECT` and `EXCEPT` alone.
+    pub fn minus(self) -> Option<&'static str> {
+        matches!(self, Dialect::Snowflake | Dialect::Redshift | Dialect::Databricks).then_some("MINUS")
+    }
 }

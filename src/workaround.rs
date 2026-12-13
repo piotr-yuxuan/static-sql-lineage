@@ -22,14 +22,14 @@ use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
 use crate::write::{
-    Holder, Key, Piece, Sql, Step, added_columns, ctes_in_scope, expressed, filters, known_by, merges_keys, name,
+    Holder, Key, Piece, SETS, Sql, Step, added_columns, ctes_in_scope, expressed, filters, known_by, merges_keys, name,
     named, natural, nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
 };
 
 /// The words that a parenthesised branch of a set operation holds none of outside its own
-/// parentheses, for it to mean the same without them: a set operation's, the first four,
-/// then those of a query's own order, limit and CTEs.
-const HELD: [&str; 10] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP", "WITH"];
+/// parentheses, for it to mean the same without them: a set operation's, the first four, as
+/// [`SETS`] gives them, then those of a query's own order, limit and CTEs.
+const HELD: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP", "WITH"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
