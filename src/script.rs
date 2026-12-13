@@ -9,6 +9,7 @@ use polyglot_sql::expressions::{ExecuteStatement, Expression, Literal, TableCons
 use polyglot_sql::{Token, TokenType, parse_one};
 use serde::Serialize;
 
+use crate::answer::Clause;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line, unrepeated};
@@ -42,9 +43,10 @@ const WRITES: [(TokenType, &[TokenType], &[TokenType]); 9] = [
 /// A write found in a script: its id, the place of its first token in its file; its
 /// target, as its statement names it; whether it replaces its target; the relations that
 /// its pieces read, as they name them, without repeats; for its answer, its statement's text
-/// and the defaults in force there; and its place, with the words and the place of each of
-/// its clauses, as [`Write::clauses`] finds them, and, where its script reads steps, the
-/// place in the file of each step of its pieces, by its offset in the statement.
+/// and the defaults in force there; and its place, with its location part as
+/// [`Write::location`] gives it, each place in the file: its clauses and where its output
+/// columns' expressions start and end; and, where its script reads steps, the place in the
+/// file of each step of its pieces, by its offset in the statement.
 #[derive(Serialize)]
 pub struct Scripted {
     pub id: String,
@@ -59,7 +61,9 @@ pub struct Scripted {
     #[serde(skip)]
     pub place: Place,
     #[serde(skip)]
-    pub clauses: Vec<(String, Place)>,
+    pub clauses: Vec<Clause>,
+    #[serde(skip)]
+    pub expressions: Option<Vec<(String, String)>>,
     #[serde(skip)]
     pub steps: Vec<(usize, String)>,
 }
@@ -307,7 +311,7 @@ impl Script {
 
     /// Reads `tree`, the tree of `text`, a statement of the script at `place` whose tokens
     /// are `tokens` and whose offsets are at the places that `at` gives: a write, with the
-    /// places of its clauses; a declaration, a `CREATE TABLE` with a column list and no
+    /// places of its location part; a declaration, a `CREATE TABLE` with a column list and no
     /// query, refused when a name that it declares does not read; a `USE`, which sets the defaults;
     /// SSMS's existence check, `sp_executesql` of a national string as `@statement` that
     /// parses, read as that statement, at the places of its characters between the string's
@@ -343,10 +347,10 @@ impl Script {
             let steps =
                 (reaches.iter().filter(|_| self.steps)).flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
             let steps = steps.map(|offset| (offset, at(offset).to_string()));
-            let clauses =
-                Write::clauses(text, dialect).into_iter().map(|(words, offset)| (words, at(offset))).collect();
+            let (clauses, expressions) = Write::location(text, dialect, &tree, at);
             let (text, replaces, steps) = (text.to_string(), read.replaces, steps.collect());
-            self.writes.push(Scripted { id, target, replaces, reads, text, defaults, place, clauses, steps });
+            let write = Scripted { id, target, replaces, reads, text, defaults, place, clauses, expressions, steps };
+            self.writes.push(write);
             return;
         }
         // Dynamic SQL: `EXEC` of a string or a variable, or of `sp_executesql`, bare or under

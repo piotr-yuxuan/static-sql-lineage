@@ -539,8 +539,8 @@ refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
 
 ## `outline`
 
-One write in brief: its target, its mode, its place, its answer and the places of its
-clauses.
+One write in brief: its target, its mode, its place, its answer, where its output columns'
+expressions start and end, and the places of its clauses.
 
 ```
 static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <id> <path>...
@@ -551,13 +551,19 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   text or json".
 - The answer is the write's, as `trace` answers it: the write and every write that it
   depends on, transitively, are answered in migration order.
-- A clause is placed at its first word, among the statement's words outside parentheses and
-  `CASE ... END`: `WITH`, as the statement's first word or after `AS`; `SELECT`, `INTO`,
-  `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT`, `UNION`,
-  `EXCEPT`, `INTERSECT`, `SET`, `VALUES`, `OUTPUT`, `WHEN`, `ON`, `USING`; and a join, from
-  its first word, such as `LEFT OUTER`, to its `JOIN` or `APPLY`. A word in a string or a
-  quoted name is none. For SSMS's existence check, the places are in the file, past the
-  string's `N'` and each doubled quote.
+- A clause is placed at its first word, among the words outside parentheses and `CASE ...
+  END` of the statement and of the text inside each pair of parentheses that opens with
+  `SELECT`, `WITH` or another `(`, as a CTE's, a derived table's or a subquery's: `WITH`, as
+  the statement's first word or after `AS`; `SELECT`, `INTO`, `FROM`, `WHERE`, `GROUP BY`,
+  `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT`, `UNION`, `EXCEPT`, `INTERSECT`, `SET`,
+  `VALUES`, `OUTPUT`, `WHEN`, `ON`, `USING`; `MINUS` in Snowflake, Redshift and Databricks,
+  whose documentation gives it as `EXCEPT`; and a join, from its first word, such as `LEFT
+  OUTER`, to its `JOIN` or `APPLY`. `FROM` after `DISTINCT`, as in `IS NOT DISTINCT FROM`,
+  and `EXCEPT` after `*`, as in Databricks's `* EXCEPT (...)`, are none. A word in a string
+  or a quoted name is none. A clause ends at its text's last token, but a `;`, before the
+  next clause of its text; a set operation's word, before the next one or its set
+  operation's `ORDER BY` or `LIMIT`. For SSMS's existence check, the places are in the
+  file, past the string's `N'` and each doubled quote.
 
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
 one line: for the id of a statement that `graph` lists as refused, a write or a
@@ -570,7 +576,10 @@ The text, by default: one field per line, then the answer's steps, `step: <kind>
 `<kind>@<place>`, or one line `via: unknown` where its paths are unknown, which is no hop,
 so that the number of these lines is the number of edges whose paths are unknown, as
 JSON's `paths: null` gives them; its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
-refusal, `refused: <reason> <detail>`, then the clauses, `clause: <words> <place>`:
+refusal, `refused: <reason> <detail>`; then where each output column's expression starts
+and ends, as the answer's `expressions` gives them, `expression: <column> <place> to <end>`;
+then the clauses, `clause: <words> <place>`, each that the answer's `clauses` lists followed
+by ` to <end> reads <relation>.<column>`, with `, ` between two reads:
 
 ```
 id: views.sql:3:1
@@ -580,25 +589,30 @@ place: 3:1
 columns: id, Total
 edge: [dbo].[Fact].[Id] -> dbo.vBase.id copy
 edge: [dbo].[Fact].[Amount] -> dbo.vBase.Total copy
+expression: id 3:33 to 3:34
+expression: Total 3:37 to 3:42
 clause: SELECT 3:26
 clause: FROM 3:53
 ```
 
 `columns` is `-` when the answer's columns are `null`, not all known or the write refused,
 and the line `columns: ` lists nothing when they are known and none (`[]`); a step's `name`
-and `place` are `-` when it has none. With `--json`, one object, whose `answer` is the
-write's answer as protocol 1 gives it, its steps placed in the file:
+and `place` are `-` when it has none. With `--json`, one object, whose `clauses` are every
+clause, each a `keyword` and a `place`, in the order of their places, and whose `answer` is
+the write's answer as protocol 1 gives it, every place of its steps, clauses and expressions
+in the file:
 
 ```json
 {"id": "views.sql:3:1", "target": "dbo.vBase", "mode": "replace", "place": "3:1",
  "clauses": [{"keyword": "SELECT", "place": "3:26"}, {"keyword": "FROM", "place": "3:53"}],
  "answer": {"write": "views.sql:3:1", "columns": ["id", "Total"],
+            "expressions": [["3:33", "3:34"], ["3:37", "3:42"]],
             "steps": [],
             "edges": [{"parent": {"relation": "[dbo].[Fact]", "column": "[Id]"},
                        "child": {"relation": "dbo.vBase", "column": "id"}, "kind": "copy", "paths": []},
                       {"parent": {"relation": "[dbo].[Fact]", "column": "[Amount]"},
                        "child": {"relation": "dbo.vBase", "column": "Total"}, "kind": "copy", "paths": []}],
-            "gaps": [], "refusal": null}}
+            "clauses": [], "gaps": [], "refusal": null}}
 ```
 
 ## The commands' formats
