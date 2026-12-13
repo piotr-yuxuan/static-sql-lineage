@@ -128,8 +128,12 @@ have. A reject scenario names an answer that must not be given.
 - part, identity: the id that the caller gives it, unique in the request, which its
   answer echoes. A write read from a script is named by its place,
   `<path>:<line>:<column>`.
-- part, location: where the write and each of its clauses start, each a place: a line
-  and a column, both from 1, counted in characters, in the SQL text that holds them.
+- part, location: where the write and each of its clauses start, its steps' clauses
+  included; where each clause that the Answer entry's part clauses lists ends; and where
+  each output column's expression starts and ends; an end being the place of its last
+  character. Each is a place: a line and a column, both from 1, counted in characters,
+  in the SQL text that holds them; the text between a start and its end is the write's
+  own.
 - part, step: a CTE, a derived table, a subquery or a branch of a set operation inside
   the write's query, with its kind, its name where it has one, as the write spells it,
   and its place. A step belongs to its write alone and is never a relation.
@@ -180,6 +184,11 @@ have. A reject scenario names an answer that must not be given.
   `with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
   the steps `a`, a CTE at 1:23, and `b`, a CTE at 1:54; the edges `s.id -> t.id`,
   `copy`, and `s.flag -> t.id`, `rows`; no gap.
+- accept `write.output-expression-placed`: query `select a + 1 as b from s`: the edge
+  `s.a -> t.b`, `derive`; the expression of `b` from 1:25 to 1:29; no gap.
+- accept `write.condition-ends-placed`: catalog `o` with `id` and `cid`, `c` with `id`
+  and `region`; query `select o.id from o left join c on o.cid = c.id where o.id > 0`:
+  among its clauses, `ON` from 1:49 to 1:63 and `WHERE` from 1:65 to 1:78.
 
 ## Edge
 
@@ -289,6 +298,17 @@ have. A reject scenario names an answer that must not be given.
 - part, columns: the write's output columns, when all are known, so that "no
   upstream" is said of named columns; for a contribute write, the target's columns that
   the write reaches.
+- part, clauses: for each clause of the write, as its location part places it, that
+  holds a use from which the Edge entry gives `rows`, whatever kind its pair of columns
+  keeps, the columns of relations that the clause reads, spelt as an edge's parents are.
+  A use is held by the clause whose text holds it: an `IN`, `EXISTS`, `ANY` or `ALL` by
+  the clause around it, its subquery's columns among those that this clause reads;
+  `DISTINCT` by its `SELECT`; a join's condition by its `ON` or `USING`, a natural
+  join's keys by the join; a pivot's grouping and a lateral table function's input by
+  the `FROM` or the join that holds them; the second branch of `INTERSECT` or `EXCEPT`
+  by that word's clause. A clause whose uses give no edge, as a condition on the
+  target's own row (`decisions.md`, R13), is not listed. Edge and its kinds do not
+  change.
 - part, refusal: the write is not one query or statement that the tool reads, is a
   statement whose target is not the write's, has an output column that its query does
   not name, or two named alike, or is not valid against the catalog, such as a
@@ -321,6 +341,16 @@ have. A reject scenario names an answer that must not be given.
   `t.a -> u.a` and `t.nope -> u.nope`, both `copy`; no gap.
 - reject `answer.missing-column-refuses`: a refusal of the first write, or an
   `unknown_relation` gap for `t` in the second answer.
+- accept `answer.clauses-name-filters`: for the request of
+  `write.condition-ends-placed`: the edges `o.id -> t.id`, `copy`, and `o.cid -> t.id`
+  and `c.id -> t.id`, `rows`; the clause at 1:49 reads `o.cid` and `c.id`, the clause at
+  1:65 reads `o.id`, and no other clause is listed; no gap.
+- reject `answer.clauses-only-from-rows`: for that request, no clause reading `o.id`, as
+  if a clause were known only through a `rows` edge.
+- accept `answer.clause-holds-its-subquery`: catalog `s` with `a`, `u` with `k`; query
+  `select a from s where a in (select k from u)`: the step, a subquery at 1:46; the
+  edges `s.a -> t.a`, `copy`, and `u.k -> t.a`, `rows`; the clause at 1:34 reads `s.a`
+  and `u.k`, and no other clause is listed; no gap.
 
 ## Catalog
 
