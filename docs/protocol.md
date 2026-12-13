@@ -144,6 +144,7 @@ response to the request above:
     {
       "write": "model.shop.stg_orders",
       "columns": ["order_id", "amount"],
+      "expressions": [["1:8", "1:9"], ["1:24", "1:41"]],
       "steps": [],
       "edges": [
         {"parent": {"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
@@ -156,12 +157,17 @@ response to the request above:
          "child": {"relation": "STG_ORDERS", "column": "amount"}, "kind": "derive",
          "paths": []}
       ],
+      "clauses": [
+        {"keyword": "WHERE", "place": "1:69", "end": "1:90",
+         "reads": [{"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"}]}
+      ],
       "gaps": [],
       "refusal": null
     },
     {
       "write": "model.shop.orders",
       "columns": ["order_id", "method"],
+      "expressions": [["1:8", "1:17"], ["1:20", "1:27"]],
       "steps": [],
       "edges": [
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
@@ -170,6 +176,10 @@ response to the request above:
         {"parent": {"relation": "STG_ORDERS", "column": "order_id"},
          "child": {"relation": "ORDERS", "column": "method"}, "kind": "rows",
          "paths": []}
+      ],
+      "clauses": [
+        {"keyword": "ON", "place": "1:63", "end": "1:88",
+         "reads": [{"relation": "STG_ORDERS", "column": "order_id"}]}
       ],
       "gaps": [
         {"reason": "unknown_relation", "relation": "payments", "column": null,
@@ -186,6 +196,14 @@ response to the request above:
   statement's column list, names it, or `null` when they are not all known or the write
   is refused; for a contribute statement, the target's columns that it writes, in the
   target's order, or `null` when the catalog does not know the target.
+- `expressions`: where each output column's expression starts and ends in the write's
+  `sql`, `[<place>, <end>]`, each `<line>:<column>`, the end the place of its last
+  character, in the order of `columns`, an alias at its end and the `AS` before it left
+  out, as is T-SQL's `x =` before it; for a traced answer to a replace write, else `null`;
+  `null` too where one is not placed, as `docs/differences.md` lists, such as a select list
+  with an item that starts with `*` or has one third or last, with `DISTINCT ON`, or with a
+  name spelt as a word that opens a clause, and a query whose first branch is in
+  parentheses.
 - `steps`: the CTEs, derived tables, subqueries and branches of set operations of the
   write's query, in the order of their places, those without one last; each a `kind`,
   `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
@@ -216,6 +234,18 @@ response to the request above:
             {"parent": {"relation": "s", "column": "id"}, "child": {"relation": "t", "column": "id"}, "kind": "copy",
              "paths": [[{"step": 0, "column": "id", "kind": "copy"}, {"step": 1, "column": "id", "kind": "copy"}]]}]
   ```
+- `clauses`: each clause of the write that holds a use from which an edge of `rows` comes,
+  whatever the kind of the edge that its pair of columns keeps, in the order of their
+  places, its steps' included: its `keyword`, its words as `outline` names a clause; its
+  `place` and its `end`, `<line>:<column>` in the write's `sql`, the end the place of its
+  last character; and its `reads`, each a `relation` and a `column` spelled as an edge's
+  `parent`, ordered by relation then column, each once: the parents of the answer's edges
+  that its uses give. A use is held by the clause whose text holds it: a subquery's by the
+  clause around it, `DISTINCT` by its `SELECT`, a join's condition by its `ON` or `USING`, a
+  natural join's keys by the join, a pivot's grouping and a lateral table function's input
+  by the `FROM` or the join that holds them, the second branch of `INTERSECT`, `EXCEPT` or
+  `MINUS` by that word's clause. A clause whose uses give no edge, as a condition on the
+  target's own row, is not listed. `[]` for a refused answer.
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
   `unattributed_use` or `analysis_failed`; the `relation` it concerns, or the table
@@ -510,8 +540,8 @@ refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
 
 ## `outline`
 
-One write in brief: its target, its mode, its place, its answer and the places of its
-clauses.
+One write in brief: its target, its mode, its place, its answer, where its output columns'
+expressions start and end, and the places of its clauses.
 
 ```
 static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <id> <path>...
@@ -522,12 +552,25 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
   text or json".
 - The answer is the write's, as `trace` answers it: the write and every write that it
   depends on, transitively, are answered in migration order.
-- A clause is placed at its first word, among the statement's words outside parentheses and
-  `CASE ... END`: `WITH`, as the statement's first word or after `AS`; `SELECT`, `INTO`,
-  `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT`, `UNION`,
-  `EXCEPT`, `INTERSECT`, `SET`, `VALUES`, `OUTPUT`, `WHEN`, `ON`, `USING`; and a join, from
-  its first word, such as `LEFT OUTER`, to its `JOIN` or `APPLY`. A word in a string or a
-  quoted name is none. For SSMS's existence check, the places are in the file, past the
+- A clause is placed at its first word, among the words outside parentheses and `CASE ...
+  END` of the statement and of the text inside each pair of parentheses that opens with
+  `SELECT`, `WITH` or another `(`, as a CTE's, a derived table's or a subquery's: `WITH`, as
+  the statement's first word or after `AS`; `SELECT`, `INTO`, `FROM`, `WHERE`, `GROUP BY`,
+  `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT`, `UNION`, `EXCEPT`, `INTERSECT`, `SET`,
+  `VALUES`, `OUTPUT`, `WHEN`, `ON`, `USING`; `MINUS` in Snowflake, Redshift and Databricks,
+  whose documentation gives it as `EXCEPT`; and a join, from its first word, such as `LEFT
+  OUTER`, to its `JOIN` or `APPLY`. `FROM` after `DISTINCT`, as in `IS NOT DISTINCT FROM`,
+  and `EXCEPT` after `*`, as in Databricks's `* EXCEPT (...)`, are none. A word in a string
+  or a quoted name is none. A clause ends at its text's last token, but a `;`, before the
+  next clause of its text; a set operation's word, before the next one or its set
+  operation's `ORDER BY` or `LIMIT`; and either, before a word at its depth that ends it
+  and opens none: `OFFSET` or `FETCH` before a number, `FETCH FIRST` or `NEXT`, T-SQL's
+  `OPTION (` and `FOR XML`, `JSON` or `BROWSE`, PostgreSQL's locking `FOR`, and `WITH`
+  before a view's `CHECK OPTION` or `CASCADED CHECK OPTION`, PostgreSQL's `[NO] DATA` or
+  Redshift's `NO SCHEMA BINDING`; another word, as `RETURNING` or the `WITH` of
+  PostgreSQL's `WITH LOCAL CHECK OPTION`, is taken for part of the clause, as
+  `docs/differences.md` lists. A `WITH` also ends before the `(` after a `)` that opens its
+  query past its CTEs. For SSMS's existence check, the places are in the file, past the
   string's `N'` and each doubled quote.
 
 A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
@@ -541,7 +584,10 @@ The text, by default: one field per line, then the answer's steps, `step: <kind>
 `<kind>@<place>`, or one line `via: unknown` where its paths are unknown, which is no hop,
 so that the number of these lines is the number of edges whose paths are unknown, as
 JSON's `paths: null` gives them; its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
-refusal, `refused: <reason> <detail>`, then the clauses, `clause: <words> <place>`:
+refusal, `refused: <reason> <detail>`; then where each output column's expression starts
+and ends, as the answer's `expressions` gives them, `expression: <column> <place> to <end>`;
+then the clauses, `clause: <words> <place>`, each that the answer's `clauses` lists followed
+by ` to <end> reads <relation>.<column>`, with `, ` between two reads:
 
 ```
 id: views.sql:3:1
@@ -551,25 +597,30 @@ place: 3:1
 columns: id, Total
 edge: [dbo].[Fact].[Id] -> dbo.vBase.id copy
 edge: [dbo].[Fact].[Amount] -> dbo.vBase.Total copy
+expression: id 3:33 to 3:34
+expression: Total 3:37 to 3:42
 clause: SELECT 3:26
 clause: FROM 3:53
 ```
 
 `columns` is `-` when the answer's columns are `null`, not all known or the write refused,
 and the line `columns: ` lists nothing when they are known and none (`[]`); a step's `name`
-and `place` are `-` when it has none. With `--json`, one object, whose `answer` is the
-write's answer as protocol 1 gives it, its steps placed in the file:
+and `place` are `-` when it has none. With `--json`, one object, whose `clauses` are every
+clause, each a `keyword` and a `place`, in the order of their places, and whose `answer` is
+the write's answer as protocol 1 gives it, every place of its steps, clauses and expressions
+in the file:
 
 ```json
 {"id": "views.sql:3:1", "target": "dbo.vBase", "mode": "replace", "place": "3:1",
  "clauses": [{"keyword": "SELECT", "place": "3:26"}, {"keyword": "FROM", "place": "3:53"}],
  "answer": {"write": "views.sql:3:1", "columns": ["id", "Total"],
+            "expressions": [["3:33", "3:34"], ["3:37", "3:42"]],
             "steps": [],
             "edges": [{"parent": {"relation": "[dbo].[Fact]", "column": "[Id]"},
                        "child": {"relation": "dbo.vBase", "column": "id"}, "kind": "copy", "paths": []},
                       {"parent": {"relation": "[dbo].[Fact]", "column": "[Amount]"},
                        "child": {"relation": "dbo.vBase", "column": "Total"}, "kind": "copy", "paths": []}],
-            "gaps": [], "refusal": null}}
+            "clauses": [], "gaps": [], "refusal": null}}
 ```
 
 ## The commands' formats

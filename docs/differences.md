@@ -357,3 +357,103 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   which the definition of *describe* does not list. Proposed for the owner: "what the build
   is: its version, protocols, engine, dialects and the address of its documentation".
   Class: a defect of the definition.
+- A use in a CTE of the outermost `WITH` that the outermost query does not read,
+  directly or through another CTE, gives an `unattributed_use` gap, where the Edge entry
+  gives no edge, since no route reaches the target, and the Answer entry's gap is for "a
+  clause whose reach the analysis cannot place": the tool attributes the reach of a use
+  only in a CTE that the outermost query reads (row
+  `a_clause_in_an_unread_cte_is_a_gap`). Class: an aspiration.
+- A select list with an item that starts with `*`, or has one third or last, as `t.*`,
+  `* exclude (...)` or `-a * b`, gives none of its output columns where its expression
+  starts and ends, where the Write entry's location part places each: a `*`'s columns
+  are not told apart in the list, and `-a * b` is not told from `t.*`. Class: an
+  aspiration.
+- A contribute write gives none of its columns where its expression starts and ends,
+  where the Write entry's location part places each output column's: the location part
+  places the items of the outermost select list alone, not the values of `SET`, of a
+  `MERGE`'s actions or of an `INSERT`'s query, which reach the target's columns through
+  its pieces. Class: an aspiration.
+- An answer that is not traced, as where its analysis fails or its pivot is misread, or
+  that is refused, gives none of its output columns where its expression starts and
+  ends, where the Write entry's location part places each: protocol 1 gives the
+  expressions beside a traced answer's clauses. Class: an aspiration.
+- A select list with `DISTINCT ON (...)`, of DuckDB or PostgreSQL, gives none of its
+  output columns where its expression starts and ends, and the location part takes its
+  `ON` for a clause, where the Write entry places each output column's expression and
+  clauses alone: `Write::clauses` reads that `ON` as a join's, as `outline` listed it
+  before 038, so that the select list ends before it. Class: a defect of the code.
+- A set operation whose first branch is in parentheses, as `(select a from s) union
+  select a from u` or `(select a from s) union (select a from u)`, gives none of its
+  output columns where its expression starts and ends, where the Write entry's location
+  part places each: the location part reads the select list of the outermost query's
+  first clause, which is then the set operation's word, not the first branch's `SELECT`
+  inside its parentheses. Class: an aspiration.
+- A use in a step that has no place, as a subquery whose first branch writes no name
+  (`exists (select 1 union select k from u where ...)`) or a derived table in two pairs
+  of parentheses (`from ((select a from s where ...)) d`), is read by no clause, where
+  the Answer entry's part clauses holds it by the clause whose text holds it: the
+  location part finds that clause from the step's first clause, at its place, which such
+  a step lacks. Class: a defect of the code.
+- A name spelt as a word that opens a clause, as a column `output` or `window` in
+  Snowflake, and the `FROM` of T-SQL's `FOR SYSTEM_TIME FROM ... TO ...`, are taken for
+  clauses, where the Write entry's location part places clauses alone: `Write::clauses`
+  reads the words of SQL outside parentheses and `CASE`, not their grammar, so that the
+  clause before such a word ends before it, `outline` lists it, and a select list that
+  holds it places none of its output columns' expressions. Class: a defect of the code.
+- Write's operations item "`Write::clauses`: the words and the offset of each clause of
+  a statement, its location part" no longer says what the function does: since T3 the
+  location part holds its steps' clauses, their ends and the output columns'
+  expressions, and `Write::clauses` gives the clauses of one text outside its
+  parentheses. Proposed for the owner: "`Write::clauses`: the words and the offset of
+  each clause of one text outside its parentheses, which `Write::bounds` reads for each
+  text of a write's SQL that holds a query". Class: a defect of the definition.
+- Edge's operations item "`Edge::of_analysis`: the edges and gaps of a write's
+  projections and uses, from the engine's analysis" no longer says all that the function
+  does: since 038 it also gives each use from which it keeps an edge, which the Answer
+  entry's part clauses reads. Proposed for the owner: "`Edge::of_analysis`: the edges
+  and gaps of a write's projections and uses, from the engine's analysis, with each use
+  from which it keeps an edge". Class: a defect of the definition.
+- An `OFFSET` or a `FETCH` whose count is no number, as `offset (5)`, T-SQL's `offset @n
+  rows` or `fetch :n rows only`, is taken for part of the clause before it, where the
+  Write entry's location part ends each clause at the place of its last character: the
+  location part ends a clause before a word that ends it and opens none only where the
+  word after it shows that word's grammar, a number after `OFFSET` or `FETCH`, so that a
+  column named `offset` or `fetch` ends no clause (row
+  `clauses_end_at_their_last_character`). Class: a defect of the code.
+- A word that ends the clause before it but that the location part does not read, as
+  PostgreSQL's and DuckDB's `RETURNING`, PostgreSQL's `WITH LOCAL CHECK OPTION`,
+  Databricks's `CLUSTER BY`, `DISTRIBUTE BY` and `SORT BY`, and Snowflake's `START WITH`
+  and `CONNECT BY`, is taken for part of that clause, with the words after it up to the
+  next clause, where the Write entry's location part ends each clause at the place of its
+  last character: `RETURNING` is one word, which the word after it does not show to be
+  the keyword, as a column may be named `returning` in Snowflake; `WITH LOCAL` also
+  begins Snowflake's type `TIMESTAMP WITH LOCAL TIME ZONE`, which ends no clause; and the
+  others open clauses of their dialects that `Write::clauses` does not read (row
+  `clauses_end_at_their_last_character`). Class: a defect of the code.
+- A query in parentheses whose own `ORDER BY` is under its own `LIMIT`, as `(select a,
+  c from s) order by c limit 3`, gives no `rows` edge from the column that it orders by
+  and lists no `ORDER BY` clause, where the Edge entry gives `rows` from an `ORDER BY`
+  under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
+  `order_of_a_parenthesised_query` of `tests/engine.rs`), and the tool reads a limit on a
+  `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the code.
+- In PostgreSQL, a query that locks its rows `FOR NO KEY UPDATE` is refused `unparsed`,
+  where the Write entry reads it: polyglot-sql does not parse that lock strength, which
+  PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
+  (row `postgresql_lock_strengths` of `tests/engine.rs`). Class: a defect of the code.
+- A `WITH` that `Write::clauses` does not find, after `INSERT INTO <relation>` or after
+  T-SQL's leading `;`, before a query in parentheses, as `insert into t with c as (select
+  ...) (select ...)` or `;with c as (select ...) (select ...)`, makes the location part
+  take the CTE's query for the outermost: the outer query's clauses go unlisted or their
+  reads go to the CTE's, and the CTE's select list gives the output columns'
+  expressions, where the Answer entry's part clauses holds a use by the clause whose text
+  holds it and the Write entry's location part places each output column's expression:
+  where the statement's text has no clause of the query, `Clause::outermost` takes the
+  first clause that no `WITH` holds. Its edges, gaps and refusals are the base's. Class:
+  a defect of the code.
+- A query in parentheses past the CTEs of a `WITH`, with its own `ORDER BY`, `LIMIT` or
+  `OFFSET` after the parentheses, as `with c as (select a, b from s) (select a from c
+  where b > 0) offset 1`, gives an `unknown_relation` gap for the CTE and no edge, where
+  the Write entry reads a CTE as a relation of the write: polyglot-sql's tree of the
+  statement holds no `WITH` there, and its analysis takes the CTE for a table (row
+  `ctes_before_a_parenthesised_query_with_a_tail` of `tests/engine.rs`). Class: a defect
+  of the code.

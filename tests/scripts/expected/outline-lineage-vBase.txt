@@ -6,5 +6,7 @@ place: 3:1
 columns: id, Total
 edge: [dbo].[Fact].[Id] -> dbo.vBase.id copy
 edge: [dbo].[Fact].[Amount] -> dbo.vBase.Total copy
+expression: id 3:33 to 3:34
+expression: Total 3:37 to 3:42
 clause: SELECT 3:26
 clause: FROM 3:53

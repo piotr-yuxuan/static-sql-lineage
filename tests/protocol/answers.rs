@@ -7,11 +7,18 @@
 use serde_json::json;
 
 use super::{
-    answered, lacks, outline, outlines, refused, request, request_in, respond, trace, trace_in, traces, traces_in,
+    answered, clauses_and_expressions, lacks, outline, outlines, refused, request, request_in, respond, trace,
+    trace_in, traces, traces_in,
 };
 
 cases! {
     columns_name_a_write_with_no_edge: answered(&[("s", &["a"])], "select count(*) as n from s", json!(["n"]), &[]);
+    // MINUS is no set operator of T-SQL, DuckDB or PostgreSQL: a name there.
+    minus_without_its_dialect_is_a_name: for dialect in ["tsql", "duckdb", "postgresql"] {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("u", &["a"])];
+        traces_in(dialect, catalog, "select a minus from s", &["s.a -> t.minus copy"]);
+        traces_in(dialect, catalog, "select a from s minus select a from u", &["refused unparsed"]);
+    };
     sql_that_does_not_parse_is_refused: {
         traces(&[("s", &["a"])], "select from where", &["refused unparsed"]);
         traces(&[("s", &["a"])], "select a from s; select a from s", &["refused unparsed"]);
@@ -343,4 +350,178 @@ fn tsql_edges_keep_their_spellings() {
         outline(&found[1]),
         ["[dbo].[Orders].[OrderId] -> u.[OrderId] copy", "[dbo].[Orders].Amount -> u.Amount copy"]
     );
+}
+
+// The Answer entry's part clauses and the Write entry's location part (T3), in Snowflake but
+// where a row names its dialect.
+cases! {
+    clauses_of_joins: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k"]), ("w", &["k"])];
+        clauses_and_expressions("snowflake", catalog, "select s.a from s join u using (k)", &["USING 1:26 1:34 s.k, u.k", "1:8 1:10"]);
+        clauses_and_expressions("snowflake", catalog, "select s.a from s natural join u", &["NATURAL JOIN 1:19 1:32 s.k, u.k", "1:8 1:10"]);
+        let comma = "select s.a from s, u left join w on u.k = w.k where s.k = u.k";
+        clauses_and_expressions("snowflake", catalog, comma, &["ON 1:34 1:45 u.k, w.k", "WHERE 1:47 1:61 s.k, u.k", "1:8 1:10"]);
+    };
+    clauses_of_selects: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "c"])];
+        clauses_and_expressions("snowflake", catalog, "select distinct a, b from s", &["SELECT 1:1 1:20 s.a, s.b", "1:17 1:17", "1:20 1:20"]);
+        clauses_and_expressions("snowflake", catalog, "select a, count(*) as n from s group by all", &["SELECT 1:1 1:23 s.a", "1:8 1:8", "1:11 1:18"]);
+        let grouped = "select a, count(*) as n from s group by a having max(b) > 0 qualify row_number() over (order by c) = 1";
+        let clauses = ["GROUP BY 1:32 1:41 s.a", "HAVING 1:43 1:59 s.b", "QUALIFY 1:61 1:102 s.c", "1:8 1:8", "1:11 1:18"];
+        clauses_and_expressions("snowflake", catalog, grouped, &clauses);
+        clauses_and_expressions("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
+    };
+    clauses_end_at_their_last_character: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset", "fetch"])];
+        let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"),
+            ("snowflake", "fetch first 3 rows only"), ("snowflake", "fetch 3 rows only"), ("tsql", "for xml path('')"), ("postgresql", "for share"),
+            ("snowflake", "fetch next 3 rows only"), ("tsql", "for json auto"), ("tsql", "for browse"), ("postgresql", "for key share")];
+        for (dialect, words) in closing {
+            clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
+        }
+        let options = [("tsql", "with check option"), ("postgresql", "with cascaded check option"), ("redshift", "with no schema binding")];
+        for (dialect, words) in options {
+            clauses_and_expressions(dialect, catalog, &format!("create view t as select a from s where b > 0 {words}"), &["WHERE 1:34 1:44 s.b", "1:25 1:25"]);
+        }
+        for words in ["with data", "with no data"] {
+            clauses_and_expressions("postgresql", catalog, &format!("create table t as select a from s where b > 0 {words}"), &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
+        }
+        clauses_and_expressions("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
+        clauses_and_expressions("snowflake", catalog, "select a, fetch from s where fetch > 0", &["WHERE 1:24 1:38 s.fetch", "1:8 1:8", "1:11 1:15"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s where b > a::timestamp with local time zone and a > 0", &["WHERE 1:17 1:69 s.a, s.b", "1:8 1:8"]);
+        // An OFFSET whose count is no number, or a word that the location part does not read, is
+        // taken for part of the clause before it, which runs to the text's end (docs/differences.md).
+        clauses_and_expressions("postgresql", catalog, "select a from s where b > 0 offset (5)", &["WHERE 1:17 1:38 s.b", "1:8 1:8"]);
+        clauses_and_expressions("postgresql", catalog, "create view t as select a from s where b > 0 with local check option", &["WHERE 1:34 1:68 s.b", "1:25 1:25"]);
+        let returning = "insert into t select a from s where b > 0 returning a";
+        clauses_and_expressions("postgresql", &[("s", &["a", "b"]), ("t", &["a"])], returning, &["WHERE 1:31 1:53 s.b", "-"]);
+        let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a"), ("snowflake", "start with a = 1 connect by prior a = b")];
+        for (dialect, words) in unread {
+            let sql = format!("select a from s where b > 0 {words}");
+            clauses_and_expressions(dialect, catalog, &sql, &[&format!("WHERE 1:17 1:{} s.b", sql.len()), "1:8 1:8"]);
+        }
+    };
+    clauses_around_subqueries: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["id", "a", "b"]), ("u", &["k", "j", "x"]), ("w", &["j", "k"])];
+        let exists = "select id from s where exists (select 1 from u where u.k = s.id)";
+        clauses_and_expressions("snowflake", catalog, exists, &["WHERE 1:18 1:64 s.id, u.k", "1:8 1:9"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s where a > any (select k from u)", &["WHERE 1:17 1:47 s.a, u.k", "1:8 1:8"]);
+        let scalar = "select a, (select max(x) from u where u.k = s.b) as m from s";
+        clauses_and_expressions("snowflake", catalog, scalar, &["SELECT 1:1 1:53 s.b, u.k", "1:8 1:8", "1:11 1:48"]);
+        let nested = "select a from s where a in (select k from u where j in (select j from w))";
+        clauses_and_expressions("snowflake", catalog, nested, &["WHERE 1:17 1:73 s.a, u.j, u.k, w.j", "1:8 1:8"]);
+        let joined = "select s.a from s join u on s.id = u.k join w on w.k = u.k and w.j in (select k from u)";
+        clauses_and_expressions("snowflake", catalog, joined, &["ON 1:26 1:38 s.id, u.k", "ON 1:47 1:87 u.k, w.j, w.k", "1:8 1:10"]);
+        let distinct = "select a from s where a is not distinct from (select max(k) from u where u.x > 0) and id > 0";
+        clauses_and_expressions("snowflake", catalog, distinct, &["WHERE 1:17 1:92 s.a, s.id, u.k, u.x", "1:8 1:8"]);
+        // A subquery without a place: no clause reads its uses (docs/differences.md).
+        let nameless = "select a from s where exists (select 1 union select k from u where u.k = s.b)";
+        clauses_and_expressions("snowflake", catalog, nameless, &["1:8 1:8"]);
+    };
+    clauses_of_pivots_and_table_functions: {
+        let pivot = "select * from s pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p";
+        clauses_and_expressions("snowflake", &[("s", &["region", "quarter", "amount"])], pivot, &["FROM 1:10 1:68 s.region", "-"]);
+        let flatten = "select s.id, f.value from s, lateral flatten(input => s.v) f";
+        clauses_and_expressions("snowflake", &[("s", &["id", "v"])], flatten, &["FROM 1:22 1:60 s.v", "1:8 1:11", "1:14 1:20"]);
+        let apply = "select s.a from s cross apply dbo.f(s.k) as f";
+        clauses_and_expressions("tsql", &[("s", &["a", "k"])], apply, &["CROSS APPLY 1:19 1:45 s.k", "1:8 1:10"]);
+    };
+    clauses_of_set_operations: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["a", "b"]), ("w", &["a"])];
+        clauses_and_expressions("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 u.a", "1:8 1:8"]);
+        let derived = "select a from s except select a from (select a from u where b > 0) d";
+        clauses_and_expressions("snowflake", catalog, derived, &["EXCEPT 1:17 1:68 u.a, u.b", "1:8 1:8"]);
+        let union = "select a from s except (select a from u union select a from w)";
+        clauses_and_expressions("snowflake", catalog, union, &["EXCEPT 1:17 1:62 u.a, w.a", "1:8 1:8"]);
+        let minus = "select a from s minus select a from u where u.a > 0";
+        for dialect in ["snowflake", "redshift", "databricks"] {
+            clauses_and_expressions(dialect, catalog, minus, &["MINUS 1:17 1:51 u.a", "1:8 1:8"]);
+        }
+        let ordered = "select a from s where b > 0 union all select a from u where b < 0 order by a limit 5";
+        let clauses = ["WHERE 1:17 1:27 s.b", "WHERE 1:55 1:65 u.b", "ORDER BY 1:67 1:76 s.a, u.a", "1:8 1:8"];
+        clauses_and_expressions("snowflake", catalog, ordered, &clauses);
+    };
+    clauses_in_steps: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k", "a", "b"])];
+        let derived = "select a from (select a, b from s where b > 0) d where a > 1";
+        clauses_and_expressions("snowflake", catalog, derived, &["WHERE 1:35 1:45 s.b", "WHERE 1:50 1:60 s.a", "1:8 1:8"]);
+        let union = "with c as (select a from s where b > 0 union all select a from u where b < 0) select a from c";
+        clauses_and_expressions("snowflake", catalog, union, &["WHERE 1:28 1:38 s.b", "WHERE 1:66 1:76 u.b", "1:86 1:86"]);
+        let joined = "select d.a from (select a, b from s where b > 0) d join u on u.k = d.b";
+        clauses_and_expressions("snowflake", catalog, joined, &["WHERE 1:37 1:47 s.b", "ON 1:59 1:70 s.b, u.k", "1:8 1:10"]);
+        let except = "select * except (b) from (select a, b from s where a > 0) d";
+        clauses_and_expressions("databricks", catalog, except, &["WHERE 1:46 1:56 s.a", "-"]);
+        let ctes = "with a as (select id, flag from s), b as (select id from a where flag) select id from b";
+        clauses_and_expressions("snowflake", &[("s", &["id", "flag"])], ctes, &["WHERE 1:60 1:69 s.flag", "1:79 1:80"]);
+        // A derived table in two pairs of parentheses has no place: no clause reads its uses (docs/differences.md).
+        clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["1:8 1:8"]);
+    };
+    clauses_of_parenthesised_queries: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
+        clauses_and_expressions("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
+        clauses_and_expressions("snowflake", catalog, "(select a from s where b > 0)", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        clauses_and_expressions("snowflake", &[("s", &["a", "b"]), ("t", &["a"])], "insert into t (select a from s where b > 0)", &["WHERE 1:32 1:42 s.b", "-"]);
+        // The parentheses' query is the outermost, before an ORDER BY or a LIMIT, or after its CTEs.
+        clauses_and_expressions("snowflake", catalog, "(select a from s where b > 0) order by a", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        clauses_and_expressions("duckdb", catalog, "(select a from s where b > 0) limit 3", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        // A CTE named as a pair that closes a clause, `with data`, after the clause's first word.
+        let ctes = "with data as (select a, b from s) (select a from data where b > 0)";
+        clauses_and_expressions("duckdb", catalog, ctes, &["WHERE 1:55 1:65 s.b", "1:43 1:43"]);
+        // A subquery of an ORDER BY, a LIMIT, an OFFSET or a FETCH, after the parentheses or inside them, is none.
+        for (dialect, after) in [("snowflake", "order by"), ("duckdb", "limit"), ("postgresql", "offset")] {
+            clauses_and_expressions(dialect, catalog, &format!("(select a from s where b > 0) {after} (select max(k) from u where k > 0)"), &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        }
+        let inside = "(select a from s where b > 0 order by (select max(k) from u where k > 0) fetch first (select max(k) from u) rows only)";
+        clauses_and_expressions("snowflake", catalog, inside, &["WHERE 1:18 1:28 s.b", "ORDER BY 1:30 1:72 u.k", "1:9 1:9"]);
+    };
+    clauses_of_contribute_writes: {
+        let catalog: &[(&str, &[&str])] = &[("t", &["k", "a", "b"]), ("s", &["k", "a", "b", "x"]), ("u", &["k", "z"])];
+        let merge = "merge into t using s on t.a = s.k when matched and s.b > 0 then update set b = s.b";
+        clauses_and_expressions("snowflake", catalog, merge, &["ON 1:22 1:33 s.k", "WHEN 1:35 1:70 s.b", "-"]);
+        clauses_and_expressions("snowflake", &[("s", &["k", "b"])], merge, &["WHEN 1:35 1:70 s.b", "-"]);
+        let derived = "merge into t using (select k, b from s where b > 1) d on t.a = d.k when matched and d.b > 0 then update set b = d.b";
+        clauses_and_expressions("snowflake", catalog, derived, &["WHERE 1:40 1:50 s.b", "ON 1:55 1:66 s.k", "WHEN 1:68 1:103 s.b", "-"]);
+        let set = "merge into t using u on t.k = u.k when matched then update set a = (select max(x) from s where s.k = u.z)";
+        clauses_and_expressions("snowflake", catalog, set, &["ON 1:22 1:33 u.k", "SET 1:60 1:105 s.k, u.z", "-"]);
+        clauses_and_expressions("snowflake", catalog, "update t set a = (select max(x) from s where s.k = t.k)", &["SET 1:10 1:55 s.k", "-"]);
+        let update = "update t set b = s.a from s join u on s.k = u.k where s.a > 0";
+        clauses_and_expressions("snowflake", catalog, update, &["ON 1:36 1:47 s.k, u.k", "WHERE 1:49 1:61 s.a", "-"]);
+        let aliased = "update a set b = s.a from t as a join s on a.a = s.k join u on s.k = u.k where u.k > 0";
+        clauses_and_expressions("tsql", catalog, aliased, &["ON 1:41 1:52 s.k", "ON 1:61 1:72 s.k, u.k", "WHERE 1:74 1:86 u.k", "-"]);
+        clauses_and_expressions("snowflake", catalog, "delete from t where a in (select k from s)", &["WHERE 1:15 1:42 s.k", "-"]);
+        clauses_and_expressions("snowflake", catalog, "delete from t using s where t.a = s.k", &["WHERE 1:23 1:37 s.k", "-"]);
+        clauses_and_expressions("tsql", catalog, "delete t from t join s on t.a = s.k where s.k > 0", &["ON 1:24 1:35 s.k", "WHERE 1:37 1:49 s.k", "-"]);
+        clauses_and_expressions("snowflake", catalog, "delete from t where b < 0", &["-"]);
+        // A column that the target lacks: no edge, so no clause (Answer::merged).
+        clauses_and_expressions("snowflake", catalog, "update t set nope = s.x from s where s.k = t.k", &["-"]);
+        // The first WHEN's use gives an edge to that column alone; its s.b reaches t.a through the VALUES only.
+        let nope = "merge into t using s on t.k = s.k when matched and s.b > 0 then update set nope = s.x when not matched then insert (a) values (s.b)";
+        clauses_and_expressions("snowflake", &[("t", &["k", "a"]), ("s", &["k", "a", "b", "x"])], nope, &["ON 1:22 1:33 s.k", "-"]);
+    };
+    expressions_of_output_columns: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "x"]), ("u", &["a", "b"])];
+        clauses_and_expressions("snowflake", catalog, "select a, b c, a + 1 as d from s", &["1:8 1:8", "1:11 1:11", "1:16 1:20"]);
+        clauses_and_expressions("tsql", catalog, "select top 3 a, x = a + 1 from s", &["1:14 1:14", "1:21 1:25"]);
+        // TOP's words only after TOP, each after the one before it: a column percent or ties is an item.
+        let named: &[(&str, &[&str])] = &[("s", &["a", "percent", "ties"])];
+        clauses_and_expressions("snowflake", named, "select percent as p, a from s", &["1:8 1:14", "1:22 1:22"]);
+        clauses_and_expressions("snowflake", named, "select ties, a from s", &["1:8 1:11", "1:14 1:14"]);
+        clauses_and_expressions("tsql", named, "select top 3 ties, a from s", &["1:14 1:17", "1:20 1:20"]);
+        clauses_and_expressions("tsql", named, "select top (3) percent with ties a from s", &["1:34 1:34"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s union select a from u", &["1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, "create view t (c) as select a from s", &["1:29 1:29"]);
+        for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
+            clauses_and_expressions("duckdb", catalog, star, &["-"]);
+        }
+        clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
+        clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
+        clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
+        let first = "create view t as (select a from s where b > 0) union select b as a from u";
+        clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);
+        // A name spelt as a clause's word cuts the select list (docs/differences.md).
+        clauses_and_expressions("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
+        clauses_and_expressions("snowflake", catalog, "select a, a from s", &["-"]);
+        clauses_and_expressions("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["-"]);
+    };
 }

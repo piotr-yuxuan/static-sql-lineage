@@ -128,8 +128,12 @@ have. A reject scenario names an answer that must not be given.
 - part, identity: the id that the caller gives it, unique in the request, which its
   answer echoes. A write read from a script is named by its place,
   `<path>:<line>:<column>`.
-- part, location: where the write and each of its clauses start, each a place: a line
-  and a column, both from 1, counted in characters, in the SQL text that holds them.
+- part, location: where the write and each of its clauses start, its steps' clauses
+  included; where each clause that the Answer entry's part clauses lists ends; and where
+  each output column's expression starts and ends; an end being the place of its last
+  character. Each is a place: a line and a column, both from 1, counted in characters,
+  in the SQL text that holds them; the text between a start and its end is the write's
+  own.
 - part, step: a CTE, a derived table, a subquery or a branch of a set operation inside
   the write's query, with its kind, its name where it has one, as the write spells it,
   and its place. A step belongs to its write alone and is never a relation.
@@ -159,6 +163,14 @@ have. A reject scenario names an answer that must not be given.
   - `Place::at`: the line and the column of an offset in a text of SQL.
   - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
   - `Step::alias_identifier`: the identifier of a derived table's alias, a step's, with its offset in the SQL.
+  - `Write::location`: the clauses of a write's location part, each with the places of its first and its last character, and, given its tree, where its output columns' expressions start and end.
+  - `Write::spans`: the offsets that bound each text of a write's SQL that holds a query: the whole, and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.
+  - `Write::bounds`: the clauses of one such text, as `Write::clauses` finds them but `FROM` after `DISTINCT` and `EXCEPT` after `*`, which open none, each with the offsets of its first and its last character.
+  - `Write::trimmed`: the offset of a clause's last character, before a word at its depth that ends it and opens no clause, as `OFFSET` or `FETCH` before a number, `FETCH FIRST`, T-SQL's `OPTION (`, PostgreSQL's `FOR UPDATE` or a view's `WITH CHECK OPTION`.
+  - `Write::expression_bounds`: where each item of a select list starts and ends, without its alias; none where an item starts with `*` or has one third or last, or where the list has no item.
+  - `Write::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
+  - `Reach::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
+  - `Reach::opening`: the first clause of a scope of a write's query, among its location part's clauses.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
   and `s` with the column `x`; two writes in this order,
   `insert into t (a) select x from s` and `create view u as select a, b from t`: the
@@ -180,6 +192,11 @@ have. A reject scenario names an answer that must not be given.
   `with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
   the steps `a`, a CTE at 1:23, and `b`, a CTE at 1:54; the edges `s.id -> t.id`,
   `copy`, and `s.flag -> t.id`, `rows`; no gap.
+- accept `write.output-expression-placed`: query `select a + 1 as b from s`: the edge
+  `s.a -> t.b`, `derive`; the expression of `b` from 1:25 to 1:29; no gap.
+- accept `write.condition-ends-placed`: catalog `o` with `id` and `cid`, `c` with `id`
+  and `region`; query `select o.id from o left join c on o.cid = c.id where o.id > 0`:
+  among its clauses, `ON` from 1:49 to 1:63 and `WHERE` from 1:65 to 1:78.
 
 ## Edge
 
@@ -220,6 +237,7 @@ have. A reject scenario names an answer that must not be given.
   - `Edge::of_reference`: the edge from what a reference of the engine reads.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
+  - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
   `s.id -> t.order_id`, `copy`; no gap.
 - accept `edge.coalesce-is-derive`: query `select coalesce(a, 0) as a from s`: the
@@ -289,6 +307,17 @@ have. A reject scenario names an answer that must not be given.
 - part, columns: the write's output columns, when all are known, so that "no
   upstream" is said of named columns; for a contribute write, the target's columns that
   the write reaches.
+- part, clauses: for each clause of the write, as its location part places it, that
+  holds a use from which the Edge entry gives `rows`, whatever kind its pair of columns
+  keeps, the columns of relations that the clause reads, spelt as an edge's parents are.
+  A use is held by the clause whose text holds it: an `IN`, `EXISTS`, `ANY` or `ALL` by
+  the clause around it, its subquery's columns among those that this clause reads;
+  `DISTINCT` by its `SELECT`; a join's condition by its `ON` or `USING`, a natural
+  join's keys by the join; a pivot's grouping and a lateral table function's input by
+  the `FROM` or the join that holds them; the second branch of `INTERSECT` or `EXCEPT`
+  by that word's clause. A clause whose uses give no edge, as a condition on the
+  target's own row (`decisions.md`, R13), is not listed. Edge and its kinds do not
+  change.
 - part, refusal: the write is not one query or statement that the tool reads, is a
   statement whose target is not the write's, has an output column that its query does
   not name, or two named alike, or is not valid against the catalog, such as a
@@ -298,13 +327,20 @@ have. A reject scenario names an answer that must not be given.
   refusal. Unknown is not none.
 - avoid: result, report, output; response, which carries all the answers to one
   request.
-- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `RefusalReason`.
+- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `RefusalReason`, `Clause`.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
   - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
+  - `Answer::with_location`: an answer to a piece with its write's location part: each clause with the parents of the edges that the uses it holds give, and where the output columns' expressions start and end, where they are as many as its columns.
+  - `Clause::holds`: whether a clause's text holds an offset after its first character.
+  - `Clause::outermost`: the first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query among a location part's clauses.
+  - `Clause::onwards`: the clauses of the text that holds a clause, from that clause on.
+  - `Clause::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Clause::by_join` finds it.
+  - `Clause::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
+  - `Clause::tokens`: the indices of a clause's first token and of the token after its last, among its statement's.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
@@ -321,6 +357,16 @@ have. A reject scenario names an answer that must not be given.
   `t.a -> u.a` and `t.nope -> u.nope`, both `copy`; no gap.
 - reject `answer.missing-column-refuses`: a refusal of the first write, or an
   `unknown_relation` gap for `t` in the second answer.
+- accept `answer.clauses-name-filters`: for the request of
+  `write.condition-ends-placed`: the edges `o.id -> t.id`, `copy`, and `o.cid -> t.id`
+  and `c.id -> t.id`, `rows`; the clause at 1:49 reads `o.cid` and `c.id`, the clause at
+  1:65 reads `o.id`, and no other clause is listed; no gap.
+- reject `answer.clauses-only-from-rows`: for that request, no clause reading `o.id`, as
+  if a clause were known only through a `rows` edge.
+- accept `answer.clause-holds-its-subquery`: catalog `s` with `a`, `u` with `k`; query
+  `select a from s where a in (select k from u)`: the step, a subquery at 1:46; the
+  edges `s.a -> t.a`, `copy`, and `u.k -> t.a`, `rows`; the clause at 1:34 reads `s.a`
+  and `u.k`, and no other clause is listed; no gap.
 
 ## Catalog
 
@@ -388,6 +434,7 @@ have. A reject scenario names an answer that must not be given.
   - `Dialect::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
   - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.
+  - `Dialect::minus`: `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none.
 - accept `dialect.not-built`: a request in `bigquery`, to a build of `snowflake`,
   `tsql` and `duckdb`: refused as a whole, with exit status 2 and no response.
 - reject `dialect.generic-fallback`: a response to that request, read as generic SQL.
@@ -449,6 +496,7 @@ The context term *command*:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
   - `Command::graph`: what `graph` prints, each write's reads spelled as the declarations and the replace writes before it spell them, else as it names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
+  - `Command::in_file`: a write's answer with each place in the script's file, its steps', its clauses' and its expressions', and its location part's clauses, each with what it reads where the answer lists it.
 
 ## Kept apart
 
