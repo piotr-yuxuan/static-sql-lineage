@@ -447,6 +447,14 @@ cases! {
         clauses_and_expressions("duckdb", catalog, "(select a from s where b > 0) limit 3", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
         let ctes = "with c as (select a, b from s) (select a from c where b > 0)";
         clauses_and_expressions("duckdb", catalog, ctes, &["WHERE 1:49 1:59 s.b", "1:40 1:40"]);
+        // A subquery of an ORDER BY or a LIMIT, after the parentheses or inside them, is none.
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
+        for (dialect, after) in [("snowflake", "order by"), ("duckdb", "limit")] {
+            let sql = format!("(select a from s where b > 0) {after} (select max(k) from u where k > 0)");
+            clauses_and_expressions(dialect, catalog, &sql, &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        }
+        let inside = "(select a from s where b > 0 order by (select max(k) from u where k > 0) limit 1)";
+        clauses_and_expressions("snowflake", catalog, inside, &["WHERE 1:18 1:28 s.b", "ORDER BY 1:30 1:72 u.k", "1:9 1:9"]);
     };
     clauses_of_contribute_writes: {
         let catalog: &[(&str, &[&str])] = &[("t", &["k", "a", "b"]), ("s", &["k", "a", "b", "x"]), ("u", &["k", "z"])];
