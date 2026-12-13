@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::catalog::Catalog;
-use crate::command::Format;
+use crate::command::{Drawing, Format};
 use crate::relation::{RelationName, listing, unrepeated};
 use crate::script::{Finding, Script, Scripted};
 
@@ -213,11 +213,14 @@ impl Graph {
         (0..writes.len()).filter(|&at| found[at]).collect()
     }
 
-    /// The graph in `format`: as JSON, JSON Lines or CSV, by [`Format::rendered`] under its
-    /// headings, its fields in the order of their names, `skipped` the number of statements
-    /// skipped and `skipped_by` each keyword with its count, as [`Graph::counts`] gives them;
-    /// or as text, its [`Graph::lines`].
+    /// The graph in `format`: drawn, as [`Drawing::of_graph`] draws it; as JSON, JSON Lines or
+    /// CSV, by [`Format::rendered`] under its headings, its fields in the order of their names,
+    /// `skipped` the number of statements skipped and `skipped_by` each keyword with its count,
+    /// as [`Graph::counts`] gives them; or as text, its [`Graph::lines`].
     pub fn printed(&self, format: Format) -> String {
+        if let Some(marks) = format.marks() {
+            return Drawing::of_graph(self).printed(&marks);
+        }
         match format {
             Format::Text => self.lines().join("\n"),
             other => {

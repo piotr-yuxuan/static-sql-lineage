@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The commands, as the command line names them, and what they print.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -10,13 +11,13 @@ use clap_complete::Shell;
 use serde_json::{Value, json};
 use tracing::field::Empty;
 
-use crate::answer::{Answer, Clause};
+use crate::answer::{Answer, Clause, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::graph::Graph;
 use crate::in_parallel;
-use crate::lineage::{Lineage, Start};
-use crate::relation::{Defaults, listing};
+use crate::lineage::{Lineage, Start, Walk};
+use crate::relation::{Defaults, Name, RelationName, listing};
 use crate::script::{Finding, Script, Scripted};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
@@ -48,7 +49,7 @@ pub struct Options {
     /// the dialect's usual one.
     #[arg(long)]
     schema: Option<String>,
-    /// Print as text, json, jsonl (JSON Lines) or csv; outline prints text or json.
+    /// Print as text, json, jsonl (JSON Lines), csv, mermaid or dot; outline prints text or json.
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
     /// As --format json.
@@ -60,13 +61,15 @@ pub struct Options {
 }
 
 /// How a command prints what it finds: text for a person; JSON, one object; JSON Lines, a
-/// line per item; CSV, a record per item.
+/// line per item; CSV, a record per item; Mermaid and DOT, a drawing of its text.
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Format {
     Text,
     Json,
     Jsonl,
     Csv,
+    Mermaid,
+    Dot,
 }
 
 impl Format {
@@ -88,7 +91,7 @@ impl Format {
                 items.map(|(name, element)| json!({ name: element }).to_string()).collect::<Vec<_>>().join("\n")
             }
             Format::Csv => Format::comma_separated(items.collect(), pointers),
-            Format::Text => unreachable!("each command prints its own text"),
+            Format::Text | Format::Mermaid | Format::Dot => unreachable!("each command prints its own text"),
         }
     }
 
@@ -113,6 +116,192 @@ impl Format {
             let cells = std::iter::once(name.to_string()).chain(pointers.iter().copied().map(cell));
             lines.push(cells.map(quoted).collect::<Vec<_>>().join(","));
         }
+        lines.join("\n")
+    }
+
+    /// The marks of this format's drawing, as `docs/protocol.md` gives them; none for a format
+    /// that does not draw.
+    pub fn marks(self) -> Option<Marks> {
+        match self {
+            Format::Mermaid => Some(Marks {
+                header: &["flowchart LR"],
+                footer: &[],
+                cluster: r#"subgraph c{id}["{label}"]"#,
+                end: "end",
+                node: r#"n{id}["{label}"]"#,
+                note: r#"m{id}>"{label}"]"#,
+                arrows: [
+                    r#"n{id} ==>|"{label}"| n{to}"#,
+                    r#"n{id} -->|"{label}"| n{to}"#,
+                    r#"n{id} -.->|"{label}"| n{to}"#,
+                    r#"n{id} -->|"{label}"| n{to}"#,
+                ],
+                escapes: &[
+                    ('"', "#34;"),
+                    ('#', "#35;"),
+                    ('&', "#38;"),
+                    ('<', "#60;"),
+                    ('>', "#62;"),
+                    ('`', "#96;"),
+                    ('\n', "#10;"),
+                ],
+            }),
+            Format::Dot => Some(Marks {
+                header: &["digraph lineage {", "rankdir=LR;"],
+                footer: &["}"],
+                cluster: "subgraph cluster_{id} {\nlabel=\"{label}\";",
+                end: "}",
+                node: r#"n{id} [label="{label}"];"#,
+                note: r#"m{id} [label="{label}", shape=note];"#,
+                arrows: [
+                    r#"n{id} -> n{to} [label="{label}", style=bold];"#,
+                    r#"n{id} -> n{to} [label="{label}", style=solid];"#,
+                    r#"n{id} -> n{to} [label="{label}", style=dotted];"#,
+                    r#"n{id} -> n{to} [label="{label}"];"#,
+                ],
+                escapes: &[('"', r#"\""#), ('\\', r"\\")],
+            }),
+            Format::Text | Format::Json | Format::Jsonl | Format::Csv => None,
+        }
+    }
+}
+
+/// The syntax of one drawing format: the lines of its header and of its footer; a cluster's
+/// opening, with `{id}` and `{label}`, and its end; a node and a note, with `{id}` and
+/// `{label}`; the arrows of `copy`, `derive` and `rows`, then a plain one, with `{id}`, the
+/// parent's, `{to}`, the child's, and `{label}`; and the escapes of a label, each a character
+/// and the text written for it.
+pub struct Marks {
+    header: &'static [&'static str],
+    footer: &'static [&'static str],
+    cluster: &'static str,
+    end: &'static str,
+    node: &'static str,
+    note: &'static str,
+    arrows: [&'static str; 4],
+    escapes: &'static [(char, &'static str)],
+}
+
+impl Marks {
+    /// `label`, each character that has an escape written as its escape, one character at a
+    /// time, so that no escape is escaped again.
+    pub fn escaped(&self, label: &str) -> String {
+        label.chars().fold(String::new(), |mut escaped, character| {
+            match self.escapes.iter().find(|(escapable, _)| *escapable == character) {
+                Some((_, text)) => escaped.push_str(text),
+                None => escaped.push(character),
+            }
+            escaped
+        })
+    }
+}
+
+/// A drawing of a command's text, as `docs/protocol.md` gives it: its clusters, each a label
+/// and its nodes, keyed by their relation; its nodes, each a label, keyed by their relation
+/// and column, those of a relation with no column in no cluster; its arrows, each from a node
+/// to a node, with its label and the index of its mark among a [`Marks`]'s arrows; its notes.
+#[derive(Default)]
+pub struct Drawing<'a> {
+    clusters: Vec<(String, Vec<usize>)>,
+    grouped: HashMap<&'a RelationName, usize>,
+    nodes: Vec<String>,
+    found: HashMap<(&'a RelationName, Option<&'a Name>), usize>,
+    apart: Vec<usize>,
+    arrows: Vec<(usize, usize, String, usize)>,
+    notes: Vec<String>,
+}
+
+impl<'a> Drawing<'a> {
+    /// The drawing of `walk`'s text: each edge an arrow from its parent's node to its child's,
+    /// labelled with its kind and marked by it, each other line a note.
+    pub fn of_walk(walk: &'a Walk<'_>) -> Drawing<'a> {
+        let mut drawing = Drawing::default();
+        for (at, line) in walk.lines().into_iter().enumerate() {
+            match walk.edges.get(at) {
+                Some(&(edge, ..)) => {
+                    let ends = [&edge.parent, &edge.child].map(|end| (&end.relation, Some(&end.column)));
+                    // The arrows of `Marks` are in the order of the kinds.
+                    drawing.arrow(ends, spelled(&edge.kind), edge.kind as usize);
+                }
+                None => drawing.note(line),
+            }
+        }
+        drawing
+    }
+
+    /// The drawing of `graph`'s text: each write that reads relations a plain arrow from each
+    /// relation that it reads to its target, labelled with its id, each other line a note.
+    pub fn of_graph(graph: &'a Graph) -> Drawing<'a> {
+        let mut drawing = Drawing::default();
+        for (at, line) in graph.lines().into_iter().enumerate() {
+            match graph.writes.get(at).filter(|write| !write.reads.is_empty()) {
+                Some(write) => {
+                    // The plain arrow, the last of `Marks`'s.
+                    for read in &write.reads {
+                        drawing.arrow([(read, None), (&write.target, None)], write.id.clone(), 3);
+                    }
+                }
+                None => drawing.note(line),
+            }
+        }
+        drawing
+    }
+
+    /// The index of the node of a relation's column, or of a relation, added at its first
+    /// appearance and labelled as then met: a column's in its relation's cluster, which its
+    /// relation's first column adds, labelled as then met; a relation's in no cluster.
+    pub fn node(&mut self, (relation, column): (&'a RelationName, Option<&'a Name>)) -> usize {
+        let at = *self.found.entry((relation, column)).or_insert(self.nodes.len());
+        if at < self.nodes.len() {
+            return at;
+        }
+        let Some(column) = column else {
+            self.nodes.push(relation.to_string());
+            self.apart.push(at);
+            return at;
+        };
+        let cluster = *self.grouped.entry(relation).or_insert(self.clusters.len());
+        if cluster == self.clusters.len() {
+            self.clusters.push((relation.to_string(), Vec::new()));
+        }
+        self.nodes.push(column.to_string());
+        self.clusters[cluster].1.push(at);
+        at
+    }
+
+    /// Adds an arrow between `ends`, from the node of the parent to that of the child, added in
+    /// that order, with `label` and `mark`, the index of its mark among a [`Marks`]'s arrows.
+    pub fn arrow(&mut self, ends: [(&'a RelationName, Option<&'a Name>); 2], label: String, mark: usize) {
+        let [from, to] = ends.map(|end| self.node(end));
+        self.arrows.push((from, to, label, mark));
+    }
+
+    /// Adds a note that holds `line`.
+    pub fn note(&mut self, line: String) {
+        self.notes.push(line);
+    }
+
+    /// The drawing spelt with `marks`, as `docs/protocol.md` orders it: the header; each
+    /// cluster with its nodes; the nodes in no cluster; the arrows; the notes; the footer.
+    pub fn printed(&self, marks: &Marks) -> String {
+        // `template` with `{id}` the number of the item at `at`, from 1, then `{label}`
+        // `label` escaped, last, so that no label is read as part of a template.
+        let filled = |template: &str, at: usize, label: &str| {
+            template.replace("{id}", &(at + 1).to_string()).replace("{label}", &marks.escaped(label))
+        };
+        let node = |at: usize| filled(marks.node, at, &self.nodes[at]);
+        let mut lines: Vec<String> = marks.header.iter().map(ToString::to_string).collect();
+        for (at, (label, nodes)) in self.clusters.iter().enumerate() {
+            lines.push(filled(marks.cluster, at, label));
+            lines.extend(nodes.iter().copied().map(node));
+            lines.push(marks.end.to_string());
+        }
+        lines.extend(self.apart.iter().copied().map(node));
+        for (from, to, label, mark) in &self.arrows {
+            lines.push(filled(&marks.arrows[*mark].replace("{to}", &(to + 1).to_string()), *from, label));
+        }
+        lines.extend(self.notes.iter().enumerate().map(|(at, note)| filled(marks.note, at, note)));
+        lines.extend(marks.footer.iter().map(ToString::to_string));
         lines.join("\n")
     }
 }
@@ -221,12 +410,12 @@ impl Command {
     /// The command that `verb` gives: `--dialect`, a dialect of the build; `--database` and
     /// `--schema`, the defaults, a database without a schema taking the dialect's usual one.
     /// `--format`, or JSON for `--json`. Refused for a default that is not one identifier,
-    /// and for `outline` with JSON Lines or CSV.
+    /// and for `outline` in any format but text and JSON.
     pub fn read(verb: Verb) -> Result<Command, String> {
         let (_, options) = verb.parts();
         let dialect = options.dialect;
         let format = if options.json { Format::Json } else { options.format };
-        if matches!(verb, Verb::Outline(_)) && matches!(format, Format::Jsonl | Format::Csv) {
+        if matches!(verb, Verb::Outline(_)) && !matches!(format, Format::Text | Format::Json) {
             return Err("outline prints text or json".to_string());
         }
         let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect);

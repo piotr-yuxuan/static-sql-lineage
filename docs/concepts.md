@@ -488,12 +488,20 @@ The derived term *lineage*:
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
 | script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Finding` |
-| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format` |
+| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Drawing`, `Marks` |
 
 The context term *command*:
 
 - operations:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
+  - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
+  - `Drawing::of_walk`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
+  - `Drawing::of_graph`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labelled with its id, each other line a note.
+  - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
+  - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
+  - `Drawing::note`: a note that holds one line of a command's text as it prints it.
+  - `Drawing::printed`: a drawing spelt with a format's marks, in the order and the numbering of `docs/protocol.md`.
+  - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
   - `Command::graph`: what `graph` prints, each write's reads spelled as the declarations and the replace writes before it spell them, else as it names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
   - `Command::in_file`: a write's answer with each place in the script's file, its steps', its clauses' and its expressions', and its location part's clauses, each with what it reads where the answer lists it.

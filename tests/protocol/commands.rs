@@ -798,7 +798,7 @@ fn csv_has_the_protocols_headings() {
 
 #[test]
 fn outline_prints_text_or_json() {
-    for format in ["jsonl", "csv"] {
+    for format in ["jsonl", "csv", "mermaid", "dot"] {
         let output = command(&["outline", "--dialect", "tsql", "--format", format, &view(5), LINEAGE]);
         assert_refused(&output, "outline prints text or json");
         assert_eq!(String::from_utf8_lossy(&output.stderr), "static-sql-lineage: outline prints text or json\n");
