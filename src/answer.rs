@@ -13,7 +13,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::relation::{Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Outputs, Piece, Place, Reach, Sql, Step, Write};
+use crate::write::{Outputs, Piece, Place, Reach, SETS, Sql, Step, Write};
 
 /// The head of a use's expression path, polyglot-sql's, and the words of the clause that it
 /// names, `:` between them, for each head but a join's.
@@ -69,12 +69,16 @@ impl Clause {
 
     /// The first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query among
     /// `clauses`, a location part in the order of their places: of the statement's text where it
-    /// has such a clause, else of the text that holds the one that ends last, as a query in
-    /// parentheses after the CTEs of a `WITH` or before an `ORDER BY` or a `LIMIT`.
+    /// has such a clause, else of the text that holds the one that ends last outside every
+    /// `ORDER BY` and `LIMIT`, as a query in parentheses after the CTEs of a `WITH` or before an
+    /// `ORDER BY` or a `LIMIT`, which may hold subqueries.
     pub fn outermost(clauses: &[Clause]) -> Option<&Clause> {
         let mut opening =
             clauses.iter().filter(|clause| !["INTO", "WITH", "ORDER BY", "LIMIT"].contains(&clause.keyword.as_str()));
-        let last = opening.clone().max_by_key(|clause| clause.last)?;
+        let outside = opening.clone().filter(|clause| {
+            !clauses.iter().any(|other| SETS[4..].contains(&other.keyword.as_str()) && other.holds(clause.first))
+        });
+        let last = outside.max_by_key(|clause| clause.last)?;
         opening.find(|clause| clause.within == 0 || clause.within == last.within)
     }
 
