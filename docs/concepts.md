@@ -168,6 +168,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::bounds`: the clauses of one such text, as `Write::clauses` finds them but `FROM` after `DISTINCT` and `EXCEPT` after `*`, which open none, each with the offsets of its first and its last character.
   - `Write::trimmed`: the offset of a clause's last character, before a word at its depth that ends it and opens no clause, as `OFFSET` before a number, `FETCH FIRST`, T-SQL's `OPTION (` or PostgreSQL's `FOR UPDATE`.
   - `Write::expression_bounds`: where each item of a select list starts and ends, without its alias; none where an item starts with `*` or has one third or last, or where the list has no item.
+  - `Write::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
   - `Reach::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
   - `Reach::opening`: the first clause of a scope of a write's query, among its location part's clauses.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,

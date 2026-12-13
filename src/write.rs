@@ -636,11 +636,10 @@ impl Write {
 
     /// The offsets of the first and the last character of each item of the select list of
     /// `select`, a `SELECT` of a statement whose tokens are `tokens`, their words and their
-    /// depths `words`, under `dialect`: from its first token at the list's depth to its last,
-    /// but an alias at its end, one of `aliases`, with the `AS` before it, or, in T-SQL, an
-    /// alias and the `=` after it at its start; and, before the first item, the words of
-    /// [`SELECTED`] and the count after `TOP`. None where an item is a `*` or ends with one, or
-    /// the list has no item.
+    /// depths `words`, as [`Write::select_list`] gives its tokens: from its first token at the
+    /// list's depth to its last, but an alias at its end, one of `aliases`, with the `AS` before
+    /// it, or, in T-SQL, an alias and the `=` after it at its start. None where an item is a `*`
+    /// or ends with one, or the list has no item.
     pub fn expression_bounds(
         tokens: &[Token],
         (upper, depths): (&[String], &[i32]),
@@ -648,20 +647,34 @@ impl Write {
         aliases: &[usize],
         place: &dyn Fn(usize) -> Place,
     ) -> Option<Vec<(String, String)>> {
-        let opened = tokens.partition_point(|token| token.span.start < select.first);
-        let closed = tokens.partition_point(|token| token.span.start <= select.last);
-        let listed: Vec<usize> = (opened..closed).filter(|&at| depths[at] == depths[opened]).collect();
-        let lead = listed.iter().take_while(|&&at| SELECTED.contains(&upper[at].as_str()) || upper[at - 1] == "TOP");
-        let bounds = listed[lead.count()..].split(|&at| tokens[at].token_type == TokenType::Comma).map(|item| {
-            let named = usize::from(aliases.contains(&tokens[*item.last()?].span.start));
-            let to = item.len() - named * (1 + usize::from(upper[item[item.len().saturating_sub(2)]] == "AS"));
-            let from = 2 * usize::from(upper[item[1.min(item.len() - 1)]] == "=") * (1 - named);
-            let (first, last) = (&tokens[item[from]], &tokens[item[to.saturating_sub(1)]]);
+        let listed = Write::select_list(tokens, (upper, depths), select);
+        let bounds = listed.split(|&at| tokens[at].token_type == TokenType::Comma).map(|item| {
+            let (mut from, mut to) = (0, item.len().checked_sub(1)?);
+            if aliases.contains(&tokens[item[to]].span.start) {
+                to = to.saturating_sub(1);
+                if upper[item[to]] == "AS" {
+                    to = to.saturating_sub(1);
+                }
+            } else if upper[item[1.min(to)]] == "=" {
+                from = 2;
+            }
+            let (first, last) = (&tokens[item[from]], &tokens[item[to]]);
             let bounds = (place(first.span.start).to_string(), place(last.span.end - 1).to_string());
             let star = [0, 2, item.len() - 1].map(|at| tokens[item[at.min(item.len() - 1)]].token_type);
             (!star.contains(&TokenType::Star)).then_some(bounds)
         });
         bounds.collect()
+    }
+
+    /// The tokens at its depth of the select list of `select`, a `SELECT` of a statement whose
+    /// tokens are `tokens`, their words and their depths `words`, from its first item on: after
+    /// the words of [`SELECTED`] and the count after `TOP`.
+    pub fn select_list(tokens: &[Token], (upper, depths): (&[String], &[i32]), select: &Clause) -> Vec<usize> {
+        let opened = tokens.partition_point(|token| token.span.start < select.first);
+        let closed = tokens.partition_point(|token| token.span.start <= select.last);
+        let listed: Vec<usize> = (opened..closed).filter(|&at| depths[at] == depths[opened]).collect();
+        let lead = listed.iter().take_while(|&&at| SELECTED.contains(&upper[at].as_str()) || upper[at - 1] == "TOP");
+        listed[lead.count()..].to_vec()
     }
 }
 
