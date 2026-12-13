@@ -17,10 +17,10 @@ or refusal, in the terms of `docs/concepts.md`.
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
 | `static-sql-lineage completions bash`, `zsh` or `fish` | 0 | the shell's completion script | nothing |
-| `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, JSON, JSON Lines or CSV | nothing |
-| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, JSON, JSON Lines or CSV | nothing |
+| `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
+| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
 | `static-sql-lineage outline`, its options, a write's id and paths | 0 | the write in brief, as text or JSON | nothing |
-| `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, JSON, JSON Lines or CSV | nothing |
+| `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
 | the same, with `--fail-on-refusal`, a refusal listed | 1 | the same | nothing |
 | any of these commands, unable to run | 2 | nothing | one line, naming the reason |
 | any other argument | 2 | nothing | a usage error |
@@ -287,8 +287,8 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   as a request's `defaults` do; a database given without a schema takes the dialect's
   usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in
   PostgreSQL and Redshift, `default` in Databricks.
-- `--format`: `text`, by default, `json`, `jsonl` or `csv`, as *The commands' formats* says;
-  `--json` is `--format json`, and the two together a usage error.
+- `--format`: `text`, by default, `json`, `jsonl`, `csv`, `mermaid` or `dot`, as *The
+  commands' formats* says; `--json` is `--format json`, and the two together a usage error.
 - a path: a file, whatever its name, or a directory, whose files ending `.sql`, at any
   depth, are read sorted by path; at least one, read in the order given.
 
@@ -548,8 +548,8 @@ static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>
 ```
 
 - The options and the paths are `graph`'s; `<id>`, a write's id as `graph` prints it.
-- `--format` takes `text` or `json`; with `jsonl` or `csv`, it cannot run: "outline prints
-  text or json".
+- `--format` takes `text` or `json`; with `jsonl`, `csv`, `mermaid` or `dot`, it cannot run:
+  "outline prints text or json".
 - The answer is the write's, as `trace` answers it: the write and every write that it
   depends on, transitively, are answered in migration order.
 - A clause is placed at its first word, among the words outside parentheses and `CASE ...
@@ -626,8 +626,8 @@ in the file:
 ## The commands' formats
 
 How the commands print; protocol 1's response is JSON alone. `--format` takes `text`, by
-default, `json`, `jsonl` or `csv`; `outline`, `text` or `json`. `--json` is `--format json`.
-A command's text and JSON are as its section gives them.
+default, `json`, `jsonl`, `csv`, `mermaid` or `dot`; `outline`, `text` or `json`. `--json` is
+`--format json`. A command's text and JSON are as its section gives them.
 
 JSON Lines and CSV list the items of the command's JSON: each element of each field that
 holds a list, and the value of each other field that is not `null`, the fields in the order
@@ -675,6 +675,143 @@ gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,
 not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,
 refusal,,,,,,,,load.sql:4:1,,,,invalid,,,
 refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",
+```
+
+Mermaid and DOT draw the text of `graph`, `trace`, `uses` and `lineage`: Mermaid to read, as
+GitHub and most viewers of Markdown draw it, and DOT for size. Mermaid's renderers refuse a
+diagram past a size by default, as the lineage of an estate is, which Graphviz's `dot` lays
+out. A drawing shows each line of the text:
+
+- each edge of a walk, as an arrow from its parent to its child, labelled with its kind and
+  drawn by it, `copy` thick, `derive` plain and `rows` dotted, without its writes' ids or its
+  depth, which the text and JSON give; each end, as a node labelled with its column as first
+  met, in a cluster of its relation labelled with the relation as first met;
+- each write of `graph` that reads relations, as an arrow from each relation that it reads
+  to its target, labelled with its id; each relation, as a node labelled as first met, in no
+  cluster;
+- every other line, as a note that holds it as the text prints it: a gap, a refusal, a
+  refused write, a finding, a cycle, the count of statements skipped, the line on queries
+  without a target, and a write that reads nothing.
+
+Two ends, or two relations, that name the same under the dialect are one node, however they
+are spelt, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
+the text does not print, is not drawn apart. Every line of a drawing is unindented, in this
+order: the header; each cluster with its nodes; the nodes in no cluster; the arrows, in the
+order of the text's edges or writes; the notes, in the text's order; the footer. Clusters and
+nodes come in the order of their first appearance, an arrow's parent before its child; nodes,
+clusters and notes are numbered from 1 in their order, as `n1`, `c1` and `m1`.
+
+- Mermaid: the header `flowchart LR`; a cluster `subgraph c1["<label>"]`, its nodes, then
+  `end`; a node `n1["<label>"]`; a note `m1>"<line>"]`; the arrows `n1 ==>|"copy"| n2`,
+  `n1 -->|"derive"| n2`, `n1 -.->|"rows"| n2` and, for `graph`, `n1 -->|"<id>"| n2`; no
+  footer. In a label, each of these characters is written as Mermaid's code for it: `"` as
+  `#34;`, `#` as `#35;`, `&` as `#38;`, `<` as `#60;`, `>` as `#62;`, a backtick as `#96;`
+  and a line break as `#10;`.
+- DOT: the header `digraph lineage {` then `rankdir=LR;`; a cluster `subgraph cluster_1 {`,
+  `label="<label>";`, its nodes, then `}`; a node `n1 [label="<label>"];`; a note
+  `m1 [label="<line>", shape=note];`; the arrows `n1 -> n2 [label="copy", style=bold];`, with
+  `style=solid` for `derive` and `style=dotted` for `rows`, and, for `graph`,
+  `n1 -> n2 [label="<id>"];`; the footer `}`. In a label, `"` and `\` are written after a `\`.
+
+The walk of `trace` from `dbo.vBase.Total` in the scripts of `tests/scripts/tsql/lineage`, whose
+text is three edges, each a copy, `[dbo].[Fact].[Amount] -> dbo.vBase.Total`, then
+`dbo.Stage.Amount -> dbo.Fact.[Amount]` and `dbo.Stage2.Amount -> dbo.Fact.[Amount]`, and the
+line `refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid`, in Mermaid:
+
+```console
+$ static-sql-lineage trace --dialect tsql --format mermaid dbo.vBase.Total tests/scripts/tsql/lineage
+```
+
+```mermaid
+flowchart LR
+subgraph c1["[dbo].[Fact]"]
+n1["[Amount]"]
+end
+subgraph c2["dbo.vBase"]
+n2["Total"]
+end
+subgraph c3["dbo.Stage"]
+n3["Amount"]
+end
+subgraph c4["dbo.Stage2"]
+n4["Amount"]
+end
+n1 ==>|"copy"| n2
+n3 ==>|"copy"| n1
+n4 ==>|"copy"| n1
+m1>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
+```
+
+and in DOT:
+
+```console
+$ static-sql-lineage trace --dialect tsql --format dot dbo.vBase.Total tests/scripts/tsql/lineage
+```
+
+```dot
+digraph lineage {
+rankdir=LR;
+subgraph cluster_1 {
+label="[dbo].[Fact]";
+n1 [label="[Amount]"];
+}
+subgraph cluster_2 {
+label="dbo.vBase";
+n2 [label="Total"];
+}
+subgraph cluster_3 {
+label="dbo.Stage";
+n3 [label="Amount"];
+}
+subgraph cluster_4 {
+label="dbo.Stage2";
+n4 [label="Amount"];
+}
+n1 -> n2 [label="copy", style=bold];
+n3 -> n1 [label="copy", style=bold];
+n4 -> n1 [label="copy", style=bold];
+m1 [label="refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid", shape=note];
+}
+```
+
+`graph` of a `MERGE` in Databricks, whose text is four lines, after the path
+`tests/scripts/databricks/04-merge.sql`: `:3:1 s <-`, the view `s`, which reads nothing;
+`:2:1 t <- s, t`, the `MERGE`; `:1:1 v_top <- t`; and `skipped: 0`, in Mermaid:
+
+```console
+$ static-sql-lineage graph --dialect databricks --format mermaid tests/scripts/databricks/04-merge.sql
+```
+
+```mermaid
+flowchart LR
+n1["s"]
+n2["t"]
+n3["v_top"]
+n1 -->|"tests/scripts/databricks/04-merge.sql:2:1"| n2
+n2 -->|"tests/scripts/databricks/04-merge.sql:2:1"| n2
+n2 -->|"tests/scripts/databricks/04-merge.sql:1:1"| n3
+m1>"tests/scripts/databricks/04-merge.sql:3:1 s #60;-"]
+m2>"skipped: 0"]
+```
+
+and in DOT:
+
+```console
+$ static-sql-lineage graph --dialect databricks --format dot tests/scripts/databricks/04-merge.sql
+```
+
+```dot
+digraph lineage {
+rankdir=LR;
+n1 [label="s"];
+n2 [label="t"];
+n3 [label="v_top"];
+n1 -> n2 [label="tests/scripts/databricks/04-merge.sql:2:1"];
+n2 -> n2 [label="tests/scripts/databricks/04-merge.sql:2:1"];
+n2 -> n3 [label="tests/scripts/databricks/04-merge.sql:1:1"];
+m1 [label="tests/scripts/databricks/04-merge.sql:3:1 s <-", shape=note];
+m2 [label="skipped: 0", shape=note];
+}
 ```
 
 ## `--describe`
