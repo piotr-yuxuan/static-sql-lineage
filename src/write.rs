@@ -38,9 +38,9 @@ const CLAUSES: &str =
 /// The words of a join before its `JOIN` or `APPLY`.
 const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
 
-/// The words of a set operation, whose clause holds its second branch, then the clauses of
-/// the set operation's own order and limit.
-pub const SETS: [&str; 6] = ["UNION", "EXCEPT", "INTERSECT", "MINUS", "ORDER BY", "LIMIT"];
+/// The words of a set operation, whose clause holds its second branch, the first four, which
+/// `workaround::HELD` reads too, then the clauses of the set operation's own order and limit.
+pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY", "LIMIT"];
 
 /// The words of a select list before its first item, with the count after `TOP`.
 const SELECTED: [&str; 8] = ["SELECT", "DISTINCT", "ALL", "TOP", "PERCENT", "WITH", "TIES", ")"];
