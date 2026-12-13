@@ -854,4 +854,12 @@ cases! {
     postgresql_lock_strengths: for strength in ["update", "no key update", "share", "key share"] {
         assert!(parse_one(&format!("select a from s.t for {strength}"), PostgreSQL).is_ok(), "{strength}");
     };
+    // ORDER BY and LIMIT may be attached to a query in parentheses (PostgreSQL's *Combining
+    // Queries*), whose ORDER BY then decides which rows the LIMIT keeps: a use of the column that
+    // it orders by, as without the parentheses. Not filed.
+    #[ignore = "nowhere yet: no rows edge from its ORDER BY (docs/differences.md)"]
+    order_of_a_parenthesised_query: {
+        let found = analysis(PostgreSQL, &[("s.t", &["a", "c"])], "(select a, c from s.t) order by c limit 3");
+        assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::Order), "{:?}", uses(&found));
+    };
 }

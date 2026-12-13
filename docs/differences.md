@@ -429,3 +429,9 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `returning` in Snowflake, and the others open clauses of their dialects that
   `Write::clauses` does not read (row `clauses_end_at_their_last_character`). Class: a
   defect of the code.
+- A query in parentheses whose own `ORDER BY` is under its own `LIMIT`, as `(select a,
+  c from s) order by c limit 3`, gives no `rows` edge from the column that it orders by
+  and lists no `ORDER BY` clause, where the Edge entry gives `rows` from an `ORDER BY`
+  under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
+  `order_of_a_parenthesised_query` of `tests/engine.rs`), and the tool reads a limit on a
+  `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the code.
