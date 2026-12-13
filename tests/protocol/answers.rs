@@ -374,8 +374,8 @@ cases! {
     };
     clauses_end_at_their_last_character: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset"])];
-        let ends = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"), ("snowflake", "fetch first 3 rows only")];
-        for (dialect, words) in ends {
+        let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"), ("snowflake", "fetch first 3 rows only")];
+        for (dialect, words) in closing {
             clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
         }
         clauses_and_expressions("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
@@ -396,8 +396,8 @@ cases! {
         let distinct = "select a from s where a is not distinct from (select max(k) from u where u.x > 0) and id > 0";
         clauses_and_expressions("snowflake", catalog, distinct, &["WHERE 1:17 1:92 s.a, s.id, u.k, u.x", "1:8 1:8"]);
         // A subquery without a place: no clause reads its uses (docs/differences.md).
-        let unplaced = "select a from s where exists (select 1 union select k from u where u.k = s.b)";
-        clauses_and_expressions("snowflake", catalog, unplaced, &["1:8 1:8"]);
+        let nameless = "select a from s where exists (select 1 union select k from u where u.k = s.b)";
+        clauses_and_expressions("snowflake", catalog, nameless, &["1:8 1:8"]);
     };
     clauses_of_pivots_and_table_functions: {
         let pivot = "select * from s pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p";

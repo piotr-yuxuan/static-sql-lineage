@@ -49,10 +49,10 @@ const QUERIES: [&str; 3] = ["SELECT", "WITH", "("];
 /// DISTINCT FROM`, and `EXCEPT` in Databricks's `* EXCEPT (...)`, the columns that a `*` leaves out.
 const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], ["*", "EXCEPT"]];
 
-/// Words that end the clause before them, at its depth, and open none of [`CLAUSES`], each with
+/// Words that close the clause before them, at its depth, and open none of [`CLAUSES`], each with
 /// the word after it: the standard's `FETCH`, T-SQL's `OPTION` and `FOR XML`, `JSON` or
 /// `BROWSE`, and PostgreSQL's locking `FOR`.
-const ENDS: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE";
+const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE";
 
 /// The request's form of a write: its id, its target and its SQL, a query or a statement;
 /// and whether its answer gives the paths of its edges, as a request's always does.
@@ -617,17 +617,17 @@ impl Write {
 
     /// The offset of the last character of `clause`, a clause of a statement whose tokens are
     /// `tokens`, their words and their depths `words`: that of its last token before the first at
-    /// its depth that ends it and opens no clause, one of [`ENDS`] with the word after it or
+    /// its depth that closes it and opens no clause, one of [`CLOSING`] with the word after it or
     /// `OFFSET` before a number, else its own.
     pub fn trimmed(clause: &Clause, tokens: &[Token], (upper, depths): (&[String], &[i32])) -> usize {
         let (opened, closed) = clause.tokens(tokens);
-        let ending = (opened + 1..closed).find(|&at| {
+        let closer = (opened + 1..closed).find(|&at| {
             let pair = format!("{} {}", upper[at], upper.get(at + 1).map_or("", String::as_str));
             let number = tokens.get(at + 1).is_some_and(|next| next.token_type == TokenType::Number);
-            let offset = upper[at] == "OFFSET" && number;
-            depths[at] == depths[opened] && (ENDS.split(',').any(|end| end == pair) || offset)
+            let counted = upper[at] == "OFFSET" && number;
+            depths[at] == depths[opened] && (CLOSING.split(',').any(|words| words == pair) || counted)
         });
-        tokens[ending.unwrap_or(closed) - 1].span.end - 1
+        tokens[closer.unwrap_or(closed) - 1].span.end - 1
     }
 
     /// The offsets of the first and the last character of each item of the select list of
