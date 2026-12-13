@@ -421,14 +421,15 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   column named `offset` or `fetch` ends no clause (row
   `clauses_end_at_their_last_character`). Class: a defect of the code.
 - A word that ends the clause before it but that the location part does not read, as
-  PostgreSQL's and DuckDB's `RETURNING`, Databricks's `CLUSTER BY`, `DISTRIBUTE BY` and
-  `SORT BY`, and Snowflake's `START WITH` and `CONNECT BY`, is taken for part of that
-  clause, with the words after it up to the next clause, where the Write entry's location
-  part ends each clause at the place of its last character: `RETURNING` is one word,
-  which the word after it does not show to be the keyword, as a column may be named
-  `returning` in Snowflake, and the others open clauses of their dialects that
-  `Write::clauses` does not read (row `clauses_end_at_their_last_character`). Class: a
-  defect of the code.
+  PostgreSQL's and DuckDB's `RETURNING`, PostgreSQL's `WITH LOCAL CHECK OPTION`,
+  Databricks's `CLUSTER BY`, `DISTRIBUTE BY` and `SORT BY`, and Snowflake's `START WITH`
+  and `CONNECT BY`, is taken for part of that clause, with the words after it up to the
+  next clause, where the Write entry's location part ends each clause at the place of its
+  last character: `RETURNING` is one word, which the word after it does not show to be
+  the keyword, as a column may be named `returning` in Snowflake; `WITH LOCAL` also
+  begins Snowflake's type `TIMESTAMP WITH LOCAL TIME ZONE`, which ends no clause; and the
+  others open clauses of their dialects that `Write::clauses` does not read (row
+  `clauses_end_at_their_last_character`). Class: a defect of the code.
 - A query in parentheses whose own `ORDER BY` is under its own `LIMIT`, as `(select a,
   c from s) order by c limit 3`, gives no `rows` edge from the column that it orders by
   and lists no `ORDER BY` clause, where the Edge entry gives `rows` from an `ORDER BY`

@@ -379,8 +379,7 @@ cases! {
         for (dialect, words) in closing {
             clauses_and_expressions(dialect, catalog, &format!("select a from s where b > 0 {words}"), &["WHERE 1:17 1:27 s.b", "1:8 1:8"]);
         }
-        let options = [("tsql", "with check option"), ("postgresql", "with local check option"),
-            ("postgresql", "with cascaded check option"), ("redshift", "with no schema binding")];
+        let options = [("tsql", "with check option"), ("postgresql", "with cascaded check option"), ("redshift", "with no schema binding")];
         for (dialect, words) in options {
             let view = format!("create view t as select a from s where b > 0 {words}");
             clauses_and_expressions(dialect, catalog, &view, &["WHERE 1:34 1:44 s.b", "1:25 1:25"]);
@@ -391,9 +390,11 @@ cases! {
         }
         clauses_and_expressions("snowflake", catalog, "select a, offset from s where offset > 0", &["WHERE 1:25 1:40 s.offset", "1:8 1:8", "1:11 1:16"]);
         clauses_and_expressions("snowflake", catalog, "select a, fetch from s where fetch > 0", &["WHERE 1:24 1:38 s.fetch", "1:8 1:8", "1:11 1:15"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s where b > a::timestamp with local time zone and a > 0", &["WHERE 1:17 1:69 s.a, s.b", "1:8 1:8"]);
         // An OFFSET whose count is no number, or a word that the location part does not read, is
         // taken for part of the clause before it, which runs to the text's end (docs/differences.md).
         clauses_and_expressions("postgresql", catalog, "select a from s where b > 0 offset (5)", &["WHERE 1:17 1:38 s.b", "1:8 1:8"]);
+        clauses_and_expressions("postgresql", catalog, "create view t as select a from s where b > 0 with local check option", &["WHERE 1:34 1:68 s.b", "1:25 1:25"]);
         let returning = "insert into t select a from s where b > 0 returning a";
         clauses_and_expressions("postgresql", &[("s", &["a", "b"]), ("t", &["a"])], returning, &["WHERE 1:31 1:53 s.b", "-"]);
         let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a"),
