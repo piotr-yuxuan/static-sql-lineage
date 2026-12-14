@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "static-sql-lineage"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "clap",
  "clap_complete",
