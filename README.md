@@ -78,6 +78,11 @@ clone; `--dialect`, which every command needs, names the SQL that the scripts ar
 
 ```console
 $ static-sql-lineage graph --dialect duckdb examples/tpch
+```
+
+<details><summary>Text ouptut</summary>
+
+```console
 examples/tpch/staging.sql:3:1 stg_line <- lineitem
 examples/tpch/staging.sql:16:1 stg_order <- orders
 examples/tpch/marts.sql:3:1 order_revenue <- stg_line, stg_order
@@ -92,6 +97,60 @@ examples/tpch/marts.sql:27:1 supplier_margin <- partsupp, stg_line, stg_supplier
 examples/tpch/marts.sql:37:1 nation_party <- stg_customer, stg_supplier
 skipped: 0
 ```
+</details>
+
+<details><summary>Mermaid output</summary>
+
+```console
+$ static-sql-lineage --format mermaid graph --dialect duckdb examples/tpch
+```
+
+```mermaid
+flowchart LR
+n1["lineitem"]
+n2["stg_line"]
+n3["orders"]
+n4["stg_order"]
+n5["order_revenue"]
+n6["customer"]
+n7["stg_customer"]
+n8["nation"]
+n9["region"]
+n10["revenue_by_day"]
+n11["customer_revenue"]
+n12["nation_revenue"]
+n13["region_report"]
+n14["top_customers"]
+n15["stg_supplier"]
+n16["supplier"]
+n17["partsupp"]
+n18["supplier_margin"]
+n19["nation_party"]
+n1 -->|"examples/tpch/staging.sql:3:1"| n2
+n3 -->|"examples/tpch/staging.sql:16:1"| n4
+n2 -->|"examples/tpch/marts.sql:3:1"| n5
+n4 -->|"examples/tpch/marts.sql:3:1"| n5
+n6 -->|"examples/tpch/staging.sql:25:1"| n7
+n8 -->|"examples/tpch/staging.sql:25:1"| n7
+n9 -->|"examples/tpch/staging.sql:25:1"| n7
+n7 -->|"examples/tpch/loads.sql:3:1"| n10
+n2 -->|"examples/tpch/loads.sql:3:1"| n10
+n4 -->|"examples/tpch/loads.sql:3:1"| n10
+n5 -->|"examples/tpch/marts.sql:15:1"| n11
+n7 -->|"examples/tpch/marts.sql:15:1"| n11
+n11 -->|"examples/tpch/reports.sql:3:1"| n12
+n12 -->|"examples/tpch/reports.sql:8:1"| n13
+n11 -->|"examples/tpch/reports.sql:13:1"| n14
+n8 -->|"examples/tpch/staging.sql:36:1"| n15
+n16 -->|"examples/tpch/staging.sql:36:1"| n15
+n17 -->|"examples/tpch/marts.sql:27:1"| n18
+n2 -->|"examples/tpch/marts.sql:27:1"| n18
+n15 -->|"examples/tpch/marts.sql:27:1"| n18
+n7 -->|"examples/tpch/marts.sql:37:1"| n19
+n15 -->|"examples/tpch/marts.sql:37:1"| n19
+m1>"skipped: 0"]
+```
+</details>
 
 One line per write: its id (file, line, column), the table or view that it fills, and
 what it reads. Each write comes after those it depends on, whatever the files' order.
@@ -101,6 +160,14 @@ what it reads. Each write comes after those it depends on, whatever the files' o
 
 ```console
 $ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch
+```
+
+<details><summary>Text output</summary>
+
+One edge per line: from a column to a column, its kind, and the write that makes it.
+Each indent goes one step further upstream, until tables that no script fills.
+
+```console
 stg_line.net_price -> order_revenue.revenue derive examples/tpch/marts.sql:3:1
 stg_line.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
 stg_line.returned -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
@@ -121,16 +188,16 @@ stg_order.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
   orders.o_orderkey -> stg_order.order_key copy examples/tpch/staging.sql:16:1
   orders.o_orderstatus -> stg_order.order_key rows examples/tpch/staging.sql:16:1
 ```
+</details>
 
-One edge per line: from a column to a column, its kind, and the write that makes it.
-Each indent goes one step further upstream, until tables that no script fills.
-
-**And as a picture?** `--format mermaid` draws the same edges, which GitHub shows below;
-`--format dot` gives them to Graphviz, for a lineage too large for Mermaid:
+<details><summary>Mermaid output</summary>
 
 ```console
 $ static-sql-lineage trace --dialect duckdb --format mermaid order_revenue.revenue examples/tpch
 ```
+
+Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
+and a dotted one only decides the rows.
 
 ```mermaid
 flowchart LR
@@ -181,13 +248,17 @@ n16 ==>|"copy"| n7
 n14 -.->|"rows"| n7
 ```
 
-Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
-and a dotted one only decides the rows.
+</details>
 
 **What would a change to `lineitem.l_discount` reach?**
 
 ```console
 $ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch
+```
+
+<details><summary>Text output</summary>
+
+```console
 lineitem.l_discount -> stg_line.net_price derive examples/tpch/staging.sql:3:1
 lineitem.l_discount -> stg_line.gross_price derive examples/tpch/staging.sql:3:1
   stg_line.net_price -> order_revenue.revenue derive examples/tpch/marts.sql:3:1
@@ -202,6 +273,63 @@ lineitem.l_discount -> stg_line.gross_price derive examples/tpch/staging.sql:3:1
         nation_revenue.revenue -> region_report.revenue derive examples/tpch/reports.sql:8:1
         nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
 ```
+</details>
+
+<details><summary>Mermaid output</summary>
+
+```console
+$ static-sql-lineage uses --format mermaid --dialect duckdb lineitem.l_discount examples/tpch
+```
+
+```mermaid
+flowchart LR
+subgraph c1["lineitem"]
+n1["l_discount"]
+end
+subgraph c2["stg_line"]
+n2["net_price"]
+n3["gross_price"]
+end
+subgraph c3["order_revenue"]
+n4["revenue"]
+end
+subgraph c4["revenue_by_day"]
+n5["revenue"]
+end
+subgraph c5["supplier_margin"]
+n6["margin"]
+end
+subgraph c6["customer_revenue"]
+n7["revenue"]
+end
+subgraph c7["nation_revenue"]
+n8["revenue"]
+end
+subgraph c8["top_customers"]
+n9["region"]
+n10["customer"]
+n11["revenue"]
+n12["position"]
+end
+subgraph c9["region_report"]
+n13["revenue"]
+n14["average_order"]
+end
+n1 -->|"derive"| n2
+n1 -->|"derive"| n3
+n2 -->|"derive"| n4
+n2 -->|"derive"| n5
+n2 -->|"derive"| n6
+n4 -->|"derive"| n7
+n7 -->|"derive"| n8
+n7 -.->|"rows"| n9
+n7 -.->|"rows"| n10
+n7 ==>|"copy"| n11
+n7 -->|"derive"| n12
+n8 -->|"derive"| n13
+n8 -->|"derive"| n14
+```
+</details>
 
 The same edges, walked downstream.
 
@@ -209,6 +337,11 @@ The same edges, walked downstream.
 
 ```console
 $ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch
+```
+
+<details><summary>Text output</summary>
+
+```console
 id: examples/tpch/reports.sql:8:1
 target: region_report
 mode: replace
@@ -227,6 +360,7 @@ clause: SELECT 9:1
 clause: FROM 10:1
 clause: GROUP BY 11:1 to 11:15 reads nation_revenue.region
 ```
+</details>
 
 The write is named by the id that `graph` printed. `mode: replace` says that it
 replaces its target, as a `CREATE VIEW` does; an `INSERT` would say `contribute`. Then
@@ -237,6 +371,11 @@ columns that a clause choosing rows reads.
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
+```
+
+<details><summary>Text output</summary>
+
+```console
 nation_revenue.region -> region_report.region copy examples/tpch/reports.sql:8:1
 nation_revenue.region -> region_report.revenue rows examples/tpch/reports.sql:8:1
 nation_revenue.revenue -> region_report.revenue derive examples/tpch/reports.sql:8:1
@@ -246,6 +385,36 @@ nation_revenue.revenue -> region_report.average_order derive examples/tpch/repor
 gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -
 gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -
 ```
+</details>
+
+<details><summary>Mermaid output</summary>
+
+```console
+$ static-sql-lineage lineage --format mermaid --dialect duckdb examples/tpch/reports.sql
+```
+
+```mermaid
+flowchart LR
+subgraph c1["nation_revenue"]
+n1["region"]
+n4["revenue"]
+n5["orders"]
+end
+subgraph c2["region_report"]
+n2["region"]
+n3["revenue"]
+n6["average_order"]
+end
+n1 ==>|"copy"| n2
+n1 -.->|"rows"| n3
+n4 -->|"derive"| n3
+n5 -->|"derive"| n6
+n1 -.->|"rows"| n6
+n4 -->|"derive"| n6
+m1>"gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -"]
+m2>"gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -"]
+```
+</details>
 
 Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads it
 has a gap: the tool says what it does not know rather than guess.
@@ -270,13 +439,6 @@ skipped: 0
 - It does not read stored procedures or the bodies of functions yet, and counts them
   as skipped. Dynamic SQL is a finding, save SSMS's existence check.
 - It does not read BigQuery or ClickHouse yet.
-
-## Status and licence
-
-Early: each change to `main` that passes its checks is published as a
-[release](https://github.com/piotr-yuxuan/static-sql-lineage/releases). It is written
-in Rust on [polyglot-sql](https://crates.io/crates/polyglot-sql), under the European
-Union Public Licence 1.2 ([`LICENSE`](LICENSE)).
 
 ## Further reading
 
