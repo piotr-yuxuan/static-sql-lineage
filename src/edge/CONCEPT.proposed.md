@@ -2,8 +2,8 @@
 
 ## Purpose
 
-Say which column reaches which, and how, so that whoever changes a column learns what it alters, and whoever doubts a
-figure learns where it comes from.
+Say, within one write, which column reaches which, and how, so that a value that is only copied is told from one that is
+computed, and from a column that only decides which rows there are.
 
 ## Operational principle
 

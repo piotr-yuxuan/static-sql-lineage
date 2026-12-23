@@ -1,0 +1,28 @@
+about = "Edge"
+from = "`trace` and `uses` are what a person asks about a column, and none of the six concepts names them; docs/concepts.md, Derived terms"
+asked = 2026-12-23
+case = """
+A figure in the column `revenue` of a report looks wrong. Ada types `trace` with the name of that column. She is shown
+the columns that it comes from, then the columns that these come from, back to the tables that no script fills. She asks
+you: "What are the main ideas behind this?"
+
+A main idea gets one short text that you accept, its entry, and one folder for its code. Today following a column is not
+one of them: as for the order, an agent wrote it so on 22 November, and you approved the whole."""
+
+[[ending]]
+happens = "You name following a column as a main idea: from any column, the tool walks back to where it comes from, or on to what it reaches."
+says = "A column is followed back to the columns that no write fills, or on to the last ones that it reaches."
+
+[[ending]]
+happens = "You do not name it: the tool knows, for each write, which column reaches which, and the walk follows from that."
+says = "A column is followed from edge to edge, through one write after another."
+
+[recommendation]
+ending = 2
+because = "Nobody wants to know which column reaches which without following it: this is what an edge is for, told to its end, and two entries would share one purpose."
+
+[answer]
+on = 2026-12-23
+choice = "1"
+words = "Yes, following a column is main idea (but not the only feature), be it within one single dbt project or across nexted dbt projects."
+relayed = true

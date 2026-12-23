@@ -1,0 +1,42 @@
+# Lineage
+
+## Purpose
+
+Follow a column back to where it comes from, or on to what it reaches, so that whoever doubts a figure, or is about to
+change a column, need not read every script on the way.
+
+## Operational principle
+
+After writes are given, from one project or from several, somebody names a column. A column is followed back to the
+columns that no write fills, or on to the last ones that it reaches. Where nobody can tell what lies further, the walk
+says so, with the write that hides it, so that a column whose origin is unknown is not taken for one that no write
+fills.
+
+## State
+
+- For each pair of columns that an edge of some write joins: its kind, and the writes that give it.
+
+## Actions
+
+- join (write, edge): the edge of this write is part of the lineage. Where several writes give one pair of columns, the
+  first of `copy`, `derive`, `rows` is kept, with every one of those writes.
+- trace (column): the column is followed upstream, from child to parent, each edge once. Columns that reach each other are
+  told as a cycle.
+- uses (column): the column is followed downstream, from parent to child, in the same way.
+
+## Words to use
+
+- lineage: the edges of all the writes given; where several writes give one pair of columns, the first of `copy`,
+  `derive`, `rows`.
+- trace: a column's edges upstream, followed through earlier writes to the relations that no write fills.
+- uses: a column's edges downstream.
+- walk: the edges met from one column on, in one direction, each with how many edges away it lies.
+
+## What it is not
+
+What is said of one write alone. Not the order in which the writes run. Not a reader of projects: it knows the writes
+that it is given, and nothing of the projects that they come from.
+
+## Done here and nowhere else
+
+Joining the edges of several writes, and following a column from one write to the next.

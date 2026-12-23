@@ -1,0 +1,72 @@
+-- Lineage: the sentences of its entry, each stated so that it can break.
+
+-- What the entry speaks of. Column and Write are identities: nothing depends on what they are.
+sig Column {}
+sig Write {}
+abstract sig Kind {}
+one sig Copy, Derive, Rows extends Kind {}
+
+-- The first of some kinds, in the order that the entry gives.
+fun first[kinds: set Kind]: lone Kind {
+  Copy in kinds => Copy else (Derive in kinds => Derive else kinds)
+}
+
+-- What is known at one moment: for a parent and a child, the kind that is kept and the writes that give the pair.
+sig State { kind: Column -> Column -> Kind, by: Column -> Column -> Write }
+
+pred join[pre, post: State, w: Write, parent, child: Column, k: Kind] {
+  post.kind = pre.kind - parent -> child -> Kind + parent -> child -> first[pre.kind[parent][child] + k]
+  post.by = pre.by + parent -> child -> w
+}
+
+-- One walk at one moment: from which column, in which direction, and the columns met so far.
+abstract sig Way {}
+one sig Upstream, Downstream extends Way {}
+sig Walk { from: one Column, way: one Way, met: set Column }
+
+-- From a column to those that lie one edge further, in a direction.
+fun further[s: State, w: Way]: Column -> Column {
+  { a, b: Column | (w = Upstream and some s.kind[b][a]) or (w = Downstream and some s.kind[a][b]) }
+}
+-- Whether the walk can go on, from a column that it has met to one that it has not.
+pred open_way[w: Walk, s: State, a, b: Column] {
+  a in w.met and b not in w.met
+  a -> b in further[s, w.way]
+}
+pred follow[pre, post: Walk, s: State, a, b: Column] {
+  open_way[pre, s, a, b]
+  post.met = pre.met + b
+  post.from = pre.from
+  post.way = pre.way
+}
+
+-- "the first of `copy`, `derive`, `rows` is kept, with every one of those writes"
+assert WhicheverWriteIsFirst {
+  all a, b, c, d, e: State, v, w: Write, parent, child: Column, k, l: Kind |
+    no a.kind and no a.by and join[a, b, v, parent, child, k] and join[b, c, w, parent, child, l]
+      and join[a, d, w, parent, child, l] and join[d, e, v, parent, child, k]
+      implies c.kind = e.kind and c.by[parent][child] = v + w and lone c.kind[parent][child]
+}
+check WhicheverWriteIsFirst for 4 but 5 State
+
+-- "A column is followed back to the columns that no write fills, or on to the last ones that it reaches."
+assert ToTheEnd {
+  all s: State, w: Walk |
+    w.from in w.met and (no a, b: Column | open_way[w, s, a, b]) implies w.from.*(further[s, w.way]) in w.met
+}
+check ToTheEnd for 4
+
+-- "Follow a column back to where it comes from, or on to what it reaches"
+assert NothingElse {
+  all s: State, pre, post: Walk, a, b: Column |
+    pre.met in pre.from.*(further[s, pre.way]) and follow[pre, post, s, a, b]
+      implies post.met in post.from.*(further[s, post.way])
+}
+check NothingElse for 4
+
+-- "After writes are given, from one project or from several, somebody names a column."
+run Story {
+  some disj a, b, c: State, disj v, w: Write, disj x, y, z: Column, disj p, q, r: Walk |
+    no a.kind and no a.by and join[a, b, v, x, y, Copy] and join[b, c, w, y, z, Derive]
+      and p.from = z and p.met = z and p.way = Upstream and follow[p, q, c, z, y] and follow[q, r, c, y, x]
+} for 4
