@@ -1,0 +1,21 @@
+about = "Write"
+from = "`graph` is the first thing that the porting of a legacy estate asks for, and none of the six concepts covers it; docs/concepts.md, Derived terms"
+asked = 2026-12-23
+case = """
+Ada has sixty views to move to another warehouse. She types `graph`, and is told in which order to move them, and that
+two of them read each other. She looks at no column.
+
+In May an agent has to change what is said of two views that read each other. It looks for the page that says what Ada
+was promised. Since 22 November the order has had no page of its own: an agent wrote it so, and you approved the whole."""
+
+[[ending]]
+happens = "The agent opens a page about the order alone: what the order is for, and what is said when two views read each other."
+says = "After the writes are known, each is told after the writes of what it reads, and those that read each other are told as a cycle."
+
+[[ending]]
+happens = "The agent opens the page of Write, where a sentence or two say that the order follows from what each write fills and reads."
+says = "The writes have an order, in which each comes after the writes of what it reads; those that read each other are a cycle."
+
+[recommendation]
+ending = 1
+because = "People ask for the order without caring for any column, and what is said of two views that read each other is decided for the order alone, not for any one write."

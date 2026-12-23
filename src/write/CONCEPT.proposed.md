@@ -1,0 +1,57 @@
+# Write
+
+## Purpose
+
+Say of each statement that fills a table which table it fills and from what, so that nobody has to read every script
+to learn what makes that table.
+
+## Operational principle
+
+After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a
+write with an identity of its own; a replace write makes its target exactly the query's rows, and a contribute write
+adds rows to a target that may have other writes, or changes values in it, and leaves its columns as they are.
+
+## State
+
+- For each write: its identity, which the caller gives it, unique in the request, or, for a write read from a script,
+  its place, `<path>:<line>:<column>`.
+- For each write: its target and its mode, replace or contribute.
+- For each write: its query, with the relations that it reads, its steps and its output columns.
+- For each write: its location, where the write and each of its clauses start, where each clause that decides rows
+  ends, and where each output column's expression starts and ends.
+
+## Actions
+
+- read (statement): the statement is known as a write, with its target, its mode, its query and its location.
+- replace (write): the target holds exactly the query's rows, and the query's output columns become its columns. Each
+  output column is named by the query, and no two alike under the dialect, or the write is refused.
+- contribute (write): rows are added to the target, changed in it or removed from it. The output columns are mapped
+  onto the target's by an `INSERT` column list, by position, by `SET`, or by the clauses of a `MERGE`.
+
+## Words to use
+
+- write: one statement that puts rows into one relation from a query over relations, or changes or removes them:
+  `CREATE VIEW` and `ALTER VIEW ... AS`, `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, a dynamic table,
+  `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`, or a bare query given with the target that it
+  builds.
+- target: the relation into which a write puts rows.
+- mode: whether a write replaces its target or contributes to it.
+- step: a CTE, a derived table, a subquery or a branch of a set operation inside the write's query, with its kind, its
+  name where it has one, as the write spells it, and its place. A step belongs to its write alone and is never a
+  relation.
+- place: a line and a column, both from 1, counted in characters, in the SQL text that holds them.
+
+## Words to avoid
+
+- producer: say write
+- transformation: say write
+- job: say write
+
+## What it is not
+
+The relation, which may have several writes or none. Not a statement that reads no relation: `INSERT ... VALUES`,
+`TRUNCATE`, or `CREATE TABLE` with a column list.
+
+## Done here and nowhere else
+
+Reading from a statement what it fills, whether it replaces it, and what its query reads.
