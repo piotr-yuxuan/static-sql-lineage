@@ -74,7 +74,7 @@ static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
 staging views, marts, reports and a nightly load. Each command runs from the root of a
 clone; `--dialect`, which every command needs, names the SQL that the scripts are in.
 
-**In what order should the writes run?**
+### In what order should the writes run?
 
 ```console
 $ static-sql-lineage graph --dialect duckdb examples/tpch
@@ -156,7 +156,7 @@ One line per write: its id (file, line, column), the table or view that it fills
 what it reads. Each write comes after those it depends on, whatever the files' order.
 `skipped` counts the statements that it does not read, such as stored procedures.
 
-**Where does `order_revenue.revenue` come from?**
+### Where does `order_revenue.revenue` come from?
 
 ```console
 $ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch
@@ -250,7 +250,7 @@ n14 -.->|"rows"| n7
 
 </details>
 
-**What would a change to `lineitem.l_discount` reach?**
+### What would a change to `lineitem.l_discount` reach?
 
 ```console
 $ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch
@@ -333,7 +333,7 @@ n8 -->|"derive"| n14
 
 The same edges, walked downstream.
 
-**What does `region_report` do?**
+### What does `region_report` do?
 
 ```console
 $ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch
@@ -367,7 +367,7 @@ replaces its target, as a `CREATE VIEW` does; an `INSERT` would say `contribute`
 come where each output column's expression lies, and where each clause starts, with the
 columns that a clause choosing rows reads.
 
-**What does it miss?**
+### What does it miss?
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
@@ -419,8 +419,9 @@ m2>"gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -"]
 Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads it
 has a gap: the tool says what it does not know rather than guess.
 
-**And on SQL Server?** [`examples/legacy-estate/`](examples/legacy-estate/) is a small
-estate in T-SQL, with `GO` batches and no semicolons:
+### Legacy SQL Server support
+
+[`examples/legacy-estate/`](examples/legacy-estate/) is a small estate in T-SQL, with `GO` batches and no semicolons:
 
 ```console
 $ static-sql-lineage graph --dialect tsql examples/legacy-estate
