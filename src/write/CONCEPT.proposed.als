@@ -6,8 +6,8 @@ sig Column {}
 sig Row {}
 abstract sig Mode {}
 one sig Replace, Contribute extends Mode {}
--- The rows and the output columns of its query, or the rows that its target is left with.
-sig Write { target: one Relation, mode: one Mode, outputs: some Column, gives: set Row }
+-- What its query reads, the output columns of its query, and the rows that it gives.
+sig Write { target: one Relation, mode: one Mode, reads: some Relation, outputs: some Column, gives: set Row }
 
 -- What the warehouse holds at one moment, as far as a write changes it.
 sig State { rows: Relation -> Row, columns: Relation -> Column }
@@ -49,6 +49,44 @@ assert OneTarget {
     (replace[a, b, w] or contribute[a, b, w]) implies b.rows[r] = a.rows[r] and b.columns[r] = a.columns[r]
 }
 check OneTarget for 4
+
+-- The writes that have been told at one moment, while they are put in order.
+sig Telling { told: set Write }
+
+-- The writes that a write must come after: those of each relation that it reads, other than its own target.
+fun needs: Write -> Write { { w, v: Write | v != w and v.target in w.reads - w.target } }
+-- Two writes that read each other, through others or not.
+pred cycle[v, w: Write] { v in w.^needs and w in v.^needs }
+
+-- A write can be told once those that it must come after are told, but for those of its own cycle.
+pred ready[t: Telling, w: Write] {
+  w not in t.told
+  all v: w.needs - t.told | cycle[v, w]
+}
+pred tell[pre, post: Telling, w: Write] {
+  ready[pre, w]
+  post.told = pre.told + w
+}
+
+-- What is true at every moment of the telling.
+pred ordered[t: Telling] { all w: t.told, v: w.needs | v in t.told or cycle[v, w] }
+
+-- "Each write comes after the writes of what it reads."
+assert AfterWhatItReads {
+  all pre, post: Telling, w: Write | ordered[pre] and tell[pre, post, w] implies ordered[post]
+}
+check AfterWhatItReads for 4
+
+-- "Writes that read each other are a cycle"
+assert NoneIsLeft {
+  all t: Telling | some Write - t.told implies some w: Write | ready[t, w]
+}
+check NoneIsLeft for 4
+
+-- "Writes that read each other are a cycle"
+run Cycle {
+  some disj a, b, c: Telling, disj v, w: Write | no a.told and cycle[v, w] and tell[a, b, v] and tell[b, c, w]
+} for 4
 
 -- "After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a write with an identity of its own"
 run Story {

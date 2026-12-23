@@ -1,0 +1,25 @@
+about = "Write"
+from = "`graph` is the first thing that the porting of a legacy estate asks for, and none of the six concepts covers it; docs/concepts.md, Derived terms. Asked before as order-own-page, which was not understood"
+asked = 2026-12-23
+case = """
+Ada has sixty views to move to another warehouse. She types `graph`, and is told which view to move first, which second,
+and so on. She asks you: "What are the main ideas behind this tool?"
+
+Each main idea gets one short text that you accept, and one folder for its code. Today the order is not one of them: an
+agent wrote it so on 22 November, and you approved the whole."""
+
+[[ending]]
+happens = "You name the order as a main idea: the tool tells you what to move first."
+says = "The order tells which writes come first, and which ones read each other."
+
+[[ending]]
+happens = "You do not name it: the tool knows what each view reads, and the order follows from that."
+says = "Each write comes after the writes of what it reads."
+
+[recommendation]
+ending = 1
+because = "People ask for the order without caring for any column, and what is said of two views that read each other is decided for the order alone, not for any one write."
+
+[answer]
+on = 2026-12-23
+choice = "2"
