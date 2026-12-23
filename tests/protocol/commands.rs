@@ -929,20 +929,23 @@ fn help_ends_with_examples_that_run() {
 
 #[test]
 fn readme_shows_what_the_binary_prints() {
-    // Each `console` block of the README whose first line runs the binary shows, on its other
-    // lines, what that command prints from the repository's root; every command is shown.
-    // A block that holds its command alone is followed by the drawing that the command prints.
+    // Each `console` block of the README whose first line runs the binary is followed by what
+    // that command prints from the repository's root: on the block's other lines or, after a
+    // command alone, in a drawing right after it or in the next `console` block. Every command
+    // is shown.
     let readme = read("README.md");
+    let blocks: Vec<&str> = readme.split("```console\n").skip(1).collect();
+    let console = |at: usize| blocks[at].split("```").next().expect("a console block ends");
     let mut shown = Vec::new();
     let mut drawn = 0;
-    for block in readme.split("```console\n").skip(1) {
+    for (at, block) in blocks.iter().enumerate() {
         if let Some((command, _, printed)) = drawing(block) {
             assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), printed, "{command}");
             drawn += 1;
             continue;
         }
-        let block = block.split("```").next().expect("a console block ends");
-        let Some((command, printed)) = transcript(block) else { continue };
+        let Some((command, printed)) = transcript(console(at)) else { continue };
+        let printed = if printed.is_empty() { console(at + 1) } else { printed };
         let arguments: Vec<&str> = command.split_whitespace().collect();
         assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{command}");
         shown.extend(arguments.first().copied());

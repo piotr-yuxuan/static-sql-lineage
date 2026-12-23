@@ -80,7 +80,7 @@ clone; `--dialect`, which every command needs, names the SQL that the scripts ar
 $ static-sql-lineage graph --dialect duckdb examples/tpch
 ```
 
-<details><summary>Text ouptut</summary>
+<details><summary>Text output</summary>
 
 ```console
 examples/tpch/staging.sql:3:1 stg_line <- lineitem
@@ -102,7 +102,7 @@ skipped: 0
 <details><summary>Mermaid output</summary>
 
 ```console
-$ static-sql-lineage --format mermaid graph --dialect duckdb examples/tpch
+$ static-sql-lineage graph --format mermaid --dialect duckdb examples/tpch
 ```
 
 ```mermaid
@@ -192,12 +192,12 @@ stg_order.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
 
 <details><summary>Mermaid output</summary>
 
+Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
+and a dotted one only decides the rows.
+
 ```console
 $ static-sql-lineage trace --dialect duckdb --format mermaid order_revenue.revenue examples/tpch
 ```
-
-Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
-and a dotted one only decides the rows.
 
 ```mermaid
 flowchart LR
