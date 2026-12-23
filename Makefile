@@ -24,9 +24,10 @@ clippy:
 
 # Each tracked source and build file opens with its SPDX line: after `// ` in
 # Rust, after `# ` elsewhere, and after the shebang of a script that has one.
+# The records of four-loops are left out: it writes them, and nobody edits them.
 # Either list empty, as outside a git repository, is a failure, not a pass.
 licence:
-	@status=0; rust=$$(git ls-files '*.rs') && build=$$(git ls-files '*.toml' '*.yml' '*.py' tests/bin Makefile flake.nix) \
+	@status=0; rust=$$(git ls-files '*.rs') && build=$$(git ls-files '*.toml' '*.yml' '*.py' tests/bin Makefile flake.nix ':!.four-loops') \
 		&& [ -n "$$rust" ] && [ -n "$$build" ] || { echo "licence: no file to check"; exit 1; }; \
 	for file in $$rust; do \
 		[ "$$(head -n 1 "$$file")" = "// SPDX-License-Identifier: EUPL-1.2" ] || { echo "$$file: no SPDX line"; status=1; }; \
