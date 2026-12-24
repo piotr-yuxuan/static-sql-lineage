@@ -96,13 +96,14 @@ impl fmt::Display for Finding {
 /// A file read as a script: its writes, in reading order, its findings, but for those of
 /// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
 /// and the keyword of each statement skipped, in reading order; its declarations whose names read, in order,
-/// each with its place, its relation, its columns and the number of findings before it;
-/// its path, the defaults as they stand, and whether it reads its writes' steps.
+/// each with its place, its relation, its columns and the number of findings before it; the
+/// targets of its replace writes that do not parse, where their names read; its path, the defaults as they stand, and whether it reads its writes' steps.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
     pub skipped: Vec<String>,
     pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
+    pub untold: Vec<RelationName>,
     path: String,
     defaults: Defaults,
     steps: bool,
@@ -121,8 +122,16 @@ impl Script {
     /// word; each parsed as [`parse`] reads it. A file that does not decode or tokenize is
     /// not read.
     pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults, steps: bool) -> Script {
-        let (writes, findings, declarations, path) = (Vec::new(), Vec::new(), Vec::new(), path.to_string());
-        let mut script = Script { writes, findings, skipped: Vec::new(), declarations, path, defaults, steps };
+        let mut script = Script {
+            writes: Vec::new(),
+            findings: Vec::new(),
+            skipped: Vec::new(),
+            declarations: Vec::new(),
+            untold: Vec::new(),
+            path: path.to_string(),
+            defaults,
+            steps,
+        };
         // UTF-16 after its byte order mark, which gives its order; else UTF-8, after its own or none.
         let utf16 = |mark: [u8; 2], unit: fn([u8; 2]) -> u16| {
             let (pairs, rest) = bytes.strip_prefix(&mark)?.as_chunks::<2>();
@@ -233,7 +242,8 @@ impl Script {
     /// Reads `parsed`, the parse of `text`, a statement of the script whose tokens are
     /// `tokens` and whose offsets are at the places that `at` gives, as [`Script::parsed`]
     /// reads its tree. One that does not parse is refused, reported when its first words make
-    /// it a write, or a declaration, a `CREATE TABLE` with no `AS`.
+    /// it a write, the target that it replaces, if any, kept, or a declaration, a `CREATE TABLE`
+    /// with no `AS`.
     fn statement(
         &mut self,
         parsed: Result<Expression, String>,
@@ -253,6 +263,8 @@ impl Script {
         if written || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
             let place = format!("{}:{place}", self.path);
             self.findings.push(Finding::Refused { place, detail: error, write: written });
+            let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
+            self.untold.extend(Write::target_by_words(text, tokens, dialect, &defaults));
         } else {
             self.skip(text, dialect);
         }

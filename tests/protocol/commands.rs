@@ -473,6 +473,67 @@ fn graph_spells_reads_as_the_catalog_does() {
     assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
 }
 
+/// What `trace` says of `w.a` in a script in `dialect` whose first line defines `v` with the
+/// column `a`, whose second is `broken`, and whose last makes `w` from `v`, the refusals left
+/// out, once as it is and once with `broken` in a file before the others.
+fn reading_after(dialect: &str, name: &str, broken: &str) -> Vec<String> {
+    // In T-SQL, a view would hold the rest of its batch.
+    let (define, read) = match dialect {
+        "tsql" => ("select a into v from s;", "select a into w from v;"),
+        _ => ("create view v as select a from s;", "create view w as select a from v;"),
+    };
+    let one = scratch(&format!("{name}.sql"), &format!("{define}\n{broken};\n{read}\n"));
+    let before = scratch(&format!("{name}-before.sql"), &format!("{broken};\n"));
+    let after = scratch(&format!("{name}-after.sql"), &format!("{define}\n\n{read}\n"));
+    let told = |paths: &[&str]| {
+        let mut found = walked("trace", dialect, "w.a", paths);
+        found.retain(|line| !line.starts_with("refused: "));
+        found.iter().map(|line| line.replace(&after, &one)).collect::<Vec<_>>()
+    };
+    let found = told(&[&one]);
+    assert_eq!(told(&[&before, &after]), found, "{broken}");
+    found.iter().map(|line| line.replace(&one, "-")).collect()
+}
+
+#[test]
+fn a_broken_definition_in_a_script_makes_its_target_unknown() {
+    for (at, (dialect, broken)) in [
+        ("snowflake", "create or replace view v as select from from"),
+        ("snowflake", "create view if not exists V (a) as select from from"),
+        ("snowflake", "create or replace dynamic table v target_lag = '1 day' warehouse = x as select from from"),
+        ("snowflake", "create table v as with view as (select 1) select from from"),
+        ("duckdb", "create or replace view \"v\" as select from from"),
+        ("tsql", "select a into v from from"),
+        ("tsql", "with c as (select a from s) select a into [V] from from"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let found = reading_after(dialect, &format!("broken-definition-{at}"), broken);
+        assert_eq!(found, ["gap: -:3:1 unknown_relation v -"], "{broken}");
+    }
+}
+
+#[test]
+fn a_broken_statement_that_defines_nothing_leaves_the_catalog() {
+    let kept = ["v.a -> w.a copy -:3:1", "gap: -:1:1 unknown_relation s -"];
+    for (at, broken) in [
+        "insert into v select from from",
+        "with c as (select a from s) insert into v select from from",
+        "alter view v set secure",
+        "create or replace view x.v as select from from",
+        "create or replace view 'v' as select from from",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(reading_after("snowflake", &format!("broken-other-{at}"), broken), kept, "{broken}");
+    }
+    // A list of its columns tells them, where the broken definition cannot.
+    let listed = "create table v (a int); create or replace view v as select from from";
+    assert_eq!(reading_after("snowflake", "broken-listed", listed), kept);
+}
+
 /// The scripts of a load and its views: three tables, four loads of `dbo.Fact`, the last
 /// refused, and four views, the first of which reads the second.
 const LINEAGE: &str = "tests/scripts/tsql/lineage";

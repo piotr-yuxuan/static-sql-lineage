@@ -99,10 +99,10 @@ impl Catalog {
         }
     }
 
-    /// Records that a replace write of `relation` does not parse, so that its columns are those
-    /// of its lists alone.
-    pub fn untold(&mut self, relation: RelationName) {
-        self.untold.insert(relation);
+    /// Records that a replace write of each of `relations` does not parse, so that its columns
+    /// are those of its lists alone.
+    pub fn untold(&mut self, relations: impl IntoIterator<Item = RelationName>) {
+        self.untold.extend(relations);
     }
 
     /// The relation as the catalog knows it, and its columns, if it knows them.

@@ -64,7 +64,7 @@ const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHA
 const WRITES: [(TokenType, &[TokenType], &[TokenType], bool); 14] = [
     (TokenType::Create, &[TokenType::View], &[], true),
     (TokenType::Create, &[TokenType::Table], &[TokenType::As], true),
-    (TokenType::Alter, &[TokenType::View], &[], true),
+    (TokenType::Alter, &[TokenType::View], &[TokenType::As], true),
     (TokenType::Insert, &[], &[], false),
     (TokenType::Update, &[], &[], false),
     (TokenType::Delete, &[], &[], false),
@@ -495,6 +495,26 @@ impl Write {
             words.first() == Some(first) && needs(before, head) && needs(anywhere, &words)
         });
         write.map(|(.., replaces)| *replaces)
+    }
+
+    /// The target of `text`, a statement that does not parse, whose tokens are `tokens`, where its
+    /// words make it a replace write: the name, completed by `defaults`, after its first `VIEW` or
+    /// `TABLE` outside parentheses, past `IF NOT EXISTS`, or after a query's `INTO`; none where no
+    /// name reads there.
+    pub fn target_by_words(text: &str, tokens: &[Token], dialect: Dialect, defaults: &[Name]) -> Option<RelationName> {
+        (Write::mode_by_words(tokens) == Some(true)).then_some(())?;
+        let (upper, depths) = (upper_words(tokens), depths(tokens));
+        let words: Vec<&str> = upper.iter().map(String::as_str).collect();
+        let opening: &[&str] = if ["SELECT", "WITH"].contains(&words[0]) { &["INTO"] } else { &["VIEW", "TABLE"] };
+        let opened = words.iter().zip(depths).position(|(word, depth)| depth == 0 && opening.contains(word))?;
+        let past = 3 * usize::from(words[opened + 1..].starts_with(&["IF", "NOT", "EXISTS"]));
+        let name = &tokens[opened + 1 + past..];
+        // A part, then a dot and a part, as often as there are.
+        let dots = name.iter().skip(1).step_by(2).take_while(|token| token.token_type == TokenType::Dot).count();
+        let (first, last) = (name.first()?, name.get(2 * dots)?);
+        let (start, length) = (first.span.start - tokens[0].span.start, last.span.end - first.span.start);
+        let name: String = text.chars().skip(start).take(length).collect();
+        RelationName::read(&name, dialect, defaults).ok()
     }
 
     /// The text of a piece of the statement `sql`, whose tree [`Write::read`] gives: the

@@ -279,7 +279,8 @@ several lists.
 - A contribute statement, refused or not, even one that does not parse, and a statement
   refused as `not_a_query` or `other_target`, change nothing. Of a statement that does not
   parse, its first words say which it is: `INSERT`, `UPDATE`, `DELETE` and `MERGE`, after a
-  `WITH` or not, contribute.
+  `WITH` or not, contribute. In scripts, the relation that one replaces is the name after its
+  `VIEW` or `TABLE`, or after a query's `INTO`; where no name reads there, nothing changes.
 - A write that reads a relation is answered after every write of it, and a contribute
   statement after the replace writes of its target. A replace write that reads its own
   target finds there the columns of the lists alone. In a cycle, the write given first is
@@ -357,7 +358,8 @@ Each file is a script, read in order:
   is read as it is. A `CREATE TABLE` with `AS`
   outside parentheses is not touched.
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
-  when its first words make it a write or a declaration; any other statement is skipped,
+  when its first words make it a write or a declaration, an `ALTER VIEW` with `AS` among
+  them, and has no place in the order; any other statement is skipped,
   and counted under its keyword. A statement's keyword, a term of this count named as
   `outline` names a clause's opening words, and not always a keyword of SQL, is its first
   word past any `(`, in upper case; after `CREATE`, `ALTER` or

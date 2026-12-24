@@ -60,7 +60,7 @@ impl Asked {
         for (rank, (read, (_, target))) in read.iter_mut().zip(asked).enumerate() {
             match read {
                 Ok(write) => write.rank = rank,
-                Err((_, hides)) if *hides => catalog.untold(target.clone()),
+                Err((_, hides)) if *hides => catalog.untold([target.clone()]),
                 Err(_) => {}
             }
         }

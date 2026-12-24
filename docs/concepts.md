@@ -149,6 +149,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, and its target as the statement names it.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::mode_by_words`: whether a statement that does not parse is a write that replaces its target or one that contributes to it, by its words outside parentheses; none where it is no write.
+  - `Write::target_by_words`: the target of a replace statement that does not parse, where its name reads.
   - `outside_parentheses`: the kinds of a statement's tokens outside parentheses.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
@@ -396,7 +397,7 @@ have. A reject scenario names an answer that must not be given.
   - `Catalog::declared`: the catalog that the request declares.
   - `Catalog::declare`: one declared relation, with a column and no column twice, beside an earlier one.
   - `Catalog::define`: a relation as all its replace writes define it together, unless one cannot tell its columns.
-  - `Catalog::untold`: a relation that a replace write that does not parse defines, whose columns its lists alone tell.
+  - `Catalog::untold`: the relations that replace writes that do not parse define, whose columns their lists alone tell.
   - `Catalog::get`: a relation as the catalog knows it, with its columns.
   - `Catalog::named`: a relation as the last statement that counts spells it, with the columns that these statements name, whether they agree or not.
   - `Catalog::schema`: what the engine is told of the known relations that a write reads.
