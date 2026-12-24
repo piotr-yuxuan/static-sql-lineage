@@ -862,6 +862,17 @@ cases! {
         let found = analysis(PostgreSQL, &[("s.t", &["a", "c"])], "(select a, c from s.t) order by c limit 3");
         assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::Order), "{:?}", uses(&found));
     };
+    // A branch of a set operation in parentheses may hold an ORDER BY (PostgreSQL's *Combining
+    // Queries*), and its clauses read the columns of its own FROM: `b` and `c` are those of `s.t`,
+    // as they are without that ORDER BY. Not filed.
+    #[ignore = "nowhere yet: an unresolved_reference gap (docs/differences.md)"]
+    order_of_a_parenthesised_branch: {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["a", "b", "c"]), ("s.u", &["a"])];
+        let sql = "(select a from s.t where b > 0 order by c) union all select a from s.u";
+        let found = analysis(PostgreSQL, tables, sql);
+        let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
+        assert_eq!(named(references), ["s.t.b", "s.t.c"]);
+    };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.

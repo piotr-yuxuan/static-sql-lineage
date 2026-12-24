@@ -265,10 +265,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   selects: polyglot-sql's analysis, folding case, takes the two columns for one key that the
   join merges, and names fewer output columns than the `*` selects under the dialect. Class:
   a defect of the code.
-- `DISTINCT ON` with an `ORDER BY` that chooses the row that each value of `k` keeps, as
-  `select distinct on (k) a from s order by k, ts`, gives no edge from `ts`, which decides
-  which rows the child has, as the Edge entry's `rows` says, but which its *not* leaves
-  out, as read only by `ORDER BY` without a limit. Class: a defect of the definition.
 - A column that a relation lacks, in a write that holds a derived table's column list, is
   refused `invalid`, where the Answer entry gives a missing column's gap: `d.a` in
   `select d.a from (select a, b from s) as d (p, q)`, whatever other list the write holds,
@@ -436,6 +432,11 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
   `order_of_a_parenthesised_query` of `tests/engine.rs`), and the tool reads a limit on a
   `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the code.
+- A branch of a set operation in parentheses that holds its own `ORDER BY`, as `(select
+  distinct on (k) a from s order by k, ts) union all select x from u`, gives an
+  `unresolved_reference` gap, where the Edge entry gives the `rows` edges of its clauses:
+  polyglot-sql's analysis resolves no column that they read (row
+  `order_of_a_parenthesised_branch` of `tests/engine.rs`). Class: a defect of the code.
 - In PostgreSQL, a query that locks its rows `FOR NO KEY UPDATE` is refused `unparsed`,
   where the Write entry reads it: polyglot-sql does not parse that lock strength, which
   PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses

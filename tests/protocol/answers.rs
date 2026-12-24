@@ -514,8 +514,8 @@ cases! {
         for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
             clauses_and_expressions("duckdb", catalog, star, &["-"]);
         }
-        clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
-        clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
+        clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:33 1:42 s.b", "-"]);
+        clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:36 1:45 s.b", "-"]);
         clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
         let first = "create view t as (select a from s where b > 0) union select b as a from u";
         clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);

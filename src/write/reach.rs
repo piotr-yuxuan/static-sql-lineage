@@ -8,8 +8,9 @@ use super::*;
 const ROUTES: usize = 1000;
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
-/// the relations that it reads; whether a `SELECT` of it keeps rows by their order,
-/// whether its outermost query does, and whether it holds an `INTERSECT` or an `EXCEPT`;
+/// the relations that it reads; whether a `SELECT` of it is under a limit; the paths of the
+/// scopes whose `ORDER BY` is known to decide which rows they keep, as [`Reach::by_order`]
+/// gives them; whether it holds an `INTERSECT` or an `EXCEPT`;
 /// which CTEs of its outermost `WITH` that query reads, directly or through others of that
 /// `WITH`; the holders of its subqueries; the keys that its joins merge, if their sides are
 /// told; its steps, in the order of their places; its dialect; and, once
@@ -19,7 +20,7 @@ const ROUTES: usize = 1000;
 pub struct Reach {
     pub relations: Vec<RelationName>,
     limited: bool,
-    outermost: bool,
+    ordered: Vec<String>,
     filtering: bool,
     read: Vec<usize>,
     pub order: Vec<usize>,
@@ -123,7 +124,18 @@ impl Reach {
         }
         let limited = query.dfs().any(|node| matches!(node, Expression::Select(select) if limited(select)));
         let (order, lineage, limited, scoped) = (Vec::new(), Vec::new(), limited || outermost, None);
-        Reach { relations, limited, outermost, filtering, read, order, holders, keys, steps, dialect, lineage, scoped }
+        let ordered = Reach::by_order(&all, outermost);
+        Reach { relations, limited, ordered, filtering, read, order, holders, keys, steps, dialect, lineage, scoped }
+    }
+
+    /// The paths of the scopes among `all`, a query's, whose `ORDER BY` decides which rows they
+    /// keep: the outermost, where it is `limited`, and each `SELECT` with a `DISTINCT ON`, which
+    /// keeps the first row of each value of its keys.
+    pub fn by_order(all: &[(String, &Scope, Option<Name>)], limited: bool) -> Vec<String> {
+        let chosen =
+            |scope: &Scope| matches!(query_of(scope), Expression::Select(select) if select.distinct_on.is_some());
+        let kept = all.iter().filter(|(path, scope, _)| chosen(scope) || (limited && path == "root"));
+        kept.map(|(path, ..)| path.clone()).collect()
     }
 
     /// This reach with the places of the output columns, whose projections `order` gives,
@@ -188,7 +200,8 @@ impl Reach {
     }
 
     /// The places of the output columns whose rows a use of `context` in the scope at
-    /// `path` decides; none when where it reaches cannot be placed. A clause reaches
+    /// `path` decides; none when where it reaches cannot be placed. An `ORDER BY` decides
+    /// rows only where they are kept by their order. A clause that decides rows reaches
     /// every output column from the outermost query, its derived tables and its
     /// branches, and from a CTE of its outermost `WITH` that it reads; not from a table
     /// function or another CTE. A use in a subquery reaches what the subquery's holder
@@ -205,8 +218,7 @@ impl Reach {
             | ColumnUseContext::WindowOrder
             | ColumnUseContext::WindowFrame
             | ColumnUseContext::AggregateOrder => Some(Vec::new()),
-            ColumnUseContext::Order if !self.limited => Some(Vec::new()),
-            ColumnUseContext::Order => (self.outermost && path == "root").then(|| (0..self.order.len()).collect()),
+            ColumnUseContext::Order if !self.ordered.iter().any(|kept| kept == path) => (!self.limited).then(Vec::new),
             _ => match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
                 Some(step) => self.subquery_rows(step),
                 None => placed.then(|| (0..self.order.len()).collect()),

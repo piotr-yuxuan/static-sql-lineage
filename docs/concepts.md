@@ -160,6 +160,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
   - `Reach::of`: where the clauses of one write's query reach.
   - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
+  - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
@@ -223,15 +224,16 @@ have. A reject scenario names an answer that must not be given.
     its partition, order and frame, a path into a semi-structured value.
   - `rows`: the parent column decides which rows the child has, or how they group, and
     its value does not reach the child: `WHERE`, a join's condition, `GROUP BY` and
-    `DISTINCT` towards the other columns, `HAVING`, `QUALIFY`, `ORDER BY` under a limit, `IN` and
-    `EXISTS`, a lateral table function's input.
+    `DISTINCT` towards the other columns, `HAVING`, `QUALIFY`, an `ORDER BY` that decides
+    which rows are kept, under a limit or a `DISTINCT ON`, `IN` and `EXISTS`, a lateral
+    table function's input.
 - The whole catalogue of clauses and their kinds, with the reach of a clause inside a
   scalar subquery, is carried over from the proof of concept as tests, which are its
   home (`decisions.md`, R7).
 - not: the dependency of one relation on another as a whole, which belongs to the
   graph and holds whether or not a column flows. A step is never an end; an edge's
-  paths name the steps between its ends. No edge comes from a column read only by
-  `ORDER BY` without a limit, nor from a literal, `count(*)` or `current_date`, which
+  paths name the steps between its ends. No edge comes from a column read only by an
+  `ORDER BY` that keeps every row, nor from a literal, `count(*)` or `current_date`, which
   have no parent column.
 - avoid: link, flow, dependency, mapping.
 - home: `Edge`, `End`, `Kind`, `Paths`.

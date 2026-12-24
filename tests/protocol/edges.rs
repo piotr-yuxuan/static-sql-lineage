@@ -67,6 +67,23 @@ cases! {
         let expected = ["s.a -> t.a copy", "s.k -> t.a rows"];
         traces_in(dialect, &[("s", &["k", "a"])], "select distinct on (k) a from s", &expected);
     };
+    // The Edge entry's `rows`: under a `DISTINCT ON`, `ORDER BY` chooses the row that each key
+    // keeps, so that it reaches what the other clauses of its `SELECT` reach.
+    order_under_distinct_on_decides_rows: for dialect in ["duckdb", "postgresql"] {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "ts"]), ("u", &["k", "x"])];
+        let chosen = "select distinct on (k) a from s order by k, ts desc";
+        let kept = ["s.a -> t.a copy", "s.k -> t.a rows", "s.ts -> t.a rows"];
+        let steps = format!("with c as ({chosen}) select a from c");
+        for sql in [chosen, &steps, &format!("select d.a from ({chosen}) as d")] {
+            traces_in(dialect, catalog, sql, &kept);
+        }
+        let held = format!("select x from u where x in ({chosen})");
+        let held_kept = ["s.a -> t.x rows", "s.k -> t.x rows", "s.ts -> t.x rows", "u.x -> t.x copy"];
+        traces_in(dialect, catalog, &held, &held_kept);
+        // The `ORDER BY` of the whole `UNION` keeps every row.
+        let whole = "select distinct on (k) a from s union all select x from u order by a";
+        traces_in(dialect, catalog, whole, &["s.a -> t.a copy", "s.k -> t.a rows", "u.x -> t.a copy"]);
+    };
     // A CTE's column list renames by position (SQL's `WITH`): over a `*`, a gap, as
     // `docs/differences.md` says; over an explicit list, its edges.
     a_ctes_column_list_over_a_star_is_a_gap: for dialect in ["snowflake", "duckdb"] {
