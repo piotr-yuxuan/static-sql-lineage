@@ -2,8 +2,8 @@
 
 ## Purpose
 
-Say of each statement that fills a table which table it fills and from what, so that nobody has to read every script
-to learn what makes that table.
+Say of each statement that fills a table which table it fills, and from which others, so that whoever asks how the
+tables relate need not read every script.
 
 ## Operational principle
 
@@ -29,14 +29,17 @@ is found in a script by reading the file, and what was not read is told.
 - find (script): the file is cut into statements, where its dialect ends them, and each statement that is a write is read
   as one. A `CREATE TABLE` with a column list declares its relation, and a `USE` completes the names in the rest of the
   file. Any other statement was not read.
-- read (statement): the statement is known as a write, with its target, its mode, its query and its location.
+- read (statement): the statement is known as a write, with its target, its mode, its query and its location. Of a
+  statement that does not parse, the first words say whether it is a write, its mode and, where they can be read, its
+  target.
 - replace (write): the target holds exactly the query's rows, and the query's output columns become its columns. Each
   output column is named by the query, and no two alike under the dialect, or the write is refused.
 - contribute (write): rows are added to the target, changed in it or removed from it. The output columns are mapped
   onto the target's by an `INSERT` column list, by position, by `SET`, or by the clauses of a `MERGE`.
 - order (writes): the writes are told one after another. Each write comes after the writes of what it reads. Where it
   reads its own target, that does not count: the writes of one target keep the order in which the scripts give them.
-  Writes that read each other are a cycle, told as one, with the relations that they write.
+  Writes that read each other are a cycle, told as one, with the relations that they write. A relation that more than one
+  write replaces is told too, with those writes, since the scripts may not be given in the order in which they run.
 
 ## Words to use
 

@@ -18,7 +18,8 @@ request in a dialect that the build does not include is refused as a whole, and 
   default collation: a name ignores case, whether it is delimited or not; a database with another collation is not
   modeled. Redshift's, with `enable_case_sensitive_identifier` off as by default, and Databricks's are as T-SQL's; a
   Redshift database with that setting on is not modeled. PostgreSQL's lowers a name unless it is quoted, and a quoted
-  name is exact.
+  name is exact. Snowflake's raises a name to capitals unless it is quoted, and a quoted name is exact; an account with
+  `QUOTED_IDENTIFIERS_IGNORE_CASE` on is not modeled. DuckDB's ignores case, whether a name is quoted or not.
 - For each request: its one dialect, and the default database and schema that it gives, if any.
 
 ## Actions
@@ -57,4 +58,5 @@ are never matched by folding case or stripping quotes outside the dialect's rule
 
 ## Done here and nowhere else
 
-Saying what sets one product's SQL apart from another's, and deciding whether two spellings are one name.
+Saying what sets one product's SQL apart from another's, so that one dialect more changes no other concept; and deciding
+whether two spellings are one name.

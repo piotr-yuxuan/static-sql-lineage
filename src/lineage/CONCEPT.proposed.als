@@ -56,6 +56,30 @@ assert ToTheEnd {
 }
 check ToTheEnd for 4
 
+-- "Where several writes fill one relation, each of them is followed."
+assert EachWriteIsFollowed {
+  all a, b, c: State, v, w: Write, p, q, child: Column, k, l: Kind |
+    join[a, b, v, p, child, k] and join[b, c, w, q, child, l] implies p + q in child.(further[c, Upstream])
+}
+check EachWriteIsFollowed for 4
+
+-- What was not read, or was refused, and what a walk tells of it at its end.
+sig Hidden {}
+sig Known { hidden: set Hidden }
+sig Told { walk: one Walk, tells: set Hidden }
+pred hide[pre, post: Known, h: Hidden] { post.hidden = pre.hidden + h }
+pred end[t: Told, s: State, k: Known] {
+  no a, b: Column | open_way[t.walk, s, a, b]
+  t.tells = k.hidden
+}
+
+-- "What was not read is told with every walk, so that an empty one is not taken for a column that nothing uses."
+assert EmptyIsNotUnused {
+  all pre, post: Known, h: Hidden, s: State, t: Told |
+    hide[pre, post, h] and end[t, s, post] and t.walk.met = t.walk.from implies some t.tells
+}
+check EmptyIsNotUnused for 4
+
 -- "Follow a column back to where it comes from, or on to what it reaches"
 assert NothingElse {
   all s: State, pre, post: Walk, a, b: Column |
