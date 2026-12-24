@@ -222,20 +222,23 @@ impl Graph {
         depends.collect()
     }
 
-    /// The writes `from`, by index among `writes`, and every write that one of them depends
-    /// on, transitively, with `upstream`, or that depends on one of them, transitively,
-    /// without; by index, in migration order. Only a set closed upstream, which
+    /// The writes that read what each of `writes` fills, each by its index: its own reader too,
+    /// where it reads its target.
+    pub fn readers(writes: &[&Write]) -> Vec<Vec<usize>> {
+        let mut reading: HashMap<&RelationName, Vec<usize>> = HashMap::new();
+        for (at, write) in writes.iter().enumerate() {
+            write.reads.iter().for_each(|relation| reading.entry(relation).or_default().push(at));
+        }
+        writes.iter().map(|write| reading.get(&write.target).cloned().unwrap_or_default()).collect()
+    }
+
+    /// The writes `from`, by index among `writes`, and, transitively, with `upstream`, every
+    /// write that one of them depends on, or, without, every write that reads what one of them
+    /// fills; by index, in migration order. Only a set closed upstream, which
     /// holds every write that one of its writes depends on, can be answered alone.
     pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
-        let depends = Graph::dependencies(&writes.iter().map(|scripted| &scripted.write).collect::<Vec<_>>());
-        let mut next = vec![Vec::new(); writes.len()];
-        for (at, depended) in depends.into_iter().enumerate() {
-            if upstream {
-                next[at] = depended;
-            } else {
-                depended.into_iter().for_each(|other| next[other].push(at));
-            }
-        }
+        let read: Vec<&Write> = writes.iter().map(|scripted| &scripted.write).collect();
+        let next = if upstream { Graph::dependencies(&read) } else { Graph::readers(&read) };
         let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; writes.len()]);
         while let Some(at) = pending.pop() {
             if !std::mem::replace(&mut found[at], true) {

@@ -512,6 +512,7 @@ The derived term *migration order*:
 
 - operations:
   - `Graph::dependencies`: the writes on which each write depends.
+  - `Graph::readers`: the writes that read what each write fills, itself among them where it reads its target.
   - `Graph::order`: the migration order by those dependencies, each cycle's writes together.
   - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
   - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.

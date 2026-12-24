@@ -41,7 +41,7 @@ fn drawing(after: &str) -> Option<(&str, &str, &str)> {
 }
 
 /// The path of `name` in the tests' scratch directory, written with `sql`.
-fn scratch(name: &str, sql: &str) -> String {
+pub(super) fn scratch(name: &str, sql: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, sql).expect("a scratch script");
     path.display().to_string()
@@ -637,6 +637,21 @@ fn walks_tell_the_relations_on_the_way_that_are_replaced_twice() {
     assert_eq!(found[found.len() - 3..], [twice("v", 2), twice("x", 5), skipped]);
     let json = traced("trace", "duckdb", "w.a", &[&path]);
     assert_eq!(json["replaced_twice"], json!([{"relation": "v", "writes": [id(2), id(3)]}]));
+}
+
+#[test]
+fn uses_goes_on_through_a_write_that_reads_its_own_target() {
+    // `t.sql` fills `t` from `s`, and from `t` itself: a column of `s` reaches `t.a`, which
+    // reaches itself.
+    let path = "tests/scripts/duckdb/incremental";
+    let (first, again) = (format!("{path}/t.sql:4:1"), format!("{path}/t.sql:3:1"));
+    let walk = [
+        format!("s.a -> t.a copy {first}"),
+        format!("  t.a -> t.a copy {again}"),
+        "cycle: t.a".to_string(),
+        "skipped: 0".to_string(),
+    ];
+    assert_eq!(walked("uses", "duckdb", "s.a", &[path]), walk);
 }
 
 #[test]

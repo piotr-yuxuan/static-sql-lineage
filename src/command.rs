@@ -514,7 +514,7 @@ impl Command {
     /// upstream for `trace`, over the lineage of the writes of `graph` that it needs against
     /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
     /// column's relation, or the step's write's target, and, for `uses`, those that read it
-    /// and every write that depends on one of them, transitively.
+    /// and every write that reads what one of them fills, transitively.
     pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
         let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
