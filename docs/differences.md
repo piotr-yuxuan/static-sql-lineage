@@ -376,7 +376,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A select list with `DISTINCT ON (...)`, of DuckDB or PostgreSQL, gives none of its
   output columns where its expression starts and ends, and the location part takes its
   `ON` for a clause, where the Write entry places each output column's expression and
-  clauses alone: `Write::clauses` reads that `ON` as a join's, as `outline` listed it
+  clauses alone: `Location::opened` reads that `ON` as a join's, as `outline` listed it
   before 038, so that the select list ends before it. Class: a defect of the code.
 - A set operation whose first branch is in parentheses, as `(select a from s) union
   select a from u` or `(select a from s) union (select a from u)`, gives none of its
@@ -392,17 +392,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   a step lacks. Class: a defect of the code.
 - A name spelled as a word that opens a clause, as a column `output` or `window` in
   Snowflake, and the `FROM` of T-SQL's `FOR SYSTEM_TIME FROM ... TO ...`, are taken for
-  clauses, where the Write entry's location part places clauses alone: `Write::clauses`
+  clauses, where the Write entry's location part places clauses alone: `Location::opened`
   reads the words of SQL outside parentheses and `CASE`, not their grammar, so that the
   clause before such a word ends before it, `outline` lists it, and a select list that
   holds it places none of its output columns' expressions. Class: a defect of the code.
-- Write's operations item "`Write::clauses`: the words and the offset of each clause of
-  a statement, its location part" no longer says what the function does: since T3 the
-  location part holds its steps' clauses, their ends and the output columns'
-  expressions, and `Write::clauses` gives the clauses of one text outside its
-  parentheses. Proposed for the owner: "`Write::clauses`: the words and the offset of
-  each clause of one text outside its parentheses, which `Write::bounds` reads for each
-  text of a write's SQL that holds a query". Class: a defect of the definition.
 - Edge's operations item "`Edge::of_analysis`: the edges and gaps of a write's
   projections and uses, from the engine's analysis" no longer says all that the function
   does: since 038 it also gives each use from which it keeps an edge, which the Answer
@@ -424,7 +417,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   last character: `RETURNING` is one word, which the word after it does not show to be
   the keyword, as a column may be named `returning` in Snowflake; `WITH LOCAL` also
   begins Snowflake's type `TIMESTAMP WITH LOCAL TIME ZONE`, which ends no clause; and the
-  others open clauses of their dialects that `Write::clauses` does not read (row
+  others open clauses of their dialects that `Location::opened` does not read (row
   `clauses_end_at_their_last_character`). Class: a defect of the code.
 - A query in parentheses whose own `ORDER BY` is under its own `LIMIT`, as `(select a,
   c from s) order by c limit 3`, gives no `rows` edge from the column that it orders by
@@ -441,14 +434,14 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the Write entry reads it: polyglot-sql does not parse that lock strength, which
   PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
   (row `postgresql_lock_strengths` of `tests/engine.rs`). Class: a defect of the code.
-- A `WITH` that `Write::clauses` does not find, after `INSERT INTO <relation>` or after
+- A `WITH` that `Location::opened` does not find, after `INSERT INTO <relation>` or after
   T-SQL's leading `;`, before a query in parentheses, as `insert into t with c as (select
   ...) (select ...)` or `;with c as (select ...) (select ...)`, makes the location part
   take the CTE's query for the outermost: the outer query's clauses go unlisted or their
   reads go to the CTE's, and the CTE's select list gives the output columns'
   expressions, where the Answer entry's part clauses holds a use by the clause whose text
   holds it and the Write entry's location part places each output column's expression:
-  where the statement's text has no clause of the query, `Clause::outermost` takes the
+  where the statement's text has no clause of the query, `Location::outermost` takes the
   first clause that no `WITH` holds. Its edges, gaps and refusals are the base's. Class:
   a defect of the code.
 - A query in parentheses past the CTEs of a `WITH`, with its own `ORDER BY`, `LIMIT` or

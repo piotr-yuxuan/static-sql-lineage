@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What is said of one write: its output columns, its edges, its gaps and its refusal.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use polyglot_sql::expressions::Expression;
 use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
-use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, Token, ValidationSeverity, analyze_query};
+use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationSeverity, analyze_query};
 use serde::Serialize;
 
 use crate::catalog::Catalog;
@@ -13,12 +14,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::relation::{Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Outputs, Piece, Place, Reach, Sql, Step, Write};
-
-/// The head of a use's expression path, polyglot-sql's, and the words of the clause that it
-/// names, `:` between them, for each head but a join's.
-const HEADS: &str = "where_clause:WHERE,group_by:GROUP BY,having:HAVING,qualify:QUALIFY,order_by:ORDER BY,\
-                     from:FROM,lateral_views:FROM,expressions:SELECT,distinct_on:SELECT";
+use crate::write::{Clause, Location, Outputs, Piece, Place, Reach, Sql, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -29,95 +25,26 @@ pub struct Answer {
     pub columns: Option<Vec<Name>>,
     /// Where each output column's expression starts and ends, in the order of the columns,
     /// where the location part places each.
-    pub expressions: Option<Vec<(String, String)>>,
+    pub expressions: Option<Vec<(Place, Place)>>,
     /// The steps of its query, in the order of their places; none when it is refused.
     pub steps: Vec<Step>,
     pub edges: Vec<Edge>,
     /// The clauses that hold a use from which an edge comes, in the order of their places.
-    pub clauses: Vec<Clause>,
+    pub clauses: Vec<ClauseReads>,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
 }
 
-/// A clause of a write, as its location part places it: its words, as `outline` names a
-/// clause; the places of its first and its last character; and the columns of relations that
-/// it reads, each the parent of an edge that one of its uses gives. Not serialized: the edges
-/// that its uses give; the offsets in its statement of its first and its last character, and
-/// of the first character of the text that holds it, the statement's or that inside the
-/// parentheses of a query.
+/// A clause that an answer lists: the clause of its write's location part, and the columns of
+/// relations that it reads, each the parent of an edge that one of its uses gives; not serialized,
+/// those edges.
 #[derive(Clone, Serialize)]
-pub struct Clause {
-    pub keyword: String,
-    pub place: String,
-    pub end: String,
+pub struct ClauseReads {
+    #[serde(flatten)]
+    pub clause: Clause,
     pub reads: Vec<End>,
     #[serde(skip)]
-    pub edges: Vec<Edge>,
-    #[serde(skip)]
-    pub first: usize,
-    #[serde(skip)]
-    pub last: usize,
-    #[serde(skip)]
-    pub within: usize,
-}
-
-impl Clause {
-    /// Whether the clause's text holds the offset `at`, after its first character.
-    pub fn holds(&self, at: usize) -> bool {
-        self.first < at && at <= self.last
-    }
-
-    /// The first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query among
-    /// `clauses`, a location part in the order of their places: of the statement's text where it
-    /// has such a clause, else the first that no `WITH` holds, as that of a query in parentheses
-    /// past the CTEs of a `WITH`, which [`Write::trimmed`] ends before them, and before the
-    /// subqueries of its `ORDER BY`, `LIMIT`, `OFFSET` or `FETCH`.
-    pub fn outermost(clauses: &[Clause]) -> Option<&Clause> {
-        let mut opening =
-            clauses.iter().filter(|clause| !["INTO", "WITH", "ORDER BY", "LIMIT"].contains(&clause.keyword.as_str()));
-        let ctes = |at: usize| clauses.iter().any(|other| other.keyword == "WITH" && other.holds(at));
-        opening.clone().find(|clause| clause.within == 0).or_else(|| opening.find(|clause| !ctes(clause.first)))
-    }
-
-    /// The indices among `tokens`, its statement's, of the clause's first token and of the token
-    /// after its last.
-    pub fn tokens(&self, tokens: &[Token]) -> (usize, usize) {
-        let opened = tokens.partition_point(|token| token.span.start < self.first);
-        (opened, tokens.partition_point(|token| token.span.start <= self.last))
-    }
-
-    /// The indices of `clauses`, a location part in the order of their places, of the text that
-    /// holds this clause, from this clause on.
-    pub fn onwards(&self, clauses: &[Clause]) -> impl Iterator<Item = usize> + Clone {
-        (0..clauses.len()).filter(|&at| clauses[at].within == self.within && clauses[at].first >= self.first)
-    }
-
-    /// The clause among `clauses`, a location part, that `head`, the head of a use's expression
-    /// path, polyglot-sql's, names among those that [`Clause::onwards`] gives, in the piece at
-    /// `piece` among its statement's: the clause whose words [`HEADS`] gives; for a `WHERE` that
-    /// they lack, a `MERGE`'s `ON` for its first piece, its `WHEN` at the piece's index for the
-    /// others; else a join's, as [`Clause::by_join`] finds it.
-    pub fn by_head(&self, clauses: &[Clause], head: &str, piece: usize) -> Option<usize> {
-        let name = head.split(['.', '[']).next().unwrap_or(head);
-        let keyword = HEADS.split(',').find_map(|pair| pair.strip_prefix(name)?.strip_prefix(':'));
-        let merged =
-            self.onwards(clauses).filter(|&at| ["ON", "WHEN"].contains(&clauses[at].keyword.as_str())).nth(piece);
-        let found = self.onwards(clauses).find(|&at| Some(clauses[at].keyword.as_str()) == keyword);
-        found.or(merged.filter(|_| keyword == Some("WHERE"))).or_else(|| self.by_join(clauses, head))
-    }
-
-    /// The clause among `clauses`, a location part, that `head`, a use's expression path from
-    /// `joins[<n>]` on, polyglot-sql's, names among those that [`Clause::onwards`] gives: the n-th
-    /// join, or the clause after it where the path goes on through its `ON` or `USING`.
-    pub fn by_join(&self, clauses: &[Clause], head: &str) -> Option<usize> {
-        let (index, rest) = head.strip_prefix("joins[")?.split_once(']')?;
-        let mut joins = self
-            .onwards(clauses)
-            .filter(|&at| ["JOIN", "APPLY"].iter().any(|word| clauses[at].keyword.ends_with(word)));
-        let at = joins.nth(index.parse().ok()?)?;
-        let on = usize::from(rest.starts_with(".on") || rest.starts_with(".using"));
-        self.onwards(clauses).skip_while(|&other| other < at).nth(on)
-    }
+    edges: Vec<Edge>,
 }
 
 impl fmt::Display for Answer {
@@ -229,20 +156,21 @@ pub enum RefusalReason {
 }
 
 impl Answer {
-    /// The answer to `write` against `catalog` as it stands just before it, with the paths of
-    /// its edges where `paths` says so.
-    pub fn of(write: &Write, catalog: &Catalog, dialect: Dialect, paths: bool) -> Answer {
+    /// The answer to `write` against `catalog` as it stands just before it, `full` or not: only
+    /// then with its steps, the paths of its edges, its clauses and its expressions.
+    pub fn of(write: &Write, catalog: &Catalog, dialect: Dialect, full: bool) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let (found, pieces) = match write.pieces(catalog, dialect) {
             Ok(read) => read,
             Err(refusal) => return answer.refused(refusal),
         };
         tracing::debug!(pieces = pieces.len(), "read");
-        let target = &write.target;
-        let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, paths));
+        let (target, location) = (&write.target, full.then(|| Location::of(&write.sql, dialect)));
+        let location = location.as_ref();
+        let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, location));
         if write.replaces {
             let answer = answers.next().expect("a replace write is one piece");
-            return answer.by_list(write, &found, &pieces[0], catalog, dialect, paths);
+            return answer.by_list(write, &found, &pieces[0], catalog, dialect, location);
         }
         // A contribute write's columns are its target's that its pieces map onto, or, the
         // target unknown, a gap for it and those that the statement names.
@@ -271,14 +199,14 @@ impl Answer {
         piece: &Piece,
         catalog: &Catalog,
         dialect: Dialect,
-        paths: bool,
+        location: Option<&Location>,
     ) -> Answer {
         let unknown = (&self.columns, &self.refusal, &piece.columns, &write.reads[..]);
         let (None, None, None, [relation]) = unknown else { return self };
         let given = || {
             let (_, listed) = catalog.get(&write.target).filter(|_| catalog.named(relation).is_none())?;
             let columns = write.taken_by_star(&piece.text, relation, listed, dialect)?;
-            let given = Answer::of_piece(write, found, piece, &Catalog::alone(relation, columns)?, dialect, paths);
+            let given = Answer::of_piece(write, found, piece, &Catalog::alone(relation, columns)?, dialect, location);
             (given.columns.as_deref() == Some(listed)).then_some(given)
         };
         match given() {
@@ -316,14 +244,15 @@ impl Answer {
 
     /// The answer to `piece`, one of `write`'s, whose target the statement names `found`,
     /// against `catalog`: its output columns, or its target's columns onto which they map, its
-    /// edges, with their paths where `paths` says so, and its gaps, or its refusal.
+    /// edges and its gaps, or its refusal; with its steps, its edges' paths, its clauses and its
+    /// expressions where `location` gives the write's location part.
     pub fn of_piece(
         write: &Write,
         found: &RelationName,
         piece: &Piece,
         catalog: &Catalog,
         dialect: Dialect,
-        paths: bool,
+        location: Option<&Location>,
     ) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let query = match Write::query(&piece.text, dialect) {
@@ -332,8 +261,8 @@ impl Answer {
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
         let sql = Sql::of(&piece.text, catalog, dialect, &write.defaults);
-        let reach = Reach::of(&sql, &query, tree);
-        let answer = Answer { steps: reach.steps.clone(), ..answer };
+        let reach = Reach::of(&sql, &query, tree, location.is_some());
+        let answer = Answer { steps: reach.steps.clone().unwrap_or_default(), ..answer };
         let relations = &reach.relations;
         let known: Vec<_> = relations.iter().filter(|relation| catalog.get(relation).is_some()).collect();
         let lacked = workaround::keys_a_side_lacks(&query, &sql);
@@ -396,40 +325,41 @@ impl Answer {
         gaps.extend(workaround::wildcard_arguments(&query, &analysis, &piece.text));
         gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
         let children = End::of_columns(&write.target, &outputs);
-        let reach = reach.with_lineage(&piece.text, paths.then_some(&query), &order, &schema, dialect);
+        let reach = reach.with_lineage(&piece.text, &query, &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let mut uses = Vec::new();
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded, &mut uses);
         gaps.extend(found);
-        let tree = piece.tree.as_ref().unwrap_or(&query);
-        Answer { edges, ..answer }.with_location(write, piece, dialect, &reach, uses, tree).ended(gaps)
+        Answer { edges, ..answer }.with_location(location, piece, &query, &reach, uses).ended(gaps)
     }
 
-    /// This answer, to `piece`, one of `write`'s, with the write's location part under
-    /// `dialect`, as [`Write::location`] gives it from `tree`, the piece's in the statement:
-    /// where its output columns' expressions start and end, where they are as many as its
-    /// columns; and its clauses, each with the edges that `uses` give it, each the path of a
+    /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location
+    /// part, tells where it is given: where its output columns' expressions start and end, where they are as many as
+    /// its columns; and its clauses, each with the edges that `uses` give it, each the path of a
     /// use's scope, as [`scopes`](crate::write::scopes) writes it, its expression path and an
     /// edge that it gives, in the clause that [`Reach::clause`] finds, `reach` being the
     /// piece's.
     pub fn with_location(
         self,
-        write: &Write,
+        location: Option<&Location>,
         piece: &Piece,
-        dialect: Dialect,
+        query: &Expression,
         reach: &Reach,
         uses: Vec<((String, &str), Edge)>,
-        tree: &Expression,
     ) -> Answer {
-        let starts = Place::starts(&write.sql.chars().collect::<Vec<_>>());
-        let (mut clauses, expressions) = Write::location(&write.sql, dialect, tree, &|at| Place::at(&starts, at));
+        let Some(location) = location else { return self };
+        let mut given: BTreeMap<usize, Vec<Edge>> = BTreeMap::new();
         for ((path, head), edge) in uses {
-            if let Some(at) = reach.clause(&path, head, &clauses, piece.index) {
-                clauses[at].edges.push(edge);
+            if let Some(at) = reach.clause(&path, head, location, piece.index) {
+                given.entry(at).or_default().push(edge);
             }
         }
+        let clause =
+            |(at, edges): (usize, _)| ClauseReads { clause: location.clauses[at].clone(), reads: Vec::new(), edges };
         let count = self.columns.as_ref().map(Vec::len);
-        Answer { clauses, expressions: expressions.filter(|expressions| Some(expressions.len()) == count), ..self }
+        let expressions = location.expressions(piece.tree.as_ref().unwrap_or(query));
+        let expressions = expressions.filter(|expressions| Some(expressions.len()) == count);
+        Answer { clauses: given.into_iter().map(clause).collect(), expressions, ..self }
     }
 
     /// The place of the projection of `analysis` that names each of `outputs`, a piece's
@@ -465,17 +395,17 @@ impl Answer {
         gaps.sort();
         gaps.dedup();
         self.gaps = gaps;
-        self.clauses.sort_by_key(|clause| clause.first);
+        self.clauses.sort_by_key(|listed| listed.clause.place);
         let ends: Vec<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
-        let alike = self.clauses.chunk_by(|one, other| one.first == other.first).map(|alike| {
-            let edges = alike.iter().flat_map(|clause| clause.edges.clone());
+        let alike = self.clauses.chunk_by(|one, other| one.clause.place == other.clause.place).map(|alike| {
+            let edges = alike.iter().flat_map(|listed| listed.edges.clone());
             let edges: Vec<Edge> = edges.filter(|edge| ends.contains(&(&edge.parent, &edge.child))).collect();
             let mut reads: Vec<End> = edges.iter().map(|edge| edge.parent.clone()).collect();
             reads.sort_by_cached_key(End::key);
             reads.dedup();
-            Clause { reads, edges, ..alike[0].clone() }
+            ClauseReads { reads, edges, clause: alike[0].clause.clone() }
         });
-        self.clauses = alike.filter(|clause| !clause.reads.is_empty()).collect();
+        self.clauses = alike.filter(|listed| !listed.reads.is_empty()).collect();
         self
     }
 }

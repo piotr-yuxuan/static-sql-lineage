@@ -11,7 +11,7 @@ use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::{Answer, Clause};
+use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::format::Format;
@@ -19,8 +19,8 @@ use crate::graph::Graph;
 use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::{Defaults, RelationName, listing};
-use crate::script::{Finding, Script, Scripted};
-use crate::write::Write;
+use crate::script::{Finding, Position, Script, Scripted};
+use crate::write::{Clause, Location, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -220,10 +220,9 @@ impl Command {
                 }
                 Err(error) => Some(unread(&file, error)),
             });
-            let (dialect, steps) = (self.dialect, matches!(self.verb, Verb::Outline(_)));
-            scripts.extend(in_parallel(&read, |(path, bytes)| {
-                Script::read(path, bytes, dialect, self.defaults.clone(), steps)
-            }));
+            let dialect = self.dialect;
+            scripts
+                .extend(in_parallel(&read, |(path, bytes)| Script::read(path, bytes, dialect, self.defaults.clone())));
             if let Some(reason) = failed {
                 return Err(reason);
             }
@@ -297,14 +296,15 @@ impl Command {
             return Err(Command::no_write(graph, argument));
         };
         let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
-        let (scripted, write) = (&graph.writes[at], &graph.writes[at].write);
+        let Scripted { write, position } = &graph.writes[at];
         let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
-        let (answer, clauses) = Command::in_file(scripted, answer);
+        let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, self.dialect));
+        let place = position.start();
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.format == Format::Json {
             let clauses = clauses.iter().map(|clause| json!({"keyword": clause.keyword, "place": clause.place}));
             let clauses: Vec<_> = clauses.collect();
-            let (id, target, place) = (&write.id, &write.target, scripted.place.to_string());
+            let (id, target) = (&write.id, &write.target);
             let value = json!({
                 "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
             });
@@ -314,35 +314,31 @@ impl Command {
             format!("id: {}", write.id),
             format!("target: {}", write.target),
             format!("mode: {mode}"),
-            format!("place: {}", scripted.place),
+            format!("place: {place}"),
             answer.to_string(),
         ];
         let expressions = answer.expressions.iter().flatten().zip(answer.columns.iter().flatten());
         let expressions = expressions.map(|((place, end), column)| format!("expression: {column} {place} to {end}"));
         let clauses = clauses.iter().map(|clause| {
-            let reads = clause.reads.first().map(|_| format!(" to {} reads {}", clause.end, listing(&clause.reads)));
+            let listed = answer.clauses.iter().find(|listed| listed.clause.place == clause.place);
+            let reads = listed.map(|listed| format!(" to {} reads {}", listed.clause.end, listing(&listed.reads)));
             format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
         });
         let lines = fields.into_iter().chain(expressions).chain(clauses);
         Ok((lines.collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
     }
 
-    /// `answer`, `scripted`'s, with each place in the script's file, its steps', its clauses' and
-    /// its expressions'; and the clauses of `scripted`'s location part, each with what it reads
-    /// where the answer lists it.
-    pub fn in_file(scripted: &Scripted, mut answer: Answer) -> (Answer, Vec<Clause>) {
-        for step in &mut answer.steps {
-            step.place = scripted.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
-        }
-        let mut clauses = scripted.clauses.clone();
-        for clause in &mut clauses {
-            if let Some(listed) = answer.clauses.iter_mut().find(|listed| listed.first == clause.first) {
-                (listed.place, listed.end, clause.reads) =
-                    (clause.place.clone(), clause.end.clone(), listed.reads.clone());
-            }
-        }
-        answer.expressions = answer.expressions.and(scripted.expressions.clone());
-        (answer, clauses)
+    /// `answer`, to the write that stands at `position` in its file, and the clauses of `location`,
+    /// its location part, with the place in that file of each of their places: the steps', the
+    /// clauses' and the expressions'.
+    pub fn in_file(position: &Position, mut answer: Answer, mut location: Location) -> (Answer, Vec<Clause>) {
+        let steps = answer.steps.iter_mut().filter_map(|step| step.place.as_mut());
+        let listed = answer.clauses.iter_mut().map(|listed| &mut listed.clause);
+        let clauses = location.clauses.iter_mut().chain(listed);
+        let clauses = clauses.flat_map(|clause| [&mut clause.place, &mut clause.end]);
+        let expressions = answer.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
+        steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
+        (answer, location.clauses)
     }
 
     /// Why no write of `graph` has the id `argument`: the statement at that place is refused,

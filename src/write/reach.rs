@@ -26,7 +26,7 @@ pub struct Reach {
     pub order: Vec<usize>,
     holders: Vec<(String, Option<Holder>)>,
     keys: Option<Vec<Key>>,
-    pub steps: Vec<Step>,
+    pub steps: Option<Vec<Step>>,
     dialect: Dialect,
     lineage: Vec<Option<LineageNode>>,
     scoped: Option<Scope>,
@@ -39,50 +39,19 @@ impl Reach {
     /// against the catalog, as [`Write::keys`] finds them, all three from the one reading of
     /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
     /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
-    /// path for path, else from its own scopes: each scope but the root, a table function's
-    /// and a branch that is itself a set operation, a CTE placed at its name, a derived table
-    /// of `VALUES` with an alias as [`workaround::unplaced_values`] places it, any other step
-    /// at the `SELECT` that opens it, as [`workaround::unplaced_selects`] finds it, the nearest
-    /// before the first column, alias or relation name that its own scope, or its first
-    /// branch's, writes, not inside parentheses that close before that name; each with its
-    /// columns, as [`named`] gives them under the CTEs that its scope sees.
-    pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>) -> Reach {
+    /// path for path, else from its own scopes, as [`Step::of_scopes`] gives them; none where the
+    /// answer is not `full`.
+    pub fn of<'q>(sql: &Sql, query: &'q Expression, tree: Option<(&str, &Expression)>, full: bool) -> Reach {
         let (chars, dialect, root) = (&sql.chars[..], sql.dialect, sql.dialect.scope(query));
         let all = scopes(&root, chars, dialect);
-        // A piece without a step has no scope but its root: its statement is neither scoped
-        // nor tokenized for steps.
-        let tree = tree.filter(|_| all.len() > 1);
-        let tree = tree.map(|(text, tree)| (Sql::of(text, sql.catalog, dialect, sql.defaults), dialect.scope(tree)));
-        let statement = tree.as_ref().map_or(sql, |(statement, _)| statement);
-        let tokens = LazyCell::new(|| dialect.tokens(&String::from_iter(&statement.chars)).unwrap_or_default());
-        let starts = Place::starts(&statement.chars);
-        let stated = tree.as_ref().map(|(statement, root)| scopes(root, &statement.chars, dialect));
-        let listed = stated.unwrap_or_else(|| all.clone());
-        let step = |(path, scope, owner): (String, &Scope, Option<Name>)| {
-            let kinds =
-                [("ctes", "cte"), ("derived", "derived_table"), ("subqueries", "subquery"), ("branches", "branch")];
-            // A branch that is itself a set operation, as `a union b union c` holds `a union b`,
-            // is no step: its own branches are.
-            let (_, kind) = (kinds.into_iter())
-                .find(|(scoped, _)| Some(*scoped) == scope_steps(&path).last().map(|step| step.1))
-                .filter(|(_, kind)| *kind != "branch" || scope.union_scopes.is_empty())?;
-            let first = std::iter::successors(Some(scope), |scope| scope.union_scopes.first()).last()?;
-            let written = match query_of(first) {
-                Expression::Subquery(subquery) => &subquery.this,
-                query => query,
-            };
-            let at = if kind == "cte" {
-                first_name(&scope.expression)
-            } else {
-                workaround::unplaced_values(&listed, &path, &tokens)
-                    .or(first_name(written).and_then(|at| workaround::unplaced_selects(&tokens, at)))
-            };
-            let name = owner.filter(|_| ["cte", "derived_table"].contains(&kind));
-            let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), statement);
-            let (place, columns) = (at.map(|at| Place::at(&starts, at).to_string()), columns.unwrap_or_default());
-            Some(Step { kind, name, place, at, scope: path, columns })
-        };
-        let steps = Step::merged(listed.iter().cloned().filter_map(step).collect());
+        let steps = full.then(|| match tree {
+            // A piece without a step has no scope but its root: its statement is not scoped.
+            Some((text, tree)) if all.len() > 1 => {
+                let (statement, root) = (Sql::of(text, sql.catalog, dialect, sql.defaults), dialect.scope(tree));
+                Step::of_scopes(&scopes(&root, &statement.chars, dialect), &statement)
+            }
+            _ => Step::of_scopes(&all, sql),
+        });
         let relations = Write::relations(&all, sql, query);
         let limited = |select: &Select| {
             select.limit.is_some() || select.offset.is_some() || select.fetch.is_some() || select.top.is_some()
@@ -143,15 +112,15 @@ impl Reach {
     /// it from the text that the engine reads for `sql`, the piece's; none where the engine
     /// gives none; for a query that holds an `INTERSECT` or an `EXCEPT`, a key that a join
     /// merges, or a subquery in a CTE's or a derived table's select list, as its holders
-    /// say, and for no other. With `paths`, the piece's query, where its answer gives
-    /// paths, and where it has a step: the scopes of the query that the engine reads, the
-    /// piece's where that text is `sql`, prepared once as the engine prepares a query for
+    /// say, and for no other. Where its steps are read, and it has one: the scopes of the query
+    /// that the engine reads, `query`, the piece's, where that text is `sql`, prepared once as the
+    /// engine prepares a query for
     /// its lineage, its branches in parentheses read without them, which the engine would
     /// wrap in a derived table of its own; none where the preparation fails.
     pub fn with_lineage(
         mut self,
         sql: &str,
-        paths: Option<&Expression>,
+        query: &Expression,
         order: &[usize],
         schema: &ValidationSchema,
         dialect: Dialect,
@@ -159,8 +128,8 @@ impl Reach {
         self.order = order.to_vec();
         let held = self.holders.iter().any(|(_, holder)| matches!(holder, Some(Holder::Column(..))));
         let gated = self.filtering || held || self.keys.as_ref().is_some_and(|keys| !keys.is_empty());
-        let paths = paths.filter(|_| !self.steps.is_empty());
-        if !gated && paths.is_none() {
+        let paths = self.steps.iter().flatten().next().is_some();
+        if !gated && !paths {
             return self;
         }
         let (text, polyglot) = (dialect.polyglot_text(sql), dialect.polyglot());
@@ -185,8 +154,8 @@ impl Reach {
         let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);
         let tables = tables.with_normalize_set_operation_subqueries(false).with_dialect(polyglot);
         let columns = QualifyColumnsOptions::new().with_allow_partial(true).with_dialect(polyglot);
-        let prepared = paths.and_then(|query| if text == sql { Some(query) } else { read.as_ref() });
-        self.scoped = prepared.and_then(|query| {
+        let prepared = if text == sql { Some(query) } else { read.as_ref() };
+        self.scoped = prepared.filter(|_| paths).and_then(|query| {
             let query = transform_all(query.clone(), &unwrapped).ok()?;
             let query = tracing::trace_span!("qualify_tables").in_scope(|| qualify_tables(query, &tables));
             let mut query =
@@ -243,32 +212,33 @@ impl Reach {
         }
     }
 
-    /// The clause among `clauses`, a write's location part, as [`Write::location`] gives it,
-    /// that holds a use in the scope at `path`, as [`scopes`] writes it, whose expression path,
-    /// polyglot-sql's, is `head`, in the piece at `piece` among its statement's: the first
-    /// `INTERSECT`, `EXCEPT` or `MINUS` whose text holds the scope's first clause, as
-    /// [`Reach::opening`] finds it; in a subquery, the clause whose text holds the outermost
-    /// subquery's first clause, the innermost; else the clause of the scope that
-    /// [`Clause::by_head`] finds.
-    pub fn clause(&self, path: &str, head: &str, clauses: &[Clause], piece: usize) -> Option<usize> {
-        let scope = self.opening(path, clauses)?;
-        let filtering = |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.first);
+    /// The clause of `location`, the write's location part, that holds a use in the scope at
+    /// `path`, as [`scopes`] writes it, whose expression path, polyglot-sql's, is `head`, in the
+    /// piece at `piece` among its statement's: the first `INTERSECT`, `EXCEPT` or `MINUS` whose
+    /// text holds the scope's first clause, as [`Reach::opening`] finds it; in a subquery, the
+    /// clause whose text holds the outermost subquery's first clause, the innermost; else the
+    /// clause of the scope that [`Location::by_head`] finds.
+    pub fn clause(&self, path: &str, head: &str, location: &Location, piece: usize) -> Option<usize> {
+        let (scope, clauses) = (self.opening(path, location)?, &location.clauses);
+        let filtering =
+            |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.place.offset);
         let held = match scope_steps(path).find(|(_, kind, _)| *kind == "subqueries") {
             Some((parent, kind, index)) => self
-                .opening(&format!("{parent}.{kind}[{index}]"), clauses)
-                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.first))),
-            None => scope.by_head(clauses, head, piece),
+                .opening(&format!("{parent}.{kind}[{index}]"), location)
+                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.place.offset))),
+            None => location.by_head(scope, head, piece),
         };
         clauses.iter().position(filtering).or(held)
     }
 
-    /// The first clause of the scope at `path`, as [`scopes`] writes it, among `clauses`, a
-    /// location part in the order of their places: of a step, the first at or after its place;
-    /// of the outermost query, as [`Clause::outermost`] finds it; none for a step without a
-    /// place.
-    pub fn opening<'c>(&self, path: &str, clauses: &'c [Clause]) -> Option<&'c Clause> {
-        let step = self.steps.iter().find(|step| step.scope == path);
-        step.map_or(Clause::outermost(clauses), |step| step.at.and_then(|at| clauses.iter().find(|c| c.first >= at)))
+    /// The first clause of the scope at `path`, as [`scopes`] writes it, in `location`: of a step,
+    /// the first at or after its place; of the outermost query, as [`Location::outermost`] finds
+    /// it; none for a step without a place.
+    pub fn opening<'c>(&self, path: &str, location: &'c Location) -> Option<&'c Clause> {
+        match self.steps.iter().flatten().find(|step| step.scope == path) {
+            Some(step) => step.place.and_then(|at| location.clauses.iter().find(|clause| clause.place >= at)),
+            None => location.outermost(),
+        }
     }
 
     /// The kind with which a projection's reference of `kind`, from `parent`, reaches the
@@ -311,18 +281,20 @@ impl Reach {
     /// `rows` to each of its columns through which the output column's value comes, and the
     /// rest of that route, else to the step's rows, then those of the scope whose clause
     /// holds a subquery, in turn. A route visits a column once, and one through no step is
-    /// no path. No path where the query has no step; none where the preparation failed, no
+    /// no path. No path where the query has no step; none where its steps are not read, the
+    /// preparation failed, no
     /// column is at the reference's offset, no route reaches the parent, or one search
     /// follows more than [`ROUTES`] reads, each from a column to what it reads, once however
     /// often its item reads it, or the reference gives more than [`ROUTES`] paths.
     pub fn paths(&self, place: usize, parent: &End, used: Option<(&str, Option<usize>)>, catalog: &Catalog) -> Paths {
         // A query is prepared for paths only where it has a step.
-        let Some(root) = self.scoped.as_ref() else { return self.steps.is_empty().then(Vec::new) };
+        let steps = self.steps.as_ref()?;
+        let Some(root) = self.scoped.as_ref() else { return steps.is_empty().then(Vec::new) };
         // The prepared query's text is not kept: its scopes are known by their paths alone.
         let all = scopes(root, &[], self.dialect);
         let scope = |path: &str| all.iter().find(|(other, ..)| other == path).map(|(_, scope, _)| *scope);
-        let step = |path: &str| self.steps.iter().position(|step| step.scope == path);
-        let column = |step: usize, at: usize| self.steps[step].columns.get(at).cloned().flatten();
+        let step = |path: &str| steps.iter().position(|step| step.scope == path);
+        let column = |step: usize, at: usize| steps[step].columns.get(at).cloned().flatten();
         // What `column` of the scope at `path` reads, through the source that qualifies it
         // there or in a scope that holds it: a scope's column, by its path and its position,
         // or whether it is the parent, its position by the names of the step that the scope is.
@@ -341,7 +313,7 @@ impl Reach {
                 body => body,
             };
             let (path, ..) = all.iter().find(|(_, scope, _)| same(&scope.expression, body)).ok_or(false)?;
-            let columns = step(path).map(|step| &self.steps[step].columns).ok_or(false)?;
+            let columns = step(path).map(|step| &steps[step].columns).ok_or(false)?;
             let at = columns.iter().position(|named| named.as_ref().is_some_and(|named| named.reported_as(column)));
             at.map(|at| (path.clone(), at)).ok_or(false)
         };

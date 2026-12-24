@@ -141,7 +141,7 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Place`, `Step`, `Sql`.
+- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `Sql`.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
@@ -150,7 +150,15 @@ have. A reject scenario names an answer that must not be given.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::mode_by_words`: whether a statement that does not parse is a write that replaces its target or one that contributes to it, by its words outside parentheses; none where it is no write.
   - `Write::target_by_words`: the target of a replace statement that does not parse, where its name reads.
-  - `outside_parentheses`: the kinds of a statement's tokens outside parentheses.
+  - `Words::read`: the tokens of a text of SQL, each with its word in upper case and its depth of parentheses.
+  - `Words::word`: the word of a token, none for a quoted name, a string or a place past the last.
+  - `Words::depth`: the depth of a token outside its own parentheses.
+  - `Words::follow`: whether the words from a token on are the given ones.
+  - `Words::outside`: the first token outside parentheses whose word is one of the given ones.
+  - `Words::kinds_outside`: the kinds of a text's tokens outside parentheses.
+  - `Words::closing`: the token that closes a parenthesis.
+  - `Words::span`: the offsets of the characters of some tokens.
+  - `Words::at`: the first token at an offset or after it.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
   - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
@@ -166,17 +174,22 @@ have. A reject scenario names an answer that must not be given.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
   - `Reach::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
-  - `Write::clauses`: the words and the offset of each clause of a statement, its location part.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
   - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
   - `Step::alias_identifier`: the identifier of a derived table's alias, a step's, with its offset in the SQL.
-  - `Write::location`: the clauses of a write's location part, each with the places of its first and its last character, and, given its tree, where its output columns' expressions start and end.
-  - `Write::spans`: the offsets that bound each text of a write's SQL that holds a query: the whole, and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.
-  - `Write::bounds`: the clauses of one such text, as `Write::clauses` finds them but `FROM` after `DISTINCT` and `EXCEPT` after `*`, which open none, each with the offsets of its first and its last character.
-  - `Write::trimmed`: the offset of a clause's last character, before a word at its depth that ends it and opens no clause, as `OFFSET` or `FETCH` before a number, `FETCH FIRST`, T-SQL's `OPTION (`, PostgreSQL's `FOR UPDATE` or a view's `WITH CHECK OPTION`.
-  - `Write::expression_bounds`: where each item of a select list starts and ends, without its alias; none where an item starts with `*` or has one third or last, or where the list has no item.
-  - `Write::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
+  - `Step::of_scopes`: the steps of a query, from its scopes, each with its place and its columns.
+  - `Clause::holds`: whether a clause's text holds an offset after its first character.
+  - `Location::of`: the location part of a write: its clauses, those of each of its texts that hold a query, the whole and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.
+  - `Location::bounds`: the clauses of one such text, each with the places of its first and its last character.
+  - `Location::opened`: the words and the first token of each clause that one such text opens, outside its parentheses and `CASE`; `FROM` after `DISTINCT` and `EXCEPT` after `*` open none.
+  - `Location::closer`: the first word of a clause, at its depth, that ends it and opens no clause, as `OFFSET` or `FETCH` before a number, `FETCH FIRST`, T-SQL's `OPTION (`, PostgreSQL's `FOR UPDATE` or a view's `WITH CHECK OPTION`.
+  - `Location::outermost`: the first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query.
+  - `Location::onwards`: the clauses of the text that holds a clause, from that clause on.
+  - `Location::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Location::by_join` finds it.
+  - `Location::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
+  - `Location::expressions`: where each output column's expression starts and ends, without its alias; none where an item of the select list starts with `*` or has one third or last, or where the list has no item.
+  - `Location::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
   - `Reach::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
   - `Reach::opening`: the first clause of a scope of a write's query, among its location part's clauses.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
@@ -336,7 +349,7 @@ have. A reject scenario names an answer that must not be given.
   refusal. Unknown is not none.
 - avoid: result, report, output; response, which carries all the answers to one
   request.
-- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `RefusalReason`, `Clause`.
+- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `RefusalReason`, `ClauseReads`.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::unread`: the answer to a write that is refused as it is read.
@@ -346,12 +359,6 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
   - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
   - `Answer::with_location`: an answer to a piece with its write's location part: each clause with the parents of the edges that the uses it holds give, and where the output columns' expressions start and end, where they are as many as its columns.
-  - `Clause::holds`: whether a clause's text holds an offset after its first character.
-  - `Clause::outermost`: the first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query among a location part's clauses.
-  - `Clause::onwards`: the clauses of the text that holds a clause, from that clause on.
-  - `Clause::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Clause::by_join` finds it.
-  - `Clause::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
-  - `Clause::tokens`: the indices of a clause's first token and of the token after its last, among its statement's.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
@@ -541,7 +548,7 @@ The derived term *lineage*:
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
-| script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Finding`, `Skipped` |
+| script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Position`, `Finding`, `Skipped` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Drawing`, `Marks` |
 
 The context term *request*:
@@ -553,6 +560,14 @@ The context term *request*:
 The context term *script*:
 
 - operations:
+  - `Position::start`: the place of a statement in its file, that of the `EXEC` for the one that `sp_executesql` runs.
+  - `Position::at`: the place in the file of a character of a statement.
+  - `Position::run`: the position of the statement that `sp_executesql` runs, by the offsets of its characters in the string that holds it.
+  - `Script::used`: the defaults that a `USE` leaves in force, or none.
+  - `Script::dynamic`: whether an `EXEC` runs dynamic SQL.
+  - `Script::run`: the statement that `sp_executesql` runs, where a string gives it.
+  - `Script::declares`: whether a `CREATE TABLE` without a query gives its relation a list of columns.
+  - `Script::declared`: the relation that such a statement declares, and its columns.
   - `Skipped::add`: the statements skipped in one script counted with those of the others.
   - `Skipped::fields`: what the statements skipped give a command's JSON, their number and each keyword's.
   - `Skipped::lines`: what they give a command's text, with the line on queries without a target.
@@ -569,7 +584,7 @@ The context term *command*:
   - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
   - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
-  - `Command::in_file`: a write's answer with each place in the script's file, its steps', its clauses' and its expressions', and its location part's clauses, each with what it reads where the answer lists it.
+  - `Command::in_file`: a write's answer and its location part's clauses, with each place in the script's file, the steps', the clauses' and the expressions'.
 
 ## Kept apart
 
@@ -591,13 +606,13 @@ why. Only the owner adds a line, through a plan.
   place; three facts, one word.
 - The `cycle:` lines of `Walk::printed` and `Finding::fmt`: columns that reach each
   other, and writes that depend on each other.
-- `CUTS` in `src/script.rs`, `WRITES` and `CLAUSES` in `src/write.rs`, and `HELD` in
-  `src/workaround.rs`: where a T-SQL window may end, whether a refused statement was a
-  write, where a clause starts, and whether a parenthesized branch of a set operation
-  means the same without its parentheses.
-- The column lists of `Write::read` and of a declaration in `Script::parsed`: one field
+- `CUTS` in `src/script.rs`, `WRITES` in `src/write.rs`, `CLAUSES` in
+  `src/write/location.rs`, and `HELD` in `src/workaround.rs`: where a T-SQL window may
+  end, whether a refused statement was a write, where a clause starts, and whether a
+  parenthesized branch of a set operation means the same without its parentheses.
+- The column lists of `Write::read` and of a declaration in `Script::declared`: one field
   of the engine, two facts, a write's renamed outputs and a relation's columns.
-- `Script::parsed`'s `dbo` and `Dialect::default_schema`'s: the schema under which SSMS
+- `Script::dynamic`'s `dbo` and `Dialect::default_schema`'s: the schema under which SSMS
   calls `sp_executesql`, and the schema of a database given without one.
 - `tests/protocol/main.rs`'s `outline`, the `Display` of `Edge` and `Gap`, and
   `Answer::fmt`: the tests take their expectations from the protocol, and cannot link

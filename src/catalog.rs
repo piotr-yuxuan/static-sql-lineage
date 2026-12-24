@@ -139,17 +139,17 @@ impl Catalog {
         serde_json::from_value(json!({"tables": tables, "strict": true})).expect("a schema of names and columns")
     }
 
-    /// The answers to `writes`, given together, in their order, each with the paths of its edges
-    /// where `paths` says so. They are answered in migration order, each against the catalog that
+    /// The answers to `writes`, given together, in their order, each `full` or not, as
+    /// [`Answer::of`] says. They are answered in migration order, each against the catalog that
     /// the lists and the writes before it make, a relation being defined once all its replace
     /// writes are answered. Each of [`Graph::waves`] is answered in parallel, then the relations
     /// that it defines are recorded.
-    pub fn answers(&mut self, writes: &[&Write], dialect: Dialect, paths: bool) -> Vec<Answer> {
+    pub fn answers(&mut self, writes: &[&Write], dialect: Dialect, full: bool) -> Vec<Answer> {
         let replacing = Graph::replacing(writes);
         let mut answers: Vec<Option<Answer>> = Vec::new();
         answers.resize_with(writes.len(), Default::default);
         for wave in Graph::waves(&Graph::dependencies(writes)) {
-            let answered = in_parallel(&wave, |&at| self.unrecorded_answer(writes[at], dialect, paths));
+            let answered = in_parallel(&wave, |&at| self.unrecorded_answer(writes[at], dialect, full));
             wave.iter().zip(answered).for_each(|(&at, answer)| answers[at] = Some(answer));
             for &at in wave.iter().filter(|&&at| writes[at].replaces) {
                 self.define(&replacing[&writes[at].target], writes, &answers);
@@ -161,8 +161,8 @@ impl Catalog {
     /// The answer to `write` against the catalog as it stands just before it, the catalog
     /// unchanged.
     #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %write.id))]
-    fn unrecorded_answer(&self, write: &Write, dialect: Dialect, paths: bool) -> Answer {
-        let answer = Answer::of(write, self, dialect, paths);
+    fn unrecorded_answer(&self, write: &Write, dialect: Dialect, full: bool) -> Answer {
+        let answer = Answer::of(write, self, dialect, full);
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
         tracing::debug!(replaces = (!refused).then_some(write.replaces), edges, gaps, refused, "answered");
         answer

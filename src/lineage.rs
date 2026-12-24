@@ -94,15 +94,14 @@ impl<'w> Lineage<'w> {
     /// The lineage of the writes of `graph` that `from` gives by index and of every write
     /// that one of them depends on, transitively, in migration order, each answered with its
     /// text and the defaults in force at its statement against `catalog`, as the scripts'
-    /// declarations give it and the writes before it change it, under `dialect`, with the
-    /// paths of its edges where `paths` says so: these writes, their answers and the edges
-    /// of those answers.
+    /// declarations give it and the writes before it change it, under `dialect`, `full` or not, as
+    /// [`Answer::of`] says: these writes, their answers and the edges of those answers.
     pub fn of(
         graph: &'w Graph,
         from: impl IntoIterator<Item = usize>,
         mut catalog: Catalog,
         dialect: Dialect,
-        paths: bool,
+        full: bool,
     ) -> Lineage<'w> {
         let needed = Graph::transitive(&graph.writes, from, true);
         let (writes, declared): (Vec<_>, _) =
@@ -113,7 +112,7 @@ impl<'w> Lineage<'w> {
             |finding| matches!(finding, Finding::ReplacedTwice { .. }),
         ];
         let findings = bearing.into_iter().flat_map(|bears| graph.findings.iter().filter(bears)).collect();
-        let answers = catalog.answers(&writes, dialect, paths);
+        let answers = catalog.answers(&writes, dialect, full);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
         for (write, answer) in writes.iter().zip(&answers) {
             for edge in &answer.edges {

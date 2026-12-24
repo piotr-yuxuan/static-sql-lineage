@@ -12,7 +12,7 @@ use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
 use crate::in_parallel;
 use crate::relation::{Defaults, Name, RelationName, repeated};
-use crate::write::Write;
+use crate::write::{Words, Write};
 
 /// The number of the request's and the response's format.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,10 +38,10 @@ impl Asked {
     /// its target: it does not parse, and its first words do not make it a contribute write.
     pub fn read(&self, target: &RelationName, dialect: Dialect, defaults: &[Name]) -> Result<Write, (Refusal, bool)> {
         let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
-            Write::of(self.id.clone(), (&tree, &text), Some(target), false, dialect, defaults.to_vec())
+            Write::of(self.id.clone(), (&tree, &text), Some(target), dialect, defaults.to_vec())
         });
-        read.map(|(write, _)| Write { sql: self.sql.clone(), ..write }).map_err(|refusal| {
-            let mode = Write::mode_by_words(&dialect.tokens(&self.sql).unwrap_or_default());
+        read.map(|write| Write { sql: self.sql.clone(), ..write }).map_err(|refusal| {
+            let mode = Write::mode_by_words(&Words::read(&self.sql, dialect));
             let hides = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(false);
             (refusal, hides)
         })
