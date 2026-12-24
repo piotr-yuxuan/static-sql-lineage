@@ -12,9 +12,9 @@ BASE ?= main
 PYTHON := scripts/commands.py scripts/release.py scripts/bench.py tests/tools tests/bin/fake-gh
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: check fmt clippy licence python workflows test-python test kernel-unchanged size bench bench-corpora
+.PHONY: check fmt clippy licence python workflows four-loops test-python test kernel-unchanged size bench bench-corpora
 
-check: fmt clippy licence python workflows test-python test
+check: fmt clippy licence python workflows four-loops test-python test
 
 fmt:
 	@cargo fmt --check
@@ -42,6 +42,11 @@ python:
 
 workflows:
 	@actionlint
+
+# The entries of the concepts, their claims and the walls between them.  CI has no
+# four-loops, and says so.
+four-loops:
+	@if command -v four-loops >/dev/null; then four-loops check; else echo "four-loops is not installed: entries and walls not checked"; fi
 
 test-python:
 	@python3 -m unittest discover -s tests/tools -p '*_test.py'
