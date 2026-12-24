@@ -1,0 +1,19 @@
+about = "Lineage"
+from = "src/lineage.rs:208 and docs/protocol.md:448: a walk leaves out a gap on a column that it does not follow"
+asked = 2026-12-24
+case = """
+A script makes the table `s` with columns `a` and `b`, and the table `t` with the column `a`. An `alter table`, which
+the program does not read, adds the column `c` to `t`. Then `insert into t (a, c) select a, b from s` fills it.
+Before removing `s.b`, an agent asks what uses it. No use is found, and one line says that an `alter table` was not read."""
+
+[[ending]]
+happens = "One more line says that this insert reads `s`, and that where its column `c` comes from could not be told."
+says = "What a column reaches is told with every gap of the writes that read a relation on the way."
+
+[[ending]]
+happens = "Nothing is said of this insert, since the walk never came to its column `c`."
+says = "A walk tells only the gaps on the columns that it follows, or on a whole write."
+
+[recommendation]
+ending = 1
+because = "The use is real: `s.b` fills `t.c`. An agent that is shown nothing of the insert may remove a column that is needed. The price is a line for each such gap, some of which will hide nothing."
