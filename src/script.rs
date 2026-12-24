@@ -2,12 +2,14 @@
 //! A script: a file of SQL statements, read in order as SQL Server's tools, Snowflake and
 //! DuckDB write them, and what its reader finds in it.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
 use polyglot_sql::expressions::{ExecuteStatement, Expression, Literal, TableConstraint};
 use polyglot_sql::{Token, TokenType, parse_one};
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::answer::Clause;
 use crate::dialect::Dialect;
@@ -93,15 +95,51 @@ impl fmt::Display for Finding {
     }
 }
 
+/// The statements of scripts that are neither a write, a declaration nor a `USE`, and are not
+/// told as findings: how many there are under each keyword, as [`Script::skip`] gives it, the
+/// keywords in their byte order.
+#[derive(Default)]
+pub struct Skipped {
+    counts: BTreeMap<String, usize>,
+}
+
+impl Skipped {
+    /// Counts the statements of `other` too.
+    pub fn add(&mut self, other: Skipped) {
+        for (keyword, count) in other.counts {
+            *self.counts.entry(keyword).or_default() += count;
+        }
+    }
+
+    /// The fields that these statements give a command's JSON: `skipped`, their number, and
+    /// `skipped_by`, each keyword with its count.
+    pub fn fields(&self) -> [(&'static str, Value); 2] {
+        let by = self.counts.iter().map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
+        [("skipped", json!(self.counts.values().sum::<usize>())), ("skipped_by", by.collect())]
+    }
+
+    /// The lines that these statements give a command's text: their number, with the count of
+    /// each keyword, and, where `SELECT` or `WITH` is among them, a line on those queries without
+    /// a target.
+    pub fn lines(&self) -> Vec<String> {
+        let listed = listing(self.counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
+        let listed = (!listed.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
+        let skipped = format!("skipped: {}{listed}", self.counts.values().sum::<usize>());
+        let queries: usize = ["SELECT", "WITH"].iter().filter_map(|keyword| self.counts.get(*keyword)).sum();
+        let advice = format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
+        std::iter::once(skipped).chain((queries > 0).then_some(advice)).collect()
+    }
+}
+
 /// A file read as a script: its writes, in reading order, its findings, but for those of
 /// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
-/// and the keyword of each statement skipped, in reading order; its declarations whose names read, in order,
+/// and its statements skipped; its declarations whose names read, in order,
 /// each with its place, its relation, its columns and the number of findings before it; the
 /// targets of its replace writes that do not parse, where their names read; its path, the defaults as they stand, and whether it reads its writes' steps.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
-    pub skipped: Vec<String>,
+    pub skipped: Skipped,
     pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
     pub untold: Vec<RelationName>,
     path: String,
@@ -125,7 +163,7 @@ impl Script {
         let mut script = Script {
             writes: Vec::new(),
             findings: Vec::new(),
-            skipped: Vec::new(),
+            skipped: Skipped::default(),
             declarations: Vec::new(),
             untold: Vec::new(),
             path: path.to_string(),
@@ -285,7 +323,7 @@ impl Script {
             Some(next) if ["CREATE", "ALTER", "DROP"].contains(&first) => format!("{first} {next}"),
             _ => first.to_string(),
         };
-        self.skipped.push(keyword);
+        *self.skipped.counts.entry(keyword).or_default() += 1;
     }
 
     /// Reads `tree`, the tree of `text`, a statement of the script at `place` whose tokens

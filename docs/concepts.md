@@ -522,7 +522,7 @@ The derived term *lineage*:
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
-| script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Finding` |
+| script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Finding`, `Skipped` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Drawing`, `Marks` |
 
 The context term *request*:
@@ -530,6 +530,13 @@ The context term *request*:
 - operations:
   - `Asked::read`: a write as the request gives it, read before it is answered, or its refusal, and whether it hides its target's columns.
   - `Asked::answers`: the answers to the writes of a request, in its order.
+
+The context term *script*:
+
+- operations:
+  - `Skipped::add`: the statements skipped in one script counted with those of the others.
+  - `Skipped::fields`: what the statements skipped give a command's JSON, their number and each keyword's.
+  - `Skipped::lines`: what they give a command's text, with the line on queries without a target.
 
 The context term *command*:
 

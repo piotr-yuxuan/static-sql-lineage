@@ -3,25 +3,24 @@
 //! migration order.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap};
 
 use serde::Serialize;
-use serde_json::json;
 
 use crate::catalog::Catalog;
 use crate::command::{Drawing, Format};
 use crate::relation::{RelationName, listing, unrepeated};
-use crate::script::{Finding, Script, Scripted};
+use crate::script::{Finding, Script, Scripted, Skipped};
 use crate::write::Write;
 
 /// The writes of scripts in migration order; what their reading and their order find; and
-/// the keyword of each statement skipped, in reading order.
+/// the statements skipped.
 #[derive(Serialize)]
 pub struct Graph {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
     #[serde(skip)]
-    pub skipped: Vec<String>,
+    pub skipped: Skipped,
 }
 
 /// The headings of the graph's CSV after `item`, as the JSON pointers that they read in an
@@ -111,7 +110,7 @@ impl Graph {
     /// targets; so is a relation with more than one replace write, with those writes.
     pub fn of(scripts: Vec<Script>) -> (Graph, Catalog) {
         let (mut writes, mut findings, mut skipped, mut catalog) =
-            (Vec::new(), Vec::new(), Vec::new(), Catalog::default());
+            (Vec::new(), Vec::new(), Skipped::default(), Catalog::default());
         for script in scripts {
             let (start, mut found) = (findings.len(), 0);
             findings.extend(script.findings);
@@ -127,7 +126,7 @@ impl Graph {
             }
             catalog.untold(script.untold);
             writes.extend(script.writes);
-            skipped.extend(script.skipped);
+            skipped.add(script.skipped);
         }
         writes.iter_mut().enumerate().for_each(|(rank, scripted): (_, &mut Scripted)| scripted.write.rank = rank);
         let written: Vec<&Write> = writes.iter().map(|scripted| &scripted.write).collect();
@@ -248,50 +247,25 @@ impl Graph {
 
     /// The graph in `format`: drawn, as [`Drawing::of_graph`] draws it; as JSON, JSON Lines or
     /// CSV, by [`Format::rendered`] under its headings, its fields in the order of their names,
-    /// `skipped` the number of statements skipped and `skipped_by` each keyword with its count,
-    /// as [`Graph::counts`] gives them; or as text, its [`Graph::lines`].
+    /// with those of [`Skipped::fields`]; or as text, its [`Graph::lines`].
     pub fn printed(&self, format: Format) -> String {
         if let Some(marks) = format.marks() {
             return Drawing::of_graph(self).printed(&marks);
         }
-        match format {
-            Format::Text => self.lines().join("\n"),
-            other => {
-                let mut value = serde_json::to_value(self).expect("a graph serialises");
-                value["skipped"] = json!(self.skipped.len());
-                value["skipped_by"] = (self.counts().iter())
-                    .map(|(keyword, count)| json!({"keyword": keyword, "count": count}))
-                    .collect();
-                other.rendered(value, HEADINGS)
-            }
+        if format == Format::Text {
+            return self.lines().join("\n");
         }
+        let mut value = serde_json::to_value(self).expect("a graph serialises");
+        self.skipped.fields().into_iter().for_each(|(name, field)| value[name] = field);
+        format.rendered(value, HEADINGS)
     }
 
     /// The lines of the graph's text: one per write in migration order,
-    /// `<id> <target> <- <relation>, ...`; one per finding; then the number of statements
-    /// skipped, with the count of each keyword, and, where `SELECT` or `WITH` is among them, a
-    /// line on those queries without a target.
+    /// `<id> <target> <- <relation>, ...`; one per finding; then [`Skipped::lines`].
     pub fn lines(&self) -> Vec<String> {
-        let counts = self.counts();
         let writes = (self.writes.iter()).map(|Scripted { write, .. }| {
             format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
         });
-        let findings = self.findings.iter().map(ToString::to_string);
-        let listed = listing(counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
-        let listed = (!counts.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
-        let skipped = format!("skipped: {}{listed}", self.skipped.len());
-        let queries = counts.get("SELECT").unwrap_or(&0) + counts.get("WITH").unwrap_or(&0);
-        let advice = format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
-        let advice = (queries > 0).then_some(advice);
-        writes.chain(findings).chain([skipped]).chain(advice).collect()
-    }
-
-    /// The count of each keyword of the statements skipped, the keywords in their byte order.
-    fn counts(&self) -> BTreeMap<&str, usize> {
-        let mut counts = BTreeMap::<&str, usize>::new();
-        for keyword in &self.skipped {
-            *counts.entry(keyword.as_str()).or_default() += 1;
-        }
-        counts
+        writes.chain(self.findings.iter().map(ToString::to_string)).chain(self.skipped.lines()).collect()
     }
 }
