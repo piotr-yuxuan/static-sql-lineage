@@ -10,52 +10,90 @@ one sig Replace, Contribute extends Mode {}
 abstract sig Ending {}
 one sig Traced, StarUnknown, Refused, Unparsed extends Ending {}
 sig Write { target: one Relation, mode: one Mode, outputs: some Column, ending: one Ending }
+-- A statement that lists the columns of a relation.
+sig List { relation: one Relation, listed: some Column }
 
--- What is known at one moment. A relation that is known has a column, so that no column says that it is unknown.
-sig State { columns: Relation -> Column }
+-- What has been given at one moment.
+sig State { lists: set List, writes: set Write }
 
-pred declare[pre, post: State, r: Relation, w: Write] {
-  post.columns = pre.columns - r -> Column + r -> w.outputs
-}
--- Whether a write makes its target unknown.
-pred unknown[w: Write] {
-  w.mode = Replace and w.ending != Traced
+pred declare[pre, post: State, l: List] {
+  post.lists = pre.lists + l
+  post.writes = pre.writes
 }
 pred record[pre, post: State, w: Write] {
-  unknown[w] implies post.columns = pre.columns - w.target -> Column
-  (not unknown[w] and w.mode = Replace) implies post.columns = pre.columns - w.target -> Column + w.target -> w.outputs
-  (not unknown[w] and w.mode = Contribute) implies post.columns = pre.columns
+  post.writes = pre.writes + w
+  post.lists = pre.lists
 }
-pred step[pre, post: State] {
-  (some r: Relation, w: Write | declare[pre, post, r, w]) or
-  (some w: Write | record[pre, post, w])
+
+-- The writes that define a relation, and the statements that list its columns.
+fun defining[s: State, r: Relation]: set Write { { w: s.writes | w.mode = Replace and w.target = r } }
+fun listing[s: State, r: Relation]: set List { { l: s.lists | l.relation = r } }
+
+-- The columns of a relation that is known. A relation has a column, so that none says that it is unknown.
+fun columns[s: State, r: Relation]: set Column {
+  some defining[s, r]
+    => ((all v, w: defining[s, r] | w.ending = Traced and v.outputs = w.outputs) => defining[s, r].outputs else none)
+    else ((all k, l: listing[s, r] | k.listed = l.listed) => listing[s, r].listed else none)
 }
 
 -- "A contribute write, refused or not, leaves its target as it was, even one that does not parse."
 assert ContributeLeavesItsTarget {
   all pre, post: State, w: Write |
-    record[pre, post, w] and w.mode = Contribute implies post.columns[w.target] = pre.columns[w.target]
+    record[pre, post, w] and w.mode = Contribute implies columns[post, w.target] = columns[pre, w.target]
 }
 check ContributeLeavesItsTarget for 4
 
--- "A replace write that is refused, that does not parse, or whose `*` leaves its output columns unknown, makes its target unknown."
+-- "whatever the order in which the files give them, the catalog says of each relation which columns it has"
+assert TwoWritesInEitherOrder {
+  all a, b, c, d, e: State, v, w: Write, r: Relation |
+    record[a, b, v] and record[b, c, w] and record[a, d, w] and record[d, e, v] implies columns[c, r] = columns[e, r]
+}
+check TwoWritesInEitherOrder for 3 but 5 State, 0 List
+
+-- "whatever the order in which the files give them, the catalog says of each relation which columns it has"
+assert AListAndAWriteInEitherOrder {
+  all a, b, c, d, e: State, l: List, w: Write, r: Relation |
+    declare[a, b, l] and record[b, c, w] and record[a, d, w] and declare[d, e, l] implies columns[c, r] = columns[e, r]
+}
+check AListAndAWriteInEitherOrder for 2 but 5 State
+
+-- "whatever the order in which the files give them, the catalog says of each relation which columns it has"
+assert TwoListsInEitherOrder {
+  all a, b, c, d, e: State, k, l: List, r: Relation |
+    declare[a, b, k] and declare[b, c, l] and declare[a, d, l] and declare[d, e, k] implies columns[c, r] = columns[e, r]
+}
+check TwoListsInEitherOrder for 3 but 5 State, 0 Write
+
+-- "One that is refused, that does not parse, or whose `*` leaves its output columns unknown, makes its target unknown."
 assert NothingStale {
   all pre, post: State, w: Write |
-    record[pre, post, w] and w.mode = Replace and w.ending != Traced implies no post.columns[w.target]
+    record[pre, post, w] and w.mode = Replace and w.ending != Traced implies no columns[post, w.target]
 }
 check NothingStale for 4
 
--- "A replace write sets its target's columns to its output columns."
-assert FoundByTheNext {
+-- "Where two replace writes, or two lists, give one relation different columns, nobody knows which ones it has."
+assert NeverOneOfTwo {
   all a, b, c: State, v, w: Write |
-    record[a, b, v] and v.mode = Replace and v.ending = Traced and record[b, c, w] and w.target != v.target
-      implies c.columns[v.target] = v.outputs
+    record[a, b, v] and record[b, c, w] and v.mode + w.mode = Replace and v.target = w.target and v.outputs != w.outputs
+      implies no columns[c, w.target]
+  all a, b, c: State, k, l: List |
+    declare[a, b, k] and declare[b, c, l] and k.relation = l.relation and k.listed != l.listed
+      and no defining[a, l.relation] implies no columns[c, l.relation]
 }
-check FoundByTheNext for 4
+check NeverOneOfTwo for 4
 
--- "After relations are declared with their columns, each write is read against the catalog as it stands just before that write"
+-- "A replace write gives its target the output columns of its query."
+assert AsItsQuerySays {
+  all pre, post: State, w: Write |
+    record[pre, post, w] and w.mode = Replace and w.ending = Traced and no defining[pre, w.target]
+      implies columns[post, w.target] = w.outputs
+}
+check AsItsQuerySays for 4
+
+-- "After relations are declared with their columns, and others are defined by writes"
 run Story {
-  some disj a, b, c, d: State, w: Write, disj v, x: Write, r: Relation |
-    no a.columns and declare[a, b, r, w] and record[b, c, v] and v.mode = Replace and v.ending = Traced
-      and v.target != r and record[c, d, x] and x.mode = Replace and x.ending = Refused and x.target = r
+  some disj a, b, c, d: State, l: List, disj v, x: Write |
+    no a.lists and no a.writes and declare[a, b, l] and record[b, c, v] and v.mode = Replace and v.ending = Traced
+      and v.target != l.relation and record[c, d, x] and x.mode = Contribute and x.target = l.relation
+      and some columns[d, l.relation] and some columns[d, v.target]
 } for 4

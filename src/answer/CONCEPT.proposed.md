@@ -16,7 +16,7 @@ unknown is not none.
 ## State
 
 - For each write: its edges, its gaps, each with its reason, and its refusal, if any. Every write has exactly one
-  answer, which depends on the write, on the catalog when the write is read, and on the dialect.
+  answer, which depends on the write, on the catalog and on the dialect.
 - For each edge: its kind, and its paths, the columns of steps through which the parent reaches the child, in order,
   each with the kind of that hop.
 - For each write: its output columns, when all are known; for a contribute write, the target's columns that it reaches.

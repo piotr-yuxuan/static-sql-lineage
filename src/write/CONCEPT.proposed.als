@@ -53,8 +53,12 @@ check OneTarget for 4
 -- The writes that have been told at one moment, while they are put in order.
 sig Telling { told: set Write }
 
--- The writes that a write must come after: those of each relation that it reads, other than its own target.
-fun needs: Write -> Write { { w, v: Write | v != w and v.target in w.reads - w.target } }
+-- The writes that a write must come after: those of each relation that it reads, other than its own target, and for a
+-- contribute write, those that define its target.
+fun needs: Write -> Write {
+  { w, v: Write | v != w and (v.target in w.reads - w.target or (definer[v, w] and w.mode = Contribute)) }
+}
+pred definer[v, w: Write] { v.mode = Replace and v.target = w.target }
 -- Two writes that read each other, through others or not.
 pred cycle[v, w: Write] { v in w.^needs and w in v.^needs }
 
@@ -77,6 +81,13 @@ assert AfterWhatItReads {
 }
 check AfterWhatItReads for 4
 
+-- "A contribute write comes after those that define its target."
+assert AfterItsDefinition {
+  all pre, post: Telling, v, w: Write |
+    ordered[pre] and tell[pre, post, w] and definer[v, w] and w.mode = Contribute implies v in post.told or cycle[v, w]
+}
+check AfterItsDefinition for 4
+
 -- "Writes that read each other are a cycle"
 assert NoneIsLeft {
   all t: Telling | some Write - t.told implies some w: Write | ready[t, w]
@@ -92,7 +103,10 @@ run Cycle {
 -- `USE` is, or it was not read.
 abstract sig Sort {}
 one sig AWrite, OfUse, Skipped, Unparsed, Dynamic extends Sort {}
-sig Statement { sort: one Sort }
+sig Statement { sort: one Sort, defines: lone Relation, fills: lone Relation }
+-- A statement that parses and fills a relation is a write, whether it defines the relation or not; one that only defines
+-- its relation is of use, as a list of columns is.
+fact Sorts { all s: Statement | s.sort not in Unparsed + Dynamic implies (s.sort = AWrite iff some s.fills) }
 -- What has been made of a script at one moment.
 sig Reading { found: set Statement, used: set Statement, unread: set Statement }
 
@@ -109,6 +123,13 @@ assert NothingInSilence {
     (s in post.found + post.unread or s.sort = OfUse) and no s & post.found & post.unread
 }
 check NothingInSilence for 4
+
+-- "A statement that puts rows into a table says where they come from, whether it also defines the table or not."
+assert FillingIsEnough {
+  all pre, post: Reading, s: Statement |
+    find[pre, post, s] and some s.fills and s.sort not in Unparsed + Dynamic implies s in post.found
+}
+check FillingIsEnough for 4
 
 -- "After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a write with an identity of its own"
 run Story {

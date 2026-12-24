@@ -17,3 +17,9 @@ says = "Only a definition is read: a statement that puts rows into a table that 
 [recommendation]
 ending = 1
 because = "Nothing is run to know it: the insert states where the rows come from, as a view does. It works today, and an old estate fills many of its tables this way."
+
+[answer]
+on = 2026-12-24
+choice = "1"
+words = "Yes, keep inserts"
+relayed = true
