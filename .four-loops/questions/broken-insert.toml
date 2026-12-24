@@ -1,20 +1,20 @@
 about = "Catalog"
 from = "claim ContributeLeavesItsTarget"
-asked = 2026-12-23
+asked = 2026-12-24
 case = """
 A script creates a table `t` with a column `a`. Further down, an `insert into t ...` has a slip in it, and cannot be
 read. After it, a view `u` selects `a` from `t`. Ada asks where `u.a` comes from.
 
-You ruled on 23 November that an insert which is refused leaves its table as it was. The page on the protocol, which an
-agent wrote that day, says of one that cannot be read that nobody knows its table any more. Today the commands do the
-first, and an answer to a request does the second."""
+You ruled on 23 November that an insert which is refused leaves its table as it was. The same day an agent wrote in
+`docs/protocol.md` that, after a statement that cannot be read, nobody knows its table any more. Today the commands do
+the first, and the answer to a request does the second."""
 
 [[ending]]
 happens = "Ada is told that `u.a` comes from `t.a`, and on another line that the insert could not be read."
 says = "A contribute write, refused or not, leaves its target as it was, even one that does not parse."
 
 [[ending]]
-happens = "Ada is told that nobody can say what `t` is after the insert, so that nobody can say where `u.a` comes from."
+happens = "Ada is told that nobody can say where `u.a` comes from, since nobody knows what `t` is after the insert, and on another line that the insert could not be read."
 says = "A write that does not parse makes its target unknown, whatever its mode."
 
 [recommendation]

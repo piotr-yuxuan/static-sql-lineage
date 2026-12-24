@@ -224,6 +224,5 @@ The concepts, each with its folder:
 - **Dialect** (`src/dialect/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
 - **Edge** (`src/edge/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
 - **Lineage** (`src/lineage/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
-- **Relation** (`src/relation/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
 - **Write** (`src/write/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
 <!-- /four-loops:page -->

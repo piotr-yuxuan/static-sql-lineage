@@ -13,7 +13,8 @@ columns, and a contribute write, refused or not, leaves its target as it was.
 
 ## State
 
-- For each relation that is known: its columns.
+- For each relation that is known: its columns; and the spelling of the relation, and of each of its columns, in the
+  declaration or the write that last made it known. An edge shows them so, however a query spells them.
 
 ## Actions
 
