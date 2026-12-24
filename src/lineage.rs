@@ -22,7 +22,7 @@ use crate::write::Write;
 /// the ids of those writes; the scripts' refused writes and what they do not read; and the
 /// catalog as the scripts' declarations give it.
 pub struct Lineage<'w> {
-    writes: Vec<&'w Scripted>,
+    writes: Vec<&'w Write>,
     refused: Vec<&'w Finding>,
     not_read: Vec<&'w Finding>,
     pub answers: Vec<Answer>,
@@ -64,18 +64,12 @@ impl<'w> Lineage<'w> {
     ) -> Lineage<'w> {
         let needed = Graph::transitive(&graph.writes, from, true);
         let (writes, declared): (Vec<_>, _) =
-            (needed.into_iter().map(|at| &graph.writes[at]).collect(), catalog.clone());
+            (needed.into_iter().map(|at| &graph.writes[at].write).collect(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
-        let asked: Vec<_> = (writes.iter())
-            .map(|scripted| {
-                let (id, target, sql) = (scripted.id.clone(), scripted.target.to_string(), scripted.text.clone());
-                (Write { id, target, sql, paths }, scripted.target.clone(), scripted.defaults.as_slice())
-            })
-            .collect();
-        let answers = catalog.answers(&asked, &Graph::dependencies(writes.iter().copied()).0, dialect);
+        let answers = catalog.answers(&writes, &Graph::dependencies(&writes).0, dialect, paths);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
-        for (scripted, answer) in writes.iter().zip(&answers) {
+        for (write, answer) in writes.iter().zip(&answers) {
             for edge in &answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
                 if at == edges.len() {
@@ -83,7 +77,7 @@ impl<'w> Lineage<'w> {
                 }
                 let (known, ids): &mut (Edge, Vec<String>) = &mut edges[at];
                 known.kind = known.kind.min(edge.kind);
-                ids.push(scripted.id.clone());
+                ids.push(write.id.clone());
             }
         }
         let (refused, not_read) = (refused.collect(), not_read.collect());
@@ -103,7 +97,7 @@ impl<'w> Lineage<'w> {
         let (write, step, column) = match from {
             Start::Step(write, step, column) => (write, step, column),
             Start::Column(from) => {
-                let output = |(write, answer): (&Scripted, &Answer)| {
+                let output = |(write, answer): (&Write, &Answer)| {
                     write.target == from.relation
                         && answer.columns.as_ref().is_some_and(|columns| columns.contains(&from.column))
                 };
@@ -197,7 +191,7 @@ impl<'w> Lineage<'w> {
             components.into_iter().filter(|members| members.len() > 1 || reaches[members[0]].contains(&members[0]));
         let cycles = cycles.map(|members| members.into_iter().map(|at| columns[at].0).collect()).collect();
         let relations: HashSet<&RelationName> = columns.iter().map(|(column, _)| &column.relation).collect();
-        let met = |(write, _): &(&Scripted, &Answer)| {
+        let met = |(write, _): &(&Write, &Answer)| {
             if upstream {
                 relations.contains(&write.target)
             } else {
@@ -223,7 +217,7 @@ impl<'w> Lineage<'w> {
 /// by the write, the step's name and the column's.
 pub enum Start<'w> {
     Column(End),
-    Step(&'w Scripted, Name, Name),
+    Step(&'w Write, Name, Name),
 }
 
 impl<'w> Start<'w> {
@@ -233,7 +227,8 @@ impl<'w> Start<'w> {
     /// not: neither, or defaults that do not read.
     pub fn read(argument: &str, writes: &'w [Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Self, String> {
         let written = argument.rsplit_once('/');
-        let written = written.and_then(|(write, named)| writes.iter().find(|known| known.id == write).zip(Some(named)));
+        let mut writes = writes.iter().map(|scripted| &scripted.write);
+        let written = written.and_then(|(write, named)| writes.find(|known| known.id == write).zip(Some(named)));
         let named = written.map_or(argument, |(_, named)| named);
         let tokens = dialect.tokens(named).unwrap_or_default();
         let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);

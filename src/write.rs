@@ -16,13 +16,13 @@ use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
 use polyglot_sql::{ColumnUseContext, LineageNode, Token, TokenType, generate, parse_one};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::answer::{Clause, Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Hop, Kind, Paths};
-use crate::relation::{Name, RelationName, names_cte, repeated};
+use crate::relation::{Name, RelationName, names_cte, repeated, unrepeated};
 use crate::workaround;
 
 mod naming;
@@ -78,16 +78,20 @@ const WRITES: [(TokenType, &[TokenType], &[TokenType], bool); 14] = [
     (TokenType::Select, &[], &[TokenType::Into], true),
 ];
 
-/// The request's form of a write: its id, its target and its SQL, a query or a statement;
-/// and whether its answer gives the paths of its edges, as a request's always does.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A write, from a request or a script: its id; its target, as the request or its statement
+/// names it; whether it replaces its target; the relations that its pieces read, as they name
+/// them, without repeats; its SQL, a query or a statement; and the defaults in force there.
+#[derive(Serialize)]
 pub struct Write {
     pub id: String,
-    pub target: String,
+    pub target: RelationName,
+    #[serde(skip)]
+    pub replaces: bool,
+    pub reads: Vec<RelationName>,
+    #[serde(skip)]
     pub sql: String,
     #[serde(skip)]
-    pub paths: bool,
+    pub defaults: Vec<Name>,
 }
 
 /// The names of a write's output columns, or, when a `*` leaves them unknown, the
@@ -267,40 +271,92 @@ pub struct Reading<'a> {
     pub pieces: Vec<(Option<Expression>, Columns)>,
 }
 
-impl Write {
-    /// The pieces that the write's statement is read into, its target as the statement
-    /// names it, and whether it replaces its target, as [`Write::read`] reads them. A
-    /// contribute statement's pieces map onto the target's columns, as `catalog` knows
-    /// them, or, the target unknown, onto those that the statement names; a piece that
-    /// would need the target's columns is left out. Refused when the statement does not
-    /// parse, is not a write that the tool reads, names another target than `target`,
-    /// which completes it as it completes the request's names, or a column that the
-    /// target lacks.
-    pub fn pieces(
+impl Reading<'_> {
+    /// The target as the statement, whose characters are `sql`, names it, completed by
+    /// `defaults`, or, for a query, `given`, a request's; refused when there is neither, or when
+    /// the statement names another relation than `given`.
+    pub fn target(
         &self,
-        target: &RelationName,
-        catalog: &Catalog,
+        given: Option<&RelationName>,
+        sql: &[char],
         dialect: Dialect,
         defaults: &[Name],
-    ) -> Result<(RelationName, bool, Vec<Piece>), Refusal> {
-        let refused = |reason, detail: String| Refusal { reason, detail };
-        let mut sql: Vec<char> = self.sql.chars().collect();
-        let tokens = dialect.tokens(&self.sql).unwrap_or_default();
+    ) -> Result<RelationName, Refusal> {
+        let found = match self.table {
+            None => given.cloned(),
+            Some(table) => {
+                RelationName::of(table, sql, dialect, defaults).filter(|found| given.is_none_or(|given| given == found))
+            }
+        };
+        let other = || given.map_or("a relation that reads".to_string(), ToString::to_string);
+        let detail = || format!("the statement does not write {}", other());
+        found.ok_or_else(|| Refusal { reason: RefusalReason::OtherTarget, detail: detail() })
+    }
+}
+
+impl Write {
+    /// The write `id` that `tree`, a statement parsed from `sql`, is, under `defaults`, and the
+    /// reach of each of its pieces, read against an empty catalog, since nothing that is kept of
+    /// a write depends on one, with its steps where `steps` says so. Its target is the one that
+    /// the statement names, which must be `given` where a request gives one, or, for a query,
+    /// `given`. Refused when the statement is not a write that the tool reads, or names
+    /// another target.
+    pub fn of(
+        id: String,
+        (tree, sql): (&Expression, &str),
+        given: Option<&RelationName>,
+        steps: bool,
+        dialect: Dialect,
+        defaults: Vec<Name>,
+    ) -> Result<(Write, Vec<Reach>), Refusal> {
+        let read = Write::read(tree, sql, dialect, 0)?;
+        let found = read.target(given, &sql.chars().collect::<Vec<_>>(), dialect, &defaults)?;
+        let target = given.cloned().unwrap_or(found);
+        // Each piece's text, as answers read it: polyglot's scopes take no table from the
+        // `Alias` that a `MERGE`'s tree holds for its target and its source.
+        let reaches: Vec<Reach> = (read.pieces.iter())
+            .filter_map(|(tree, _)| {
+                let piece = Write::text(tree.as_ref(), sql, dialect).ok()?;
+                let query = Write::query(&piece, dialect).ok()?;
+                // The statement's tree, from which steps are read, only for them.
+                let tree = tree.as_ref().filter(|_| steps).map(|tree| (sql, tree));
+                Some(Reach::of(&Sql::of(&piece, &Catalog::default(), dialect, &defaults), &query, tree))
+            })
+            .collect();
+        let reads = unrepeated(reaches.iter().flat_map(|reach| &reach.relations)).cloned().collect();
+        Ok((Write { id, target, replaces: read.replaces, reads, sql: sql.to_string(), defaults }, reaches))
+    }
+
+    /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
+    /// its comments, a view's first branch without its parentheses, and what bears on no
+    /// lineage; refused when it does not parse.
+    pub fn parsed(sql: &str, dialect: Dialect) -> Result<(Expression, String), Refusal> {
+        let tokens = dialect.tokens(sql).unwrap_or_default();
+        let mut chars: Vec<char> = sql.chars().collect();
         let (upper, depths) = (upper_words(&tokens), depths(&tokens));
         let words: Vec<&str> = upper.iter().map(String::as_str).collect();
-        workaround::uncommented(&mut sql, &tokens);
-        workaround::unparenthesised(&mut sql, &tokens, &words, &depths);
-        workaround::without_grants_and_tags(&mut sql, &tokens, &words, &depths, dialect);
-        let blanked: String = sql.iter().collect();
-        let statement = (tracing::trace_span!("parse_one").in_scope(|| parse_one(&blanked, dialect.polyglot())))
-            .map_err(|error| refused(RefusalReason::Unparsed, error.to_string()))?;
-        let known = catalog.get(target).map(|(_, columns)| columns);
-        let reading = Write::read(&statement, &blanked, dialect, known.map_or(0, <[Name]>::len))?;
-        let found = match reading.table {
-            None => target.clone(),
-            Some(table) => (RelationName::of(table, &sql, dialect, defaults).filter(|found| found == target))
-                .ok_or_else(|| refused(RefusalReason::OtherTarget, format!("the statement does not write {target}")))?,
-        };
+        workaround::uncommented(&mut chars, &tokens);
+        workaround::unparenthesised(&mut chars, &tokens, &words, &depths);
+        workaround::without_grants_and_tags(&mut chars, &tokens, &words, &depths, dialect);
+        let read = String::from_iter(chars);
+        let tree = tracing::trace_span!("parse_one").in_scope(|| parse_one(&read, dialect.polyglot()));
+        match tree {
+            Ok(tree) => Ok((tree, read)),
+            Err(error) => Err(Refusal { reason: RefusalReason::Unparsed, detail: error.to_string() }),
+        }
+    }
+
+    /// The pieces that the write's statement is read into, and its target as the statement
+    /// names it, as [`Write::read`] reads them. A contribute statement's pieces map onto the
+    /// target's columns, as `catalog` knows them, or, the target unknown, onto those that the
+    /// statement names; a piece that would need the target's columns is left out. Refused as
+    /// [`Write::of`] refuses it, or when it names a column that the target lacks.
+    pub fn pieces(&self, catalog: &Catalog, dialect: Dialect) -> Result<(RelationName, Vec<Piece>), Refusal> {
+        let (statement, text) = Write::parsed(&self.sql, dialect)?;
+        let sql: Vec<char> = text.chars().collect();
+        let known = catalog.get(&self.target).map(|(_, columns)| columns);
+        let reading = Write::read(&statement, &text, dialect, known.map_or(0, <[Name]>::len))?;
+        let found = reading.target(Some(&self.target), &sql, dialect, &self.defaults)?;
         let mut pieces = Vec::new();
         for (index, (tree, named)) in reading.pieces.into_iter().enumerate() {
             let columns = match named {
@@ -311,10 +367,10 @@ impl Write {
                 continue;
             }
             let tree = workaround::strings_aliased(tree, &statement, dialect);
-            let text = Write::text(tree.as_ref(), &blanked, dialect)?;
+            let text = Write::text(tree.as_ref(), &text, dialect)?;
             pieces.push(Piece { text, columns, own: reading.own, tree, index });
         }
-        Ok((found, reading.replaces, pieces))
+        Ok((found, pieces))
     }
 
     /// The target, the mode and the pieces of `statement`, parsed from `sql`, before their

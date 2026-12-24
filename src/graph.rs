@@ -12,6 +12,7 @@ use crate::catalog::Catalog;
 use crate::command::{Drawing, Format};
 use crate::relation::{RelationName, listing, unrepeated};
 use crate::script::{Finding, Script, Scripted};
+use crate::write::Write;
 
 /// The writes of scripts in migration order; what their reading and their order find; and
 /// the keyword of each statement skipped, in reading order.
@@ -129,7 +130,8 @@ impl Graph {
             writes.extend(script.writes);
             skipped.extend(script.skipped);
         }
-        let (depends, by_target) = Graph::dependencies(writes.iter());
+        let written: Vec<&Write> = writes.iter().map(|scripted: &Scripted| &scripted.write).collect();
+        let (depends, by_target) = Graph::dependencies(&written);
         let (component, components) = Search::components(&depends);
         // The dependencies of each component on the others, which it waits on.
         let mut waiting = vec![0; components.len()];
@@ -151,17 +153,17 @@ impl Graph {
                 }
             }
         }
-        let ids = |members: &[usize]| members.iter().map(|&at| writes[at].id.clone()).collect::<Vec<_>>();
+        let ids = |members: &[usize]| members.iter().map(|&at| written[at].id.clone()).collect::<Vec<_>>();
         let cycles = sequence.iter().map(|&at| &components[at]).filter(|members| members.len() > 1);
         findings.extend(cycles.map(|members| {
-            let targets = unrepeated(members.iter().map(|&at| &writes[at].target));
+            let targets = unrepeated(members.iter().map(|&at| &written[at].target));
             Finding::Cycle { writes: ids(members), relations: targets.cloned().collect() }
         }));
-        let replaces = by_target.values().map(|all| all.iter().copied().filter(|&at| writes[at].replaces).collect());
+        let replaces = by_target.values().map(|all| all.iter().copied().filter(|&at| written[at].replaces).collect());
         let mut twice: Vec<Vec<usize>> = replaces.filter(|replaces: &Vec<usize>| replaces.len() > 1).collect();
         twice.sort_unstable();
         findings.extend(twice.iter().map(|replaces| Finding::ReplacedTwice {
-            relation: writes[replaces[0]].target.clone(),
+            relation: written[replaces[0]].target.clone(),
             writes: ids(replaces),
         }));
         let mut slots: Vec<Option<Scripted>> = writes.into_iter().map(Some).collect();
@@ -173,15 +175,13 @@ impl Graph {
     /// The dependencies of `writes`, each by its index: a write depends on every write of
     /// each relation that it reads, other than its own target, and on the writes of its own
     /// target before it; and the writes of each relation, from which they are found.
-    pub fn dependencies<'a>(
-        writes: impl Iterator<Item = &'a Scripted> + Clone,
-    ) -> (Vec<Vec<usize>>, HashMap<&'a RelationName, Vec<usize>>) {
+    pub fn dependencies<'a>(writes: &[&'a Write]) -> (Vec<Vec<usize>>, HashMap<&'a RelationName, Vec<usize>>) {
         let mut by_target: HashMap<&RelationName, Vec<usize>> = HashMap::new();
-        for (at, write) in writes.clone().enumerate() {
+        for (at, write) in writes.iter().enumerate() {
             by_target.entry(&write.target).or_default().push(at);
         }
         let writing = |relation: &RelationName| by_target.get(relation).into_iter().flatten().copied();
-        let depends = (writes.enumerate())
+        let depends = (writes.iter().enumerate())
             .map(|(at, write)| {
                 let read = write.reads.iter().filter(|relation| **relation != write.target).flat_map(writing);
                 read.chain(writing(&write.target).take_while(|&earlier| earlier < at)).collect()
@@ -195,7 +195,7 @@ impl Graph {
     /// without; by index, in migration order. Only a set closed upstream, which
     /// holds every write that one of its writes depends on, can be answered alone.
     pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
-        let (depends, _) = Graph::dependencies(writes.iter());
+        let (depends, _) = Graph::dependencies(&writes.iter().map(|scripted| &scripted.write).collect::<Vec<_>>());
         let mut next = vec![Vec::new(); writes.len()];
         for (at, depended) in depends.into_iter().enumerate() {
             if upstream {
@@ -240,8 +240,9 @@ impl Graph {
     /// line on those queries without a target.
     pub fn lines(&self) -> Vec<String> {
         let counts = self.counts();
-        let writes = (self.writes.iter())
-            .map(|write| format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string());
+        let writes = (self.writes.iter()).map(|Scripted { write, .. }| {
+            format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
+        });
         let findings = self.findings.iter().map(ToString::to_string);
         let listed = listing(counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
         let listed = (!counts.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();

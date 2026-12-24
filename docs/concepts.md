@@ -143,7 +143,10 @@ have. A reject scenario names an answer that must not be given.
   writes; model, view, producer, definition, transformation, job.
 - home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Place`, `Step`, `Sql`.
 - operations:
-  - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, its target and its mode.
+  - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
+  - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
+  - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
+  - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, and its target as the statement names it.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::mode_by_words`: whether a statement that does not parse is a write that replaces its target or one that contributes to it, by its words outside parentheses; none where it is no write.
   - `outside_parentheses`: the kinds of a statement's tokens outside parentheses.
@@ -332,6 +335,7 @@ have. A reject scenario names an answer that must not be given.
 - home: `Answer`, `Gap`, `GapReason`, `Refusal`, `RefusalReason`, `Clause`.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
+  - `Answer::unread`: the answer to a write that is refused as it is read.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
@@ -491,12 +495,17 @@ The derived term *lineage*:
 | Term | Defined as | Home |
 |---|---|---|
 | view, materialised view, dynamic table, table made by `CREATE TABLE ... AS` | a relation with one replace write; the kind of object is a label from its statement | |
-| request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes in dependency order | `Request` |
+| request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes in dependency order | `Request`, `Asked` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
 | script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Finding` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Drawing`, `Marks` |
+
+The context term *request*:
+
+- operations:
+  - `Asked::answer`: the answer to a write as the request gives it, then what the write makes of its target.
 
 The context term *command*:
 

@@ -222,30 +222,19 @@ pub enum RefusalReason {
 }
 
 impl Answer {
-    /// The answer to `write`, whose target is `target`, against `catalog` as it stands just
-    /// before it, and whether the write replaces its target, as one that does not parse may,
-    /// unless its first words make it a contribute write.
-    pub fn of(
-        write: &Write,
-        target: &RelationName,
-        catalog: &Catalog,
-        dialect: Dialect,
-        defaults: &[Name],
-    ) -> (Answer, bool) {
+    /// The answer to `write` against `catalog` as it stands just before it, with the paths of
+    /// its edges where `paths` says so.
+    pub fn of(write: &Write, catalog: &Catalog, dialect: Dialect, paths: bool) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
-        let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults) {
+        let (found, pieces) = match write.pieces(catalog, dialect) {
             Ok(read) => read,
-            Err(refusal) => {
-                let mode = Write::mode_by_words(&dialect.tokens(&write.sql).unwrap_or_default());
-                let replaces = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(false);
-                return (answer.refused(refusal), replaces);
-            }
+            Err(refusal) => return answer.refused(refusal),
         };
         tracing::debug!(pieces = pieces.len(), "read");
-        let mut answers =
-            pieces.iter().map(|piece| Answer::of_piece(write, target, &found, piece, catalog, dialect, defaults));
-        if replaces {
-            return (answers.next().expect("a replace write is one piece"), true);
+        let target = &write.target;
+        let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, paths));
+        if write.replaces {
+            return answers.next().expect("a replace write is one piece");
         }
         // A contribute write's columns are its target's that its pieces map onto, or, the
         // target unknown, a gap for it and those that the statement names.
@@ -259,7 +248,7 @@ impl Answer {
         let (ends, gaps) = (End::of_columns(target, &columns), known.is_none().then(|| Gap::unknown(&found)));
         let gaps = gaps.into_iter().chain(lacked).collect();
         let answer = Answer { columns: known.map(|_| columns), ..answer };
-        (answer.merged(answers, &ends, gaps), false)
+        answer.merged(answers, &ends, gaps)
     }
 
     /// This answer, a contribute write's, with the edges, the gaps, the steps and the clauses
@@ -289,17 +278,16 @@ impl Answer {
         Answer { steps, edges: Edge::ordered(edges), clauses, ..self }.ended(gaps)
     }
 
-    /// The answer to `piece`, one of `write`'s, whose target is `target`, which the statement
-    /// names `found`, against `catalog`: its output columns, or its target's columns onto which
-    /// they map, its edges and its gaps, or its refusal.
+    /// The answer to `piece`, one of `write`'s, whose target the statement names `found`,
+    /// against `catalog`: its output columns, or its target's columns onto which they map, its
+    /// edges, with their paths where `paths` says so, and its gaps, or its refusal.
     pub fn of_piece(
         write: &Write,
-        target: &RelationName,
         found: &RelationName,
         piece: &Piece,
         catalog: &Catalog,
         dialect: Dialect,
-        defaults: &[Name],
+        paths: bool,
     ) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let query = match Write::query(&piece.text, dialect) {
@@ -307,7 +295,7 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
-        let sql = Sql::of(&piece.text, catalog, dialect, defaults);
+        let sql = Sql::of(&piece.text, catalog, dialect, &write.defaults);
         let reach = Reach::of(&sql, &query, tree);
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
@@ -371,8 +359,8 @@ impl Answer {
         };
         gaps.extend(workaround::wildcard_arguments(&query, &analysis, &piece.text));
         gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
-        let children = End::of_columns(target, &outputs);
-        let reach = reach.with_lineage(&piece.text, write.paths.then_some(&query), &order, &schema, dialect);
+        let children = End::of_columns(&write.target, &outputs);
+        let reach = reach.with_lineage(&piece.text, paths.then_some(&query), &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let mut uses = Vec::new();
         let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded, &mut uses);
@@ -419,6 +407,13 @@ impl Answer {
             if piece.columns.is_some() || named() { Some(place) } else { workaround::reordered(projections, output) }
         });
         (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
+    }
+
+    /// The answer to the write `id`, which is refused as it is read.
+    #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %id))]
+    pub fn unread(id: String, refusal: Refusal) -> Answer {
+        tracing::debug!(edges = 0, gaps = 0, refused = true, "answered");
+        Answer { write: id, ..Answer::default() }.refused(refusal)
     }
 
     /// This answer refused, with nothing traced.

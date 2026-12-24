@@ -7,10 +7,10 @@ use std::io::Read;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, RefusalReason};
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
-use crate::relation::{Defaults, RelationName, repeated};
+use crate::relation::{Defaults, Name, RelationName, repeated};
 use crate::write::Write;
 
 /// The number of the request's and the response's format.
@@ -20,6 +20,35 @@ pub struct Protocol(u32);
 impl Protocol {
     /// The protocols that this build reads.
     pub const READ: [Protocol; 1] = [Protocol(1)];
+}
+
+/// The request's form of a write: its id, its target and its SQL, a query or a statement.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    id: String,
+    target: String,
+    sql: String,
+}
+
+impl Asked {
+    /// The answer to this write, whose target is `target`, under `defaults`, against `catalog` as
+    /// it stands, once what the write makes of its target is recorded; one that does not parse
+    /// makes its target unknown, unless its first words make it a contribute write.
+    pub fn answer(self, target: RelationName, catalog: &mut Catalog, dialect: Dialect, defaults: &[Name]) -> Answer {
+        let write = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
+            Write::of(self.id.clone(), (&tree, &text), Some(&target), false, dialect, defaults.to_vec())
+        });
+        match write {
+            Ok((write, _)) => catalog.answer(&Write { sql: self.sql, ..write }, dialect, true),
+            Err(refusal) => {
+                let mode = Write::mode_by_words(&dialect.tokens(&self.sql).unwrap_or_default());
+                let unparsed = matches!(refusal.reason, RefusalReason::Unparsed);
+                catalog.record(target, unparsed && mode != Some(false), None);
+                Answer::unread(self.id, refusal)
+            }
+        }
+    }
 }
 
 /// One request, as it is given.
@@ -32,7 +61,7 @@ pub struct Request {
     defaults: Defaults,
     #[serde(default)]
     catalog: Vec<Declared>,
-    writes: Vec<Write>,
+    writes: Vec<Asked>,
 }
 
 /// One answer per write of the request, in its order.
@@ -74,7 +103,7 @@ impl Request {
             return Err(format!("two writes have the id {id:?}"));
         }
         let answers = (self.writes.into_iter().zip(targets))
-            .map(|(write, target)| catalog.answer(&Write { paths: true, ..write }, target, dialect, &defaults))
+            .map(|(asked, target)| asked.answer(target, &mut catalog, dialect, &defaults))
             .collect();
         Ok(Response { protocol: self.protocol, answers })
     }

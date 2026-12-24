@@ -234,7 +234,7 @@ impl<'a> Drawing<'a> {
     pub fn of_graph(graph: &'a Graph) -> Drawing<'a> {
         let mut drawing = Drawing::default();
         for (at, line) in graph.lines().into_iter().enumerate() {
-            match graph.writes.get(at).filter(|write| !write.reads.is_empty()) {
+            match graph.writes.get(at).map(|scripted| &scripted.write).filter(|write| !write.reads.is_empty()) {
                 Some(write) => {
                     // The plain arrow, the last of `Marks`'s.
                     for read in &write.reads {
@@ -493,7 +493,7 @@ impl Command {
     /// spell them, else as it names them. A graph knows no columns, so a replace write makes
     /// its target known whatever its answer would be.
     pub fn graph(&self, mut graph: Graph, mut catalog: Catalog) -> String {
-        for write in &mut graph.writes {
+        for Scripted { write, .. } in &mut graph.writes {
             for read in &mut write.reads {
                 if let Some((known, _)) = catalog.get(read) {
                     *read = known.clone();
@@ -517,7 +517,7 @@ impl Command {
             Start::Step(write, ..) => &write.target,
         };
         let started = (0..graph.writes.len()).filter(|&at| {
-            let write = &graph.writes[at];
+            let write = &graph.writes[at].write;
             write.target == *relation || !upstream && write.reads.contains(relation)
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
@@ -532,18 +532,18 @@ impl Command {
     /// clauses, with where it ends and what it reads where the answer lists it, as
     /// [`Command::in_file`] places them. Why not: [`Command::no_write`].
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
-        let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
+        let Some(at) = graph.writes.iter().position(|scripted| scripted.write.id == argument) else {
             return Err(Command::no_write(graph, argument));
         };
         let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
-        let write = &graph.writes[at];
+        let (scripted, write) = (&graph.writes[at], &graph.writes[at].write);
         let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
-        let (answer, clauses) = Command::in_file(write, answer);
+        let (answer, clauses) = Command::in_file(scripted, answer);
         let mode = if write.replaces { "replace" } else { "contribute" };
         if self.format == Format::Json {
             let clauses = clauses.iter().map(|clause| json!({"keyword": clause.keyword, "place": clause.place}));
             let clauses: Vec<_> = clauses.collect();
-            let (id, target, place) = (&write.id, &write.target, write.place.to_string());
+            let (id, target, place) = (&write.id, &write.target, scripted.place.to_string());
             let value = json!({
                 "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
             });
@@ -553,7 +553,7 @@ impl Command {
             format!("id: {}", write.id),
             format!("target: {}", write.target),
             format!("mode: {mode}"),
-            format!("place: {}", write.place),
+            format!("place: {}", scripted.place),
             answer.to_string(),
         ];
         let expressions = answer.expressions.iter().flatten().zip(answer.columns.iter().flatten());
@@ -566,21 +566,21 @@ impl Command {
         Ok((lines.collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
     }
 
-    /// `answer`, `write`'s, with each place in the script's file, its steps', its clauses' and
-    /// its expressions'; and the clauses of `write`'s location part, each with what it reads
+    /// `answer`, `scripted`'s, with each place in the script's file, its steps', its clauses' and
+    /// its expressions'; and the clauses of `scripted`'s location part, each with what it reads
     /// where the answer lists it.
-    pub fn in_file(write: &Scripted, mut answer: Answer) -> (Answer, Vec<Clause>) {
+    pub fn in_file(scripted: &Scripted, mut answer: Answer) -> (Answer, Vec<Clause>) {
         for step in &mut answer.steps {
-            step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
+            step.place = scripted.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
         }
-        let mut clauses = write.clauses.clone();
+        let mut clauses = scripted.clauses.clone();
         for clause in &mut clauses {
             if let Some(listed) = answer.clauses.iter_mut().find(|listed| listed.first == clause.first) {
                 (listed.place, listed.end, clause.reads) =
                     (clause.place.clone(), clause.end.clone(), listed.reads.clone());
             }
         }
-        answer.expressions = answer.expressions.and(write.expressions.clone());
+        answer.expressions = answer.expressions.and(scripted.expressions.clone());
         (answer, clauses)
     }
 

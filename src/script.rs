@@ -10,11 +10,10 @@ use polyglot_sql::{Token, TokenType, parse_one};
 use serde::Serialize;
 
 use crate::answer::Clause;
-use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::relation::{Defaults, Name, RelationName, listing, one_line, unrepeated};
+use crate::relation::{Defaults, Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Place, Reach, Sql, Write, depths, nesting, outside_parentheses, upper_words, word};
+use crate::write::{Place, Write, depths, nesting, outside_parentheses, upper_words, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -26,24 +25,15 @@ const CUTS: &str = "ALTER BACKUP BEGIN BREAK BULK CHECKPOINT CLOSE COMMIT CONTIN
 /// What a T-SQL batch creates or alters when it is one statement: a view or a routine.
 const ROUTINES: [TokenType; 4] = [TokenType::View, TokenType::Procedure, TokenType::Function, TokenType::Trigger];
 
-/// A write found in a script: its id, the place of its first token in its file; its
-/// target, as its statement names it; whether it replaces its target; the relations that
-/// its pieces read, as they name them, without repeats; for its answer, its statement's text
-/// and the defaults in force there; and its place, with its location part as
-/// [`Write::location`] gives it, each place in the file: its clauses and where its output
-/// columns' expressions start and end; and, where its script reads steps, the place in the
-/// file of each step of its pieces, by its offset in the statement.
+/// A write found in a script, its id its place, that of its first token, in its file; that
+/// place, with its location part as [`Write::location`] gives it, each place in the file: its
+/// clauses and where its output columns' expressions start and end; and, where its script
+/// reads steps, the place in the file of each step of its pieces, by its offset in the
+/// statement.
 #[derive(Serialize)]
 pub struct Scripted {
-    pub id: String,
-    pub target: RelationName,
-    #[serde(skip)]
-    pub replaces: bool,
-    pub reads: Vec<RelationName>,
-    #[serde(skip)]
-    pub text: String,
-    #[serde(skip)]
-    pub defaults: Vec<Name>,
+    #[serde(flatten)]
+    pub write: Write,
     #[serde(skip)]
     pub place: Place,
     #[serde(skip)]
@@ -306,28 +296,13 @@ impl Script {
         let id = format!("{}:{place}", self.path);
         let sql: Vec<char> = text.chars().collect();
         let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
-        let read = Write::read(&tree, text, dialect, 0).ok();
-        let target = read.as_ref().and_then(|read| RelationName::of(read.table?, &sql, dialect, &defaults));
-        if let (Some(read), Some(target)) = (read, target) {
-            // Each piece's text, as answers read it: polyglot's scopes take no table from the
-            // `Alias` that a `MERGE`'s tree holds for its target and its source.
-            let reaches: Vec<Reach> = (read.pieces.iter())
-                .filter_map(|(tree, _)| {
-                    let piece = Write::text(tree.as_ref(), text, dialect).ok()?;
-                    let query = Write::query(&piece, dialect).ok()?;
-                    // The statement's tree, from which steps are read, only for them.
-                    let tree = tree.as_ref().filter(|_| self.steps).map(|tree| (text, tree));
-                    Some(Reach::of(&Sql::of(&piece, &Catalog::default(), dialect, &defaults), &query, tree))
-                })
-                .collect();
-            let reads = unrepeated(reaches.iter().flat_map(|reach| &reach.relations)).cloned().collect();
+        let read = Write::of(id.clone(), (&tree, text), None, self.steps, dialect, defaults.clone());
+        if let Ok((write, reaches)) = read {
             let steps =
                 (reaches.iter().filter(|_| self.steps)).flat_map(|reach| reach.steps.iter().filter_map(|step| step.at));
-            let steps = steps.map(|offset| (offset, at(offset).to_string()));
+            let steps = steps.map(|offset| (offset, at(offset).to_string())).collect();
             let (clauses, expressions) = Write::location(text, dialect, &tree, at);
-            let (text, replaces, steps) = (text.to_string(), read.replaces, steps.collect());
-            let write = Scripted { id, target, replaces, reads, text, defaults, place, clauses, expressions, steps };
-            self.writes.push(write);
+            self.writes.push(Scripted { write, place, clauses, expressions, steps });
             return;
         }
         // Dynamic SQL: `EXEC` of a string or a variable, or of `sp_executesql`, bare or under
