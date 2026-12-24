@@ -339,7 +339,7 @@ impl Write {
         let (upper, depths) = (upper_words(&tokens), depths(&tokens));
         let words: Vec<&str> = upper.iter().map(String::as_str).collect();
         workaround::uncommented(&mut chars, &tokens);
-        workaround::unparenthesised(&mut chars, &tokens, &words, &depths);
+        workaround::unparenthesized(&mut chars, &tokens, &words, &depths);
         workaround::without_grants_and_tags(&mut chars, &tokens, &words, &depths, dialect);
         let read = String::from_iter(chars);
         let tree = tracing::trace_span!("parse_one").in_scope(|| parse_one(&read, dialect.polyglot()));
@@ -525,7 +525,7 @@ impl Write {
         text.map_err(|error| Refusal { reason: RefusalReason::Unparsed, detail: error.to_string() })
     }
 
-    /// The query that `sql` holds, the outermost one when it is parenthesised, as the
+    /// The query that `sql` holds, the outermost one when it is parenthesized, as the
     /// engine reads it; refused when it is not one statement, or not a query.
     pub fn query(sql: &str, dialect: Dialect) -> Result<Expression, Refusal> {
         let parsed = (tracing::trace_span!("parse_one").in_scope(|| parse_one(sql, dialect.polyglot())))

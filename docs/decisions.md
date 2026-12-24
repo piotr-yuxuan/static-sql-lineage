@@ -86,7 +86,7 @@ Taken with plan 007 under the owner's standing word, for the owner to see:
 
 - R14. T-SQL's names compare as SQL Server's default collation compares them, ignoring
   case, whether bare, bracketed or double-quoted: `[dbo].[Customer]` and
-  `dbo.customer` name one relation. A database with another collation is not modelled.
+  `dbo.customer` name one relation. A database with another collation is not modeled.
 
 Taken with plan 008 under the owner's standing word, for the owner to see: a database
 given without a schema, by `--database` or by `USE`, takes the dialect's usual schema,
@@ -115,7 +115,7 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
   with status 2, and `protocol.md` is amended for it; a refused request and a
   command that cannot run keep one line. `completions` is visible.
 - R19. Logging: off by default, on with `-v`; both `STATIC_SQL_LINEAGE_LOG` and
-  `RUST_LOG` are honoured.
+  `RUST_LOG` are honored.
 - R20. Formats: OpenLineage among them, and a `lineage` command. OpenLineage's
   namespace is an option, `--namespace <uri>`, by default
   `static-sql-lineage://<dialect>`.
@@ -173,7 +173,7 @@ by concept:
 Ruled by the owner on 2026-12-01, during the chain of that day:
 
 - R28. Complexity: a one-caller method on a type of a derived or context term is
-  allowed when it holds new behaviour, is at 10 or below, is named in its concept's
+  allowed when it holds new behavior, is at 10 or below, is named in its concept's
   operations, and the function that would otherwise hold it would exceed 10.
 
 Ruled by the owner on 2026-12-24:
@@ -259,13 +259,13 @@ What waits, why, and what would bring it back. Deferred is not out of scope: eac
 returns through a plan that the owner approves, when needed.
 
 - Routines and the bodies of functions, formerly step 5 of "Widening": the facts that
-  `concepts.md` lists as not yet modelled. Q2 and Q6 stay open, parked until routines
+  `concepts.md` lists as not yet modeled. Q2 and Q6 stay open, parked until routines
   return, and R2's probe still comes first. They would serve U2.
 - BigQuery: one quoted identifier holds three parts, whose parts compare case
   differently. It needs a ruling under R11 and the Relation entry of `concepts.md`.
 - ClickHouse: its names have two levels, a database and a table, and
   `CREATE MATERIALIZED VIEW ... TO` adds rows to another relation, a contribute write
-  where the Write entry of `concepts.md` calls a materialised view a replace write.
+  where the Write entry of `concepts.md` calls a materialized view a replace write.
 
 ## Out of scope
 

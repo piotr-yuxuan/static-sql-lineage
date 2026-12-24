@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::dialect::Dialect;
 
 /// One identifier as SQL text under the dialect: its spelling, its text unquoted, and
-/// its form normalised by the dialect's rules, on which equality is.
+/// its form normalized by the dialect's rules, on which equality is.
 #[derive(Clone, Debug)]
 pub struct Name {
     spelling: String,
     text: String,
-    normalised: String,
+    normalized: String,
 }
 
 impl Name {
@@ -45,7 +45,7 @@ impl Name {
         Some(Name {
             spelling,
             text: identifier.name.clone(),
-            normalised: normalize_identifier(identifier.clone(), dialect.strategy()).name,
+            normalized: normalize_identifier(identifier.clone(), dialect.strategy()).name,
         })
     }
 
@@ -123,13 +123,13 @@ impl Name {
         Name::of(one, sql, dialect).is_some_and(|one| Name::of(other, sql, dialect) == Some(one))
     }
 
-    /// The normalised form, quoted, so that the engine keeps it as it is.
+    /// The normalized form, quoted, so that the engine keeps it as it is.
     pub fn quoted(&self) -> String {
-        format!("\"{}\"", self.normalised.replace('"', "\"\""))
+        format!("\"{}\"", self.normalized.replace('"', "\"\""))
     }
 }
 
-/// Equality and hashing of `$type` on its field `$key`, and its display and serialisation
+/// Equality and hashing of `$type` on its field `$key`, and its display and serialization
 /// as its spelling.
 macro_rules! spelled {
     ($type:ident, $key:ident) => {
@@ -161,7 +161,7 @@ macro_rules! spelled {
     };
 }
 
-spelled!(Name, normalised);
+spelled!(Name, normalized);
 
 /// The name of a relation, of one to three parts: its spelling, its parts as written,
 /// and its parts completed by the request's defaults, on which equality is.

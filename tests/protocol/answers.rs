@@ -219,7 +219,7 @@ cases! {
     };
     // SQL Server reads `'<name>' = <expression>` in a select list, and `N'<name>'` of the same text,
     // as an alias of the string's text (its deprecated features: "String literals as column aliases"),
-    // its column spelt as T-SQL quotes an identifier (`docs/differences.md`), and a string compared in
+    // its column spelled as T-SQL quotes an identifier (`docs/differences.md`), and a string compared in
     // a `WHERE` as a comparison.
     tsql_a_string_before_its_expression_is_a_name: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, 'Total' = a, N'it''s' = a + 1 from s where 'x' = k", &[
@@ -231,7 +231,7 @@ cases! {
     tsql_a_string_alias_in_a_cte_under_a_star: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
     // SQL Server's select list names the column of `a as '2010'` and `a '2011'` by the string's
-    // text, spelt as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
+    // text, spelled as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
     // (`docs/differences.md`).
     tsql_a_string_after_its_expression_is_a_name: for sql in
         ["select k, a as '2010', a '2011' from s", "select k, a as '2010', a '2011' into t from s"]
@@ -457,7 +457,7 @@ cases! {
         // A derived table in two pairs of parentheses has no place: no clause reads its uses (docs/differences.md).
         clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["1:8 1:8"]);
     };
-    clauses_of_parenthesised_queries: {
+    clauses_of_parenthesized_queries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
         clauses_and_expressions("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
         clauses_and_expressions("snowflake", catalog, "(select a from s where b > 0)", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
@@ -519,7 +519,7 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
         let first = "create view t as (select a from s where b > 0) union select b as a from u";
         clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);
-        // A name spelt as a clause's word cuts the select list (docs/differences.md).
+        // A name spelled as a clause's word cuts the select list (docs/differences.md).
         clauses_and_expressions("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
         clauses_and_expressions("snowflake", catalog, "select a, a from s", &["-"]);
         clauses_and_expressions("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["-"]);

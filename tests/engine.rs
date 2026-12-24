@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The engine's suite: a row per fault of polyglot-sql that bears on the answers, filed or
 //! not, each named after its issue where it has one and calling the engine, never the
-//! binary. A row's expectation is a behaviour: one that its issue states, or that SQL's or
+//! binary. A row's expectation is a behavior: one that its issue states, or that SQL's or
 //! the dialect's documented rule gives, cited in its comment, or a place or a spelling that
 //! the SQL text shows; never the engine's output. A fault for which none can be stated has
 //! no row. A row is ignored while the engine of our build fails it, its reason saying where
@@ -411,8 +411,8 @@ cases! {
     };
     // A query in parentheses is a query (SQL's <query primary>): a view over
     // `(select ...) union all (select ...)` is one over the union.
-    #[ignore = "src/workaround.rs unparenthesised; nowhere yet, for a branch with its own ORDER BY, LIMIT or WITH"]
-    parenthesised_first_branch: for dialect in ALL {
+    #[ignore = "src/workaround.rs unparenthesized; nowhere yet, for a branch with its own ORDER BY, LIMIT or WITH"]
+    parenthesized_first_branch: for dialect in ALL {
         let union = "(select k from s.t) union all (select k from s.u)";
         for query in [union.to_string(), format!("(\n{union}\n)")] {
             let sql = format!("create view v as {query}");
@@ -672,8 +672,8 @@ cases! {
     // SQL Server's default collation compares names ignoring case, delimited or not.
     #[ignore = "src/workaround.rs tsql_strategy"]
     tsql_ignores_case: {
-        let normalised = |name: Identifier| normalize_identifier(name, get_normalization_strategy(Some(TSQL))).name;
-        assert_eq!(normalised(Identifier::quoted("A")), normalised(Identifier::new("a")));
+        let normalized = |name: Identifier| normalize_identifier(name, get_normalization_strategy(Some(TSQL))).name;
+        assert_eq!(normalized(Identifier::quoted("A")), normalized(Identifier::new("a")));
     };
     // The derived table of `select x from (select a as x from s.t) d` stands at its `SELECT`,
     // 1:16, the offset 15.
@@ -858,7 +858,7 @@ cases! {
     // Queries*), whose ORDER BY then decides which rows the LIMIT keeps: a use of the column that
     // it orders by, as without the parentheses. Not filed.
     #[ignore = "nowhere yet: no rows edge from its ORDER BY (docs/differences.md)"]
-    order_of_a_parenthesised_query: {
+    order_of_a_parenthesized_query: {
         let found = analysis(PostgreSQL, &[("s.t", &["a", "c"])], "(select a, c from s.t) order by c limit 3");
         assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::Order), "{:?}", uses(&found));
     };
@@ -866,7 +866,7 @@ cases! {
     // Queries*), and its clauses read the columns of its own FROM: `b` and `c` are those of `s.t`,
     // as they are without that ORDER BY. Not filed.
     #[ignore = "nowhere yet: an unresolved_reference gap (docs/differences.md)"]
-    order_of_a_parenthesised_branch: {
+    order_of_a_parenthesized_branch: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a", "b", "c"]), ("s.u", &["a"])];
         let sql = "(select a from s.t where b > 0 order by c) union all select a from s.u";
         let found = analysis(PostgreSQL, tables, sql);
@@ -877,5 +877,5 @@ cases! {
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.
     #[ignore = "nowhere yet: an unknown_relation gap (docs/differences.md)"]
-    ctes_before_a_parenthesised_query_with_a_tail: assert_eq!(upstream(&analysis(PostgreSQL, &[("s.t", &["a", "b"])], "with c as (select a, b from s.t) (select a from c where b > 0) offset 1"), 0), ["s.t.a"]);
+    ctes_before_a_parenthesized_query_with_a_tail: assert_eq!(upstream(&analysis(PostgreSQL, &[("s.t", &["a", "b"])], "with c as (select a, b from s.t) (select a from c where b > 0) offset 1"), 0), ["s.t.a"]);
 }

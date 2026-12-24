@@ -111,7 +111,7 @@ cases! {
     // Comments bear on nothing, `/*+ ... */` in an expression and a line before `s.*` too: the
     // writes are read and none refused.
     tsql_comments_in_a_script_bear_on_nothing: prints("graph-26-comments");
-    // Snowflake's `COPY GRANTS` and tags bear on no lineage: the writes, a parenthesised
+    // Snowflake's `COPY GRANTS` and tags bear on no lineage: the writes, a parenthesized
     // branch's too, are read and none refused.
     snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing: prints("graph-snowflake-06-clauses");
     // A refused write is reported with its place, and SQL Server's `INSERT` without `INTO`,
@@ -383,7 +383,7 @@ fn graph_counts_skipped_statements_by_their_keywords() {
     // statement skipped.
     let keywords = "- 1, ALTER TABLE 1, CREATE INDEX 1, CREATE PROCEDURE 1, DBO 1, DROP TABLE 1, IF 1, PRINT 1, SELECT 1, SET 1, WITH 1";
     assert_eq!(tsql(&[SKIPPED[0]])[0], format!("skipped: 11 ({keywords})"));
-    // A parenthesised union is a `SELECT`; `CREATE OR REPLACE FUNCTION`, a `CREATE FUNCTION`.
+    // A parenthesized union is a `SELECT`; `CREATE OR REPLACE FUNCTION`, a `CREATE FUNCTION`.
     let snowflake = |format: &str| lines(&["graph", "--dialect", "snowflake", "--format", format, SKIPPED[1]]);
     let counts =
         [("ALTER TABLE", 1), ("CREATE FUNCTION", 1), ("DROP TABLE", 1), ("GRANT", 1), ("SELECT", 2), ("WITH", 1)];
@@ -1180,7 +1180,7 @@ fn drawings_show_every_line() {
     // D2: each edge of a walk's text, and each relation that a write of `graph` reads, is an
     // arrow; each other line of the text is a note that holds it as the text prints it, in the
     // text's order, a line break in a name included. D4: an edge's arrow is marked by its kind,
-    // in Mermaid and in DOT, and `graph`'s is plain, labelled with its write's id.
+    // in Mermaid and in DOT, and `graph`'s is plain, labeled with its write's id.
     let odd = scratch("every-line.sql", ODD);
     let cases: [&[&str]; 8] = [
         &["graph", "--dialect", "duckdb", "examples/tpch"],

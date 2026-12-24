@@ -214,7 +214,7 @@ pub struct Drawing<'a> {
 
 impl<'a> Drawing<'a> {
     /// The drawing of `walk`'s text: each edge an arrow from its parent's node to its child's,
-    /// labelled with its kind and marked by it, each other line a note.
+    /// labeled with its kind and marked by it, each other line a note.
     pub fn of_walk(walk: &'a Walk<'_>) -> Drawing<'a> {
         let mut drawing = Drawing::default();
         for (at, line) in walk.lines().into_iter().enumerate() {
@@ -231,7 +231,7 @@ impl<'a> Drawing<'a> {
     }
 
     /// The drawing of `graph`'s text: each write that reads relations a plain arrow from each
-    /// relation that it reads to its target, labelled with its id, each other line a note.
+    /// relation that it reads to its target, labeled with its id, each other line a note.
     pub fn of_graph(graph: &'a Graph) -> Drawing<'a> {
         let mut drawing = Drawing::default();
         for (at, line) in graph.lines().into_iter().enumerate() {
@@ -249,8 +249,8 @@ impl<'a> Drawing<'a> {
     }
 
     /// The index of the node of a relation's column, or of a relation, added at its first
-    /// appearance and labelled as then met: a column's in its relation's cluster, which its
-    /// relation's first column adds, labelled as then met; a relation's in no cluster.
+    /// appearance and labeled as then met: a column's in its relation's cluster, which its
+    /// relation's first column adds, labeled as then met; a relation's in no cluster.
     pub fn node(&mut self, (relation, column): (&'a RelationName, Option<&'a Name>)) -> usize {
         let at = *self.found.entry((relation, column)).or_insert(self.nodes.len());
         if at < self.nodes.len() {
@@ -282,7 +282,7 @@ impl<'a> Drawing<'a> {
         self.notes.push(line);
     }
 
-    /// The drawing spelt with `marks`, as `docs/protocol.md` orders it: the header; each
+    /// The drawing spelled with `marks`, as `docs/protocol.md` orders it: the header; each
     /// cluster with its nodes; the nodes in no cluster; the arrows; the notes; the footer.
     pub fn printed(&self, marks: &Marks) -> String {
         // `template` with `{id}` the number of the item at `at`, from 1, then `{label}`

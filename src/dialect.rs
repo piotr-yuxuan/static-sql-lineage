@@ -103,7 +103,7 @@ impl Dialect {
         self.rules().schema
     }
 
-    /// The rule by which a name is normalised: polyglot-sql's rule for the dialect, but
+    /// The rule by which a name is normalized: polyglot-sql's rule for the dialect, but
     /// T-SQL's, which [`workaround::tsql_strategy`] gives.
     pub fn strategy(self) -> NormalizationStrategy {
         workaround::tsql_strategy(self).unwrap_or_else(|| get_normalization_strategy(Some(self.polyglot())))

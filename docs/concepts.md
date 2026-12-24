@@ -46,15 +46,15 @@ have. A reject scenario names an answer that must not be given.
 
 - tier: kernel
 - means: a named set of rows with named columns that SQL names, because a query reads
-  it or a write puts rows into it. Tables, views, materialised views, temporary tables
+  it or a write puts rows into it. Tables, views, materialized views, temporary tables
   and table variables are relations.
 - identity: its name, as SQL text read under the request's dialect, completed by the
-  request's default database and schema where it names fewer parts, then normalised by
-  that dialect's rules for quoting and case. Two spellings that normalise alike name
+  request's default database and schema where it names fewer parts, then normalized by
+  that dialect's rules for quoting and case. Two spellings that normalize alike name
   one relation, and an edge spells a relation, and each of its columns, as the catalog
   or the write that made it known does.
 - part, column: a named column of a relation. Its name is SQL text, read and
-  normalised as a part of a relation's name is. A column that a write defines is named
+  normalized as a part of a relation's name is. A column that a write defines is named
   as the write's query writes it, quoted where it was quoted.
 - not: a CTE, a derived table or a subquery, which exist inside one write and are
   steps between the ends of an edge, never an end. Not a dbt node: which node a
@@ -318,7 +318,7 @@ have. A reject scenario names an answer that must not be given.
   the write reaches.
 - part, clauses: for each clause of the write, as its location part places it, that
   holds a use from which the Edge entry gives `rows`, whatever kind its pair of columns
-  keeps, the columns of relations that the clause reads, spelt as an edge's parents are.
+  keeps, the columns of relations that the clause reads, spelled as an edge's parents are.
   A use is held by the clause whose text holds it: an `IN`, `EXISTS`, `ANY` or `ALL` by
   the clause around it, its subquery's columns among those that this clause reads;
   `DISTINCT` by its `SELECT`; a join's condition by its `ON` or `USING`, a natural
@@ -451,9 +451,9 @@ have. A reject scenario names an answer that must not be given.
 - means: the grammar, and the rules for quoting and case, under which every name and
   every write of one request is read. One per request, and one of the build's. T-SQL's
   rule for case is that of SQL Server's default collation: a name ignores case, whether
-  it is delimited or not; a database with another collation is not modelled. Redshift's,
+  it is delimited or not; a database with another collation is not modeled. Redshift's,
   with `enable_case_sensitive_identifier` off as by default, and Databricks's are as
-  T-SQL's; a Redshift database with that setting on is not modelled. PostgreSQL's
+  T-SQL's; a Redshift database with that setting on is not modeled. PostgreSQL's
   lowers a name unless it is quoted, and a quoted name is exact.
 - not: the engine that parses it, polyglot-sql, which can be replaced behind the
   protocol. Not the warehouse product.
@@ -466,7 +466,7 @@ have. A reject scenario names an answer that must not be given.
   - `Dialect::polyglot`: the dialect as polyglot-sql names it.
   - `Dialect::tokens`: polyglot-sql's tokens of a text under the dialect.
   - `Dialect::scope`: polyglot-sql's root scope of a query, built under the dialect.
-  - `Dialect::strategy`: the rule by which the dialect normalises a name for comparison.
+  - `Dialect::strategy`: the rule by which the dialect normalizes a name for comparison.
   - `Dialect::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
   - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.
@@ -534,7 +534,7 @@ The derived term *lineage*:
 
 | Term | Defined as | Home |
 |---|---|---|
-| view, materialised view, dynamic table, table made by `CREATE TABLE ... AS` | a relation with one replace write; the kind of object is a label from its statement | |
+| view, materialized view, dynamic table, table made by `CREATE TABLE ... AS` | a relation with one replace write; the kind of object is a label from its statement | |
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
@@ -561,11 +561,11 @@ The context term *command*:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
   - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
   - `Drawing::of_walk`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
-  - `Drawing::of_graph`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labelled with its id, each other line a note.
+  - `Drawing::of_graph`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labeled with its id, each other line a note.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
   - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
-  - `Drawing::printed`: a drawing spelt with a format's marks, in the order and the numbering of `docs/protocol.md`.
+  - `Drawing::printed`: a drawing spelled with a format's marks, in the order and the numbering of `docs/protocol.md`.
   - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
   - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
@@ -583,7 +583,7 @@ why. Only the owner adds a line, through a plan.
 - `filters` and `workaround::filtering_kind`: both know that the second branch of an
   `INTERSECT` or `EXCEPT` decides rows, but read two structures of the engine, the scope
   path and the lineage's `set_branch`.
-- `Walk::printed` and the serialisation of `Gap` and `Finding`: a walk lists a gap with
+- `Walk::printed` and the serialization of `Gap` and `Finding`: a walk lists a gap with
   its write and without its detail, and a refusal or a finding not read by its place and
   detail, as `docs/protocol.md` gives.
 - The `refused:` lines of `Walk::printed`, `Answer::fmt` and `Finding::fmt`: a met
@@ -593,7 +593,7 @@ why. Only the owner adds a line, through a plan.
   other, and writes that depend on each other.
 - `CUTS` in `src/script.rs`, `WRITES` and `CLAUSES` in `src/write.rs`, and `HELD` in
   `src/workaround.rs`: where a T-SQL window may end, whether a refused statement was a
-  write, where a clause starts, and whether a parenthesised branch of a set operation
+  write, where a clause starts, and whether a parenthesized branch of a set operation
   means the same without its parentheses.
 - The column lists of `Write::read` and of a declaration in `Script::parsed`: one field
   of the engine, two facts, a write's renamed outputs and a relation's columns.
@@ -610,14 +610,14 @@ why. Only the owner adds a line, through a plan.
   each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
   field they test.
-- The edges of `Walk::printed`'s JSON and the serialisation of `Edge`: the walk names an
+- The edges of `Walk::printed`'s JSON and the serialization of `Edge`: the walk names an
   edge's three fields beside its writes and depth, a line shorter than the edge
-  serialised with two fields set.
+  serialized with two fields set.
 - The matches of `named`, `with` and `Reach::of` on a query's kinds: polyglot-sql's
   `Union`, `Intersect` and `Except` are three types, and each match reads another field
   beside the `WITH`: the left branch, the limit, the `WITH` to set.
 - The patterns of a query in `Write::read` and `Write::query`: one pattern each, where a
-  shared test would add a guard to each; the statement's takes a parenthesised query
+  shared test would add a guard to each; the statement's takes a parenthesized query
   whole.
 - `Name::reported_as` and `RelationName::reported_as`: one rule over each type's text as
   written, a line each, where a function that both call would add three.
@@ -645,7 +645,7 @@ why. Only the owner adds a line, through a plan.
   status of 2 and nothing on standard output, but the first a refusal's one line and the
   second clap's usage error of several; one function would need a flag.
 
-## Not yet modelled
+## Not yet modeled
 
 Each needs a fact that the kernel lacks, and joins it, or becomes a derived term,
 through the plan for routines (`decisions.md`, Q2 and Q6):

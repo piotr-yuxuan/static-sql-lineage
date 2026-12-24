@@ -38,7 +38,7 @@ cases! {
     // A view's first branch in parentheses is read, after `AS` as after dbt's `(`; one that
     // holds its own `LIMIT`, `ORDER BY`, `WITH` or set operation stays refused, as
     // `docs/differences.md` says, since without its parentheses it would mean another query.
-    a_view_whose_first_branch_is_parenthesised_is_read: {
+    a_view_whose_first_branch_is_parenthesized_is_read: {
         let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
         let union = "(select k, x from s) union all (select k, z from u)";
         for query in [union.to_string(), format!("(\n  {union}\n)")] {

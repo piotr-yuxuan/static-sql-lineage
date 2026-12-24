@@ -110,7 +110,7 @@ One JSON object, of which every object refuses a field that it does not name:
 - `writes`: required, in any order; each an `id`, which its answer echoes; a
   `target`, a bare name, which may be in the catalog; and its `sql`, one query whose
   rows the target becomes, or one statement that writes the target: a replace
-  statement, `CREATE VIEW`, `ALTER VIEW ... AS`, `CREATE TABLE ... AS`, a materialised
+  statement, `CREATE VIEW`, `ALTER VIEW ... AS`, `CREATE TABLE ... AS`, a materialized
   view or a dynamic table, or `SELECT ... INTO`, whose query's rows the target becomes;
   or a contribute statement, `INSERT ... SELECT`, `UPDATE`, `DELETE` or `MERGE`, which
   adds rows to the target, changes or removes them, and leaves its columns as they are.
@@ -118,7 +118,7 @@ One JSON object, of which every object refuses a field that it does not name:
   which changes nothing else: *What the catalog knows* says which write tells another
   one what.
 
-Every name is SQL text, read under the dialect and normalised by its rules for quoting
+Every name is SQL text, read under the dialect and normalized by its rules for quoting
 and case: in Snowflake, `orders` and `"ORDERS"` name one relation, and `"Orders"`
 another; in T-SQL, which compares names as SQL Server's default collation does,
 ignoring case whether they are delimited or not, `orders`, `[Orders]` and `"ORDERS"`
@@ -203,7 +203,7 @@ response to the request above:
   out, as is T-SQL's `x =` before it; for a traced answer to a replace write, else `null`;
   `null` too where one is not placed, as `docs/differences.md` lists, such as a select list
   with an item that starts with `*` or has one third or last, with `DISTINCT ON`, or with a
-  name spelt as a word that opens a clause, and a query whose first branch is in
+  name spelled as a word that opens a clause, and a query whose first branch is in
   parentheses.
 - `steps`: the CTEs, derived tables, subqueries and branches of set operations of the
   write's query, in the order of their places, those without one last; each a `kind`,
@@ -386,7 +386,7 @@ order, and are a finding, `cycle`, with the relations that they write. A relatio
 more than one replace write is a finding, `replaced_twice`.
 
 The text, by default: one line per write, in migration order, its id, its target as its
-statement names it, then the relations that it reads, without repeats, each spelt as the
+statement names it, then the relations that it reads, without repeats, each spelled as the
 last of its replace writes in reading order spells it, whether or not that write's answer
 would know its columns, else as the last of its declarations does, else as the write names
 it, a replace write's own target by its declarations alone; one line per finding, after its kind
@@ -566,7 +566,7 @@ lists one, and standard output is the same.
 
 Its edges come in this order: the children in the order of their first edge, the answers in
 migration order and each answer's edges in its own order; each child's edges in that same
-order. Two relations spelt alike that are not the same, as a name under `USE` and the same
+order. Two relations spelled alike that are not the same, as a name under `USE` and the same
 name without it, give edges that print alike, told apart by their writes' ids.
 
 ```console
@@ -739,19 +739,19 @@ GitHub and most viewers of Markdown draw it, and DOT for size. Mermaid's rendere
 diagram past a size by default, as the lineage of an estate is, which Graphviz's `dot` lays
 out. A drawing shows each line of the text:
 
-- each edge of a walk, as an arrow from its parent to its child, labelled with its kind and
+- each edge of a walk, as an arrow from its parent to its child, labeled with its kind and
   drawn by it, `copy` thick, `derive` plain and `rows` dotted, without its writes' ids or its
-  depth, which the text and JSON give; each end, as a node labelled with its column as first
-  met, in a cluster of its relation labelled with the relation as first met;
+  depth, which the text and JSON give; each end, as a node labeled with its column as first
+  met, in a cluster of its relation labeled with the relation as first met;
 - each write of `graph` that reads relations, as an arrow from each relation that it reads
-  to its target, labelled with its id; each relation, as a node labelled as first met, in no
+  to its target, labeled with its id; each relation, as a node labeled as first met, in no
   cluster;
 - every other line, as a note that holds it as the text prints it: a gap, a refusal, a
   refused write, a finding, a cycle, the count of statements skipped, the line on queries
   without a target, and a write that reads nothing.
 
 Two ends, or two relations, that name the same under the dialect are one node, however they
-are spelt, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
+are spelled, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
 the text does not print, is not drawn apart. Every line of a drawing is unindented, in this
 order: the header; each cluster with its nodes; the nodes in no cluster; the arrows, in the
 order of the text's edges or writes; the notes, in the text's order; the footer. Clusters and

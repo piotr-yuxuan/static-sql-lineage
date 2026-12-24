@@ -4,9 +4,9 @@ Where the code differs from a definition of `docs/concepts.md`, each difference 
 as a defect of the code, a defect of the definition, an aspiration or an intended gap.
 
 - A T-SQL database whose collation is sensitive to case, or a column with such a
-  collation, is not modelled: under T-SQL every name compares as SQL Server's default
+  collation, is not modeled: under T-SQL every name compares as SQL Server's default
   collation compares it, ignoring case. Class: an intended gap.
-- A Redshift database with `enable_case_sensitive_identifier` on is not modelled: under
+- A Redshift database with `enable_case_sensitive_identifier` on is not modeled: under
   Redshift every name ignores case, quoted or not, as with that setting off, its
   default. Class: an intended gap.
 - A `*` over a source whose columns a list renames, such as `with c (x) as (...)` or a
@@ -168,7 +168,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   `tsql_a_statement_after_an_if_on_its_line_is_read` pins. Class: a defect of the code.
 - In T-SQL, `IF (<condition>)` with a statement after it on its line, as
   `IF (@a = 1) INSERT INTO t SELECT x FROM d`, is skipped, where the Write entry reads the
-  `INSERT`: polyglot-sql reads what follows a parenthesised condition as one `Command`, a
+  `INSERT`: polyglot-sql reads what follows a parenthesized condition as one `Command`, a
   statement it does not parse. Class: a defect of the code.
 - SQLCMD variables, such as `$(DatabaseName)` in `USE [$(DatabaseName)]`, are left
   unresolved, so that the name that holds one completes the names after it, where the
@@ -230,7 +230,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   lists every path of every edge. Class: an intended gap.
 - A `CREATE VIEW` whose query's first branch of a set operation is in parentheses that
   hold its own `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH`, `TOP` or `WITH` is refused
-  `unparsed`, where the Write entry reads it: polyglot-sql takes the parenthesised first
+  `unparsed`, where the Write entry reads it: polyglot-sql takes the parenthesized first
   branch after a view's `AS` for its whole query. Class: a defect of the code.
 - A walk from `<write id>/<step>.<column>` where two steps of the write share that name
   takes the first of them alone: over
@@ -301,7 +301,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
 - A table function whose name the tokens of the write before the call's `(` do not give
   part by part, as `[dbo].[my.udf]`, whose quoted part holds a dot, is named by
   polyglot-sql's joined name, its parts unquoted, and a function without an alias that the
-  statement writes twice is spelt as it first writes it, where `docs/protocol.md` gives a
+  statement writes twice is spelled as it first writes it, where `docs/protocol.md` gives a
   gap's relation as the write's SQL spells it: polyglot-sql keeps no span of a function's
   name, which the tool finds among the statement's tokens, the last run before the
   function's alias, else the first. Class: a defect of the code.
@@ -333,7 +333,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
   by its identifier in T-SQL." Class: a defect of the definition.
 - In T-SQL, the column that a string names in a select list, before `=` as `'Total' = a`
-  or after its expression as `a as 'Total'` or `a 'Total'`, is spelt as the dialect quotes
+  or after its expression as `a as 'Total'` or `a 'Total'`, is spelled as the dialect quotes
   an identifier, `[Total]`, a `]` in the string doubled, where the Relation entry names a
   column that a write defines as its query writes it, its item `Name::of` names an
   identifier as the write's SQL spells it, and `docs/protocol.md` spells an edge's column
@@ -390,7 +390,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   the Answer entry's part clauses holds it by the clause whose text holds it: the
   location part finds that clause from the step's first clause, at its place, which such
   a step lacks. Class: a defect of the code.
-- A name spelt as a word that opens a clause, as a column `output` or `window` in
+- A name spelled as a word that opens a clause, as a column `output` or `window` in
   Snowflake, and the `FROM` of T-SQL's `FOR SYSTEM_TIME FROM ... TO ...`, are taken for
   clauses, where the Write entry's location part places clauses alone: `Write::clauses`
   reads the words of SQL outside parentheses and `CASE`, not their grammar, so that the
@@ -430,13 +430,13 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   c from s) order by c limit 3`, gives no `rows` edge from the column that it orders by
   and lists no `ORDER BY` clause, where the Edge entry gives `rows` from an `ORDER BY`
   under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
-  `order_of_a_parenthesised_query` of `tests/engine.rs`), and the tool reads a limit on a
+  `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on a
   `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the code.
 - A branch of a set operation in parentheses that holds its own `ORDER BY`, as `(select
   distinct on (k) a from s order by k, ts) union all select x from u`, gives an
   `unresolved_reference` gap, where the Edge entry gives the `rows` edges of its clauses:
   polyglot-sql's analysis resolves no column that they read (row
-  `order_of_a_parenthesised_branch` of `tests/engine.rs`). Class: a defect of the code.
+  `order_of_a_parenthesized_branch` of `tests/engine.rs`). Class: a defect of the code.
 - In PostgreSQL, a query that locks its rows `FOR NO KEY UPDATE` is refused `unparsed`,
   where the Write entry reads it: polyglot-sql does not parse that lock strength, which
   PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
@@ -456,5 +456,5 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where b > 0) offset 1`, gives an `unknown_relation` gap for the CTE and no edge, where
   the Write entry reads a CTE as a relation of the write: polyglot-sql's tree of the
   statement holds no `WITH` there, and its analysis takes the CTE for a table (row
-  `ctes_before_a_parenthesised_query_with_a_tail` of `tests/engine.rs`). Class: a defect
+  `ctes_before_a_parenthesized_query_with_a_tail` of `tests/engine.rs`). Class: a defect
   of the code.

@@ -74,7 +74,7 @@ fn main() -> ExitCode {
     let output = match cli {
         Cli { describe: true, .. } => Ok((
             serde_json::to_string(&Description::of_build(include_str!("../Cargo.lock")))
-                .expect("a description serialises"),
+                .expect("a description serializes"),
             ExitCode::SUCCESS,
         )),
         Cli { verb: None, .. } if std::io::stdin().is_terminal() => {
@@ -83,7 +83,7 @@ fn main() -> ExitCode {
         }
         Cli { verb: None | Some(Verb::Request), .. } => Request::read(std::io::stdin().lock(), LIMIT)
             .and_then(Request::respond)
-            .map(|response| (serde_json::to_string(&response).expect("a response serialises"), ExitCode::SUCCESS)),
+            .map(|response| (serde_json::to_string(&response).expect("a response serializes"), ExitCode::SUCCESS)),
         Cli { verb: Some(Verb::Completions { shell }), .. } => {
             clap_complete::generate(shell, &mut Cli::command(), "static-sql-lineage", &mut std::io::stdout());
             return ExitCode::SUCCESS;

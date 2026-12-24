@@ -26,7 +26,7 @@ use crate::write::{
     named, natural, nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
 };
 
-/// The words that a parenthesised branch of a set operation holds none of outside its own
+/// The words that a parenthesized branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
 /// [`SETS`] gives them, then those of a query's own order, limit and CTEs.
 const HELD: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP", "WITH"];
@@ -36,7 +36,7 @@ const HELD: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", 
 /// each `Hint` token, which polyglot-sql makes of every `/*+ ... */`. No comment bears on
 /// lineage, and two faults go, in every dialect: a `/*+ ... */` in an expression or after
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
-/// `*` on a line after a comment analysed as one projection `*`, which names no column
+/// `*` on a line after a comment analyzed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, those of
 /// `src/write/naming.rs`, `Reach::paths` of `src/write/reach.rs`, `expressed` of
 /// `src/write.rs`, which reads the items that `Reach::paths` gives it, and `listed_reads`,
@@ -62,12 +62,12 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// after the view's `AS` or after a `(` that follows it, as dbt writes
 /// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
 /// in every dialect, taking that branch for the view's whole query (row
-/// `parenthesised_first_branch`): `chars`, whose tokens are `tokens`, their words `words`
+/// `parenthesized_first_branch`): `chars`, whose tokens are `tokens`, their words `words`
 /// and their depths `depths`, as [`crate::write::upper_words`] and
 /// [`crate::write::depths`] give them, with that branch's `(` and `)` as spaces, where a
 /// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
 /// parentheses; else as it is, and the view stays refused.
-pub fn unparenthesised(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32]) {
+pub fn unparenthesized(chars: &mut [char], tokens: &[Token], words: &[&str], depths: &[i32]) {
     let Some(r#as) = words.iter().zip(depths).position(|pair| pair == (&"AS", &0)) else { return };
     let open = r#as + 1 + usize::from(words[r#as + 1..].starts_with(&["(", "("]));
     let view = words[0] == "CREATE" && words[..r#as].contains(&"VIEW");
@@ -549,8 +549,8 @@ pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> 
         let (called, width) = (format!("{}(", name.to_lowercase()), 2 * name.split('.').count());
         let end = alias.and_then(|alias| alias.span).map_or(chars.len(), |span| span.start);
         let mut runs = tokens.windows(width).filter(|window| {
-            let spelt: String = window.iter().map(|token| token.text.to_lowercase()).collect();
-            window[width - 1].span.end <= end && spelt == called
+            let spelled: String = window.iter().map(|token| token.text.to_lowercase()).collect();
+            window[width - 1].span.end <= end && spelled == called
         });
         let found = if alias.is_some() { runs.next_back() } else { runs.next() };
         let Some(window) = found else { return name };
@@ -666,7 +666,7 @@ pub fn wildcard_arguments(query: &Expression, analysis: &QueryAnalysis, text: &s
 
 /// The relations that Snowflake's `IDENTIFIER('<name>')` names by its one string literal in a
 /// `FROM` or a join of `query`, read from `sql`, which polyglot-sql scopes as a table whose
-/// parts have no place in the SQL, so that its name cannot be spelt as the SQL spells it (row
+/// parts have no place in the SQL, so that its name cannot be spelled as the SQL spells it (row
 /// `snowflake_identifier_literal`).
 pub fn identifier_literals<'a>(query: &'a Expression, sql: &'a Sql) -> impl Iterator<Item = RelationName> + 'a {
     let selects = query.dfs().filter_map(Expression::as_select);

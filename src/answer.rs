@@ -41,7 +41,7 @@ pub struct Answer {
 
 /// A clause of a write, as its location part places it: its words, as `outline` names a
 /// clause; the places of its first and its last character; and the columns of relations that
-/// it reads, each the parent of an edge that one of its uses gives. Not serialised: the edges
+/// it reads, each the parent of an edge that one of its uses gives. Not serialized: the edges
 /// that its uses give; the offsets in its statement of its first and its last character, and
 /// of the first character of the text that holds it, the statement's or that inside the
 /// parentheses of a query.
@@ -482,6 +482,6 @@ impl Answer {
 
 /// The text of `value`, a part of an answer, as protocol 1 spells it; `-` for none.
 pub fn spelled(value: &impl Serialize) -> String {
-    let value = serde_json::to_value(value).expect("a part of an answer serialises");
+    let value = serde_json::to_value(value).expect("a part of an answer serializes");
     value.as_str().unwrap_or("-").to_string()
 }

@@ -46,8 +46,8 @@ Reuses: <operations and types at the base that the steps call or extend>
   fails while a claim has none.
 - The engine's suite, `tests/engine.rs`, lists every fault of polyglot-sql that bears on
   the answers, filed or not (R26): one row per fault, named after its issue where it has
-  one, whose expectation comes from the behaviour that the issue states as expected or,
-  without one, from the dialect's documented behaviour that its comment states, never
+  one, whose expectation comes from the behavior that the issue states as expected or,
+  without one, from the dialect's documented behavior that its comment states, never
   from the engine's output nor from `docs/concepts.md`. A row is ignored while the
   engine of our build fails it, its reason saying where the fault is handled: a function
   of `src/workaround.rs`, the code's general rule, as the gap that any unknown gives, a
@@ -101,7 +101,7 @@ Reuses: <operations and types at the base that the steps call or extend>
   otherwise; the names of relations and columns are the first case, as the Relation
   entry of `docs/concepts.md` says.
 - Each plan's acceptance criteria include one for the review, manual since no command
-  can check it: no new function or type repeats behaviour that exists at the base,
+  can check it: no new function or type repeats behavior that exists at the base,
   unless *Kept apart* in `docs/concepts.md` lists the two, or the plan's notes propose
   them for it, with why; a repetition only proposed blocks the merge until the owner
   rules. This rule prevails over the reviewer's default preference for duplication
@@ -126,7 +126,7 @@ that the owner approved for it, or by retiring names that the owner named, writt
 approved; its checks then compare the file with that text instead of running
 `make kernel-unchanged`.
 
-When such a chain ends, an agent whose only task is to find behaviour repeated across
+When such a chain ends, an agent whose only task is to find behavior repeated across
 `src/` and `tests/`, rather than in one diff, writes what it finds to
 `docs/work/consolidation/`, which the owner reads with the chain's results. Each
 repetition becomes a step of the next plan drafted after it or, on the owner's ruling,

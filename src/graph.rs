@@ -258,7 +258,7 @@ impl Graph {
         if format == Format::Text {
             return self.lines().join("\n");
         }
-        let mut value = serde_json::to_value(self).expect("a graph serialises");
+        let mut value = serde_json::to_value(self).expect("a graph serializes");
         self.skipped.fields().into_iter().for_each(|(name, field)| value[name] = field);
         format.rendered(value, HEADINGS)
     }

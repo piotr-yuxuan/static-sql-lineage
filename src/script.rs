@@ -418,7 +418,7 @@ impl Script {
     }
 }
 
-/// The parse of `text`, a statement, under `dialect`, read as [`workaround::unparenthesised`]
+/// The parse of `text`, a statement, under `dialect`, read as [`workaround::unparenthesized`]
 /// and [`workaround::without_grants_and_tags`] read it, and, in a T-SQL declaration that
 /// [`workaround::declared_list`] finds, as [`workaround::without_sparse_or_filestream`] and
 /// [`workaround::without_storage_clauses`] read it. Words in strings and quoted names are no
@@ -428,7 +428,7 @@ fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error
     let (upper, depths) = (upper_words(&tokens), depths(&tokens));
     let words: Vec<&str> = upper.iter().map(String::as_str).collect();
     let mut chars: Vec<char> = text.chars().collect();
-    workaround::unparenthesised(&mut chars, &tokens, &words, &depths);
+    workaround::unparenthesized(&mut chars, &tokens, &words, &depths);
     workaround::without_grants_and_tags(&mut chars, &tokens, &words, &depths, dialect);
     if let Some(list) = workaround::declared_list(&tokens, &words, &depths, dialect) {
         workaround::without_sparse_or_filestream(&mut chars, &tokens, &words, &depths, list);
