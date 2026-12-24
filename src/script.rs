@@ -50,6 +50,15 @@ impl Position {
         Place::at(&self.starts, self.run.as_ref().map_or_else(|| self.first + offset, |run| run[offset]))
     }
 
+    /// The message of `error`, on which the parse of the statement stops, with the place in the
+    /// file where it does, where polyglot-sql gives one.
+    pub fn stopped(&self, error: polyglot_sql::Error) -> String {
+        match error {
+            polyglot_sql::Error::Parse { message, start, .. } => format!("{message}, at {}", self.at(start)),
+            error => error.to_string(),
+        }
+    }
+
     /// The position of the statement that this one runs, whose characters are at `offsets` in it.
     pub fn run(&self, offsets: impl Iterator<Item = usize>) -> Position {
         Position { run: Some(offsets.map(|offset| self.at(offset).offset).collect()), ..self.clone() }
@@ -151,12 +160,129 @@ impl Skipped {
     }
 }
 
+/// The text of a file, from which its statements are cut: its characters, without its comments;
+/// its tokens; where its lines start; and its dialect.
+pub struct FileText {
+    chars: Vec<char>,
+    tokens: Vec<Token>,
+    starts: Arc<Vec<usize>>,
+    dialect: Dialect,
+}
+
+impl FileText {
+    /// The text that `bytes`, a file's, hold under `dialect`; or why it is not read.
+    pub fn read(bytes: &[u8], dialect: Dialect) -> Result<FileText, String> {
+        let text = FileText::decoded(bytes).ok_or("not UTF-8, nor UTF-16 after a byte order mark")?;
+        let tokens = dialect.tokens(&text).map_err(|error| error.to_string())?;
+        let mut chars: Vec<char> = text.chars().collect();
+        workaround::uncommented(&mut chars, &tokens);
+        let starts = Arc::new(Place::starts(&chars));
+        Ok(FileText { chars, tokens, starts, dialect })
+    }
+
+    /// The characters that `bytes` encode: UTF-16 after its byte order mark, which gives its order;
+    /// else UTF-8, after its own or none. None where they do not decode.
+    pub fn decoded(bytes: &[u8]) -> Option<String> {
+        let utf16 = |mark: [u8; 2], unit: fn([u8; 2]) -> u16| {
+            let (pairs, rest) = bytes.strip_prefix(&mark)?.as_chunks::<2>();
+            let text = char::decode_utf16(pairs.iter().map(|pair| unit(*pair))).collect::<Result<String, _>>();
+            Some(text.ok().filter(|_| rest.is_empty()))
+        };
+        let utf8 = || String::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes).to_vec()).ok();
+        let little = utf16([0xFF, 0xFE], u16::from_le_bytes);
+        little.or_else(|| utf16([0xFE, 0xFF], u16::from_be_bytes)).unwrap_or_else(utf8)
+    }
+
+    /// Whether the token at `at` is the first of its line.
+    pub fn opens_line(&self, at: usize) -> bool {
+        at == 0 || self.chars[self.tokens[at - 1].span.end..self.tokens[at].span.start].contains(&'\n')
+    }
+
+    /// Whether the token at `at` is one of T-SQL's first words of statements, [`CUTS`].
+    pub fn opens_statement(&self, at: usize) -> bool {
+        let cuts = |word: &str| CUTS.split(' ').any(|cut| word.eq_ignore_ascii_case(cut));
+        self.dialect == Dialect::Tsql && word(&self.tokens[at]).is_some_and(cuts)
+    }
+
+    /// Whether the tokens at `line`, those of a line, separate two batches of T-SQL, which no
+    /// statement holds: a line of `GO`, any case, with an optional count, or a SQLCMD line, whose
+    /// first token is `:`.
+    pub fn separates(&self, line: &Range<usize>) -> bool {
+        let go = |token: &Token| token.token_type == TokenType::Var && token.text.eq_ignore_ascii_case("go");
+        match &self.tokens[line.clone()] {
+            [colon, ..] if colon.token_type == TokenType::Colon => true,
+            [word] => go(word),
+            [word, count] => go(word) && count.token_type == TokenType::Number,
+            _ => false,
+        }
+    }
+
+    /// The batches of the text, each its tokens and whether it is one statement: in T-SQL, what
+    /// stands between the lines that [`FileText::separates`] finds, a batch that creates or alters
+    /// one of [`ROUTINES`] being one statement; in any other dialect, the whole text.
+    pub fn batches(&self) -> Vec<(Range<usize>, bool)> {
+        let (count, tsql) = (self.tokens.len(), self.dialect == Dialect::Tsql);
+        let breaks: Vec<usize> = (0..count).filter(|&at| self.opens_line(at)).chain([count]).collect();
+        let lines: Vec<Range<usize>> = breaks.windows(2).map(|pair| pair[0]..pair[1]).collect();
+        let batches = lines.split(|line| tsql && self.separates(line)).filter_map(|batch| {
+            let batch = batch.first()?.start..batch.last()?.end;
+            Some((batch.clone(), tsql && self.routine(batch)))
+        });
+        batches.collect()
+    }
+
+    /// Whether the statement whose first tokens are those at `tokens` creates or alters one of
+    /// [`ROUTINES`].
+    pub fn routine(&self, tokens: Range<usize>) -> bool {
+        let kinds: Vec<TokenType> = self.tokens[tokens].iter().take(4).map(|token| token.token_type).collect();
+        matches!(kinds.as_slice(),
+            [TokenType::Create, TokenType::Or, TokenType::Alter, kind, ..]
+            | [TokenType::Create | TokenType::Alter, kind, ..] if ROUTINES.contains(kind))
+    }
+
+    /// Where a statement of `batch`, a batch's tokens, `whole` where it is one statement, may end,
+    /// each before which token and whether for good: for good at a `;` at depth 0, which no
+    /// statement holds, and at the batch's end; else before a token first on its line at depth 0
+    /// that [`FileText::opens_statement`]; but at its end alone for one that is one statement.
+    pub fn ends(&self, batch: &Range<usize>, whole: bool) -> Vec<(usize, bool)> {
+        let mut depth = 0;
+        let ends = batch.clone().filter_map(|at| {
+            depth += nesting(&self.tokens[at]);
+            let semicolon = self.tokens[at].token_type == TokenType::Semicolon;
+            let cut = semicolon || self.opens_line(at) && self.opens_statement(at);
+            (!whole && depth == 0 && cut).then_some((at, semicolon))
+        });
+        ends.chain([(batch.end, true)]).collect()
+    }
+
+    /// The text of the statement whose tokens are at `tokens`, and its position.
+    pub fn statement(&self, tokens: Range<usize>) -> (String, Position) {
+        let (first, end) = (self.tokens[tokens.start].span.start, self.tokens[tokens.end - 1].span.end);
+        (self.chars[first..end].iter().collect(), Position { starts: Arc::clone(&self.starts), first, run: None })
+    }
+
+    /// The token before which the statement ends in the window whose tokens are at `tokens`, and
+    /// whose parse is `parsed`: a statement's first word, even within a line, where polyglot-sql
+    /// stops after a complete one, as [`workaround::stop`] finds it.
+    pub fn stop(&self, parsed: &Result<Expression, polyglot_sql::Error>, tokens: Range<usize>) -> Option<usize> {
+        let cut = workaround::stop(parsed, self.tokens[tokens.start].span.start, &self.tokens)?;
+        (tokens.start < cut && cut < tokens.end && self.opens_statement(cut)).then_some(cut)
+    }
+
+    /// Whether `parsed`, the parse of the window whose tokens are at `tokens`, fails at its last
+    /// token: it ran out of text.
+    pub fn runs_out(&self, parsed: &Result<Expression, polyglot_sql::Error>, tokens: Range<usize>) -> bool {
+        let at = parsed.as_ref().err().and_then(polyglot_sql::Error::start);
+        at.is_some_and(|at| self.tokens[tokens.start].span.start + at >= self.tokens[tokens.end - 1].span.start)
+    }
+}
+
 /// A file read as a script: its writes, in reading order, its findings, but for those of
 /// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
 /// and its statements skipped; its declarations whose names read, in order,
 /// each with its place, its relation, its columns and the number of findings before it; the
-/// targets of its replace writes that do not parse, where their names read; its path, and the
-/// defaults as they stand.
+/// targets of its replace writes that do not parse, where their names read; its path, its
+/// dialect, and the defaults as they stand.
 pub struct Script {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
@@ -164,20 +290,15 @@ pub struct Script {
     pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
     pub untold: Vec<RelationName>,
     path: String,
+    dialect: Dialect,
     defaults: Defaults,
 }
 
 impl Script {
     /// The script that `bytes`, the file at `path`, hold under `dialect`, its names
     /// completed by `defaults` until a `USE` changes them, read against an empty catalog,
-    /// since nothing that it keeps of a write depends on one. A byte order mark chooses UTF-8, UTF-16 LE or UTF-16 BE; none,
-    /// UTF-8. The text, tokenized once, is split at each `;` at depth 0 and, in T-SQL, into
-    /// batches at each line of `GO` and each SQLCMD line, a batch that creates or alters a
-    /// view or a routine being one statement; the rest of T-SQL's into windows, each ending
-    /// before the next cut and growing over it while its parse fails at its last token, or
-    /// ending where polyglot-sql stops after a complete statement at a statement's first
-    /// word; each parsed as [`parse`] reads it. A file that does not decode or tokenize is
-    /// not read.
+    /// since nothing that it keeps of a write depends on one. A file that does not decode or
+    /// tokenize is not read.
     pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults) -> Script {
         let mut script = Script {
             writes: Vec::new(),
@@ -186,143 +307,71 @@ impl Script {
             declarations: Vec::new(),
             untold: Vec::new(),
             path: path.to_string(),
+            dialect,
             defaults,
         };
-        // UTF-16 after its byte order mark, which gives its order; else UTF-8, after its own or none.
-        let utf16 = |mark: [u8; 2], unit: fn([u8; 2]) -> u16| {
-            let (pairs, rest) = bytes.strip_prefix(&mark)?.as_chunks::<2>();
-            let text = char::decode_utf16(pairs.iter().map(|pair| unit(*pair))).collect::<Result<String, _>>();
-            Some(text.ok().filter(|_| rest.is_empty()))
-        };
-        let utf8 = || String::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes).to_vec()).ok();
-        let text = (utf16([0xFF, 0xFE], u16::from_le_bytes))
-            .or_else(|| utf16([0xFE, 0xFF], u16::from_be_bytes))
-            .unwrap_or_else(utf8);
-        let text = text.ok_or_else(|| "not UTF-8, nor UTF-16 after a byte order mark".to_string());
-        let tokenize = |text: String| Ok((dialect.tokens(&text).map_err(|error| error.to_string())?, text));
-        let (tokens, text) = match text.and_then(tokenize) {
-            Ok(read) => read,
-            Err(detail) => {
-                script.findings.push(Finding::NotRead { place: script.path.clone(), detail });
-                return script;
-            }
-        };
-        let mut chars: Vec<char> = text.chars().collect();
-        workaround::uncommented(&mut chars, &tokens);
-        let starts = Arc::new(Place::starts(&chars));
-        let first = |at: usize| at == 0 || chars[tokens[at - 1].span.end..tokens[at].span.start].contains(&'\n');
-        let tsql = dialect == Dialect::Tsql;
-        // Whether `token` is one of T-SQL's first words of statements.
-        let opens = |token: &Token| {
-            tsql && word(token).is_some_and(|word| CUTS.split(' ').any(|cut| word.eq_ignore_ascii_case(cut)))
-        };
-        let breaks: Vec<usize> = (0..tokens.len()).filter(|&at| first(at)).chain([tokens.len()]).collect();
-        let lines: Vec<Range<usize>> = breaks.windows(2).map(|pair| pair[0]..pair[1]).collect();
-        // T-SQL's separators of batches, which no statement holds: a line of `GO`, any case,
-        // with an optional count, and a SQLCMD line, whose first token is `:`.
-        let separator = |line: &Range<usize>| {
-            let go = |token: &Token| token.token_type == TokenType::Var && token.text.eq_ignore_ascii_case("go");
-            tsql && match &tokens[line.clone()] {
-                [colon, ..] if colon.token_type == TokenType::Colon => true,
-                [word] => go(word),
-                [word, count] => go(word) && count.token_type == TokenType::Number,
-                _ => false,
-            }
-        };
-        let batches = lines.split(separator).filter_map(|batch| {
-            let batch = batch.first()?.start..batch.last()?.end;
-            let kinds: Vec<TokenType> = tokens[batch.clone()].iter().take(4).map(|token| token.token_type).collect();
-            let whole = tsql
-                && matches!(kinds.as_slice(),
-                    [TokenType::Create, TokenType::Or, TokenType::Alter, kind, ..]
-                    | [TokenType::Create | TokenType::Alter, kind, ..] if ROUTINES.contains(kind));
-            Some((batch, whole))
-        });
-        for (batch, whole) in batches {
-            let mut depth = 0;
-            // Where a statement of the batch may end: for good at a `;` at depth 0, which no
-            // statement holds; before a cut, a token first on its line at depth 0 among
-            // T-SQL's first words; neither in a batch that is one statement.
-            let ends = batch.clone().filter_map(|at| {
-                let token = &tokens[at];
-                depth += nesting(token);
-                let cut = first(at) && opens(token);
-                let semicolon = token.token_type == TokenType::Semicolon;
-                (!whole && depth == 0 && (semicolon || cut)).then_some((at, semicolon))
-            });
-            let ends: Vec<(usize, bool)> = ends.chain([(batch.end, true)]).collect();
-            let (mut from, mut next) = (batch.start, 0);
-            while from < batch.end {
-                let (to, hard) = ends[next];
-                next += 1;
-                if to == from {
-                    from += usize::from(hard);
-                    continue;
-                }
-                let start = tokens[from].span.start;
-                let window: String = chars[start..tokens[to - 1].span.end].iter().collect();
-                let parsed = parse(&window, dialect);
-                // At a statement's first word where polyglot-sql stops, as [`workaround::stop`]
-                // finds it, even within a line, the window ends there.
-                let cut = workaround::stop(&parsed, start, &tokens);
-                let cut = cut.filter(|&cut| from < cut && cut < to && opens(&tokens[cut]));
-                let position = Position { starts: Arc::clone(&starts), first: start, run: None };
-                // polyglot's message, at the place in the file where it stops, not in the window.
-                let detail = |error| match error {
-                    polyglot_sql::Error::Parse { message, start: offset, .. } => {
-                        format!("{message}, at {}", position.at(offset))
-                    }
-                    error => error.to_string(),
-                };
-                match (cut, parsed) {
-                    (Some(cut), _) => {
-                        let head: String = chars[start..tokens[cut - 1].span.end].iter().collect();
-                        let parsed = parse(&head, dialect).map_err(detail);
-                        script.statement(parsed, &head, position, dialect);
-                        (from, next) = (cut, next - 1);
-                    }
-                    // A window that fails at its last token ran out of text: it grows.
-                    (None, Err(error))
-                        if !hard && error.start().is_some_and(|at| start + at >= tokens[to - 1].span.start) => {}
-                    (None, parsed) => {
-                        let parsed = parsed.map_err(detail);
-                        script.statement(parsed, &window, position, dialect);
-                        from = to + usize::from(hard);
-                    }
-                }
-            }
+        match FileText::read(bytes, dialect) {
+            Ok(text) => text.batches().into_iter().for_each(|(batch, whole)| script.batch(&text, batch, whole)),
+            Err(detail) => script.findings.push(Finding::NotRead { place: script.path.clone(), detail }),
         }
         script
+    }
+
+    /// Reads the statements of `batch`, a batch's tokens in `text`, one statement where it is
+    /// `whole`, each parsed as [`parse`] reads it: a window of tokens up to the next of
+    /// [`FileText::ends`], which grows over it while its parse runs out of text, unless it is an
+    /// end for good, or ends where [`FileText::stop`] says.
+    pub fn batch(&mut self, text: &FileText, batch: Range<usize>, whole: bool) {
+        let ends = text.ends(&batch, whole);
+        let (mut from, mut next) = (batch.start, 0);
+        while from < batch.end {
+            let (to, hard) = ends[next];
+            next += 1;
+            if to == from {
+                from += usize::from(hard);
+                continue;
+            }
+            let (window, position) = text.statement(from..to);
+            let parsed = parse(&window, self.dialect);
+            if let Some(cut) = text.stop(&parsed, from..to) {
+                let (head, position) = text.statement(from..cut);
+                self.statement(parse(&head, self.dialect), &head, position);
+                (from, next) = (cut, next - 1);
+            } else if hard || !text.runs_out(&parsed, from..to) {
+                self.statement(parsed, &window, position);
+                from = to + usize::from(hard);
+            }
+        }
     }
 
     /// Reads `parsed`, the parse of `text`, a statement of the script at `position`, as
     /// [`Script::parsed`] reads its tree. One that does not parse is refused, reported when its
     /// first words make it a write, the target that it replaces, if any, kept, or a declaration,
     /// a `CREATE TABLE` with no `AS`.
-    fn statement(&mut self, parsed: Result<Expression, String>, text: &str, position: Position, dialect: Dialect) {
+    fn statement(&mut self, parsed: Result<Expression, polyglot_sql::Error>, text: &str, position: Position) {
         let detail = match parsed {
-            Ok(tree) => return self.parsed(tree, text, position, dialect),
-            Err(error) => error,
+            Ok(tree) => return self.parsed(tree, text, position),
+            Err(error) => position.stopped(error),
         };
-        let words = Words::read(text, dialect);
+        let words = Words::read(text, self.dialect);
         let (kinds, write) = (words.kinds_outside(), Write::mode_by_words(&words).is_some());
         let head = kinds.split(|kind| *kind == TokenType::As).next().unwrap_or_default();
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
             let place = format!("{}:{}", self.path, position.start());
             self.findings.push(Finding::Refused { place, detail, write });
-            let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
-            self.untold.extend(Write::target_by_words(text, &words, dialect, &defaults));
+            let defaults = self.defaults.read(self.dialect).expect("the defaults read, as they did when given");
+            self.untold.extend(Write::target_by_words(text, &words, self.dialect, &defaults));
         } else {
-            self.skip(text, dialect);
+            self.skip(text);
         }
     }
 
-    /// Counts `text`, a statement skipped, under its keyword under `dialect`: its first word
+    /// Counts `text`, a statement skipped, under its keyword: its first word
     /// past any `(`, in upper case, `-` where its first token is a quoted name or a string;
     /// after `CREATE`, `ALTER` or `DROP`, with the first word after it that is none of those
     /// passed over, as `CREATE INDEX` for `CREATE UNIQUE NONCLUSTERED INDEX`.
-    fn skip(&mut self, text: &str, dialect: Dialect) {
-        let words = Words::read(text, dialect);
+    fn skip(&mut self, text: &str) {
+        let words = Words::read(text, self.dialect);
         let count = words.tokens.len();
         let opened = (0..count).find(|&at| words.word(at) != "(").unwrap_or(count);
         let first = Some(words.word(opened)).filter(|word| !word.is_empty()).unwrap_or("-");
@@ -339,7 +388,8 @@ impl Script {
     /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::used`] does; dynamic
     /// SQL, `EXEC` of a string, a variable or `sp_executesql`, not read but for the statement that
     /// [`Script::run`] finds; any other statement, skipped.
-    fn parsed(&mut self, tree: Expression, text: &str, position: Position, dialect: Dialect) {
+    fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
+        let dialect = self.dialect;
         let id = format!("{}:{}", self.path, position.start());
         let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
         if let Ok(write) = Write::of(id.clone(), (&tree, text), None, dialect, defaults.clone()) {
@@ -348,39 +398,50 @@ impl Script {
         }
         match &tree {
             // A `USE` that dynamic SQL runs holds for that SQL alone.
-            Expression::Use(used) if position.run.is_none() => match self.used(used, text, dialect) {
-                Some(defaults) => self.defaults = defaults,
-                None => self.skip(text, dialect),
-            },
+            Expression::Use(used)
+                if position.run.is_none()
+                    && let Some(defaults) = self.used(used, text) =>
+            {
+                self.defaults = defaults;
+            }
             Expression::Execute(execute) if Script::dynamic(execute, text, dialect) => {
-                match Script::run(execute, text, dialect).filter(|_| position.run.is_none()) {
-                    Some((tree, text, offsets)) => {
-                        self.parsed(tree, &text, position.run(offsets.into_iter()), dialect);
-                    }
-                    None => self.findings.push(Finding::NotRead { place: id, detail: "dynamic SQL".to_string() }),
-                }
+                self.execute(execute, text, position, id);
             }
-            Expression::CreateTable(create) if Script::declares(create) => {
-                match Script::declared(create, text, dialect, &defaults) {
-                    Some((relation, columns)) => self.declarations.push((id, relation, columns, self.findings.len())),
-                    None => {
-                        let detail = "a name that it declares does not read".to_string();
-                        self.findings.push(Finding::Refused { place: id, detail, write: false })
-                    }
-                }
+            Expression::CreateTable(create) if Script::declares(create) => self.declare(create, text, id, &defaults),
+            _ => self.skip(text),
+        }
+    }
+
+    /// Reads the statement that `execute`, the `EXEC` of dynamic SQL that `text` is, at `position`,
+    /// whose place is `id`, runs, where [`Script::run`] finds it and no dynamic SQL runs the `EXEC`
+    /// itself; else reports it as not read.
+    pub fn execute(&mut self, execute: &ExecuteStatement, text: &str, position: Position, id: String) {
+        match Script::run(execute, text, self.dialect).filter(|_| position.run.is_none()) {
+            Some((tree, text, offsets)) => self.parsed(tree, &text, position.run(offsets.into_iter())),
+            None => self.findings.push(Finding::NotRead { place: id, detail: "dynamic SQL".to_string() }),
+        }
+    }
+
+    /// Keeps what `create`, the `CREATE TABLE` that `text` is, whose place is `id`, declares under
+    /// `defaults`, as [`Script::declared`] reads it; or reports it as refused.
+    pub fn declare(&mut self, create: &CreateTable, text: &str, id: String, defaults: &[Name]) {
+        match Script::declared(create, text, self.dialect, defaults) {
+            Some((relation, columns)) => self.declarations.push((id, relation, columns, self.findings.len())),
+            None => {
+                let detail = "a name that it declares does not read".to_string();
+                self.findings.push(Finding::Refused { place: id, detail, write: false });
             }
-            _ => self.skip(text, dialect),
         }
     }
 
     /// The defaults after `used`, the `USE` that `text` is: the parts of its name are what follows
     /// `USE` and the word of its kind, whatever that word. None where it sets no default.
-    pub fn used(&self, used: &Use, text: &str, dialect: Dialect) -> Option<Defaults> {
-        let (words, sql) = (Words::read(text, dialect), text.chars().collect::<Vec<_>>());
+    pub fn used(&self, used: &Use, text: &str) -> Option<Defaults> {
+        let (words, sql) = (Words::read(text, self.dialect), text.chars().collect::<Vec<_>>());
         let named = words.tokens.iter().skip(1 + usize::from(used.kind.is_some()));
         let named = named.filter(|token| token.token_type != TokenType::Dot);
         let parts: Vec<String> = named.map(|token| sql[token.span.start..token.span.end].iter().collect()).collect();
-        self.defaults.used(used.kind, &parts, dialect)
+        self.defaults.used(used.kind, &parts, self.dialect)
     }
 
     /// Whether `execute`, the `EXEC` that `text` is, runs dynamic SQL: a string, a variable, or

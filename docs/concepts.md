@@ -548,7 +548,7 @@ The derived term *lineage*:
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
-| script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `Position`, `Finding`, `Skipped` |
+| script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `FileText`, `Position`, `Finding`, `Skipped` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Drawing`, `Marks` |
 
 The context term *request*:
@@ -563,6 +563,21 @@ The context term *script*:
   - `Position::start`: the place of a statement in its file, that of the `EXEC` for the one that `sp_executesql` runs.
   - `Position::at`: the place in the file of a character of a statement.
   - `Position::run`: the position of the statement that `sp_executesql` runs, by the offsets of its characters in the string that holds it.
+  - `Position::stopped`: the message of an error on which a statement's parse stops, with its place in the file.
+  - `FileText::read`: the text of a file, without its comments, with its tokens, or why it is not read.
+  - `FileText::decoded`: the characters that a file's bytes encode, UTF-8 or UTF-16.
+  - `FileText::opens_line`: whether a token is the first of its line.
+  - `FileText::opens_statement`: whether a token is one of T-SQL's first words of statements.
+  - `FileText::separates`: whether a line separates two batches of T-SQL.
+  - `FileText::batches`: the batches of a text, and whether each is one statement.
+  - `FileText::routine`: whether a T-SQL statement creates or alters a view or a routine.
+  - `FileText::ends`: where a statement of a batch may end, and whether for good.
+  - `FileText::statement`: the text of a statement, and its position.
+  - `FileText::stop`: where polyglot-sql stops after a complete statement within a window of tokens.
+  - `FileText::runs_out`: whether the parse of a window fails at its last token.
+  - `Script::batch`: the statements of a batch read one by one.
+  - `Script::execute`: the statement that dynamic SQL runs read in its turn, or reported as not read.
+  - `Script::declare`: what a declaration gives kept, or its refusal reported.
   - `Script::used`: the defaults that a `USE` leaves in force, or none.
   - `Script::dynamic`: whether an `EXEC` runs dynamic SQL.
   - `Script::run`: the statement that `sp_executesql` runs, where a string gives it.
