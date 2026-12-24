@@ -15,17 +15,19 @@ Where two replace writes, or two lists, give one relation different columns, nob
 ## State
 
 - For each relation: the declarations and the replace writes that say what its columns are.
-- For each relation that is known: its columns, in their order; and the spelling of the relation, and of each of its
-  columns, in the last statement that gives them. An edge shows them so, however a query spells them.
+- For each relation that is known: its columns, in their order, so that the same ones in another order are different;
+  and the spelling of the relation, and of each of its columns, in the last statement that gives them. An edge shows
+  them so, however a query spells them.
 
 ## Actions
 
 - declare (relation, columns): a list gives the columns of the relation. A request declares its catalog; in a script,
-  each `CREATE TABLE` with a column list does. A list counts only where no replace write defines the relation.
+  each `CREATE TABLE` with a column list does. A list counts only where no replace write defines the relation, and for
+  a write that reads its own target.
 - record (write): a replace write defines its target, by the output columns of its query. One that is refused, that
   does not parse, or whose `*` leaves its output columns unknown, makes its target unknown. Where not even the target
   can be read, nobody knows which relation it was, and the catalog stays as it is. So it does after a statement that is
-  not a write, even one that drops or alters a relation: such a statement is told as not read.
+  neither a list nor a write, even one that drops or alters a relation: such a statement is told as not read.
 
 ## Words to use
 
