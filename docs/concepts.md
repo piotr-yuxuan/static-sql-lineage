@@ -491,7 +491,7 @@ have. A reject scenario names an answer that must not be given.
 | Term | Defined as | Home |
 |---|---|---|
 | base relation | a relation that no write of the request has as its target; its columns come from the catalog. Avoid: source | |
-| lineage | the edges of all the answers to one request; where several writes give one pair of columns, the first of `copy`, `derive`, `rows` (`decisions.md`, R12) | `Lineage`, `Walk`, `Start` |
+| lineage | the edges of all the answers to one request; where several writes give one pair of columns, the first of `copy`, `derive`, `rows` (`decisions.md`, R12) | `Lineage`, `Walk`, `Followed`, `Way`, `Start` |
 | path | the columns of steps through which an edge's parent reaches its child, in order, each with the kind of that hop; an edge may have several | `Hop` |
 | graph | the relations and the writes between them: a write links its target to each relation its query reads | `Graph`, `Search` |
 | trace | a column's edges upstream, followed through earlier writes to base relations | |
@@ -510,6 +510,13 @@ The derived term *migration order*:
 The derived term *lineage*:
 
 - operations:
+  - `Lineage::knows`: whether a declaration, an edge or an answer's output names a column.
+  - `Lineage::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
+  - `Lineage::told`: a walk with what may hide an edge of it: gaps, refusals, what was not read, and the relations on its way that are replaced twice.
+  - `Way::of`: the columns that a walk meets, their relations, and the write of the step that it is from.
+  - `Way::meets`: whether a walk meets a write.
+  - `Way::hides`: whether a gap of a write that a walk meets may hide an edge of the walk.
+  - `Walk::found`: the findings of one kind that a walk's JSON gives.
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
   - `Lineage::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
 
@@ -587,7 +594,7 @@ why. Only the owner adds a line, through a plan.
   the binary.
 - `tests/concepts.rs`'s `repository` and `Command::run`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.
-- `Gap`'s column and `Lineage::search`'s reading of it: the gap keeps the spelling, by
+- `Gap`'s column and `Way::hides`'s reading of it: the gap keeps the spelling, by
   which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
 - The two `Catalog::get(...).map(...)` of `src/write.rs` and `src/answer.rs`: one call
   each, shorter than a function.
@@ -612,8 +619,8 @@ why. Only the owner adds a line, through a plan.
   `IDENTIFIER` and `TABLE` out, takes `OPENJSON` and keeps the alias; the first goes
   once polyglot-sql places `IDENTIFIER`'s parts, the second once it resolves a table
   function (R26).
-- `Lineage::whole` and `Lineage::search`: both pair each gap and refusal with its
-  write's id, by two rules of selection: `whole` takes every answer's, `search` those
+- `Lineage::whole` and `Lineage::told`: both pair each gap and refusal with its
+  write's id, by two rules of selection: `whole` takes every answer's, `told` those
   of the writes that a walk meets, on the columns that it follows.
 - `tests/protocol/commands.rs`'s `items` and `Format::rendered`: the tests take a
   command's items from the protocol, and cannot link the binary.

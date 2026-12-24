@@ -3,3 +3,4 @@ $ static-sql-lineage trace --dialect tsql dbo.vBase.Total tests/scripts/tsql/lin
   dbo.Stage.Amount -> dbo.Fact.[Amount] copy tests/scripts/tsql/lineage/2-load.sql:1:1, tests/scripts/tsql/lineage/2-load.sql:2:1
   dbo.Stage2.Amount -> dbo.Fact.[Amount] copy tests/scripts/tsql/lineage/2-load.sql:3:1
 refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
+skipped: 0

@@ -191,6 +191,7 @@ stg_order.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
   orders.o_orderstatus -> stg_order.order_date rows examples/tpch/staging.sql:16:1
   orders.o_orderkey -> stg_order.order_key copy examples/tpch/staging.sql:16:1
   orders.o_orderstatus -> stg_order.order_key rows examples/tpch/staging.sql:16:1
+skipped: 0
 ```
 </details>
 
@@ -250,6 +251,7 @@ n15 ==>|"copy"| n6
 n14 -.->|"rows"| n6
 n16 ==>|"copy"| n7
 n14 -.->|"rows"| n7
+m1>"skipped: 0"]
 ```
 
 </details>
@@ -276,8 +278,13 @@ lineitem.l_discount -> stg_line.gross_price derive examples/tpch/staging.sql:3:1
       customer_revenue.revenue -> top_customers.position derive examples/tpch/reports.sql:13:1
         nation_revenue.revenue -> region_report.revenue derive examples/tpch/reports.sql:8:1
         nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
+skipped: 0
 ```
 </details>
+
+After the edges come the things that may hide another one, if there are any: a `gap` or a
+refusal of a write on the way, a statement that was not read, a view defined twice. With
+`skipped: 0` and nothing else there, the answer is whole.
 
 <details><summary>Mermaid output</summary>
 
@@ -332,6 +339,7 @@ n7 ==>|"copy"| n11
 n7 -->|"derive"| n12
 n8 -->|"derive"| n13
 n8 -->|"derive"| n14
+m1>"skipped: 0"]
 ```
 </details>
 
@@ -388,6 +396,7 @@ nation_revenue.region -> region_report.average_order rows examples/tpch/reports.
 nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
 gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -
 gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -
+skipped: 0
 ```
 </details>
 
@@ -417,6 +426,7 @@ n1 -.->|"rows"| n6
 n4 -->|"derive"| n6
 m1>"gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -"]
 m2>"gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -"]
+m3>"skipped: 0"]
 ```
 </details>
 

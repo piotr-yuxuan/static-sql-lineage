@@ -232,8 +232,8 @@ cases! {
         assert_refused(&command(&["trace", "--dialect", "tsql", "dbo.vBase.Nope", LINEAGE]), "dbo.vBase.Nope");
         assert_refused(&command(&["uses", "--dialect", "tsql", "dbo.Missing.Id", LINEAGE]), "dbo.Missing.Id");
         assert_refused(&command(&["trace", "--dialect", "tsql", "Total", LINEAGE]), "Total");
-        // A known column with no edge downstream gives an empty walk.
-        assert_eq!(walked("uses", "tsql", "dbo.vTop.Total", &[LINEAGE]), [""]);
+        // A known column with no edge downstream gives a walk of no edge.
+        assert_eq!(walked("uses", "tsql", "dbo.vTop.Total", &[LINEAGE]), ["skipped: 0"]);
     };
     an_unknown_write_is_refused: {
         let id = format!("{LINEAGE}/2-load.sql:9:1");
@@ -424,7 +424,8 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- [dbo].[Stage]"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
     let gaps = ["unknown_relation", "wildcard"].map(|reason| format!("gap: {path}:9:1 {reason} dbo.Stage -"));
-    assert_eq!(walked("uses", "tsql", "dbo.Stage.Note", &[path]), gaps);
+    let found = walked("uses", "tsql", "dbo.Stage.Note", &[path]);
+    assert_eq!((&found[..2], &found[2..]), (&gaps[..], &["skipped: 0".to_string()][..]));
 }
 
 #[test]
@@ -510,28 +511,30 @@ fn a_broken_definition_in_a_script_makes_its_target_unknown() {
     .enumerate()
     {
         let found = reading_after(dialect, &format!("broken-definition-{at}"), broken);
-        assert_eq!(found, ["gap: -:3:1 unknown_relation v -"], "{broken}");
+        assert_eq!(found, ["gap: -:3:1 unknown_relation v -", "skipped: 0"], "{broken}");
     }
 }
 
 #[test]
 fn a_broken_statement_that_defines_nothing_leaves_the_catalog() {
-    let kept = ["v.a -> w.a copy -:3:1", "gap: -:1:1 unknown_relation s -"];
+    let kept = ["v.a -> w.a copy -:3:1", "gap: -:1:1 unknown_relation s -"].map(str::to_string);
+    let kept = |skipped: &str| [&kept[..], &[format!("skipped: {skipped}")]].concat();
     for (at, broken) in [
         "insert into v select from from",
         "with c as (select a from s) insert into v select from from",
-        "alter view v set secure",
         "create or replace view x.v as select from from",
         "create or replace view 'v' as select from from",
     ]
     .into_iter()
     .enumerate()
     {
-        assert_eq!(reading_after("snowflake", &format!("broken-other-{at}"), broken), kept, "{broken}");
+        assert_eq!(reading_after("snowflake", &format!("broken-other-{at}"), broken), kept("0"), "{broken}");
     }
+    let secured = reading_after("snowflake", "altered", "alter view v set secure");
+    assert_eq!(secured, kept("1 (ALTER VIEW 1)"));
     // A list of its columns tells them, where the broken definition cannot.
     let listed = "create table v (a int); create or replace view v as select from from";
-    assert_eq!(reading_after("snowflake", "broken-listed", listed), kept);
+    assert_eq!(reading_after("snowflake", "broken-listed", listed), kept("0"));
 }
 
 /// The scripts of a load and its views: three tables, four loads of `dbo.Fact`, the last
@@ -581,7 +584,76 @@ fn trace_gives_gaps_and_refusals_on_the_way() {
     // taken for a base relation; a load of the table that `vBase` reads is refused.
     let found = walked("trace", "tsql", "dbo.vBoth.Id", &[LINEAGE]);
     let met = [format!("gap: {} unknown_relation dbo.Missing -", view(5)), format!("refused: {} invalid", load(4))];
-    assert_eq!(found[found.len() - 2..], met);
+    assert_eq!(found[found.len() - 3..], [&met[..], &["skipped: 0".to_string()]].concat());
+}
+
+#[test]
+fn uses_gives_every_gap_of_the_writes_on_the_way() {
+    // `v` reads `o`, and a column that `o` lacks: the change to `o.a` may reach `v.m`, and nobody
+    // can tell. Upstream, that gap says nothing of `v.a`. From a step, the gap of its own write,
+    // which reads the unknown `q`, is given either way.
+    let view = "create view v as select a, nope as m from o;";
+    let step = "create view t as with c as (select a from o) select c.a, q.b from c, q;";
+    let path = scratch("gaps-on-the-way.sql", &format!("create table o (a int);\n{view}\n{step}\n"));
+    let (copy, step) = (format!("o.a -> v.a copy {path}:2:1"), format!("{path}:3:1/c.a"));
+    let own = [format!("o.a -> t.a copy {path}:3:1"), format!("gap: {path}:3:1 unknown_relation q -")];
+    let missing = format!("gap: {path}:2:1 unresolved_reference - m");
+    let skipped = "skipped: 0".to_string();
+    assert_eq!(
+        walked("uses", "duckdb", "o.a", &[&path]),
+        [&copy, &own[0], &missing, &own[1], &skipped].map(String::as_str)
+    );
+    assert_eq!(walked("trace", "duckdb", "v.a", &[&path]), [&copy, &skipped].map(String::as_str));
+    for name in ["trace", "uses"] {
+        assert_eq!(walked(name, "duckdb", &step, &[&path]), [&own[0], &own[1], &skipped].map(String::as_str), "{name}");
+    }
+}
+
+#[test]
+fn walks_tell_the_relations_on_the_way_that_are_replaced_twice() {
+    // `v` has two definitions, and both are followed; `x` has two as well, and is on no way to or
+    // from `v`.
+    let sql = "create table s (a int); create table u (b int); create table y (a int);\n\
+               create view v as select a from s;\n\
+               create or replace view v as select b as a from u;\n\
+               create view w as select a from v;\n\
+               create view x as select a from y;\n\
+               create view x as select a + 1 as a from y;\n";
+    let path = scratch("replaced-twice.sql", sql);
+    let id = |line: usize| format!("{path}:{line}:1");
+    let (from_s, from_u) = (format!("s.a -> v.a copy {}", id(2)), format!("u.b -> v.a copy {}", id(3)));
+    let (to_w, skipped) = (format!("v.a -> w.a copy {}", id(4)), "skipped: 0".to_string());
+    let twice = |name: &str, first: usize| format!("replaced_twice: {name} ({}, {})", id(first), id(first + 1));
+    assert_eq!(
+        walked("trace", "duckdb", "w.a", &[&path]),
+        [to_w.clone(), format!("  {from_s}"), format!("  {from_u}"), twice("v", 2), skipped.clone()]
+    );
+    assert_eq!(
+        walked("uses", "duckdb", "s.a", &[&path]),
+        [from_s, format!("  {to_w}"), twice("v", 2), skipped.clone()]
+    );
+    assert_eq!(walked("trace", "duckdb", "s.a", &[&path]), std::slice::from_ref(&skipped));
+    let found = lines(&["lineage", "--dialect", "duckdb", &path]);
+    assert_eq!(found[found.len() - 3..], [twice("v", 2), twice("x", 5), skipped]);
+    let json = traced("trace", "duckdb", "w.a", &[&path]);
+    assert_eq!(json["replaced_twice"], json!([{"relation": "v", "writes": [id(2), id(3)]}]));
+}
+
+#[test]
+fn walks_count_the_statements_skipped() {
+    // Nothing uses the column, and three statements were not read: any of them may.
+    let sql = "create table o (a int);\ndrop table x;\nselect a from o;\ncall load(o);\n";
+    let path = scratch("skipped.sql", sql);
+    let graph = lines(&["graph", "--dialect", "snowflake", &path]);
+    assert_eq!(graph[0], "skipped: 3 (CALL 1, DROP TABLE 1, SELECT 1)");
+    assert!(graph[1].starts_with("queries without a target: 1; "), "{graph:?}");
+    for name in ["trace", "uses"] {
+        assert_eq!(walked(name, "snowflake", "o.a", &[&path]), graph, "{name}");
+    }
+    assert_eq!(lines(&["lineage", "--dialect", "snowflake", &path]), graph);
+    let json = traced("uses", "snowflake", "o.a", &[&path]);
+    let by = ["CALL", "DROP TABLE", "SELECT"].map(|keyword| json!({"keyword": keyword, "count": 1}));
+    assert_eq!((&json["skipped"], &json["skipped_by"]), (&json!(3), &json!(by)));
 }
 
 #[test]
@@ -602,7 +674,7 @@ fn trace_reads_its_argument_under_the_dialect() {
     assert_eq!(walked("trace", "tsql", "DBO.VBASE.total", &[LINEAGE]), expected);
     assert_eq!(lines(&["trace", "--dialect", "tsql", "--schema", "dbo", "vBase.Total", LINEAGE]), expected);
     let path = DECLARED;
-    let quoted = [format!("s.\"B\" -> t.\"B\" copy {path}:2:1")];
+    let quoted = [format!("s.\"B\" -> t.\"B\" copy {path}:2:1"), "skipped: 0".to_string()];
     assert_eq!(walked("trace", "snowflake", "t.\"B\"", &[path]), quoted);
     assert_eq!(walked("trace", "snowflake", "T.b", &[path]), quoted);
     assert_refused(&command(&["trace", "--dialect", "snowflake", "t.\"b\"", path]), "t.\"b\"");
@@ -620,6 +692,7 @@ fn trace_and_uses_start_at_a_step() {
     let view = format!("{STEPS}:2:1");
     let walk = |verb: &str, column: &str| {
         let mut found = walked(verb, "snowflake", &format!("{view}/{column}"), &[STEPS]);
+        assert_eq!(found.pop().as_deref(), Some("skipped: 0"));
         found.sort();
         found
     };
@@ -826,9 +899,10 @@ fn items(json: &serde_json::Value) -> Vec<serde_json::Value> {
 }
 
 /// The headings of a walk's CSV, as *The commands' formats* gives them.
-const WALK_HEADINGS: &str = "item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,value";
+const WALK_HEADINGS: &str = "item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,keyword,count,value";
 
-/// A script of tables alone: no write, so that `lineage` lists nothing.
+/// A script of tables alone: no write, so that `lineage` lists what was skipped, four
+/// statements, and nothing else.
 const TABLES: &str = "tests/scripts/tsql/01-tables.sql";
 
 #[test]
@@ -862,7 +936,10 @@ fn json_lines_are_the_items_of_the_json() {
         assert_eq!(found, items(&json), "{arguments:?}");
         assert_eq!(found[0], json!({ first: json[first] }));
     }
-    assert_eq!(stdout(&["lineage", "--dialect", "tsql", "--format", "jsonl", TABLES]), "\n");
+    let skipped = [("ALTER TABLE", 1), ("EXEC", 1), ("SET", 2)]
+        .map(|(keyword, count)| json!({"skipped_by": {"keyword": keyword, "count": count}}).to_string());
+    let expected = [&[json!({"skipped": 4}).to_string()], &skipped[..]].concat();
+    assert_eq!(lines(&["lineage", "--dialect", "tsql", "--format", "jsonl", TABLES]), expected);
 }
 
 #[test]
@@ -874,13 +951,17 @@ fn csv_has_the_protocols_headings() {
     );
     // The ids of a write, a JSON list, in quotes, each `"` doubled.
     prints("trace-lineage-vTop-Total-csv");
-    assert_eq!(stdout(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), format!("{WALK_HEADINGS}\n"));
+    let empty = ",".repeat(15);
+    let skipped = [("ALTER TABLE", 1), ("EXEC", 1), ("SET", 2)]
+        .map(|(keyword, count)| format!("skipped_by{empty}{keyword},{count},"));
+    let expected = [&[WALK_HEADINGS.to_string(), format!("skipped{empty},,4")], &skipped[..]].concat();
+    assert_eq!(lines(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), expected);
     // A refused write's detail, as its text gives it, holds `,`: in quotes, as RFC 4180 says.
     let path = "tests/scripts/tsql/23-refused-reader.sql";
     let text = lines(&["lineage", "--dialect", "tsql", path]);
     let detail = text[0].strip_prefix(&format!("refused: {path}:2:1 ")).expect("the refused write's line");
     let csv = stdout(&["lineage", "--dialect", "tsql", "--format", "csv", path]);
-    let record = format!(r#"refusal{}{path}:2:1,"{}","#, ",".repeat(13), detail.replace("\"", "\"\""));
+    let record = format!(r#"refusal{}{path}:2:1,"{}",,,"#, ",".repeat(13), detail.replace("\"", "\"\""));
     assert!(detail.contains(',') && csv.lines().any(|line| line == record), "{csv}");
     // A finding and a write of graph-duckdb-declared.txt, by graph's headings.
     let declared = "tests/scripts/duckdb/declared";
@@ -953,7 +1034,8 @@ fn uses_reports_the_scripts_refused_writes() {
     let path = "tests/scripts/tsql/23-refused-reader.sql";
     for name in ["uses", "trace"] {
         let found = walked(name, "tsql", "dbo.O.Id", &[path]);
-        assert!(matches!(found.as_slice(), [line] if line.starts_with(&format!("refused: {path}:2:1 "))), "{found:?}");
+        let refused = format!("refused: {path}:2:1 ");
+        assert!(matches!(found.as_slice(), [line, _] if line.starts_with(&refused)), "{found:?}");
     }
     let walk = traced("uses", "tsql", "dbo.O.Id", &[path]);
     let refused = &walk["refusals"][0];

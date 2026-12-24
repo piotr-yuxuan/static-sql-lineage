@@ -14,38 +14,80 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::graph::{Graph, Search};
 use crate::relation::{Defaults, Name, RelationName, listing, unrepeated};
-use crate::script::{Finding, Scripted};
+use crate::script::{Finding, Scripted, Skipped};
 use crate::write::Write;
 
 /// Writes of scripts in migration order and their answers; the edges of all these
 /// answers, one per pair of ends, of the first kind where several writes give it, each with
-/// the ids of those writes; the scripts' refused writes and what they do not read; and the
-/// catalog as the scripts' declarations give it.
+/// the ids of those writes; the scripts' findings that bear on a walk, their refused writes,
+/// what they do not read, then the relations replaced twice, and their statements skipped; and
+/// the catalog as the scripts' declarations give it.
 pub struct Lineage<'w> {
     writes: Vec<&'w Write>,
-    refused: Vec<&'w Finding>,
-    not_read: Vec<&'w Finding>,
+    findings: Vec<&'w Finding>,
+    skipped: &'w Skipped,
     pub answers: Vec<Answer>,
     edges: Vec<(Edge, Vec<String>)>,
     declared: Catalog,
     dialect: Dialect,
 }
 
+/// An edge that a walk follows, with the ids of its writes and the depth of its first reaching.
+type Followed<'l> = (&'l Edge, &'l [String], usize);
+
 /// A walk over the lineage from a column, `from`, a relation's or a step's: each edge that
-/// it follows, with the ids of its writes and the depth of its first reaching; the gaps and
-/// the refusals of the writes that it meets, each with its write's id; the scripts' refused
-/// writes and what they do not read, such as dynamic SQL, any of which may read or write
-/// the columns that it follows; and the cycles among those columns. `lineage` walks the
-/// whole lineage from every child of its edges, upstream, so that each edge is at depth 1,
-/// `from` is `null`, and the gaps and the refusal of every write are listed.
+/// it follows; the cycles among the columns that it meets; and what may hide an edge: the gaps
+/// and the refusals of the writes that it meets, each with its write's id, the findings of the
+/// scripts that bear on it, and their statements skipped. `lineage` walks the whole lineage
+/// from every child of its edges, upstream, so that each edge is at depth 1, `from` is `null`,
+/// and the gaps, the refusal and the findings of every write are listed.
 pub struct Walk<'l> {
     pub from: Value,
-    pub edges: Vec<(&'l Edge, &'l [String], usize)>,
+    pub edges: Vec<Followed<'l>>,
     pub gaps: Vec<(&'l str, &'l Gap)>,
     pub refusals: Vec<(&'l str, &'l Refusal)>,
-    pub refused: Vec<&'l Finding>,
-    pub not_read: Vec<&'l Finding>,
+    pub findings: Vec<&'l Finding>,
     pub cycles: Vec<Vec<&'l End>>,
+    pub skipped: &'l Skipped,
+}
+
+/// The way of a walk, `upstream` or not: the columns that it meets, the first one included;
+/// their relations, which are on the way; and the write of the step that it is from, if any.
+pub struct Way<'l> {
+    columns: HashSet<&'l End>,
+    relations: HashSet<&'l RelationName>,
+    step: Option<&'l Write>,
+    upstream: bool,
+}
+
+impl<'l> Way<'l> {
+    /// The way of a walk that meets `columns`, `upstream` or not, and, from a step of the write
+    /// `step`, `first`, the edges that the step gives: their children are met with that write,
+    /// without their relation, that write's target, being on the way upstream.
+    pub fn of(columns: Vec<&'l End>, first: &[Followed<'l>], step: Option<&'l Write>, upstream: bool) -> Way<'l> {
+        let relations = columns.iter().map(|column| &column.relation).collect();
+        let columns = columns.into_iter().chain(first.iter().map(|(edge, ..)| &edge.child)).collect();
+        Way { columns, relations, step, upstream }
+    }
+
+    /// Whether `write` is met: it fills a relation on the way, or, downstream, reads one, or it
+    /// is the write of the step that the walk is from.
+    pub fn meets(&self, write: &Write) -> bool {
+        let followed = if self.upstream { std::slice::from_ref(&write.target) } else { &write.reads };
+        followed.iter().any(|relation| self.relations.contains(relation))
+            || self.step.is_some_and(|step| step.id == write.id)
+    }
+
+    /// Whether `gap`, one of `write`, which the walk meets under `dialect`, may hide an edge of
+    /// it: any gap downstream, since the column that it leaves out may be read there; upstream,
+    /// a gap on the whole write or on a column that the walk meets.
+    pub fn hides(&self, write: &Write, gap: &Gap, dialect: Dialect) -> bool {
+        let met = |column: &String| {
+            let column = Name::read(column, dialect);
+            column.is_ok_and(|column| self.columns.contains(&End { relation: write.target.clone(), column }))
+        };
+        !self.upstream || gap.column.as_ref().is_none_or(met)
+    }
 }
 
 impl<'w> Lineage<'w> {
@@ -65,8 +107,12 @@ impl<'w> Lineage<'w> {
         let needed = Graph::transitive(&graph.writes, from, true);
         let (writes, declared): (Vec<_>, _) =
             (needed.into_iter().map(|at| &graph.writes[at].write).collect(), catalog.clone());
-        let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
-        let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
+        let bearing: [fn(&&Finding) -> bool; 3] = [
+            |finding| matches!(finding, Finding::Refused { write: true, .. }),
+            |finding| matches!(finding, Finding::NotRead { .. }),
+            |finding| matches!(finding, Finding::ReplacedTwice { .. }),
+        ];
+        let findings = bearing.into_iter().flat_map(|bears| graph.findings.iter().filter(bears)).collect();
         let answers = catalog.answers(&writes, dialect, paths);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
         for (write, answer) in writes.iter().zip(&answers) {
@@ -80,50 +126,52 @@ impl<'w> Lineage<'w> {
                 ids.push(write.id.clone());
             }
         }
-        let (refused, not_read) = (refused.collect(), not_read.collect());
-        Lineage { writes, refused, not_read, answers, edges, declared, dialect }
+        Lineage { writes, findings, skipped: &graph.skipped, answers, edges, declared, dialect }
     }
 
     /// The walk from `from`, upstream, from children to parents, or downstream: each column
-    /// once, breadth first, each edge at the depth of its first reaching. A write is met at a
-    /// column of its target upstream, or of a relation that it reads downstream, and gives
-    /// its refusal and its gaps on the whole write or on a column of its target that the walk
-    /// follows. From a step's column, the walk takes at depth 1 the edges of its write whose
-    /// paths have a hop at that column, in its answer's order, then goes on from their
-    /// parents upstream, or their children downstream. Why not: no declaration, edge's end or
-    /// answer's output names a relation's column; or no path has a hop at that column of the
-    /// step, and why, as [`Lineage::no_hop`] says.
+    /// once, breadth first, each edge at the depth of its first reaching, with what may hide an
+    /// edge of it, as [`Lineage::told`] says. From a step's column, the walk takes at depth 1 the
+    /// edges that [`Lineage::through`] gives, then goes on from their parents upstream, or their
+    /// children downstream. Why not: no declaration, edge's end or answer's output names a
+    /// relation's column; or no path has a hop at that column of the step.
     pub fn walk<'l>(&'l self, from: &'l Start, upstream: bool) -> Result<Walk<'l>, String> {
-        let (write, step, column) = match from {
-            Start::Step(write, step, column) => (write, step, column),
-            Start::Column(from) => {
-                let output = |(write, answer): (&Write, &Answer)| {
-                    write.target == from.relation
-                        && answer.columns.as_ref().is_some_and(|columns| columns.contains(&from.column))
-                };
-                let declared =
-                    self.declared.named(&from.relation).is_some_and(|(_, known)| known.contains(&from.column));
-                let ended = self.edges.iter().any(|(edge, _)| edge.parent == *from || edge.child == *from);
-                if !(declared || ended || self.writes.iter().copied().zip(&self.answers).any(output)) {
-                    return Err(format!("no script knows the column {from}"));
-                }
-                return Ok(self.search(json!(from), vec![(from, 0)], upstream));
+        let (name, step, first, start) = match from {
+            Start::Column(end) if !self.knows(end) => return Err(format!("no script knows the column {end}")),
+            Start::Column(end) => (json!(end), None, Vec::new(), vec![(end, 0)]),
+            Start::Step(write, step, column) => {
+                let first = self.through(write, step, column)?;
+                let ends = first.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
+                let start = unrepeated(ends).map(|end| (end, 1)).collect();
+                (json!({"write": write.id, "step": step, "column": column}), Some(*write), first, start)
             }
         };
+        let (mut walk, columns) = self.search(name, start, upstream);
+        let way = Way::of(columns, &first, step, upstream);
+        walk.edges.splice(0..0, first);
+        Ok(self.told(walk, &way))
+    }
+
+    /// Whether a declaration, an edge or an answer's output names the column `end`.
+    pub fn knows(&self, end: &End) -> bool {
+        let output = |(write, answer): (&&Write, &Answer)| {
+            write.target == end.relation && answer.columns.iter().flatten().any(|column| *column == end.column)
+        };
+        self.declared.named(&end.relation).is_some_and(|(_, known)| known.contains(&end.column))
+            || self.edges.iter().any(|(edge, _)| edge.parent == *end || edge.child == *end)
+            || self.writes.iter().zip(&self.answers).any(output)
+    }
+
+    /// The edges of `write` whose paths have a hop at `column` of its step `step`, in its
+    /// answer's order, each at depth 1; or why there is none, as [`Lineage::no_hop`] says.
+    pub fn through<'l>(&'l self, write: &Write, step: &Name, column: &Name) -> Result<Vec<Followed<'l>>, String> {
         let at = self.writes.iter().position(|known| known.id == write.id).expect("a write's id");
         let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
         let index = answer.steps.iter().position(|known| known.name.as_ref() == Some(step));
         let hopped = |hop: &Hop| (Some(hop.step), hop.column.as_ref()) == (index, Some(column));
         let edges = answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
         let edges: Vec<_> = edges.map(|edge| (edge, ids, 1)).collect();
-        if edges.is_empty() {
-            return Err(self.no_hop(at, index, step, column));
-        }
-        let start = edges.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
-        let start = unrepeated(start).map(|end| (end, 1)).collect();
-        let mut walk = self.search(json!({"write": write.id, "step": step, "column": column}), start, upstream);
-        walk.edges.splice(0..0, edges);
-        Ok(walk)
+        if edges.is_empty() { Err(self.no_hop(at, index, step, column)) } else { Ok(edges) }
     }
 
     /// Why no path of the write at `at` has a hop at the column `column` of its step `step`,
@@ -144,24 +192,27 @@ impl<'w> Lineage<'w> {
     }
 
     /// The whole lineage as a walk from every child of its edges, upstream, each edge at depth
-    /// 1 and `from` `null`, with every answer's gaps and refusal, each with its write's id;
-    /// then whether `fail_on_refusal` holds and the walk lists a refusal, an answer's or a
-    /// script's refused write.
+    /// 1 and `from` `null`, with every answer's gaps and refusal, each with its write's id, and
+    /// every finding that bears on a walk; then whether `fail_on_refusal` holds and the walk
+    /// lists a refusal, an answer's or a script's refused write.
     pub fn whole(&self, fail_on_refusal: bool) -> (Walk<'_>, bool) {
         let children = unrepeated(self.edges.iter().map(|(edge, _)| (&edge.child, 0)));
-        let mut walk = self.search(Value::Null, children.collect(), true);
+        let (mut walk, _) = self.search(Value::Null, children.collect(), true);
         let answers = self.answers.iter();
         walk.gaps =
             answers.clone().flat_map(|answer| answer.gaps.iter().map(|gap| (answer.write.as_str(), gap))).collect();
         walk.refusals =
             answers.flat_map(|answer| answer.refusal.iter().map(|refusal| (answer.write.as_str(), refusal))).collect();
-        let refused = fail_on_refusal && !(walk.refusals.is_empty() && walk.refused.is_empty());
+        walk.findings.clone_from(&self.findings);
+        let broken = walk.findings.iter().any(|finding| matches!(finding, Finding::Refused { .. }));
+        let refused = fail_on_refusal && (broken || !walk.refusals.is_empty());
         (walk, refused)
     }
 
     /// The walk named after `from` that goes on from `start`, columns with their depths, as
-    /// [`Lineage::walk`] goes.
-    fn search<'l>(&'l self, from: Value, start: Vec<(&'l End, usize)>, upstream: bool) -> Walk<'l> {
+    /// [`Lineage::walk`] goes, with nothing yet of what may hide an edge; and the columns that it
+    /// meets, those of `start` first.
+    fn search<'l>(&'l self, from: Value, start: Vec<(&'l End, usize)>, upstream: bool) -> (Walk<'l>, Vec<&'l End>) {
         // Each edge's ends, the one that the walk comes from first.
         let ends = |edge: &'l Edge| if upstream { (&edge.child, &edge.parent) } else { (&edge.parent, &edge.child) };
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
@@ -187,30 +238,30 @@ impl<'w> Lineage<'w> {
             }
             at += 1;
         }
-        let (_, components) = Search::components(&reaches);
-        let cycles =
-            components.into_iter().filter(|members| members.len() > 1 || reaches[members[0]].contains(&members[0]));
-        let cycles = cycles.map(|members| members.into_iter().map(|at| columns[at].0).collect()).collect();
-        let relations: HashSet<&RelationName> = columns.iter().map(|(column, _)| &column.relation).collect();
-        let met = |(write, _): &(&Write, &Answer)| {
-            if upstream {
-                relations.contains(&write.target)
-            } else {
-                write.reads.iter().any(|read| relations.contains(read))
-            }
-        };
-        let (mut gaps, mut refusals) = (Vec::new(), Vec::new());
-        for (write, answer) in self.writes.iter().copied().zip(&self.answers).filter(met) {
-            let followed = |column: &String| {
-                let column = Name::read(column, self.dialect);
-                column.is_ok_and(|column| places.contains_key(&End { relation: write.target.clone(), column }))
-            };
-            let given = answer.gaps.iter().filter(|gap| gap.column.as_ref().is_none_or(followed));
-            gaps.extend(given.map(|gap| (write.id.as_str(), gap)));
-            refusals.extend(answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
+        let columns: Vec<&End> = columns.into_iter().map(|(column, _)| column).collect();
+        let (_, mut cycles) = Search::components(&reaches);
+        cycles.retain(|members| members.len() > 1 || reaches[members[0]].contains(&members[0]));
+        let cycles = cycles.into_iter().map(|members| members.into_iter().map(|at| columns[at]).collect()).collect();
+        let (gaps, refusals, findings) = (Vec::new(), Vec::new(), Vec::new());
+        (Walk { from, edges, gaps, refusals, findings, cycles, skipped: self.skipped }, columns)
+    }
+
+    /// `walk`, whose way is `way`, with what may hide an edge of it: the refusal of each write
+    /// that it meets, and its gaps that may, as [`Way`] says; each refused write of the scripts
+    /// and what they do not read, any of which may read or write a column of it; and each
+    /// relation on the way that is replaced twice, as one of its definitions alone holds.
+    pub fn told<'l>(&'l self, mut walk: Walk<'l>, way: &Way) -> Walk<'l> {
+        for (write, answer) in self.writes.iter().zip(&self.answers).filter(|(write, _)| way.meets(write)) {
+            let hiding = answer.gaps.iter().filter(|gap| way.hides(write, gap, self.dialect));
+            walk.gaps.extend(hiding.map(|gap| (write.id.as_str(), gap)));
+            walk.refusals.extend(answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
         }
-        let (refused, not_read) = (self.refused.clone(), self.not_read.clone());
-        Walk { from, edges, gaps, refusals, refused, not_read, cycles }
+        walk.findings.clone_from(&self.findings);
+        walk.findings.retain(|finding| match finding {
+            Finding::ReplacedTwice { relation, .. } => way.relations.contains(relation),
+            _ => true,
+        });
+        walk
     }
 }
 
@@ -250,7 +301,8 @@ impl<'w> Start<'w> {
 
 /// The headings of a walk's CSV after `item`, as the JSON pointers that they read in an
 /// item's value: an edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
-/// those of the column or step that the walk is from, and `value`, a cycle's list.
+/// those of the column or step that the walk is from, a keyword's with its count, and `value`,
+/// a cycle's list or the count of statements skipped.
 const HEADINGS: &[&str] = &[
     "/parent/relation",
     "/parent/column",
@@ -266,6 +318,8 @@ const HEADINGS: &[&str] = &[
     "/reason",
     "/place",
     "/detail",
+    "/keyword",
+    "/count",
     "/value",
 ];
 
@@ -288,28 +342,33 @@ impl Walk<'_> {
             });
             let refusals =
                 self.refusals.iter().map(|(write, refusal)| json!({"write": write, "reason": refusal.reason}));
-            // A finding of the scripts, by its place and its detail.
-            let placed = |finding: &&Finding| match finding {
-                Finding::Refused { place, detail, .. } | Finding::NotRead { place, detail } => {
-                    Some(json!({"place": place, "detail": detail}))
-                }
-                _ => None,
-            };
-            let (edges, gaps, refusals): (Vec<_>, Vec<_>, Vec<_>) =
-                (edges.collect(), gaps.collect(), refusals.chain(self.refused.iter().filter_map(placed)).collect());
-            let not_read: Vec<_> = self.not_read.iter().filter_map(placed).collect();
-            let (from, cycles) = (&self.from, &self.cycles);
-            let value = json!({
-                "column": from, "edges": edges, "gaps": gaps, "refusals": refusals, "not_read": not_read, "cycles": cycles,
+            let mut value = json!({
+                "column": self.from,
+                "edges": edges.collect::<Vec<_>>(),
+                "gaps": gaps.collect::<Vec<_>>(),
+                "refusals": refusals.chain(self.found("refused")).collect::<Vec<_>>(),
+                "not_read": self.found("not_read"),
+                "replaced_twice": self.found("replaced_twice"),
+                "cycles": self.cycles,
             });
+            self.skipped.fields().into_iter().for_each(|(name, field)| value[name] = field);
             return format.rendered(value, HEADINGS);
         }
         self.lines().join("\n")
     }
 
+    /// The findings of `kind` as JSON, each as `graph` gives it, less its kind.
+    pub fn found(&self, kind: &str) -> Vec<Value> {
+        let found = self.findings.iter().filter_map(|finding| {
+            let mut value = json!(finding);
+            (value.as_object_mut()?.remove("kind")? == kind).then_some(value)
+        });
+        found.collect()
+    }
+
     /// The lines of the walk's text: one per edge, indented by two spaces for each depth after
-    /// the first, with the ids of its writes; then one per gap, per refusal, of the writes met
-    /// then of the scripts, per finding not read, and per cycle, after its kind and a colon.
+    /// the first, with the ids of its writes; then one per gap, per refusal of the writes met,
+    /// per finding, and per cycle, after its kind and a colon; then [`Skipped::lines`].
     pub fn lines(&self) -> Vec<String> {
         let edges = self
             .edges
@@ -318,8 +377,8 @@ impl Walk<'_> {
         let gaps = self.gaps.iter().map(|(write, gap)| format!("gap: {write} {gap}"));
         let refusals =
             self.refusals.iter().map(|(write, refusal)| format!("refused: {write} {}", spelled(&refusal.reason)));
-        let refused = self.refused.iter().chain(&self.not_read).map(ToString::to_string);
+        let findings = self.findings.iter().map(ToString::to_string);
         let cycles = self.cycles.iter().map(|cycle| format!("cycle: {}", listing(cycle)));
-        edges.chain(gaps).chain(refusals).chain(refused).chain(cycles).collect()
+        edges.chain(gaps).chain(refusals).chain(findings).chain(cycles).chain(self.skipped.lines()).collect()
     }
 }

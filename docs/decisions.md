@@ -186,6 +186,10 @@ Ruled by the owner on 2026-12-24:
   which files or writes are given changes no answer. Two statements that give a relation
   different columns leave it unknown, and a contribute write comes after the replace writes
   of its target wherever it stands.
+- R31. A walk tells what may hide an edge of it, so that an empty one is never taken for a
+  column that nothing uses: for `uses`, every gap of each write on the way; for each walk,
+  the relations on the way that are replaced twice, and the count of the statements skipped,
+  always.
 
 ## Widening, in order
 

@@ -466,15 +466,25 @@ edges is every edge of the lineage that the walk can reach.
 
 The walk goes from the column, `trace` from children to parents and `uses` from parents to
 children, breadth first: each column once, each edge once, at the depth of its first
-reaching, from 1. A write is met at a column of its target, for `trace`, or of a relation
-that it reads, for `uses`; it gives its refusal, and its gaps on the whole write or on a
-column of its target that the walk follows, so that a write that is refused, or whose
-upstream is unknown, is not taken for a relation that no write fills. A walk also lists
-every refused write of the scripts, a statement whose first words make it a write and that
-does not parse, with its place and polyglot-sql's message, and every finding `not_read`,
-dynamic SQL or a file that does not decode, with its place and detail: any of them may read
-or write the column, and the tool cannot tell which. A cycle is a set of columns that the walk follows,
+reaching, from 1. A cycle is a set of columns that the walk follows,
 each of which reaches the others, or one that reaches itself.
+
+Where an edge may be missing, the walk says so, so that a write that is refused, or whose
+upstream is unknown, is not taken for a relation that no write fills, nor a walk with no
+edge for a column that nothing uses. A relation is on the way when the walk follows a
+column of it, the first one included.
+
+- A write that fills a relation on the way, for `trace`, or reads one, for `uses`, gives its
+  refusal and its gaps: for `uses`, every gap, since what it leaves out may read the column;
+  for `trace`, the gaps on the whole write or on a column of its target that the walk
+  follows. So does the write of the step that a walk is from.
+- A relation on the way that more than one write replaces is told with those writes: a
+  database holds one definition at a time, and the walk follows them all.
+- What was not read, wherever it stands: every refused write of the scripts, a statement
+  whose first words make it a write and that does not parse, with its place and
+  polyglot-sql's message; every finding `not_read`, dynamic SQL or a file that does not
+  decode, with its place and detail; and the count of the statements skipped, as `graph`
+  gives it. Any of them may read or write the column, and the tool cannot tell which.
 
 A usage error, or unable to run, as `graph` is, without its argument too; and unable to
 run, on one line, for an argument that is not `<relation>.<column>`, a column that no
@@ -482,15 +492,16 @@ declaration, edge or answer's output column names, or a step's column that no pa
 write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
 <step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
 has no such step`, `the paths of <n> of its edges are unknown`, and `the step lacks the
-column, or the column reaches no column of the target`. A column that one names, with no
-edge and nothing met, gives an empty line.
+column, or the column reaches no column of the target`.
 
 The text, by default: one line per edge, in the walk's order, indented by two spaces for
 each depth after the first, `<parent> -> <child> <kind> <id>, ...`, each end as
 `<relation>.<column>`, with the ids of its writes; then one line per gap and per refusal of
 the writes met, one per refused write of the scripts, `refused: <place> <detail>`, its
-detail on one line, one per finding not read, `not_read: <place> <detail>`, and one per
-cycle, after its kind and a colon:
+detail on one line, one per finding not read, `not_read: <place> <detail>`, one per relation
+on the way that is replaced twice, `replaced_twice: <relation> (<id>, ...)`, and one per
+cycle, after its kind and a colon; then the statements skipped, on the lines that `graph`
+gives them:
 
 ```
 [dbo].[Fact].[Amount] -> dbo.vBase.Total copy views.sql:3:1
@@ -499,13 +510,16 @@ gap: views.sql:5:1 unknown_relation dbo.Missing -
 refused: load.sql:4:1 invalid
 refused: views.sql:9:1 Unexpected token: Create, at 10:1
 not_read: load.sql:6:1 dynamic SQL
+replaced_twice: [dbo].[Fact] (views.sql:12:1, redefine.sql:1:1)
 cycle: dbo.Loop1.Id, dbo.Loop2.Id
+skipped: 1 (DROP TABLE 1)
 ```
 
 With `--json`, the same as one object, each end a `relation` and a `column`, spelled as an
 edge of protocol 1 spells them; a refused write of the scripts is in `refusals` with its
 `place` and its `detail`, and no `write`; a finding not read is in `not_read`, with its
-`place` and its `detail`:
+`place` and its `detail`; a relation replaced twice is in `replaced_twice`, with its
+`writes`; `skipped` and `skipped_by` are `graph`'s:
 
 ```json
 {
@@ -517,7 +531,10 @@ edge of protocol 1 spells them; a refused write of the scripts is in `refusals` 
   "refusals": [{"write": "load.sql:4:1", "reason": "invalid"},
                {"place": "views.sql:9:1", "detail": "Unexpected token: Create, at 10:1"}],
   "not_read": [{"place": "load.sql:6:1", "detail": "dynamic SQL"}],
-  "cycles": [[{"relation": "dbo.Loop1", "column": "Id"}, {"relation": "dbo.Loop2", "column": "Id"}]]
+  "replaced_twice": [{"relation": "[dbo].[Fact]", "writes": ["views.sql:12:1", "redefine.sql:1:1"]}],
+  "cycles": [[{"relation": "dbo.Loop1", "column": "Id"}, {"relation": "dbo.Loop2", "column": "Id"}]],
+  "skipped": 1,
+  "skipped_by": [{"keyword": "DROP TABLE", "count": 1}]
 }
 ```
 
@@ -532,7 +549,8 @@ Every write of the scripts is answered, in migration order, as `trace` answers a
 each edge once, at depth 1, with the ids of its writes, where several writes give one pair
 of columns the first of `copy`, `derive`, `rows` (R12); every gap of every write and every
 answer's refusal, each with its write's id; every refused write of the scripts, with its
-place and detail; every finding not read; every cycle of columns. Its text and JSON are a
+place and detail; every finding not read; every relation replaced twice; every cycle of
+columns; and the count of the statements skipped. Its text and JSON are a
 walk's, its JSON's `column` `null`. A refusal is an element of `refusals`: an answer's
 refusal or a script's refused write. With `--fail-on-refusal`, the status is 1 when it
 lists one, and standard output is the same.
@@ -558,6 +576,7 @@ dbo.vBase.id -> dbo.vBoth.Id rows tests/scripts/tsql/lineage/3-views.sql:7:1
 dbo.vOther.Id -> dbo.vBoth.Id copy tests/scripts/tsql/lineage/3-views.sql:7:1
 gap: tests/scripts/tsql/lineage/3-views.sql:5:1 unknown_relation dbo.Missing -
 refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
+skipped: 0
 ```
 
 ## `outline`
@@ -654,8 +673,8 @@ default, `json`, `jsonl`, `csv`, `mermaid` or `dot`; `outline`, `text` or `json`
 JSON Lines and CSV list the items of the command's JSON: each element of each field that
 holds a list, and the value of each other field that is not `null`, the fields in the order
 of their names. An item is named after its field, less a final `s`: `cycle`, `edge`, `gap`,
-`refusal`, `finding`, `write`; `column`, `not_read`, `skipped` and `skipped_by` keep theirs. JSON Lines: a
-line per item, `{"<name>": <value>}`.
+`refusal`, `finding`, `write`; `column`, `not_read`, `replaced_twice`, `skipped` and
+`skipped_by` keep theirs. JSON Lines: a line per item, `{"<name>": <value>}`.
 
 CSV, quoted as RFC 4180 says: a line of headings, then a record per item. The first
 heading, `item`, holds the item's name; each other names the field that it reads in the
@@ -664,15 +683,16 @@ value that is no JSON object, as `skipped`'s count or a cycle's list. A cell hol
 string's text; nothing for `null` or a field that the value lacks; else its JSON, as a list
 of ids. A walk's headings, for `trace`, `uses` and `lineage`: `item`, `parent_relation`,
 `parent_column`, `child_relation`, `child_column`, `kind`, `writes`, `depth`, `write`,
-`step`, `relation`, `column`, `reason`, `place`, `detail`, `value`. `graph`'s: `item`, `id`,
+`step`, `relation`, `column`, `reason`, `place`, `detail`, `keyword`, `count`, `value`. `graph`'s: `item`, `id`,
 `target`, `reads`, `kind`, `place`, `detail`, `relation`, `writes`, `relations`, `keyword`,
 `count`, `value`.
 
 Every line ends with LF. In JSON Lines and CSV, a walk lists its `column` first, then its
-cycles, edges, gaps, findings not read and refusals, and `lineage`, whose `column` is
-`null`, the same without it; `graph` lists its findings, then its count of statements
-skipped, then each keyword with its count, then its writes. A `lineage` that lists nothing prints one empty line in JSON
-Lines, and the line of headings alone in CSV.
+cycles, edges, gaps, findings not read, refusals, relations replaced twice, count of
+statements skipped and keywords with their counts, and `lineage`, whose `column` is `null`,
+the same without it; `graph` lists its findings, then its count of statements
+skipped, then each keyword with its count, then its writes. A `lineage` that finds nothing prints its count of
+statements skipped, `skipped: 0`.
 
 The walk of the example of `trace` and `uses`, with `--format jsonl`:
 
@@ -684,19 +704,25 @@ The walk of the example of `trace` and `uses`, with `--format jsonl`:
 {"not_read":{"detail":"dynamic SQL","place":"load.sql:6:1"}}
 {"refusal":{"reason":"invalid","write":"load.sql:4:1"}}
 {"refusal":{"detail":"Unexpected token: Create, at 10:1","place":"views.sql:9:1"}}
+{"replaced_twice":{"relation":"[dbo].[Fact]","writes":["views.sql:12:1","redefine.sql:1:1"]}}
+{"skipped":1}
+{"skipped_by":{"count":1,"keyword":"DROP TABLE"}}
 ```
 
 and with `--format csv`:
 
 ```
-item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,value
-column,,,,,,,,,,dbo.vBase,Total,,,,
-cycle,,,,,,,,,,,,,,,"[{""column"":""Id"",""relation"":""dbo.Loop1""},{""column"":""Id"",""relation"":""dbo.Loop2""}]"
-edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""views.sql:3:1""]",1,,,,,,,,
-gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,
-not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,
-refusal,,,,,,,,load.sql:4:1,,,,invalid,,,
-refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",
+item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,keyword,count,value
+column,,,,,,,,,,dbo.vBase,Total,,,,,,
+cycle,,,,,,,,,,,,,,,,,"[{""column"":""Id"",""relation"":""dbo.Loop1""},{""column"":""Id"",""relation"":""dbo.Loop2""}]"
+edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""views.sql:3:1""]",1,,,,,,,,,,
+gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,,,
+not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,,,
+refusal,,,,,,,,load.sql:4:1,,,,invalid,,,,,
+refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",,,
+replaced_twice,,,,,,"[""views.sql:12:1"",""redefine.sql:1:1""]",,,,[dbo].[Fact],,,,,,,
+skipped,,,,,,,,,,,,,,,,,1
+skipped_by,,,,,,,,,,,,,,,DROP TABLE,1,
 ```
 
 Mermaid and DOT draw the text of `graph`, `trace`, `uses` and `lineage`: Mermaid to read, as
@@ -762,6 +788,7 @@ n1 ==>|"copy"| n2
 n3 ==>|"copy"| n1
 n4 ==>|"copy"| n1
 m1>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
+m2>"skipped: 0"]
 ```
 
 and in DOT:
@@ -793,6 +820,7 @@ n1 -> n2 [label="copy", style=bold];
 n3 -> n1 [label="copy", style=bold];
 n4 -> n1 [label="copy", style=bold];
 m1 [label="refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid", shape=note];
+m2 [label="skipped: 0", shape=note];
 }
 ```
 
