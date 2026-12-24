@@ -9,6 +9,7 @@ mod agreement;
 mod answers;
 mod cases;
 mod catalogue;
+mod claims;
 mod commands;
 mod edges;
 mod logging;

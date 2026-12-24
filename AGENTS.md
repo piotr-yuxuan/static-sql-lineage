@@ -41,7 +41,9 @@ Reuses: <operations and types at the base that the steps call or extend>
 - Tests take their expectations from `docs/concepts.md`, the protocol and the
   catalogue of clauses carried over from the proof of concept, never from the
   implementation. A scenario's row carries its identifier, and a failing row names it:
-  the macro names its test after it, `.` and `-` becoming `_`.
+  the macro names its test after it, `.` and `-` becoming `_`. A test that holds a claim of
+  a concept's entry says so on a line `// Claim: <concept>.<Name>`, and the concept check
+  fails while a claim has none.
 - The engine's suite, `tests/engine.rs`, lists every fault of polyglot-sql that bears on
   the answers, filed or not (R26): one row per fault, named after its issue where it has
   one, whose expectation comes from the behaviour that the issue states as expected or,
@@ -175,8 +177,9 @@ tests/concepts.rs    the concept check
 tests/engine.rs      the engine's suite: one row per fault of polyglot-sql that bears on
                      the answers, filed or not, calling the engine, never the binary
 tests/protocol/      the binary run as a caller runs it: --describe and the uses it
-                     refuses, requests, scenarios, answers, edges, stars, catalogue (of
-                     clauses), cases (Snowflake's), agreement (with dbt's lineage),
+                     refuses, requests, scenarios, claims (of the concepts' entries),
+                     answers, edges, stars, catalogue (of clauses), cases (Snowflake's),
+                     agreement (with dbt's lineage),
                      statements (replace and contribute), commands (graph on scripts,
                      and the README's examples), logging (-v and the variables); rows,
                      the macro of rows, which tests/concepts.rs and tests/engine.rs load

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The concept check: every type in `src/` has a home in `docs/concepts.md`, every home
 //! names a type, no type's name is defined twice, every operation names a function, and
-//! every filling is in its shape.  A type is a struct, an enum, a union, a trait or a
+//! every filling is in its shape; and every claim of a concept's entry, `src/<concept>/`,
+//! has a test that names it.  A type is a struct, an enum, a union, a trait or a
 //! type alias outside tests, wherever it is defined and whatever its visibility; a home
 //! is a name in backticks on a `home:` line, or in the Home cell of a table's row.  Also
 //! `kernel_changes`, which `make kernel-unchanged` runs.
@@ -372,6 +373,35 @@ cases! {
         let found = checked();
         assert!(found.malformed.is_empty(), "lines of docs/concepts.md out of their shape: {:?}", found.malformed);
     };
+}
+
+/// The lines of the files of `folder` whose names end with `ending`.
+fn lines_of(folder: &Path, ending: &str) -> Vec<String> {
+    let paths = std::fs::read_dir(folder).expect("a folder").map(|entry| entry.expect("an entry").path());
+    let texts = paths.filter(|path| path.to_string_lossy().ends_with(ending));
+    let texts = texts.map(|path| std::fs::read_to_string(path).expect("a text"));
+    texts.flat_map(|text| text.lines().map(str::to_string).collect::<Vec<_>>()).collect()
+}
+
+#[test]
+fn every_claim_has_a_test() {
+    // The claims of each concept's entry, or of the one proposed where there is none yet: each
+    // `assert`, and each `run`, a story that must be able to happen. A test names those that it
+    // holds.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folders = std::fs::read_dir(root.join("src")).expect("src/").map(|entry| entry.expect("an entry").path());
+    let mut claims = BTreeSet::new();
+    for folder in folders.filter(|path| path.is_dir()) {
+        let accepted = lines_of(&folder, "CONCEPT.als");
+        let lines = if accepted.is_empty() { lines_of(&folder, "CONCEPT.proposed.als") } else { accepted };
+        let concept = folder.file_name().expect("a folder's name").to_string_lossy().into_owned();
+        let named = lines.iter().filter_map(|line| line.strip_prefix("assert ").or(line.strip_prefix("run ")));
+        claims.extend(named.filter_map(|claim| Some(format!("{concept}.{}", claim.split_whitespace().next()?))));
+    }
+    assert!(!claims.is_empty(), "no claim was read");
+    let tests = lines_of(&root.join("tests/protocol"), ".rs");
+    let held = tests.iter().filter_map(|line| line.trim_start().strip_prefix("// Claim: ").map(str::to_string));
+    assert_eq!(held.collect::<BTreeSet<_>>(), claims, "the claims that the tests name, and those of the entries");
 }
 
 /// A file of concepts for the tests of `kernel_changes`.

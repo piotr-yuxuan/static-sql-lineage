@@ -280,6 +280,8 @@ cases! {
     ]);
     edge_unpivot_name_copied: lacks(&unpivoted(), |line| line == "s.a -> t.metric copy");
     answer_silent_none: assert!(!trace(&[], "select * from r").is_empty());
+    // Claim: answer.Story
+    // Claim: catalog.NothingStale
     answer_refusal_spreads: assert_eq!(spread()[1..], [["refused unnamed_column"], ["gap unknown_relation t -"]]);
     answer_stale_shape: lacks(&spread()[2], |line| line == "t.a -> u.a copy");
     answer_missing_column_is_a_gap: assert_eq!(missing(),
@@ -300,8 +302,10 @@ cases! {
     };
     catalog_broken_contribute_as_unknown:
         lacks(&kept_after("insert into t (a) select from where"), |line| line == "gap unknown_relation t -");
+    // Claim: catalog.TheListCounts
     catalog_list_counts: assert_eq!(listed(), [["refused unnamed_column"], ["t.a -> u.a copy"]]);
     catalog_list_forgotten: lacks(&listed().concat(), |line| line == "gap unknown_relation t -");
+    // Claim: catalog.NeverOneOfTwo
     catalog_two_queries_differ: assert_eq!(differing()[2], ["gap unknown_relation t -"]);
     catalog_one_of_two_queries: lacks(&differing()[2], |line| line == "t.a -> u.a copy");
     catalog_order_changes_nothing: {
@@ -344,6 +348,7 @@ fn answer_unknown_star() {
 
 #[test]
 fn answer_star_gives_the_list() {
+    // Claim: answer.FromItsNamesake
     let unknown = ["gap unknown_relation r -", "gap wildcard r -"];
     let edges = ["r.a -> t.a copy", "r.b -> t.b copy"];
     let answers = respond(&request(&[("t", &["a", "b"])], &[("t", "select * from r")]));

@@ -193,6 +193,7 @@ fn twin_ctes_of_two_scopes_are_two_steps() {
 
 #[test]
 fn a_request_gives_one_answer_each_time() {
+    // Claim: answer.OneAnswer
     // The same request gives the same response (`docs/decisions.md`), twins' steps included.
     let first = stepped(&[("s", &["id"])], TWINS);
     assert!((0..8).all(|_| stepped(&[("s", &["id"])], TWINS) == first));

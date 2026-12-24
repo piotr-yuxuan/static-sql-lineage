@@ -219,6 +219,7 @@ cases! {
     // refused write, `u` refused in each, after it.
     graph_finds_a_relation_declared_again_in_another_file: prints("graph-duckdb-declared");
     // `s` with one column, then with two: which it has is unknown, in either order.
+    // Claim: catalog.NeverOneOfTwo
     trace_keeps_neither_of_two_declarations_that_differ: {
         prints("trace-duckdb-declared-t-c");
         let files = ["1", "2"].map(|name| format!("tests/scripts/duckdb/declared/{name}.sql"));
@@ -329,6 +330,8 @@ fn migration(name: &str) -> String {
 
 #[test]
 fn graph_reports_a_cycle() {
+    // Claim: write.NoneIsLeft
+    // Claim: write.Cycle
     // Two inserts that read each other's target, in reading order, at the earlier's turn.
     let path = migration("a-load");
     let found = tsql(&[&path]);
@@ -563,6 +566,7 @@ fn edge(parent: Value, child: Value, kind: &str, writes: &[String], depth: usize
 
 #[test]
 fn trace_unites_the_edges_of_several_writes() {
+    // Claim: write.Story
     // The first load copies `Amount`, the second derives it: one edge, a copy, of both (R12).
     let found = traced("trace", "tsql", "dbo.Fact.Amount", &[LINEAGE]);
     let copy = edge(end("dbo.Stage", "Amount"), end("dbo.Fact", "[Amount]"), "copy", &[load(1), load(2)], 1);
@@ -589,6 +593,8 @@ fn trace_gives_gaps_and_refusals_on_the_way() {
 
 #[test]
 fn uses_gives_every_gap_of_the_writes_on_the_way() {
+    // Claim: lineage.EveryGapOnTheWay
+    // Claim: lineage.ItsOwnGapsAlone
     // `v` reads `o`, and a column that `o` lacks: the change to `o.a` may reach `v.m`, and nobody
     // can tell. Upstream, that gap says nothing of `v.a`. From a step, the gap of its own write,
     // which reads the unknown `q`, is given either way.
@@ -676,6 +682,7 @@ fn a_walk_goes_through_a_star_over_an_undescribed_table() {
 
 #[test]
 fn walks_count_the_statements_skipped() {
+    // Claim: lineage.EmptyIsNotUnused
     // Nothing uses the column, and three statements were not read: any of them may.
     let sql = "create table o (a int);\ndrop table x;\nselect a from o;\ncall load(o);\n";
     let path = scratch("skipped.sql", sql);
@@ -1125,6 +1132,7 @@ fn help_ends_with_examples_that_run() {
 
 #[test]
 fn readme_shows_what_the_binary_prints() {
+    // Claim: catalog.Story
     // Each `console` block of the README whose first line runs the binary is followed by what
     // that command prints from the repository's root: on the block's other lines or, after a
     // command alone, in a drawing right after it or in the next `console` block. Every command
