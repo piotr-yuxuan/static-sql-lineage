@@ -1,0 +1,26 @@
+about = "Relation"
+from = "Relation's one action is to read a name, by a rule that Dialect holds; 27 of the imports that cross bring in a name"
+asked = 2026-12-24
+case = """
+One script creates the table `Orders`. Another reads from `"ORDERS"`, in quotes. In Snowflake these are one table; in
+PostgreSQL they are two. Ada types `trace` for a column of the second script. With Snowflake, she is taken on to
+`Orders`. With PostgreSQL, she is told that nobody knows `"ORDERS"`. She asks you: "What are the main ideas behind this?"
+
+A relation is any table or view that SQL names. Today your page has both the relation and the dialect as main ideas: an
+agent wrote it so on 22 November, and you approved the whole."""
+
+[[ending]]
+happens = "You name one idea, the dialect: it says when two spellings name one table. A table is then only what a name stands for."
+says = "The dialect decides whether two spellings name one relation, or one column of it."
+
+[[ending]]
+happens = "You name two ideas: the dialect, which gives the rules; and the relation, which is one table under any of its spellings."
+says = "A relation is one under any of its spellings, by the rules that the dialect gives."
+
+[recommendation]
+ending = 1
+because = "Nobody does anything with a relation but read its name, and when two spellings are one name changes only with the dialect."
+
+[answer]
+on = 2026-12-24
+choice = "2"

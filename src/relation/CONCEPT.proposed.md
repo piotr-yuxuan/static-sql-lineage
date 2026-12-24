@@ -7,9 +7,9 @@ thing for two, or two things for one.
 
 ## Operational principle
 
-After a relation is made known under one spelling, and a query names it under another that normalizes alike, both
-name one relation, and whoever reads an edge finds the relation, and each of its columns, spelled as the catalog
-or the write that made it known does.
+After a relation is made known under one spelling, and a query names it under another that normalizes alike, both name
+one relation. A relation is one under any of its spellings, by the rules that the dialect gives. Whoever reads an edge
+finds the relation, and each of its columns, spelled as the catalog or the write that made it known does.
 
 ## State
 
