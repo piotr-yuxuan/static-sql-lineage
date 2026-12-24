@@ -2,31 +2,49 @@
 
 ## Purpose
 
-Say of one write what could be told of where its columns come from, and what could not, so that nobody takes what is
-unknown for nothing.
+Say of one write which columns reach which, and how, and what could not be told, so that whoever is about to rely on a
+column, or to change it, never takes what is unknown for nothing.
 
 ## Operational principle
 
-After a write is read against the catalog, whoever asks is told its edges, and each place where an edge may be missing
-with its reason, or else why nothing of it is traced. Only where the answer has no gap and no refusal may they say that a
-column has no upstream: unknown is not none.
+After a write is read against the catalog, whoever asks about it is given one answer. An answer tells the edges of one
+write, and each place where an edge may be missing. The kind of each edge says whether the value is copied, whether it
+is computed, or whether the column only decides which rows there are. A write of which nothing can be traced has no edge
+and no gap: its answer says why. Only where the answer has no gap and no refusal may they say that a column has no
+upstream: unknown is not none.
 
 ## State
 
 - For each write: its edges, its gaps, each with its reason, and its refusal, if any. Every write has exactly one
   answer, which depends on the write, on the catalog when the write is read, and on the dialect.
+- For each edge: its kind, and its paths, the columns of steps through which the parent reaches the child, in order,
+  each with the kind of that hop.
 - For each write: its output columns, when all are known; for a contribute write, the target's columns that it reaches.
 - For each write: its clauses that hold a use from which a `rows` edge comes, each with the columns of relations that it
   reads.
 
 ## Actions
 
-- trace (write): the edges and the gaps of the write are told.
+- give (write, parent, child, kind): the write has an edge from the parent to the child. The child is a column of the
+  write's target; the parent is a column of a relation that the write reads. A write gives at most one edge per pair of
+  columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept.
+- miss (write, reason): an edge of the write may be missing here, and this is a gap.
 - refuse (write, reason): the write cannot be read as one, and nothing of it is traced.
+- tell (write): the answer is given whole, and does not change any more.
 
 ## Words to use
 
 - answer: what the tool says of one write: its edges, its gaps and its refusal.
+- edge: `(parent relation, parent column) -> (child relation, child column)`, with a kind.
+- copy: on every row, the child's value is the parent's, unchanged, perhaps renamed: a column selected or aliased,
+  through `*`, CTEs and subqueries, in each branch of a `UNION`.
+- derive: the child's value is computed from the parent's: an operator, a cast, any function, `coalesce` and `CASE`
+  included, an aggregate, a window function with its partition, order and frame, a path into a semi-structured value.
+- rows: the parent column decides which rows the child has, or how they group, and its value does not reach the child:
+  `WHERE`, the condition of a join, `GROUP BY` and `DISTINCT` towards the other columns, `HAVING`, `QUALIFY`, an `ORDER
+  BY` that decides which rows are kept, under a limit or a `DISTINCT ON`, `IN` and `EXISTS`, the input of a lateral
+  table function.
+- path: the columns of steps through which an edge's parent reaches its child.
 - gap: a place where an edge may be missing, with its reason: a `*` whose columns are unknown; a relation that the
   catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
   which the engine cannot tell apart; a clause whose reach the analysis cannot place; an analysis that failed.
@@ -37,13 +55,23 @@ column has no upstream: unknown is not none.
 
 - result: say answer
 - report: say answer
+- link: say edge
+- flow: say edge
+- mapping: say edge
 
 ## What it is not
 
-An edge. An edge joins two columns, and an answer holds the edges of one write. Not a part of its write: the same
-write read against another catalog has another answer. Not a claim that a column has no upstream, unless the answer has
-no gap and no refusal.
+A part of its write: the same write read against another catalog has another answer. Not a claim that a column has no
+upstream, unless the answer has no gap and no refusal.
+
+An edge is not the dependency of one relation on another as a whole, which holds whether or not a column flows. A step
+is never an end; the paths of an edge name the steps between its ends. No edge comes from a column read only by an
+`ORDER BY` that decides no more than the order, nor from a literal, `count(*)` or `current_date`, which have no parent
+column. The clauses of a contribute write reach the columns that it writes, but the condition of a `DELETE` and the `ON`
+of a `MERGE` reach every column of the target; a condition on the target's own row in `UPDATE`, `DELETE` or `MERGE`
+gives no edge.
 
 ## Done here and nowhere else
 
-Deciding what is told of a write, and what is told of it when an edge may be missing.
+Deciding, within one write, which column reaches which and with which kind, and what is told when an edge may be
+missing.

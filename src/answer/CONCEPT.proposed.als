@@ -1,75 +1,105 @@
 -- Answer: the sentences of its entry, each stated so that it can break.
 
--- What the entry speaks of. Relation is an identity, and of an edge the answer needs to know its write alone.
+-- What the entry speaks of. Relation is an identity, and so is Pair, a parent column with a child column: nothing
+-- depends on what they are.
 sig Relation {}
-sig Edge { within: one Write }
-sig Write { reads: some Relation }
--- What the catalog knows when a write is read.
-sig Catalog { known: set Relation }
--- What the analysis of a write finds beside the relations that the catalog does not know.
-sig Finding { found: set Edge, missing: set Gap }
-sig Gap { of: lone Relation }
+sig Pair {}
+abstract sig Kind {}
+one sig Copy, Derive, Rows extends Kind {}
+sig Gap { about: lone Relation }
+-- A write, and the relations that it reads and that the catalog does not know when it is read.
+sig Write { unknown: set Relation }
 
--- What has been told at one moment.
-sig State { edges: Write -> Edge, gaps: Write -> Gap, refused: set Write, answered: set Write }
+-- The first of some kinds, in the order that the entry gives.
+fun first[kinds: set Kind]: lone Kind {
+  Copy in kinds => Copy else (Derive in kinds => Derive else kinds)
+}
 
-pred trace[pre, post: State, w: Write, k: Catalog, f: Finding] {
-  w not in pre.answered
-  -- each relation that the catalog does not know is a gap
-  w.reads - k.known in f.missing.of
-  f.found.within in w
-  post.answered = pre.answered + w
-  post.edges = pre.edges + w -> f.found
-  post.gaps = pre.gaps + w -> f.missing
+-- What is known at one moment: for each write, the kind of the edge that joins a pair, and its gaps; the writes that are
+-- refused; and those whose answer is given.
+sig State { kind: Write -> Pair -> Kind, gaps: Write -> Gap, refused: set Write, told: set Write }
+
+pred give[pre, post: State, w: Write, p: Pair, k: Kind] {
+  w not in pre.told
+  post.kind = pre.kind - w -> p -> Kind + w -> p -> first[pre.kind[w][p] + k]
+  post.gaps = pre.gaps
   post.refused = pre.refused
+  post.told = pre.told
+}
+pred miss[pre, post: State, w: Write, g: Gap] {
+  w not in pre.told
+  post.gaps = pre.gaps + w -> g
+  post.kind = pre.kind
+  post.refused = pre.refused
+  post.told = pre.told
 }
 pred refuse[pre, post: State, w: Write] {
-  w not in pre.answered
-  post.answered = pre.answered + w
+  w not in pre.told
   post.refused = pre.refused + w
-  post.edges = pre.edges
+  post.told = pre.told + w
+  post.kind = pre.kind - w -> Pair -> Kind
+  post.gaps = pre.gaps - w -> Gap
+}
+pred tell[pre, post: State, w: Write] {
+  w not in pre.told
+  -- each relation that the catalog does not know has its gap by now
+  w.unknown in pre.gaps[w].about
+  post.told = pre.told + w
+  post.kind = pre.kind
   post.gaps = pre.gaps
+  post.refused = pre.refused
 }
 pred step[pre, post: State] {
-  (some w: Write, k: Catalog, f: Finding | trace[pre, post, w, k, f]) or
-  (some w: Write | refuse[pre, post, w])
+  (some w: Write, p: Pair, k: Kind | give[pre, post, w, p, k]) or
+  (some w: Write, g: Gap | miss[pre, post, w, g]) or
+  (some w: Write | refuse[pre, post, w] or tell[pre, post, w])
 }
 
 -- What is true at every moment.
 pred sound[s: State] {
-  s.refused in s.answered
-  s.edges.Edge + s.gaps.Gap in s.answered - s.refused
+  all w: Write, p: Pair | lone s.kind[w][p]
+  s.refused in s.told
+  all w: s.refused | no s.kind[w] and no s.gaps[w]
+  all w: s.told - s.refused | w.unknown in s.gaps[w].about
 }
 
--- "or else why nothing of it is traced"
-assert NothingOfARefusedWrite {
+-- "A write of which nothing can be traced has no edge and no gap: its answer says why."
+assert Sound {
   all pre, post: State | sound[pre] and step[pre, post] implies sound[post]
 }
-check NothingOfARefusedWrite for 4
+check Sound for 4
 
--- "An edge joins two columns, and an answer holds the edges of one write."
-assert EdgesOfItsWrite {
-  all pre, post: State |
-    (all w: Write | pre.edges[w].within in w) and step[pre, post] implies (all w: Write | post.edges[w].within in w)
+-- "An answer tells the edges of one write, and each place where an edge may be missing."
+assert NothingHidden {
+  all pre, post: State, w: Write | sound[pre] and tell[pre, post, w] implies
+    post.kind[w] = pre.kind[w] and (all r: w.unknown | some g: post.gaps[w] | g.about = r)
 }
-check EdgesOfItsWrite for 4
+check NothingHidden for 4
+
+-- "when several kinds apply, the first of `copy`, `derive`, `rows` is kept"
+assert WhateverTheOrder {
+  all a, b, c, d, e: State, w: Write, p: Pair, k, l: Kind |
+    no a.kind and give[a, b, w, p, k] and give[b, c, w, p, l] and give[a, d, w, p, l] and give[d, e, w, p, k]
+      implies c.kind = e.kind
+}
+check WhateverTheOrder for 4 but 5 State
 
 -- "Every write has exactly one answer"
 assert OneAnswer {
-  all pre, post: State, w: pre.answered | step[pre, post] implies
-    post.edges[w] = pre.edges[w] and post.gaps[w] = pre.gaps[w] and (w in post.refused iff w in pre.refused)
+  all pre, post: State, w: pre.told | step[pre, post] implies
+    post.kind[w] = pre.kind[w] and post.gaps[w] = pre.gaps[w] and (w in post.refused iff w in pre.refused)
 }
 check OneAnswer for 4
 
 -- "unknown is not none"
 assert UnknownIsNotNone {
-  all pre, post: State, w: Write, k: Catalog, f: Finding |
-    trace[pre, post, w, k, f] and some w.reads - k.known implies some post.gaps[w]
+  all s: State, w: s.told | sound[s] and no s.gaps[w] and w not in s.refused implies no w.unknown
 }
 check UnknownIsNotNone for 4
 
--- "whoever asks is told its edges, and each place where an edge may be missing with its reason, or else why nothing of it is traced"
+-- "After a write is read against the catalog, whoever asks about it is given one answer."
 run Story {
-  some disj a, b, c: State, disj v, w: Write, k: Catalog, f: Finding |
-    no a.answered and sound[a] and trace[a, b, v, k, f] and some f.found and some f.missing and refuse[b, c, w]
-} for 4
+  some disj a, b, c, d, e: State, disj v, w: Write, p: Pair, g: Gap |
+    no a.kind and no a.gaps and no a.told and sound[a] and give[a, b, v, p, Derive] and miss[b, c, v, g]
+      and some v.unknown and tell[c, d, v] and refuse[d, e, w]
+} for 4 but 5 State
