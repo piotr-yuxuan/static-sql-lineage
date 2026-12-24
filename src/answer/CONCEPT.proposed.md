@@ -40,8 +40,9 @@ column has no upstream: unknown is not none.
 
 ## What it is not
 
-A part of its write: the same write read against another catalog has another answer. Not a claim that a column has no
-upstream, unless the answer has no gap and no refusal.
+An edge. An edge joins two columns, and an answer holds the edges of one write. Not a part of its write: the same
+write read against another catalog has another answer. Not a claim that a column has no upstream, unless the answer has
+no gap and no refusal.
 
 ## Done here and nowhere else
 

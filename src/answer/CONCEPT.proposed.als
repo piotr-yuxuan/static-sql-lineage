@@ -1,8 +1,8 @@
 -- Answer: the sentences of its entry, each stated so that it can break.
 
--- What the entry speaks of. Relation and Edge are identities: nothing depends on what they are.
+-- What the entry speaks of. Relation is an identity, and of an edge the answer needs to know its write alone.
 sig Relation {}
-sig Edge {}
+sig Edge { within: one Write }
 sig Write { reads: some Relation }
 -- What the catalog knows when a write is read.
 sig Catalog { known: set Relation }
@@ -17,6 +17,7 @@ pred trace[pre, post: State, w: Write, k: Catalog, f: Finding] {
   w not in pre.answered
   -- each relation that the catalog does not know is a gap
   w.reads - k.known in f.missing.of
+  f.found.within in w
   post.answered = pre.answered + w
   post.edges = pre.edges + w -> f.found
   post.gaps = pre.gaps + w -> f.missing
@@ -45,6 +46,13 @@ assert NothingOfARefusedWrite {
   all pre, post: State | sound[pre] and step[pre, post] implies sound[post]
 }
 check NothingOfARefusedWrite for 4
+
+-- "An edge joins two columns, and an answer holds the edges of one write."
+assert EdgesOfItsWrite {
+  all pre, post: State |
+    (all w: Write | pre.edges[w].within in w) and step[pre, post] implies (all w: Write | post.edges[w].within in w)
+}
+check EdgesOfItsWrite for 4
 
 -- "Every write has exactly one answer"
 assert OneAnswer {
