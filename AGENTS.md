@@ -195,6 +195,22 @@ scripts/bench.py     the benchmarks: synthetic estates, the corpora, and their f
                      to main; bench.yml, the benchmarks, weekly and by hand
 ```
 
+## Where the code of each concept lies today
+
+Until it moves into the folders that the next section names:
+
+- **Dialect**: `src/dialect.rs`, and `src/relation.rs` for the names.
+- **Catalog**: `src/catalog.rs`.
+- **Write**: `src/write.rs`, `src/write/naming.rs`, `src/script.rs` for the scripts, and
+  `src/graph.rs` for the order.
+- **Answer**: `src/answer.rs`, `src/edge.rs`, and `src/write/reach.rs`.
+- **Lineage**: `src/lineage.rs`.
+- No concept's: `src/main.rs`, `src/command.rs`, `src/request.rs`, `src/describe.rs` and
+  `src/workaround.rs`.
+
+New code stays beside what it extends. Nothing goes into `src/syncs/` nor `src/shared/`
+yet.
+
 <!-- four-loops:page: written by `four-loops page` from the CONCEPT.md files; edit those, not this -->
 ## The words of this project
 
