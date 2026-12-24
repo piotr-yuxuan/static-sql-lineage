@@ -362,6 +362,11 @@ cases! {
         let comma = "select s.a from s, u left join w on u.k = w.k where s.k = u.k";
         clauses_and_expressions("snowflake", catalog, comma, &["ON 1:34 1:45 u.k, w.k", "WHERE 1:47 1:61 s.k, u.k", "1:8 1:10"]);
     };
+    a_clause_of_an_insert_lists_all_that_it_reads: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["x", "y", "z"]), ("t", &["a"])];
+        let sql = "insert into t (a) select x from s where y > 0 and z > 0";
+        clauses_and_expressions("snowflake", catalog, sql, &["WHERE 1:35 1:55 s.y, s.z", "-"]);
+    };
     clauses_of_selects: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "c"])];
         clauses_and_expressions("snowflake", catalog, "select distinct a, b from s", &["SELECT 1:1 1:20 s.a, s.b", "1:17 1:17", "1:20 1:20"]);

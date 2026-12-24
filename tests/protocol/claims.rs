@@ -255,6 +255,7 @@ fn a_refused_write_has_no_edge_and_no_gap() {
     for (sql, reason) in refused {
         let answer = &respond(&request(&[("s", &["a", "b"]), ("t", &["a"])], &[("t", sql)]))[0];
         assert_eq!(outline(answer), [format!("refused {reason}")], "{sql}");
+        assert_eq!(answer["write"], "t", "{sql}");
         for part in ["edges", "gaps", "steps", "clauses"] {
             assert_eq!(answer[part], json!([]), "{sql}: {part}");
         }
