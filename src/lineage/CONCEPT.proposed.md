@@ -16,6 +16,7 @@ every walk, so that an empty one is not taken for a column that nothing uses.
 ## State
 
 - For each pair of columns that an edge of some write joins: its kind, and the writes that give it.
+- For each write: the relation that it fills, and those that it reads.
 - Each thing that may hide an edge: a gap or a refusal, with its write; a statement that was not read.
 
 ## Actions
@@ -26,10 +27,11 @@ every walk, so that an empty one is not taken for a column that nothing uses.
 - trace (column): the column is followed upstream, from child to parent, each edge once. Columns that reach each other are
   told as a cycle.
 - uses (column): the column is followed downstream, from parent to child, in the same way.
-- end (walk): no edge leads further. The walk tells the refusals of the writes that it met, and their gaps: for `uses`,
-  all those of a write that reads a relation on the way; for `trace`, those of a write that fills one, on the whole
-  write or on a column on the way. It tells each relation on the way that more than one write replaces, and all that
-  was not read: statements that do not parse with their places, the others counted.
+- end (walk): no edge leads further. A relation is on the way when a column of it was met, the first one included.
+  `uses` tells the refusal and every gap of each write that reads a relation on the way. `trace` tells the refusal of
+  each write that fills one, and its gaps on the whole write or on a column that was met. Both tell each relation on
+  the way that more than one write replaces, and all that was not read: statements that do not parse with their places,
+  the others counted.
 
 A walk may also begin at a column of a step, named by its write and by the step's name: it takes the edges whose paths go
 through that column. Where several steps of the write have this name, the edges of each are taken.
@@ -38,9 +40,10 @@ through that column. Where several steps of the write have this name, the edges 
 
 - lineage: the edges of all the writes given; where several writes give one pair of columns, the first of `copy`,
   `derive`, `rows`.
-- trace: a column's edges upstream, followed from write to write, to the columns that no write fills.
+- trace: a column's edges upstream, followed from write to write, to the columns that no write fills, or that a write
+  fills from no column.
 - uses: a column's edges downstream.
-- walk: the edges met from one column on, in one direction, each with how many edges away it lies.
+- walk: the edges met from where it begins, in one direction, each with how many edges away it lies.
 
 ## What it is not
 

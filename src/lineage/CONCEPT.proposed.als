@@ -3,7 +3,7 @@
 -- What the entry speaks of. Column and Write are identities: nothing depends on what they are.
 sig Relation {}
 sig Column { of: one Relation }
-sig Write { reads: set Relation }
+sig Write { reads: set Relation, fills: one Relation }
 abstract sig Kind {}
 one sig Copy, Derive, Rows extends Kind {}
 
@@ -68,17 +68,17 @@ assert EachWriteIsFollowed {
 }
 check EachWriteIsFollowed for 4
 
--- What may hide an edge, and what a walk tells of it at its end: a gap, with its write, or a statement that was not
--- read, which has none.
-sig Hidden { at: lone Write }
+-- What may hide an edge, and what a walk tells of it at its end: a gap or a refusal, with its write and, for a gap on
+-- one column, that column; or a statement that was not read, which has neither.
+sig Hidden { at: lone Write, on: lone Column }
 sig Known { hidden: set Hidden }
 sig Told { walk: one Walk, tells: set Hidden }
 pred hide[pre, post: Known, h: Hidden] { post.hidden = pre.hidden + h }
 pred end[t: Told, s: State, k: Known] {
   no a, b: Column | open_way[t.walk, s, a, b]
   t.walk.way = Downstream implies t.tells = { h: k.hidden | no h.at or some h.at.reads & t.walk.met.of }
-  no h: k.hidden - t.tells | no h.at
-  t.tells in k.hidden
+  t.walk.way = Upstream implies t.tells =
+    { h: k.hidden | no h.at or (some h.at.fills & t.walk.met.of and h.on in t.walk.met) }
 }
 
 -- "What was not read is told with every walk, so that an empty one is not taken for a column that nothing uses."
@@ -94,6 +94,15 @@ assert EveryGapOnTheWay {
     hide[pre, post, h] and end[t, s, post] and t.walk.way = Downstream and c.of in h.at.reads implies h in t.tells
 }
 check EveryGapOnTheWay for 4
+
+-- "`trace` tells the refusal of each write that fills one, and its gaps on the whole write or on a column that was met."
+assert ItsOwnGapsAlone {
+  all pre, post: Known, h: Hidden, s: State, t: Told, c: t.walk.met |
+    hide[pre, post, h] and end[t, s, post] and t.walk.way = Upstream and h.at.fills = c.of implies
+      (no h.on implies h in t.tells) and (h.on = c implies h in t.tells)
+        and (some h.on and h.on not in t.walk.met implies h not in t.tells)
+}
+check ItsOwnGapsAlone for 4
 
 -- "Follow a column back to where it comes from, or on to what it reaches"
 assert NothingElse {

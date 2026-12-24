@@ -28,8 +28,8 @@ unknown is not none.
 - give (write, parent, child, kind): the write has an edge from the parent to the child. The child is a column of the
   write's target; the parent is a column of a relation that the write reads. A write gives at most one edge per pair of
   columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept. Where a `*` over one relation alone
-  gives a relation its listed columns, each comes from the column of the same name. The gap that says that nobody
-  describes that relation stays.
+  gives a relation its listed columns, each comes from the column of the same name. This is for a `*` over a relation
+  that nobody describes, and the gap that says so stays.
 - miss (write, reason): an edge of the write may be missing here, and this is a gap.
 - refuse (write, reason): the write cannot be read as one, and nothing of it is traced.
 - tell (write): the answer is given whole, and does not change any more.
@@ -38,8 +38,9 @@ unknown is not none.
 
 - answer: what the tool says of one write: its edges, its gaps and its refusal.
 - edge: `(parent relation, parent column) -> (child relation, child column)`, with a kind.
-- copy: on every row, the child's value is the parent's, unchanged, perhaps renamed: a column selected or aliased,
-  through `*`, CTEs and subqueries, in each branch of a `UNION`.
+- copy: on every row that takes the parent's value, it comes unchanged, perhaps renamed: a column selected or aliased,
+  through `*`, CTEs and subqueries, in each branch of a `UNION` that reads it. A column that one branch copies and
+  another computes is a `derive`.
 - derive: the child's value is computed from the parent's: an operator, a cast, any function, `coalesce` and `CASE`
   included, an aggregate, a window function with its partition, order and frame, a path into a semi-structured value.
 - rows: the parent column decides which rows the child has, or how they group, and its value does not reach the child:
@@ -51,8 +52,8 @@ unknown is not none.
   catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
   which the engine cannot tell apart; a clause whose reach the analysis cannot place; an analysis that failed.
 - refusal: the write is not one query or statement that the tool reads, is a statement whose target is not the write's,
-  has an output column that its query does not name, or two named alike, or is not valid against the catalog, as one
-  that gives more columns than its target has. A relation or a column that the catalog does not know is a gap instead.
+  has an output column that nothing names, or two named alike, or is not valid against the catalog, as one that gives
+  more columns than its target has. A relation or a column that the catalog does not know is a gap instead.
 
 ## Words to avoid
 
@@ -70,9 +71,9 @@ upstream, unless the answer has no gap and no refusal.
 An edge is not the dependency of one relation on another as a whole, which holds whether or not a column flows. A step
 is never an end; the paths of an edge name the steps between its ends. No edge comes from a column read only by an
 `ORDER BY` that decides no more than the order, nor from a literal, `count(*)` or `current_date`, which have no parent
-column. The clauses of a contribute write reach the columns that it writes, but the condition of a `DELETE` and the `ON`
-of a `MERGE` reach every column of the target; a condition on the target's own row in `UPDATE`, `DELETE` or `MERGE`
-gives no edge.
+column. The clauses of a contribute write reach the columns that it writes, but what the condition of a `DELETE` and
+the `ON` of a `MERGE` read of other relations reaches every column of the target. The target's own columns, in a
+condition of an `UPDATE`, a `DELETE` or a `MERGE`, give no edge.
 
 ## Done here and nowhere else
 

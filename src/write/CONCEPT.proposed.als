@@ -7,7 +7,7 @@ sig Row {}
 abstract sig Mode {}
 one sig Replace, Contribute extends Mode {}
 -- What its query reads, the output columns of its query, and the rows that it gives.
-sig Write { target: one Relation, mode: one Mode, reads: some Relation, outputs: some Column, gives: set Row }
+sig Write { target: one Relation, mode: one Mode, reads: set Relation, outputs: some Column, gives: set Row }
 
 -- What the warehouse holds at one moment, as far as a write changes it.
 sig State { rows: Relation -> Row, columns: Relation -> Column }
@@ -28,7 +28,7 @@ pred step[pre, post: State] {
   (some w: Write | contribute[pre, post, w])
 }
 
--- "a contribute write adds rows to a target that may have other writes, or changes values in it, and leaves its columns as they are"
+-- "a contribute write adds rows to a target that may have other writes, or changes or removes some, and leaves its columns as they are"
 assert ColumnsStay {
   all a, b, c: State, v, w: Write |
     replace[a, b, v] and contribute[b, c, w] implies c.columns[v.target] = v.outputs
@@ -43,7 +43,7 @@ assert NothingOfBefore {
 }
 check NothingOfBefore for 4
 
--- "each statement that puts rows into one relation, its target, from a query over relations is a write"
+-- "each statement that puts rows into one relation, its target, from a query is a write"
 assert OneTarget {
   all a, b: State, w: Write, r: Relation - w.target |
     (replace[a, b, w] or contribute[a, b, w]) implies b.rows[r] = a.rows[r] and b.columns[r] = a.columns[r]
@@ -133,7 +133,7 @@ assert FillingIsEnough {
 }
 check FillingIsEnough for 4
 
--- "After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a write with an identity of its own"
+-- "After SQL is read, each statement that puts rows into one relation, its target, from a query is a write with an identity of its own"
 run Story {
   some disj a, b, c: State, disj v, w: Write |
     no a.columns and replace[a, b, v] and contribute[b, c, w] and v.target = w.target and b.rows != c.rows

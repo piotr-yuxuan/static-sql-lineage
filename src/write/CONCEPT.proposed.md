@@ -2,29 +2,29 @@
 
 ## Purpose
 
-Say of each statement that fills a table which table it fills, and from which others, so that whoever asks how the
-tables relate need not read every script.
+Say of each statement that fills a table from a query which table it fills, and from which others, so that whoever asks
+how the tables relate need not read every script.
 
 ## Operational principle
 
-After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a
-write with an identity of its own; a replace write makes its target exactly the query's rows, and a contribute write
-adds rows to a target that may have other writes, or changes values in it, and leaves its columns as they are. A
-statement that puts rows into a table says where they come from, whether it also defines the table or not. A write
-is found in a script by reading the file, and what was not read is told. No statement is run, and no step is replayed:
-the files are read for what they say of the relations.
+After SQL is read, each statement that puts rows into one relation, its target, from a query is a write with an
+identity of its own; a replace write makes its target exactly the query's rows, and a contribute write adds rows to a
+target that may have other writes, or changes or removes some, and leaves its columns as they are. A statement that
+puts rows into a table says where they come from, whether it also defines the table or not. A write is found in a
+script by reading the file, and what was not read is told. No statement is run, and no step is replayed: the files are
+read for what they say of the relations.
 
 ## State
 
 - For each write: its identity, which the caller gives it, unique in the request, or, for a write read from a script,
   its place, `<path>:<line>:<column>`.
-- For each write: its target and its mode, replace or contribute.
-- For each write: its query, with the relations that it reads, its steps and its output columns.
-- For each write: its location, where the write and each of its clauses start, where each clause that decides rows
-  ends, and where each output column's expression starts and ends.
-- For each script: what was not read in it. A statement that is neither a write nor of use to one is counted under its
-  first words. A statement that should be a write or a declaration and does not parse is told with its place, and so is
-  dynamic SQL, or a file that does not decode.
+- For each write: its mode, replace or contribute, and its target, where it can be read.
+- For each write that parses: its query, with the relations that it reads, its steps and its output columns.
+- For each write that parses: its location, where the write and each of its clauses start, where each clause that
+  decides rows ends, and where each output column's expression starts and ends.
+- For each script: what was not read in it. A statement that is no write, no list of columns and no `USE` is counted
+  under its first words. A statement that should be a write or a declaration and does not parse is told with its place,
+  and so is dynamic SQL, or a file that does not decode.
 
 ## Actions
 
@@ -47,10 +47,9 @@ the files are read for what they say of the relations.
 
 ## Words to use
 
-- write: one statement that puts rows into one relation from a query over relations, or changes or removes them:
-  `CREATE VIEW` and `ALTER VIEW ... AS`, `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, a dynamic table,
-  `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`, or a bare query given with the target that it
-  builds.
+- write: one statement that puts rows into one relation from a query, or changes or removes them: `CREATE VIEW` and
+  `ALTER VIEW ... AS`, `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, a dynamic table, `SELECT ... INTO`,
+  `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`, or a bare query given with the target that it builds.
 - script: a file of SQL statements, such as the dump of a schema, or what a person or a tool wrote.
 - target: the relation whose rows a write puts in, changes or removes.
 - mode: whether a write replaces its target or contributes to it. A bare query given with its target replaces it.

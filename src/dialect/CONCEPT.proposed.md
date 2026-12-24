@@ -20,7 +20,7 @@ request in a dialect that the build does not include is refused as a whole, and 
   Redshift database with that setting on is not modeled. PostgreSQL's lowers a name unless it is quoted, and a quoted
   name is exact. Snowflake's raises a name to capitals unless it is quoted, and a quoted name is exact; an account with
   `QUOTED_IDENTIFIERS_IGNORE_CASE` on is not modeled. DuckDB's ignores case, whether a name is quoted or not.
-- For each request: its one dialect, and the default database and schema that it gives, if any.
+- For each request that is read: its one dialect, and the default database and schema that it gives, if any.
 
 ## Actions
 
