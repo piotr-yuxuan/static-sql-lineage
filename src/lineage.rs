@@ -162,30 +162,31 @@ impl<'w> Lineage<'w> {
             || self.writes.iter().zip(&self.answers).any(output)
     }
 
-    /// The edges of `write` whose paths have a hop at `column` of its step `step`, in its
-    /// answer's order, each at depth 1; or why there is none, as [`Lineage::no_hop`] says.
+    /// The edges of `write` whose paths have a hop at `column` of a step named `step`, of each
+    /// where several have that name, in its answer's order, each at depth 1; or why there is none, as [`Lineage::no_hop`] says.
     pub fn through<'l>(&'l self, write: &Write, step: &Name, column: &Name) -> Result<Vec<Followed<'l>>, String> {
         let at = self.writes.iter().position(|known| known.id == write.id).expect("a write's id");
         let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
-        let index = answer.steps.iter().position(|known| known.name.as_ref() == Some(step));
-        let hopped = |hop: &Hop| (Some(hop.step), hop.column.as_ref()) == (index, Some(column));
+        let hopped =
+            |hop: &Hop| answer.steps[hop.step].name.as_ref() == Some(step) && hop.column.as_ref() == Some(column);
         let edges = answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
         let edges: Vec<_> = edges.map(|edge| (edge, ids, 1)).collect();
-        if edges.is_empty() { Err(self.no_hop(at, index, step, column)) } else { Ok(edges) }
+        if edges.is_empty() { Err(self.no_hop(at, step, column)) } else { Ok(edges) }
     }
 
-    /// Why no path of the write at `at` has a hop at the column `column` of its step `step`,
-    /// at `index` among its answer's steps if it has one: the write refused, with its reason;
-    /// no such step; the paths of some of its edges unknown, with their number; else the step
-    /// lacks the column, or the column reaches no column of the target.
-    pub fn no_hop(&self, at: usize, index: Option<usize>, step: &Name, column: &Name) -> String {
+    /// Why no path of the write at `at` has a hop at the column `column` of a step named `step`:
+    /// the write refused, with its reason; no such step; the paths of some of its edges unknown,
+    /// with their number; else the step lacks the column, or the column reaches no column of the
+    /// target.
+    pub fn no_hop(&self, at: usize, step: &Name, column: &Name) -> String {
         let answer = &self.answers[at];
+        let named = answer.steps.iter().any(|known| known.name.as_ref() == Some(step));
         let unknown = answer.edges.iter().filter(|edge| edge.paths.is_none()).count();
-        let why = match (&answer.refusal, index) {
+        let why = match (&answer.refusal, named) {
             (Some(refusal), _) => format!("the write is refused, {}", spelled(&refusal.reason)),
-            (None, None) => "the write has no such step".to_string(),
-            (None, Some(_)) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
-            (None, Some(_)) => "the step lacks the column, or the column reaches no column of the target".to_string(),
+            (None, false) => "the write has no such step".to_string(),
+            (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
+            (None, true) => "the step lacks the column, or the column reaches no column of the target".to_string(),
         };
         let id = &self.writes[at].id;
         format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}")

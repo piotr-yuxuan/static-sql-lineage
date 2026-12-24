@@ -447,7 +447,8 @@ static-sql-lineage trace --dialect <name> [--format <format>] [--json] <write id
 - `<write id>/<step>.<column>`: after the last `/`, where what precedes it is a write's id
   as `graph` prints it, the column of a CTE or a derived table of that write that has a
   name, both read under the dialect. The walk takes at depth 1 the edges of that write
-  whose paths have a hop at that column, in its answer's order, then goes on from their
+  whose paths have a hop at that column, of each step where several of the write have that
+  name, in its answer's order, then goes on from their
   parents, for `trace`, or their children, for `uses`, as from a column. Its JSON's
   `column` is `{"write", "step", "column"}`. A walk prints no path.
 

@@ -705,6 +705,15 @@ fn trace_and_uses_start_at_a_step() {
     for (column, named) in [("c.id", "c"), ("a.nope", "nope")] {
         assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{view}/{column}"), STEPS]), named);
     }
+    // Two subqueries, each with its own step `a`: the edges of each are taken.
+    let sql = "create view v as select x.id, y.id as other from (with a as (select id from s) select id from a) x, \
+               (with a as (select id from u) select id from a) y;\n";
+    let twins = scratch("steps-of-one-name.sql", &format!("create table s (id int); create table u (id int);\n{sql}"));
+    let edges = ["s.id -> v.id copy", "u.id -> v.other copy"].map(|edge| format!("{edge} {twins}:2:1"));
+    assert_eq!(
+        walked("trace", "snowflake", &format!("{twins}:2:1/a.id"), &[&twins]),
+        [&edges[..], &["skipped: 0".to_string()]].concat()
+    );
     // A step over the write's own target: the walk goes on into the target, through each
     // write that fills it, the later one included.
     prints("trace-duckdb-incremental-c-a");
