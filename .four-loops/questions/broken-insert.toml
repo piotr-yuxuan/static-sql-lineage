@@ -20,3 +20,9 @@ says = "A write that does not parse makes its target unknown, whatever its mode.
 [recommendation]
 ending = 1
 because = "An insert never changes which columns a table has, whether it can be read or not, and the line about the insert already says what is missing."
+
+[answer]
+on = 2026-12-24
+choice = "1"
+words = "Take them all"
+relayed = true

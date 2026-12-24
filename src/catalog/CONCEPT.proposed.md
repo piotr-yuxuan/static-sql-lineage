@@ -8,8 +8,9 @@ bare name of a column is never guessed.
 ## Operational principle
 
 After relations are declared with their columns, each write is read against the catalog as it stands just before that
-write, and then makes of its target what the next write finds: a replace write sets its target's columns to its output
-columns, and a contribute write, refused or not, leaves its target as it was.
+write, and then makes of its target what the next write finds. A replace write sets its target's columns to its output
+columns. A replace write that cannot be read makes its target unknown, for the SQL says that what was there is gone. A
+contribute write, refused or not, leaves its target as it was, even one that does not parse.
 
 ## State
 
@@ -20,9 +21,9 @@ columns, and a contribute write, refused or not, leaves its target as it was.
 
 - declare (relation, columns): the relation is known with these columns, in the place of an earlier declaration. A
   request declares its catalog; in a script, each `CREATE TABLE` with a column list does.
-- record (write): a replace write sets its target's columns to its output columns; a refused replace write, one that
-  does not parse, or one whose `*` leaves its output columns unknown, makes its target unknown; a contribute write,
-  refused or not, leaves its target as it was, and so does a statement that is not a write.
+- record (write): the target of the write is known by what the write makes of it. A replace write that is refused, that
+  does not parse, or whose `*` leaves its output columns unknown, makes its target unknown. A statement that is not a
+  write, or whose target cannot be read either, changes nothing.
 
 ## Words to use
 

@@ -19,7 +19,7 @@ pred declare[pre, post: State, r: Relation, w: Write] {
 }
 -- Whether a write makes its target unknown.
 pred unknown[w: Write] {
-  (w.mode = Replace and w.ending in Refused + StarUnknown) or w.ending = Unparsed
+  w.mode = Replace and w.ending != Traced
 }
 pred record[pre, post: State, w: Write] {
   unknown[w] implies post.columns = pre.columns - w.target -> Column
@@ -31,21 +31,21 @@ pred step[pre, post: State] {
   (some w: Write | record[pre, post, w])
 }
 
--- "a contribute write, refused or not, leaves its target as it was"
+-- "A contribute write, refused or not, leaves its target as it was, even one that does not parse."
 assert ContributeLeavesItsTarget {
   all pre, post: State, w: Write |
     record[pre, post, w] and w.mode = Contribute implies post.columns[w.target] = pre.columns[w.target]
 }
 check ContributeLeavesItsTarget for 4
 
--- "a refused replace write, one that does not parse, or one whose `*` leaves its output columns unknown, makes its target unknown"
+-- "A replace write that is refused, that does not parse, or whose `*` leaves its output columns unknown, makes its target unknown."
 assert NothingStale {
   all pre, post: State, w: Write |
     record[pre, post, w] and w.mode = Replace and w.ending != Traced implies no post.columns[w.target]
 }
 check NothingStale for 4
 
--- "a replace write sets its target's columns to its output columns"
+-- "A replace write sets its target's columns to its output columns."
 assert FoundByTheNext {
   all a, b, c: State, v, w: Write |
     record[a, b, v] and v.mode = Replace and v.ending = Traced and record[b, c, w] and w.target != v.target
