@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
-use crate::command::{Drawing, Format};
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
+use crate::format::{Drawing, Format};
 use crate::graph::{Graph, Search};
 use crate::relation::{Defaults, Name, RelationName, listing, unrepeated};
 use crate::script::{Finding, Scripted, Skipped};
@@ -325,12 +325,12 @@ const HEADINGS: &[&str] = &[
 ];
 
 impl Walk<'_> {
-    /// The walk in `format`: drawn, as [`Drawing::of_walk`] draws it; as JSON, or as JSON
+    /// The walk in `format`: drawn, as [`Walk::drawing`] draws it; as JSON, or as JSON
     /// Lines or CSV by [`Format::rendered`] under its headings; or as text, its
     /// [`Walk::lines`].
     pub fn printed(&self, format: Format) -> String {
         if let Some(marks) = format.marks() {
-            return Drawing::of_walk(self).printed(&marks);
+            return self.drawing().printed(&marks);
         }
         if format != Format::Text {
             let edges = self.edges.iter().map(|(edge, writes, depth)| {
@@ -356,6 +356,23 @@ impl Walk<'_> {
             return format.rendered(value, HEADINGS);
         }
         self.lines().join("\n")
+    }
+
+    /// The drawing of the walk's text: each edge an arrow from its parent's node to its child's,
+    /// labeled with its kind and marked by it, each other line a note.
+    pub fn drawing(&self) -> Drawing<'_> {
+        let mut drawing = Drawing::default();
+        for (at, line) in self.lines().into_iter().enumerate() {
+            match self.edges.get(at) {
+                Some(&(edge, ..)) => {
+                    let ends = [&edge.parent, &edge.child].map(|end| (&end.relation, Some(&end.column)));
+                    // The arrows of `Marks` are in the order of the kinds.
+                    drawing.arrow(ends, spelled(&edge.kind), edge.kind as usize);
+                }
+                None => drawing.note(line),
+            }
+        }
+        drawing
     }
 
     /// The findings of `kind` as JSON, each as `graph` gives it, less its kind.

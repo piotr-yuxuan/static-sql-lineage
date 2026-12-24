@@ -516,6 +516,7 @@ The derived term *migration order*:
   - `Graph::order`: the migration order by those dependencies, each cycle's writes together.
   - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
   - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.
+  - `Graph::drawing`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labeled with its id, each other line a note.
 
 The derived term *lineage*:
 
@@ -527,6 +528,7 @@ The derived term *lineage*:
   - `Way::meets`: whether a walk meets a write.
   - `Way::hides`: whether a gap of a write that a walk meets may hide an edge of the walk.
   - `Walk::found`: the findings of one kind that a walk's JSON gives.
+  - `Walk::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
   - `Lineage::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
 
@@ -560,8 +562,6 @@ The context term *command*:
 - operations:
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
   - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
-  - `Drawing::of_walk`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
-  - `Drawing::of_graph`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labeled with its id, each other line a note.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
   - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.

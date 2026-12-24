@@ -166,7 +166,8 @@ docs/work/           plans and their notes, not tracked
 src/                 one module per home of `docs/concepts.md`: relation, write, edge,
                      answer, catalog, request, dialect, describe, script (files read
                      as scripts), graph (the migration order), lineage (the lineage
-                     and its walks), command (the command line and what it prints);
+                     and its walks), command (the command line), format (how the commands
+                     print what they find);
                      a module that grows large holds its parts in a folder of its
                      name, as write's: where a write's clauses reach, and the columns
                      that a query names through the engine's scopes
@@ -208,7 +209,7 @@ Until it moves into the folders that the next section names:
   `src/graph.rs` for the order.
 - **Answer**: `src/answer.rs`, `src/edge.rs`, and `src/write/reach.rs`.
 - **Lineage**: `src/lineage.rs`.
-- No concept's: `src/main.rs`, `src/command.rs`, `src/request.rs`, `src/describe.rs` and
+- No concept's: `src/main.rs`, `src/command.rs`, `src/format.rs`, `src/request.rs`, `src/describe.rs` and
   `src/workaround.rs`.
 
 New code stays beside what it extends. Nothing goes into `src/syncs/` nor `src/shared/`

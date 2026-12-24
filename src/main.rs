@@ -8,6 +8,7 @@ mod command;
 mod describe;
 mod dialect;
 mod edge;
+mod format;
 mod graph;
 mod lineage;
 mod relation;
