@@ -127,7 +127,9 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
 - R22. Performance: measured, optional in CI. No plan worsens the time of 6,000
   writes, through protocol 1 or `trace`, by more than 10% without saying why, and that
   time grows by a factor below 8 from 1,000 to 6,000 writes. An `outline` of the last
-  write of a 6,000-write `fan` takes at most twice the time of `graph` over it.
+  write of a 6,000-write `fan` takes at most twice the time of `graph` over it. Version
+  0.1.24 went beyond this limit (the owner, 2026-12-24): that cost is to come down, and
+  the work that lays the code out by concept is measured against 0.1.23.
 - R23. Size: lines are counted in the repository as formatted, by `tokei`'s count of
   code, in `make size`. A budget per plan stands beside the check of every three plans,
   both as `AGENTS.md` says.
@@ -157,11 +159,29 @@ on 2026-12-01:
   Q5 and Q7 of the roadmap of 2026-11-29 where they keep one in place, the lane of
   pull requests upstream, and the owner's word of 2026-11-28 against issues.
 
+Ruled by the owner on 2026-11-29, and put off on 2026-12-24 until the code is laid out
+by concept:
+
+- R27. The commands keep a cache, so that a call over scripts already read costs what
+  changed since. It holds each script as read and each write's answer, under a stable
+  hash of all that decides it, the build's identity among it, and no fact that the
+  answers lack: every command prints byte for byte the same with it off, cold or warm.
+  One store per user, under `$XDG_CACHE_HOME/static-sql-lineage/`, readable by the user
+  alone, at most 250 MB by default, the least recently used out first; on by default,
+  `STATIC_SQL_LINEAGE_CACHE`, a size or `off`, sets it. Protocol 1 keeps none for now.
+
 Ruled by the owner on 2026-12-01, during the chain of that day:
 
 - R28. Complexity: a one-caller method on a type of a derived or context term is
   allowed when it holds new behaviour, is at 10 or below, is named in its concept's
   operations, and the function that would otherwise hold it would exceed 10.
+
+Ruled by the owner on 2026-12-24:
+
+- R29. One definition: once the owner accepts a concept's entry, the `CONCEPT.md` of its
+  folder, it alone says what the concept means, in the place of `concepts.md` (R6).
+  That page becomes a guide that points to the entries; it keeps the scenarios, the
+  homes of the types, the lists for reuse and *Kept apart*.
 
 ## Widening, in order
 
@@ -187,9 +207,6 @@ drafted at a time, and the owner may reorder for value.
    edges. Serves U3.
 8. A linter of migration traps and design smells: findings read from the syntax tree
    rather than from answers. Serves U2.
-9. A check of a translation against a warehouse: the only command that would connect
-   to a database, against the promise below, so its plan first decides whether it
-   belongs here. Serves U2.
 
 ## Conventions and quality
 
@@ -222,8 +239,7 @@ concept's yet.
 - No dbt, no Jinja, no network, no warehouse. The same request gives the same
   response.
 
-These hold until a plan that the owner approves says otherwise; step 9 is the only one
-foreseen to ask.
+These hold until a plan that the owner approves says otherwise.
 
 ## Deferred
 
@@ -243,7 +259,7 @@ returns through a plan that the owner approves, when needed.
 
 - Rendering Jinja, and anything of dbt: nodes, manifests, compilation, which build
   compiled the SQL.
-- Translating between dialects, except as step 9 may decide.
+- Translating between dialects, and checking a translation against a database.
 - Validating SQL for its own sake: lineage validates only to decide what it may trace.
 - Column types, formatting, how fast the SQL read would run on a database, parity of
   data.
