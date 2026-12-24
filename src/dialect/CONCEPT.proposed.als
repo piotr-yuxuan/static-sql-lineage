@@ -34,7 +34,8 @@ pred sound[s: State] {
 
 -- "is refused as a whole, and never read as generic SQL"
 assert NeverGeneric {
-  all pre, post: State | sound[pre] and step[pre, post] implies sound[post]
+  all pre, post: State, q: Request, d: Dialect | sound[pre] and name[pre, post, q, d] implies
+    sound[post] and (d not in pre.built implies q in post.refused)
 }
 check NeverGeneric for 4
 
