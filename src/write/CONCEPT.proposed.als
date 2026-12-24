@@ -39,7 +39,7 @@ check ColumnsStay for 4
 assert NothingOfBefore {
   all a, b, c, d: State, w: Write |
     replace[a, b, w] and replace[c, d, w] implies
-      b.rows[w.target] = d.rows[w.target] and b.columns[w.target] = d.columns[w.target]
+      b.rows[w.target] = w.gives and d.rows[w.target] = w.gives and b.columns[w.target] = w.outputs
 }
 check NothingOfBefore for 4
 
@@ -77,14 +77,16 @@ pred ordered[t: Telling] { all w: t.told, v: w.needs | v in t.told or cycle[v, w
 
 -- "Each write comes after the writes of what it reads."
 assert AfterWhatItReads {
-  all pre, post: Telling, w: Write | ordered[pre] and tell[pre, post, w] implies ordered[post]
+  all pre, post: Telling, w: Write | ordered[pre] and tell[pre, post, w] implies
+    ordered[post] and (all v: Write - w | v.target in w.reads - w.target implies v in post.told or cycle[v, w])
 }
 check AfterWhatItReads for 4
 
 -- "A contribute write comes after those that define its target."
 assert AfterItsDefinition {
   all pre, post: Telling, v, w: Write |
-    ordered[pre] and tell[pre, post, w] and definer[v, w] and w.mode = Contribute implies v in post.told or cycle[v, w]
+    ordered[pre] and tell[pre, post, w] and v.target = w.target and v.mode = Replace and w.mode = Contribute
+      implies v in post.told or cycle[v, w]
 }
 check AfterItsDefinition for 4
 

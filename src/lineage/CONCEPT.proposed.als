@@ -1,8 +1,9 @@
 -- Lineage: the sentences of its entry, each stated so that it can break.
 
 -- What the entry speaks of. Column and Write are identities: nothing depends on what they are.
-sig Column {}
-sig Write {}
+sig Relation {}
+sig Column { of: one Relation }
+sig Write { reads: set Relation }
 abstract sig Kind {}
 one sig Copy, Derive, Rows extends Kind {}
 
@@ -45,46 +46,61 @@ assert WhicheverWriteIsFirst {
   all a, b, c, d, e: State, v, w: Write, parent, child: Column, k, l: Kind |
     no a.kind and no a.by and join[a, b, v, parent, child, k] and join[b, c, w, parent, child, l]
       and join[a, d, w, parent, child, l] and join[d, e, v, parent, child, k]
-      implies c.kind = e.kind and c.by[parent][child] = v + w and lone c.kind[parent][child]
+      implies c.kind = e.kind and c.by[parent][child] = v + w and one c.kind[parent][child]
+        and (c.kind[parent][child] = Copy iff Copy in k + l) and (c.kind[parent][child] = Rows iff k + l = Rows)
 }
 check WhicheverWriteIsFirst for 4 but 5 State
 
 -- "A column is followed back to the columns that no write fills, or on to the last ones that it reaches."
 assert ToTheEnd {
   all s: State, w: Walk |
-    w.from in w.met and (no a, b: Column | open_way[w, s, a, b]) implies w.from.*(further[s, w.way]) in w.met
+    w.from in w.met and (no a, b: Column | open_way[w, s, a, b]) implies
+      (w.way = Upstream => (all b: w.met, a: Column | some s.kind[a][b] implies a in w.met)
+        else (all a: w.met, b: Column | some s.kind[a][b] implies b in w.met))
 }
 check ToTheEnd for 4
 
 -- "Where several writes fill one relation, each of them is followed."
 assert EachWriteIsFollowed {
-  all a, b, c: State, v, w: Write, p, q, child: Column, k, l: Kind |
-    join[a, b, v, p, child, k] and join[b, c, w, q, child, l] implies p + q in child.(further[c, Upstream])
+  all a, b, c: State, v, w: Write, p, q, child: Column, k, l: Kind, t: Walk |
+    join[a, b, v, p, child, k] and join[b, c, w, q, child, l] and t.way = Upstream and child in t.met
+      and (no x, y: Column | open_way[t, c, x, y]) implies p + q in t.met
 }
 check EachWriteIsFollowed for 4
 
--- What was not read, or was refused, and what a walk tells of it at its end.
-sig Hidden {}
+-- What may hide an edge, and what a walk tells of it at its end: a gap, with its write, or a statement that was not
+-- read, which has none.
+sig Hidden { at: lone Write }
 sig Known { hidden: set Hidden }
 sig Told { walk: one Walk, tells: set Hidden }
 pred hide[pre, post: Known, h: Hidden] { post.hidden = pre.hidden + h }
 pred end[t: Told, s: State, k: Known] {
   no a, b: Column | open_way[t.walk, s, a, b]
-  t.tells = k.hidden
+  t.walk.way = Downstream implies t.tells = { h: k.hidden | no h.at or some h.at.reads & t.walk.met.of }
+  no h: k.hidden - t.tells | no h.at
+  t.tells in k.hidden
 }
 
 -- "What was not read is told with every walk, so that an empty one is not taken for a column that nothing uses."
 assert EmptyIsNotUnused {
   all pre, post: Known, h: Hidden, s: State, t: Told |
-    hide[pre, post, h] and end[t, s, post] and t.walk.met = t.walk.from implies some t.tells
+    no h.at and hide[pre, post, h] and end[t, s, post] implies h in t.tells
 }
 check EmptyIsNotUnused for 4
+
+-- "What a column reaches is told with every gap of the writes that read a relation on the way."
+assert EveryGapOnTheWay {
+  all pre, post: Known, h: Hidden, s: State, t: Told, c: t.walk.met |
+    hide[pre, post, h] and end[t, s, post] and t.walk.way = Downstream and c.of in h.at.reads implies h in t.tells
+}
+check EveryGapOnTheWay for 4
 
 -- "Follow a column back to where it comes from, or on to what it reaches"
 assert NothingElse {
   all s: State, pre, post: Walk, a, b: Column |
-    pre.met in pre.from.*(further[s, pre.way]) and follow[pre, post, s, a, b]
-      implies post.met in post.from.*(further[s, post.way])
+    follow[pre, post, s, a, b] implies
+      (all c: post.met - pre.met | some d: pre.met |
+        some (pre.way = Upstream => s.kind[c][d] else s.kind[d][c]))
 }
 check NothingElse for 4
 

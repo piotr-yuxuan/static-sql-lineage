@@ -27,7 +27,9 @@ unknown is not none.
 
 - give (write, parent, child, kind): the write has an edge from the parent to the child. The child is a column of the
   write's target; the parent is a column of a relation that the write reads. A write gives at most one edge per pair of
-  columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept.
+  columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept. Where a `*` over one relation alone
+  gives a relation its listed columns, each comes from the column of the same name. The gap that says that nobody
+  describes that relation stays.
 - miss (write, reason): an edge of the write may be missing here, and this is a gap.
 - refuse (write, reason): the write cannot be read as one, and nothing of it is traced.
 - tell (write): the answer is given whole, and does not change any more.

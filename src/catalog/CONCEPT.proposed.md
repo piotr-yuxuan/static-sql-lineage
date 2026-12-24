@@ -9,8 +9,9 @@ guessed.
 
 After relations are declared with their columns, and others are defined by writes, whatever the order in which the
 files give them, the catalog says of each relation which columns it has. A replace write gives its target the output
-columns of its query. A contribute write, refused or not, leaves its target as it was, even one that does not parse.
-Where two replace writes, or two lists, give one relation different columns, nobody knows which ones it has.
+columns of its query. Where a query cannot tell the columns of the relation that it defines, the list of them counts. A
+contribute write, refused or not, leaves its target as it was, even one that does not parse. Where two replace writes,
+or two lists, give one relation different columns, nobody knows which ones it has.
 
 ## State
 
@@ -22,12 +23,13 @@ Where two replace writes, or two lists, give one relation different columns, nob
 ## Actions
 
 - declare (relation, columns): a list gives the columns of the relation. A request declares its catalog; in a script,
-  each `CREATE TABLE` with a column list does. A list counts only where no replace write defines the relation, and for
-  a write that reads its own target.
+  each `CREATE TABLE` with a column list does. A list counts where no replace write tells the columns of the relation,
+  and for a write that reads its own target.
 - record (write): a replace write defines its target, by the output columns of its query. One that is refused, that
-  does not parse, or whose `*` leaves its output columns unknown, makes its target unknown. Where not even the target
-  can be read, nobody knows which relation it was, and the catalog stays as it is. So it does after a statement that is
-  neither a list nor a write, even one that drops or alters a relation: such a statement is told as not read.
+  does not parse, or whose `*` leaves its output columns unknown, tells none, and without a list its target is unknown.
+  Where not even the target can be read, nobody knows which relation it was, and the catalog stays as it is. So it does
+  after a statement that is neither a list nor a write, even one that drops or alters a relation: such a statement is
+  told as not read.
 
 ## Words to use
 

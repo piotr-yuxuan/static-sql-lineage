@@ -63,7 +63,7 @@ pred sound[s: State] {
   all w: s.told - s.refused | w.unknown in s.gaps[w].about
 }
 
--- "A write that is refused has no edge and no gap, and its answer says why."
+-- "A write that is refused has no edge and no gap"
 assert Sound {
   all pre, post: State | sound[pre] and step[pre, post] implies sound[post]
 }
@@ -72,7 +72,7 @@ check Sound for 4
 -- "An answer tells the edges of one write, and each place where an edge may be missing."
 assert NothingHidden {
   all pre, post: State, w: Write | sound[pre] and tell[pre, post, w] implies
-    post.kind[w] = pre.kind[w] and (all r: w.unknown | some g: post.gaps[w] | g.about = r)
+    post.kind[w] = pre.kind[w] and post.gaps[w] = pre.gaps[w] and (all r: w.unknown | some g: post.gaps[w] | g.about = r)
 }
 check NothingHidden for 4
 
@@ -83,6 +83,30 @@ assert WhateverTheOrder {
       implies c.kind = e.kind
 }
 check WhateverTheOrder for 4 but 5 State
+
+-- "when several kinds apply, the first of `copy`, `derive`, `rows` is kept"
+assert TheFirstOfThem {
+  all a, b, c: State, w: Write, p: Pair, k, l: Kind |
+    no a.kind and give[a, b, w, p, k] and give[b, c, w, p, l] implies
+      one c.kind[w][p] and (c.kind[w][p] = Copy iff Copy in k + l) and (c.kind[w][p] = Rows iff k + l = Rows)
+}
+check TheFirstOfThem for 4
+
+-- A write whose query is a `*`: the relations that it covers, and the columns that a list gives to the target. What is
+-- given for it: for a relation, the edges from its columns to those of the target, both by their names.
+sig Name {}
+sig Star { over: some Relation, listed: some Name }
+sig Given { of: one Star, edges: Relation -> Name -> Name }
+pred unfold[g: Given] {
+  g.edges = { r: Relation, parent, child: Name | g.of.over = r and child in g.of.listed and parent = child }
+}
+
+-- "Where a `*` over one relation alone gives a relation its listed columns, each comes from the column of the same name."
+assert FromItsNamesake {
+  all g: Given, child: g.of.listed | unfold[g] implies
+    (one g.of.over => g.edges.child = g.of.over -> child else no g.edges)
+}
+check FromItsNamesake for 4
 
 -- "Every write has exactly one answer"
 assert OneAnswer {

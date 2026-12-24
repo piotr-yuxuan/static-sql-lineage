@@ -8,9 +8,10 @@ change a column, need not read every script on the way.
 ## Operational principle
 
 After writes are given, from one project or from several, somebody names a column. A column is followed back to the
-columns that no write fills, or on to the last ones that it reaches. Where several writes fill one relation, each of them
-is followed. Where nobody can tell what lies further, the walk says so, with the write that hides it. What was not read
-is told with every walk, so that an empty one is not taken for a column that nothing uses.
+columns that no write fills, or on to the last ones that it reaches. Where several writes fill one relation, each of
+them is followed. Where nobody can tell what lies further, the walk says so, with the write that hides it. What a
+column reaches is told with every gap of the writes that read a relation on the way. What was not read is told with
+every walk, so that an empty one is not taken for a column that nothing uses.
 
 ## State
 
@@ -25,9 +26,10 @@ is told with every walk, so that an empty one is not taken for a column that not
 - trace (column): the column is followed upstream, from child to parent, each edge once. Columns that reach each other are
   told as a cycle.
 - uses (column): the column is followed downstream, from parent to child, in the same way.
-- end (walk): no edge leads further. The walk tells the gaps and the refusals of the writes that it met, each relation
-  that it met and that more than one write replaces, and all that was not read: statements that do not parse with their
-  places, the others counted.
+- end (walk): no edge leads further. The walk tells the refusals of the writes that it met, and their gaps: for `uses`,
+  all those of a write that reads a relation on the way; for `trace`, those of a write that fills one, on the whole
+  write or on a column on the way. It tells each relation on the way that more than one write replaces, and all that
+  was not read: statements that do not parse with their places, the others counted.
 
 A walk may also begin at a column of a step, named by its write and by the step's name: it takes the edges whose paths go
 through that column. Where several steps of the write have this name, the edges of each are taken.

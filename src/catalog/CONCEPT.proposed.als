@@ -29,11 +29,17 @@ pred record[pre, post: State, w: Write] {
 fun defining[s: State, r: Relation]: set Write { { w: s.writes | w.mode = Replace and w.target = r } }
 fun listing[s: State, r: Relation]: set List { { l: s.lists | l.relation = r } }
 
+-- Whether two of the writes that tell the columns of a relation differ, or two of its lists.
+pred torn[s: State, r: Relation] {
+  some v, w: defining[s, r] | v.ending + w.ending = Traced and v.outputs != w.outputs
+}
+pred listed_apart[s: State, r: Relation] { some k, l: listing[s, r] | k.listed != l.listed }
+
 -- The columns of a relation that is known. A relation has a column, so that none says that it is unknown.
 fun columns[s: State, r: Relation]: set Column {
-  some defining[s, r]
-    => ((all v, w: defining[s, r] | w.ending = Traced and v.outputs = w.outputs) => defining[s, r].outputs else none)
-    else ((all k, l: listing[s, r] | k.listed = l.listed) => listing[s, r].listed else none)
+  torn[s, r] => none
+    else ((some defining[s, r] and defining[s, r].ending = Traced) => defining[s, r].outputs
+    else (listed_apart[s, r] => none else listing[s, r].listed))
 }
 
 -- "A contribute write, refused or not, leaves its target as it was, even one that does not parse."
@@ -64,23 +70,32 @@ assert TwoListsInEitherOrder {
 }
 check TwoListsInEitherOrder for 3 but 5 State, 0 Write
 
--- "One that is refused, that does not parse, or whose `*` leaves its output columns unknown, makes its target unknown."
+-- "One that is refused, that does not parse, or whose `*` leaves its output columns unknown, tells none, and without a list its target is unknown."
 assert NothingStale {
   all pre, post: State, w: Write |
-    record[pre, post, w] and w.mode = Replace and w.ending != Traced implies no columns[post, w.target]
+    record[pre, post, w] and w.mode = Replace and w.ending != Traced and w.target not in post.lists.relation
+      implies no columns[post, w.target]
 }
 check NothingStale for 4
 
 -- "Where two replace writes, or two lists, give one relation different columns, nobody knows which ones it has."
 assert NeverOneOfTwo {
   all a, b, c: State, v, w: Write |
-    record[a, b, v] and record[b, c, w] and v.mode + w.mode = Replace and v.target = w.target and v.outputs != w.outputs
-      implies no columns[c, w.target]
+    record[a, b, v] and record[b, c, w] and v.mode + w.mode = Replace and v.ending + w.ending = Traced and v.target = w.target
+      and v.outputs != w.outputs implies no columns[c, w.target]
   all a, b, c: State, k, l: List |
     declare[a, b, k] and declare[b, c, l] and k.relation = l.relation and k.listed != l.listed
       and no defining[a, l.relation] implies no columns[c, l.relation]
 }
 check NeverOneOfTwo for 4
+
+-- "Where a query cannot tell the columns of the relation that it defines, the list of them counts."
+assert TheListCounts {
+  all a, b, c: State, l: List, w: Write |
+    no a.lists and no a.writes and declare[a, b, l] and record[b, c, w] and w.target = l.relation and w.mode = Replace
+      implies columns[c, l.relation] = (w.ending = Traced => w.outputs else l.listed)
+}
+check TheListCounts for 4
 
 -- "A replace write gives its target the output columns of its query."
 assert AsItsQuerySays {
