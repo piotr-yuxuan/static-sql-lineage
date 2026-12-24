@@ -8,9 +8,10 @@ change a column, need not read every script on the way.
 ## Operational principle
 
 After writes are given, from one project or from several, somebody names a column. A column is followed back to the
-columns that no write fills, or on to the last ones that it reaches. Where several writes fill one relation, each of
-them is followed. Where nobody can tell what lies further, the walk says so, with the write that hides it. What a
-column reaches is told with every gap of the writes that read a relation on the way. What was not read is told with
+columns that no write fills, or on to the last ones that it reaches. The way back ends sooner at a column that a write
+fills from no column, as with a constant, and where columns reach each other. Where several writes fill one relation,
+each of them is followed. Where nobody can tell what lies further, the walk says so, with the write that hides it. What
+a column reaches is told with every gap of the writes that read a relation on the way. What was not read is told with
 every walk, so that an empty one is not taken for a column that nothing uses.
 
 ## State
@@ -40,8 +41,7 @@ through that column. Where several steps of the write have this name, the edges 
 
 - lineage: the edges of all the writes given; where several writes give one pair of columns, the first of `copy`,
   `derive`, `rows`.
-- trace: a column's edges upstream, followed from write to write, to the columns that no write fills, or that a write
-  fills from no column.
+- trace: a column's edges upstream, followed from write to write as far as they lead.
 - uses: a column's edges downstream.
 - walk: the edges met from where it begins, in one direction, each with how many edges away it lies.
 

@@ -52,8 +52,9 @@ unknown is not none.
   catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
   which the engine cannot tell apart; a clause whose reach the analysis cannot place; an analysis that failed.
 - refusal: the write is not one query or statement that the tool reads, is a statement whose target is not the write's,
-  has an output column that nothing names, or two named alike, or is not valid against the catalog, as one that gives
-  more columns than its target has. A relation or a column that the catalog does not know is a gap instead.
+  has an output column that nothing names, or two named alike, or is not valid against the catalog, such as a
+  contribute write with more or fewer output columns than the target's columns that it names, or than all of them where
+  it names none. A name that the catalog does not know, of a relation or of a column, is a gap instead.
 
 ## Words to avoid
 
