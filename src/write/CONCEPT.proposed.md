@@ -9,7 +9,8 @@ to learn what makes that table.
 
 After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a
 write with an identity of its own; a replace write makes its target exactly the query's rows, and a contribute write
-adds rows to a target that may have other writes, or changes values in it, and leaves its columns as they are.
+adds rows to a target that may have other writes, or changes values in it, and leaves its columns as they are. A write
+is found in a script by reading the file, and what was not read is told.
 
 ## State
 
@@ -19,9 +20,15 @@ adds rows to a target that may have other writes, or changes values in it, and l
 - For each write: its query, with the relations that it reads, its steps and its output columns.
 - For each write: its location, where the write and each of its clauses start, where each clause that decides rows
   ends, and where each output column's expression starts and ends.
+- For each script: what was not read in it. A statement that is neither a write nor of use to one is counted under its
+  first words. A statement that should be a write or a declaration and does not parse is told with its place, and so is
+  dynamic SQL, or a file that does not decode.
 
 ## Actions
 
+- find (script): the file is cut into statements, where its dialect ends them, and each statement that is a write is read
+  as one. A `CREATE TABLE` with a column list declares its relation, and a `USE` completes the names in the rest of the
+  file. Any other statement was not read.
 - read (statement): the statement is known as a write, with its target, its mode, its query and its location.
 - replace (write): the target holds exactly the query's rows, and the query's output columns become its columns. Each
   output column is named by the query, and no two alike under the dialect, or the write is refused.
@@ -37,6 +44,7 @@ adds rows to a target that may have other writes, or changes values in it, and l
   `CREATE VIEW` and `ALTER VIEW ... AS`, `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, a dynamic table,
   `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`, or a bare query given with the target that it
   builds.
+- script: a file of SQL statements read in order, as a person or a tool wrote it.
 - target: the relation into which a write puts rows.
 - mode: whether a write replaces its target or contributes to it.
 - step: a CTE, a derived table, a subquery or a branch of a set operation inside the write's query, with its kind, its
@@ -58,5 +66,5 @@ The relation, which may have several writes or none. Not a statement that reads 
 
 ## Done here and nowhere else
 
-Reading from a statement what it fills, whether it replaces it, and what its query reads; and deciding which write
-comes before which.
+Reading from a statement what it fills, whether it replaces it, and what its query reads; finding the writes of a
+script, and telling what was not read in it; and deciding which write comes before which.

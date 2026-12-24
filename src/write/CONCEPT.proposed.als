@@ -88,6 +88,28 @@ run Cycle {
   some disj a, b, c: Telling, disj v, w: Write | no a.told and cycle[v, w] and tell[a, b, v] and tell[b, c, w]
 } for 4
 
+-- What becomes of a statement of a script: it is a write, it is of use to the writes after it, as a declaration or a
+-- `USE` is, or it was not read.
+abstract sig Sort {}
+one sig AWrite, OfUse, Skipped, Unparsed, Dynamic extends Sort {}
+sig Statement { sort: one Sort }
+-- What has been made of a script at one moment.
+sig Reading { found: set Statement, used: set Statement, unread: set Statement }
+
+pred find[pre, post: Reading, s: Statement] {
+  s not in pre.found + pre.used + pre.unread
+  post.found = pre.found + (s.sort = AWrite => s else none)
+  post.used = pre.used + (s.sort = OfUse => s else none)
+  post.unread = pre.unread + (s.sort in Skipped + Unparsed + Dynamic => s else none)
+}
+
+-- "A write is found in a script by reading the file, and what was not read is told."
+assert NothingInSilence {
+  all pre, post: Reading, s: Statement | find[pre, post, s] implies
+    (s in post.found + post.unread or s.sort = OfUse) and no s & post.found & post.unread
+}
+check NothingInSilence for 4
+
 -- "After SQL is read, each statement that puts rows into one relation, its target, from a query over relations is a write with an identity of its own"
 run Story {
   some disj a, b, c: State, disj v, w: Write |

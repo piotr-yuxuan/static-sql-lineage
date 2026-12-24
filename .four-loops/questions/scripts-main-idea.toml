@@ -1,0 +1,26 @@
+about = "Write"
+from = "src/script.rs reads files for every command, and none of the concepts covers it; docs/concepts.md lists a script among the words on which no answer depends"
+asked = 2026-12-24
+case = """
+Ada has a folder of scripts, as the tools of SQL Server write them. In them are a view, a stored procedure, and an
+`insert` with a slip in it. She types `graph` with the name of the folder. She is shown the view, with its file and its
+line; she is told that the `insert` could not be read, and that one procedure was skipped. She asks you: "What are the
+main ideas behind this?"
+
+Today reading scripts is not one of them. An agent wrote it so on 23 November, and I find no ruling of yours on it."""
+
+[[ending]]
+happens = "You name reading scripts as a main idea: the tool goes through the files, finds what fills a table, and says what it did not read."
+says = "After a script is read, its writes are known with their places, and what was not read is told."
+
+[[ending]]
+happens = "You do not name it: a write is a main idea already, and finding the writes in a file, or saying that one could not be read, is a part of it."
+says = "A write is found in a script by reading the file, and what was not read is told."
+
+[recommendation]
+ending = 1
+because = "Whoever gives the statements in a request never meets a script, and what is said of a statement that was not read belongs to no write."
+
+[answer]
+on = 2026-12-24
+choice = "2"
