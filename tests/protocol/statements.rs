@@ -329,6 +329,21 @@ fn a_contribute_write_to_an_unknown_target_is_a_gap() {
 }
 
 #[test]
+fn a_refused_replace_write_leaves_its_target_to_its_lists() {
+    // The protocol's *What the catalog knows*: refused at its column list, or not parsed, it
+    // cannot tell the columns of `t`, which the list tells where there is one.
+    for (sql, reason) in [
+        ("create view t (x) as select a, b from s", "refused invalid"),
+        ("create view t as select from from", "refused unparsed"),
+    ] {
+        let writes = [("t", sql), ("u", "select x from t")];
+        let read = |catalog: &[(&str, &[&str])]| outlines(&request_in("snowflake", catalog, &writes));
+        assert_eq!(read(&[("s", &["a", "b"])]), [[reason], ["gap unknown_relation t -"]], "{sql}");
+        assert_eq!(read(&[("s", &["a", "b"]), ("t", &["x"])]), [[reason], ["t.x -> u.x copy"]], "{sql}");
+    }
+}
+
+#[test]
 fn set_with_a_qualified_target_is_read() {
     let expected = ["s.k -> t.a rows", "s.x -> t.a copy"];
     for dialect in ["snowflake", "tsql", "duckdb"] {

@@ -14,6 +14,20 @@ cases! {
     a_derived_table_is_a_step: traces(&[("s", &["a"])], "select x from (select a as x from s) d", &["s.a -> t.x copy"]);
     each_branch_of_a_union_copies: traces(&[("s", &["a"]), ("u", &["a"])], "select a from s union all select a from u",
         &["s.a -> t.a copy", "u.a -> t.a copy"]);
+    // The Answer entry's `copy`: a column that one branch copies and another computes is a
+    // `derive`, whichever comes first; one that a branch copies, and that decides the rows of
+    // another, a `copy`.
+    a_column_copied_and_computed_by_a_union_derives: for (query, kinds) in [
+        ("select a as x from s union all select a + 1 from s", ["derive"].as_slice()),
+        ("select a + 1 as x from s union all select a from s", &["derive"]),
+        ("with c as (select a as x from s union all select a + 1 from s) select x from c", &["derive"]),
+        ("select a as x from s union all select b from s union all select a + b from s", &["derive", "derive"]),
+        ("select a as x from s union all select b from s where a > 0", &["copy", "copy"]),
+        ("select a + 1 as x from s union all select b from s where a > 0", &["derive", "copy"]),
+    ] {
+        let edges: Vec<String> = ["a", "b"].iter().zip(kinds).map(|(from, kind)| format!("s.{from} -> t.x {kind}")).collect();
+        traces(&[("s", &["a", "b"])], query, &edges.iter().map(String::as_str).collect::<Vec<_>>());
+    };
     an_operator_derives:
         traces(&[("s", &["a", "b"])], "select a + b as x from s", &["s.a -> t.x derive", "s.b -> t.x derive"]);
     a_cast_derives: traces(&[("s", &["a"])], "select a::int as x from s", &["s.a -> t.x derive"]);
