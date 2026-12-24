@@ -68,6 +68,13 @@ impl Catalog {
         Ok(catalog)
     }
 
+    /// A catalog that knows `relation` alone, with `columns`; none where it cannot have them.
+    pub fn alone(relation: &RelationName, columns: Vec<Name>) -> Option<Catalog> {
+        let mut catalog = Catalog::default();
+        catalog.declare(relation, columns).ok()?;
+        Some(catalog)
+    }
+
     /// Declares `relation` with `columns`, beside its earlier declarations, and says whether
     /// there was one; or why it cannot: no column, or a column twice.
     pub fn declare(&mut self, relation: &RelationName, columns: Vec<Name>) -> Result<bool, String> {

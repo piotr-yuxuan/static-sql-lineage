@@ -342,6 +342,21 @@ fn answer_unknown_star() {
     assert!(matches!(found.as_slice(), [_, wildcard] if wildcard.starts_with("gap wildcard ")), "{found:?}");
 }
 
+#[test]
+fn answer_star_gives_the_list() {
+    let unknown = ["gap unknown_relation r -", "gap wildcard r -"];
+    let edges = ["r.a -> t.a copy", "r.b -> t.b copy"];
+    let answers = respond(&request(&[("t", &["a", "b"])], &[("t", "select * from r")]));
+    assert_eq!(outline(&answers[0]), [&edges[..], &unknown].concat());
+    // The columns are the list's, which the query does not tell.
+    assert_eq!(answers[0]["columns"], Value::Null);
+}
+
+#[test]
+fn answer_star_guesses_its_relation() {
+    lacks(&trace(&[("t", &["a", "b"])], "select * from r, q"), |line| line.contains("->"));
+}
+
 /// The script of `catalog.declared-by-create-table`, read by the commands.
 pub(super) const DECLARED: &str = "tests/scripts/snowflake/04-declared.sql";
 

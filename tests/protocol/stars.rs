@@ -138,6 +138,42 @@ cases! {
 }
 
 #[test]
+fn a_star_over_one_undescribed_relation_gives_the_listed_columns() {
+    // The protocol's *What the catalog knows*: the listed columns that no other item names come
+    // from their namesakes, through CTEs too, and what else the query does with them is told.
+    let unknown = ["gap unknown_relation r -", "gap wildcard r -"];
+    let (a, b) = ("r.a -> t.a copy", "r.b -> t.b copy");
+    let told: [(&[&str], &str, &[&str]); 7] = [
+        (&["a", "b"], "select x.* from r as x where x.a > 0 and x.z > 0", &[a, "r.a -> t.b rows", b]),
+        (&["a", "b"], "with c as (select * from r) select * from c", &[a, b]),
+        (&["a", "b"], "select * exclude (z) from r", &[a, b]),
+        (&["a", "b", "c"], "select *, 1 as c from r", &[a, b]),
+        (&["c", "a", "b"], "select a + 1 as c, * from r", &["r.a -> t.c derive", a, b]),
+        (&["a", "b", "c"], "with c as (select * from r) select *, a + 1 as c from c", &[a, b, "r.a -> t.c derive"]),
+        (&["a", "b"], "select * from r union all select * from r", &[a, b]),
+    ];
+    for (listed, sql, edges) in told {
+        traces(&[("t", listed)], sql, &[edges, &unknown].concat());
+    }
+    // No namesake: the relation joined to itself; a column renamed; a column more, or one less,
+    // than the list has, or another order; and an item without a name.
+    let untold = [
+        "select * from r as x join r as y on x.a = y.b",
+        "select * rename (z as b) from r",
+        "select *, 1 as c from r",
+        "select b, a, * exclude (a, b) from r",
+        "select *, a + 1 from r",
+    ];
+    for sql in untold {
+        traces(&[("t", &["a", "b"])], sql, &unknown);
+    }
+    // By their places: a statement's column list, and an `INSERT`.
+    for sql in ["create view t (a, b) as select * from r", "insert into t select * from r"] {
+        traces(&[("t", &["a", "b"])], sql, &unknown);
+    }
+}
+
+#[test]
 fn a_star_over_a_cte_with_a_column_list_is_a_wildcard_gap() {
     let firsts = [
         "with c (x) as (select a from s) select * from c",

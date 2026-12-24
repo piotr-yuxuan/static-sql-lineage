@@ -640,6 +640,26 @@ fn walks_tell_the_relations_on_the_way_that_are_replaced_twice() {
 }
 
 #[test]
+fn a_walk_goes_through_a_star_over_an_undescribed_table() {
+    // R32: the dump lists the columns of `inc`, whose query is a `*` over `stg` alone, of which it
+    // says nothing. With lists that differ, somebody describes `stg`, and nothing more is told.
+    let sql = "create table inc (id int, amount int);\ncreate or replace table inc as select * from stg;\n\
+               create view board as select * from inc;\n";
+    let path = scratch("one-table-alone.sql", sql);
+    let unknown = ["unknown_relation", "wildcard"].map(|reason| format!("gap: {path}:2:1 {reason} stg -"));
+    let walk = [
+        &[format!("inc.amount -> board.amount copy {path}:3:1"), format!("  stg.amount -> inc.amount copy {path}:2:1")],
+        &unknown[..],
+        &["skipped: 0".to_string()],
+    ];
+    assert_eq!(walked("trace", "snowflake", "board.amount", &[&path]), walk.concat());
+    let differing = format!("create table stg (id int);\ncreate table stg (amount int);\n{sql}");
+    let path = scratch("one-table-described-twice.sql", &differing);
+    let found = walked("trace", "snowflake", "board.amount", &[&path]);
+    assert!(!found.iter().any(|line| line.contains("stg.amount")), "{found:?}");
+}
+
+#[test]
 fn walks_count_the_statements_skipped() {
     // Nothing uses the column, and three statements were not read: any of them may.
     let sql = "create table o (a int);\ndrop table x;\nselect a from o;\ncall load(o);\n";

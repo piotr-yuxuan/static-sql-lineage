@@ -190,6 +190,10 @@ Ruled by the owner on 2026-12-24:
   column that nothing uses: for `uses`, every gap of each write on the way; for each walk,
   the relations on the way that are replaced twice, and the count of the statements skipped,
   always.
+- R32. Where a `*` over one relation alone gives a relation its listed columns, each comes
+  from the column of the same name, though nobody describes that relation: its gap stays.
+  Over two relations or more nobody can tell which, and only the gaps say so. An `INSERT`
+  maps its columns by their places, not by their names, so its `*` tells none.
 
 ## Widening, in order
 

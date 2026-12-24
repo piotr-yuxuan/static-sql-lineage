@@ -287,6 +287,14 @@ several lists.
   answered first, and what it reads of the others is unknown but for the lists.
 - A relation and its columns are spelled as in the last statement that counts, in the
   order in which they are given.
+- Where a `*` over one relation alone, which nobody describes, leaves the output columns
+  of a replace write unknown, and the lists give its target's, each listed column that no
+  other item of the query names comes from the column of the same name: with `create table t
+  (a int, b int)`, `create view t as select * from raw` has the edges `raw.a -> t.a` and
+  `raw.b -> t.b`. Its `columns` are still `null`, and its gaps still say that `raw` is
+  unknown. It has no such edge where the query, read so, would not give the list exactly, in
+  its order, or where a `*` renames a column; nor has a contribute statement, or a statement
+  with a column list, which map their columns by their places.
 
 Within protocol 1, a response may gain a field, which a caller ignores, or a reason of
 a gap or a refusal, which a caller reads as one of no known reason; and a write once

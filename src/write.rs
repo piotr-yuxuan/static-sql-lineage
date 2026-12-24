@@ -581,6 +581,25 @@ impl Write {
         Ok(Outputs::Named(names))
     }
 
+    /// Of `listed`, the list of the columns of this write's target, those that a `*` of its query,
+    /// `text`, takes from `relation`, the one relation that it reads: each that the query gives
+    /// once if the relation has them all, since it gives twice a column that another of its items
+    /// names. None where a `*` renames a column, which is then no namesake of the relation's.
+    pub fn taken_by_star(
+        &self,
+        text: &str,
+        relation: &RelationName,
+        listed: &[Name],
+        dialect: Dialect,
+    ) -> Option<Vec<Name>> {
+        let query = Write::query(text, dialect).ok()?;
+        let all = Catalog::alone(relation, listed.to_vec())?;
+        let names = named(&query, &[], &Sql::of(text, &all, dialect, &self.defaults)).ok()?;
+        let once = |column: &&Name| names.iter().flatten().filter(|name| name == column).count() == 1;
+        let renames = |node: &Expression| matches!(node, Expression::Star(star) if star.rename.is_some());
+        (!query.dfs().any(renames)).then(|| listed.iter().filter(once).cloned().collect())
+    }
+
     /// Each subquery of the query whose scopes `all` lists, parsed from `sql`, that no
     /// subquery holds, by the scope path that the engine gives it, with its holder; none
     /// for one that the engine numbers otherwise, or that follows a `*` in its select

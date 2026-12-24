@@ -241,7 +241,8 @@ impl Answer {
         let target = &write.target;
         let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, paths));
         if write.replaces {
-            return answers.next().expect("a replace write is one piece");
+            let answer = answers.next().expect("a replace write is one piece");
+            return answer.by_list(write, &found, &pieces[0], catalog, dialect, paths);
         }
         // A contribute write's columns are its target's that its pieces map onto, or, the
         // target unknown, a gap for it and those that the statement names.
@@ -255,6 +256,35 @@ impl Answer {
         let (ends, gaps) = (End::of_columns(target, &columns), Gap::unknown([&found], catalog).chain(lacked).collect());
         let answer = Answer { columns: known.map(|_| columns), ..answer };
         answer.merged(answers, &ends, gaps)
+    }
+
+    /// This answer, to `piece`, the query of the replace write `write`, whose statement names its
+    /// target `found`; or, where a `*` leaves its output columns unknown, that with the edges that
+    /// the list of its target's columns in `catalog` tells. They are told of a query that reads
+    /// one relation alone, which nobody describes, and that gives the list, neither more nor less,
+    /// when that relation has the columns that [`Write::taken_by_star`] finds. The gaps stay, and the
+    /// output columns are still unknown.
+    pub fn by_list(
+        self,
+        write: &Write,
+        found: &RelationName,
+        piece: &Piece,
+        catalog: &Catalog,
+        dialect: Dialect,
+        paths: bool,
+    ) -> Answer {
+        let unknown = (&self.columns, &self.refusal, &piece.columns, &write.reads[..]);
+        let (None, None, None, [relation]) = unknown else { return self };
+        let given = || {
+            let (_, listed) = catalog.get(&write.target).filter(|_| catalog.named(relation).is_none())?;
+            let columns = write.taken_by_star(&piece.text, relation, listed, dialect)?;
+            let given = Answer::of_piece(write, found, piece, &Catalog::alone(relation, columns)?, dialect, paths);
+            (given.columns.as_deref() == Some(listed)).then_some(given)
+        };
+        match given() {
+            Some(given) => Answer { columns: None, expressions: None, gaps: self.gaps, ..given },
+            None => self,
+        }
     }
 
     /// This answer, a contribute write's, with the edges, the gaps, the steps and the clauses

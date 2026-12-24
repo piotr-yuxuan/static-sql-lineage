@@ -158,6 +158,7 @@ have. A reject scenario names an answer that must not be given.
   - `Write::outputs`: the names of a piece's output columns, as its text names them, unknown, or its refusal.
   - `Write::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
   - `Write::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
+  - `Write::taken_by_star`: the listed columns of a write's target that a `*` takes from the one relation that its query reads.
   - `Reach::of`: where the clauses of one write's query reach.
   - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
@@ -340,6 +341,7 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::unread`: the answer to a write that is refused as it is read.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
+  - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
   - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
@@ -353,6 +355,10 @@ have. A reject scenario names an answer that must not be given.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
+- accept `answer.star-gives-the-list`: catalog `t` with `a` and `b`; query `select * from r`
+  of `t`: the edges `r.a -> t.a` and `r.b -> t.b`, `copy`, and the same two gaps.
+- reject `answer.star-guesses-its-relation`: catalog `t` with `a` and `b`; query `select *
+  from r, q` of `t`: any edge, since nobody can say which of the two gives a column.
 - accept `answer.refusal-spreads`: catalog `s` with the column `a`; three writes,
   `create view t as select a from s`, `create or replace view t as select a + 1 from s` and
   `create view u as select a from t`: the second answer is a refusal; the third has an
@@ -403,6 +409,7 @@ have. A reject scenario names an answer that must not be given.
   - `Catalog::get`: a relation as the catalog knows it, with its columns.
   - `Catalog::named`: a relation as the last statement that counts spells it, with the columns that these statements name, whether they agree or not.
   - `Catalog::schema`: what the engine is told of the known relations that a write reads.
+  - `Catalog::alone`: the catalog that knows one relation, with the columns that it is taken to have.
   - `Catalog::answers`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
 - accept `catalog.unknown-relation`: query `select a from r`, with no catalog: an
   `unknown_relation` gap for `r`; no edge.
