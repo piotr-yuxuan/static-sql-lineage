@@ -1,0 +1,19 @@
+about = "Catalog"
+from = "the owner's reply of 24 December to an earlier form of this case; tried: today the program says that no script knows the column board.amount"
+asked = 2026-12-24
+case = """
+A dump lists the table `inc` with the columns `id` and `amount`. The query that builds `inc` is given too:
+`select * from stg`, and nothing is said of `stg` anywhere. A view `board` selects `*` from `inc`.
+An agent asks where `board.amount` comes from."""
+
+[[ending]]
+happens = "It comes from `inc.amount`, and that comes from `stg.amount`."
+says = "Where a `*` over one relation alone gives a relation its listed columns, each comes from the column of the same name."
+
+[[ending]]
+happens = "It comes from `inc.amount`. One more line says that `inc` is built from `stg`, and that nobody can tell from which of its columns."
+says = "Where a query cannot tell the columns of the relation that it defines, the list of them counts, and nothing more is said of them."
+
+[recommendation]
+ending = 1
+because = "A `*` over one table takes its columns under their own names, so `inc.amount` can come from nowhere else. Over two tables nobody could tell which, and a line would say so."
