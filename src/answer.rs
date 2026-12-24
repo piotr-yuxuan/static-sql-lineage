@@ -223,8 +223,8 @@ pub enum RefusalReason {
 
 impl Answer {
     /// The answer to `write`, whose target is `target`, against `catalog` as it stands just
-    /// before it, and whether the write replaces its target, as one may that does not
-    /// parse.
+    /// before it, and whether the write replaces its target, as one that does not parse may,
+    /// unless its first words make it a contribute write.
     pub fn of(
         write: &Write,
         target: &RelationName,
@@ -236,7 +236,8 @@ impl Answer {
         let (found, replaces, pieces) = match write.pieces(target, catalog, dialect, defaults) {
             Ok(read) => read,
             Err(refusal) => {
-                let replaces = matches!(refusal.reason, RefusalReason::Unparsed);
+                let mode = Write::mode_by_words(&dialect.tokens(&write.sql).unwrap_or_default());
+                let replaces = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(false);
                 return (answer.refused(refusal), replaces);
             }
         };

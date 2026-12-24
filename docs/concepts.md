@@ -145,6 +145,8 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, its target and its mode.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
+  - `Write::mode_by_words`: whether a statement that does not parse is a write that replaces its target or one that contributes to it, by its words outside parentheses; none where it is no write.
+  - `outside_parentheses`: the kinds of a statement's tokens outside parentheses.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
   - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
@@ -380,7 +382,8 @@ have. A reject scenario names an answer that must not be given.
   a replace write sets its target's columns to its output columns; a refused replace
   write, one that does not parse, or one whose `*` leaves its output columns unknown,
   makes its target unknown; a contribute write, refused or not, leaves its target as it
-  was (`decisions.md`, R12), and so does a statement that is not a write.
+  was (`decisions.md`, R12), even one that does not parse, and so does a statement that is
+  not a write.
 - not: the warehouse: the tool never connects to one and never fetches a shape. Not the
   columns that a query happens to read, which say nothing of the columns a relation
   has.
@@ -403,6 +406,11 @@ have. A reject scenario names an answer that must not be given.
   the first refused, the second the edge `t.a -> u.a`, `copy`.
 - reject `catalog.refused-contribute-as-unknown`: an `unknown_relation` gap for `t` in
   the second answer.
+- accept `catalog.broken-contribute-keeps-target`: catalog `t` with `a`; writes
+  `insert into t (a) select from where`, then `create view u as select a from t`: the
+  first refused, `unparsed`, the second the edge `t.a -> u.a`, `copy`; no gap.
+- reject `catalog.broken-contribute-as-unknown`: an `unknown_relation` gap for `t` in the
+  second answer.
 - accept `catalog.declared-by-create-table`: a script of `create table s (a int, "B" int);`
   then `create view t as select a, "B" from s;`: `trace t.a` gives the edge `s.a -> t.a`,
   `copy`, and `trace t."B"` the edge `s."B" -> t."B"`, `copy`; no gap.
@@ -526,7 +534,7 @@ why. Only the owner adds a line, through a plan.
   place; three facts, one word.
 - The `cycle:` lines of `Walk::printed` and `Finding::fmt`: columns that reach each
   other, and writes that depend on each other.
-- `CUTS` and `WRITES` in `src/script.rs`, `CLAUSES` in `src/write.rs` and `HELD` in
+- `CUTS` in `src/script.rs`, `WRITES` and `CLAUSES` in `src/write.rs`, and `HELD` in
   `src/workaround.rs`: where a T-SQL window may end, whether a refused statement was a
   write, where a clause starts, and whether a parenthesised branch of a set operation
   means the same without its parentheses.

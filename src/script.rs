@@ -14,7 +14,7 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::relation::{Defaults, Name, RelationName, listing, one_line, unrepeated};
 use crate::workaround;
-use crate::write::{Place, Reach, Sql, Write, depths, nesting, upper_words, word};
+use crate::write::{Place, Reach, Sql, Write, depths, nesting, outside_parentheses, upper_words, word};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -25,20 +25,6 @@ const CUTS: &str = "ALTER BACKUP BEGIN BREAK BULK CHECKPOINT CLOSE COMMIT CONTIN
 
 /// What a T-SQL batch creates or alters when it is one statement: a view or a routine.
 const ROUTINES: [TokenType; 4] = [TokenType::View, TokenType::Procedure, TokenType::Function, TokenType::Trigger];
-
-/// The first word of a statement that makes it a write, with the words that it needs at
-/// depth 0, before its first `AS` and anywhere.
-const WRITES: [(TokenType, &[TokenType], &[TokenType]); 9] = [
-    (TokenType::Create, &[TokenType::View], &[]),
-    (TokenType::Create, &[TokenType::Table], &[TokenType::As]),
-    (TokenType::Alter, &[TokenType::View], &[]),
-    (TokenType::Insert, &[], &[]),
-    (TokenType::Update, &[], &[]),
-    (TokenType::Delete, &[], &[]),
-    (TokenType::Merge, &[], &[]),
-    (TokenType::With, &[], &[]),
-    (TokenType::Select, &[], &[TokenType::Into]),
-];
 
 /// A write found in a script: its id, the place of its first token in its file; its
 /// target, as its statement names it; whether it replaces its target; the relations that
@@ -271,19 +257,10 @@ impl Script {
             Ok(tree) => return self.parsed(tree, text, tokens, place, at, dialect),
             Err(error) => error,
         };
-        let mut depth = 0;
-        let words = tokens.iter().filter(|token| {
-            depth += nesting(token);
-            depth == 0
-        });
-        let words: Vec<TokenType> = words.map(|token| token.token_type).collect();
-        let head: Vec<TokenType> = words.iter().copied().take_while(|word| *word != TokenType::As).collect();
-        let write = |(first, before, anywhere): &(TokenType, &[TokenType], &[TokenType])| {
-            let needs = |needed: &[TokenType], among: &[TokenType]| needed.iter().all(|word| among.contains(word));
-            words.first() == Some(first) && needs(before, &head) && needs(anywhere, &words)
-        };
-        let written = WRITES.iter().any(write);
-        if written || write(&(TokenType::Create, &[TokenType::Table], &[])) {
+        let words = outside_parentheses(tokens);
+        let written = Write::mode_by_words(tokens).is_some();
+        let head = words.split(|word| *word == TokenType::As).next().unwrap_or_default();
+        if written || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
             let place = format!("{}:{place}", self.path);
             self.findings.push(Finding::Refused { place, detail: error, write: written });
         } else {

@@ -263,10 +263,12 @@ response to the request above:
   two output columns named alike. A refused answer has no edge and no gap.
 
 After each write, the catalog changes for the writes after it: a query or a replace
-statement that is refused, a write that does not parse, or one whose output columns are
-not all known, makes its target unknown; any other query or replace statement gives its
-target its output columns; a contribute statement, refused or not, and a statement
-refused as `not_a_query` or `other_target`, leave the catalog as it was.
+statement that is refused or does not parse, or whose output columns are not all known,
+makes its target unknown; any other query or replace statement gives its target its
+output columns; a contribute statement, refused or not, even one that does not parse, and
+a statement refused as `not_a_query` or `other_target`, leave the catalog as it was. Of a
+statement that does not parse, its first words say which it is: `INSERT`, `UPDATE`,
+`DELETE` and `MERGE`, after a `WITH` or not, contribute.
 
 Within protocol 1, a response may gain a field, which a caller ignores, or a reason of
 a gap or a refusal, which a caller reads as one of no known reason; and a write once

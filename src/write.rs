@@ -57,6 +57,27 @@ const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], ["*", "EXCEPT"]];
 const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE,\
                        WITH CHECK,WITH CASCADED,WITH NO,WITH DATA";
 
+/// The first word of a statement that makes it a write, though it does not parse, with the
+/// words that it needs outside parentheses, before its first `AS` and anywhere, and whether it
+/// replaces its target; the first row that fits says so, since after a `WITH` an `INSERT` holds
+/// a `SELECT`, which may end in `FOR UPDATE`.
+const WRITES: [(TokenType, &[TokenType], &[TokenType], bool); 14] = [
+    (TokenType::Create, &[TokenType::View], &[], true),
+    (TokenType::Create, &[TokenType::Table], &[TokenType::As], true),
+    (TokenType::Alter, &[TokenType::View], &[], true),
+    (TokenType::Insert, &[], &[], false),
+    (TokenType::Update, &[], &[], false),
+    (TokenType::Delete, &[], &[], false),
+    (TokenType::Merge, &[], &[], false),
+    (TokenType::With, &[], &[TokenType::Insert], false),
+    (TokenType::With, &[], &[TokenType::Merge], false),
+    (TokenType::With, &[], &[TokenType::Select], true),
+    (TokenType::With, &[], &[TokenType::Update], false),
+    (TokenType::With, &[], &[TokenType::Delete], false),
+    (TokenType::With, &[], &[], true),
+    (TokenType::Select, &[], &[TokenType::Into], true),
+];
+
 /// The request's form of a write: its id, its target and its SQL, a query or a statement;
 /// and whether its answer gives the paths of its edges, as a request's always does.
 #[derive(Deserialize)]
@@ -403,6 +424,18 @@ impl Write {
             _ => return Err(not_a_write()),
         };
         Ok(Reading { table, replaces, own, pieces })
+    }
+
+    /// Whether a statement that does not parse, whose tokens are `tokens`, replaces its target, by
+    /// its words outside parentheses, as [`WRITES`] gives them; none where they make it no write.
+    pub fn mode_by_words(tokens: &[Token]) -> Option<bool> {
+        let words = outside_parentheses(tokens);
+        let head = words.split(|word| *word == TokenType::As).next()?;
+        let needs = |needed: &[TokenType], among: &[TokenType]| needed.iter().all(|word| among.contains(word));
+        let write = WRITES.iter().find(|(first, before, anywhere, _)| {
+            words.first() == Some(first) && needs(before, head) && needs(anywhere, &words)
+        });
+        write.map(|(.., replaces)| *replaces)
     }
 
     /// The text of a piece of the statement `sql`, whose tree [`Write::read`] gives: the
@@ -858,6 +891,12 @@ pub fn word(token: &Token) -> Option<&str> {
 /// which [`word`] reads as none.
 pub fn upper_words(tokens: &[Token]) -> Vec<String> {
     tokens.iter().map(word).map(Option::unwrap_or_default).map(str::to_uppercase).collect()
+}
+
+/// The kinds of `tokens` outside parentheses, as [`depths`] finds them.
+pub fn outside_parentheses(tokens: &[Token]) -> Vec<TokenType> {
+    let outside = tokens.iter().zip(depths(tokens)).filter(|(_, depth)| *depth == 0);
+    outside.map(|(token, _)| token.token_type).collect()
 }
 
 /// Each of `tokens`' depth outside its own parentheses: a `(` and its `)` at the depth

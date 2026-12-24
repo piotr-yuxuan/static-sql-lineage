@@ -99,6 +99,16 @@ cases! {
         for sql in ["insert into t (k, a) values (1, 2)", "create view v as select k, x from s"] {
             assert_eq!(traced("snowflake", &[("t", sql), ("w", "select b from t")])[1], ["t.b -> w.b copy"], "{sql}");
         };
+    a_broken_replace_statement_makes_its_target_unknown: for sql in [
+        "select from where",
+        "with c as (select a from s) select from where",
+        "with c as (select a from s) select from where for update",
+        "create view t as select from where",
+        "create table t as select from where",
+    ] {
+        let found = traced("snowflake", &[("t", sql), ("w", "select b from t")]);
+        assert_eq!(found, [["refused unparsed"], ["gap unknown_relation t -"]], "{sql}");
+    };
     insert_maps_its_list_by_position: {
         // Ordered by the target's columns, `k`, `a`, `b`, which are its answer's.
         answered(CATALOG, "insert into t (b, a, k) select x, y + 1, k from s where flag = 1", json!(["k", "a", "b"]), &[

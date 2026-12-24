@@ -75,6 +75,13 @@ fn kept() -> Vec<String> {
     outline(&answers[1])
 }
 
+/// The second answer of `catalog.broken-contribute-keeps-target`, its first write `broken`.
+fn kept_after(broken: &str) -> Vec<String> {
+    let answers = respond(&request(&[("t", &["a"])], &[("t", broken), ("u", "create view u as select a from t")]));
+    assert_eq!(outline(&answers[0]), ["refused unparsed"], "{broken}");
+    outline(&answers[1])
+}
+
 /// The answer of `dialect.tsql-ignores-case`.
 fn ignoring_case() -> Vec<String> {
     trace_in("tsql", &[("[dbo].[Orders]", &["[OrderId]"])], "select orderid from dbo.orders")
@@ -242,6 +249,18 @@ cases! {
         lacks(&missing().concat(), |line| line.starts_with("refused") || line == "gap unknown_relation t -");
     catalog_refused_contribute_keeps_target: assert_eq!(kept(), ["t.a -> u.a copy"]);
     catalog_refused_contribute_as_unknown: lacks(&kept(), |line| line == "gap unknown_relation t -");
+    catalog_broken_contribute_keeps_target: for broken in [
+        "insert into t (a) select from where",
+        "with c as (select a from s) insert into t (a) select from where",
+        "with c as (select a from s) update t set a = from c",
+        "update t set a = from s",
+        "delete from t where where",
+        "merge into t using s on when matched",
+    ] {
+        assert_eq!(kept_after(broken), ["t.a -> u.a copy"], "{broken}");
+    };
+    catalog_broken_contribute_as_unknown:
+        lacks(&kept_after("insert into t (a) select from where"), |line| line == "gap unknown_relation t -");
     catalog_unknown_relation: traces(&[], "select a from r", &["gap unknown_relation r -"]);
     catalog_columns_guessed: lacks(&trace(&[], "select a from r"), |line| line.starts_with("r.a "));
     dialect_not_built: refused(&bigquery(), "bigquery");
