@@ -26,7 +26,12 @@ fn completed() -> Vec<String> {
 
 /// The two answers of `answer.refusal-spreads`.
 fn spread() -> Vec<Vec<String>> {
-    outlines(&request(&[("s", &["a"]), ("t", &["a"])], &[("t", "select a + 1 from s"), ("u", "select a from t")]))
+    let writes = [
+        ("t", "create view t as select a from s"),
+        ("T", "create or replace view t as select a + 1 from s"),
+        ("u", "create view u as select a from t"),
+    ];
+    outlines(&request(&[("s", &["a"])], &writes))
 }
 
 /// The two answers of `answer.missing-column-is-a-gap`.
@@ -80,6 +85,40 @@ fn kept_after(broken: &str) -> Vec<String> {
     let answers = respond(&request(&[("t", &["a"])], &[("t", broken), ("u", "create view u as select a from t")]));
     assert_eq!(outline(&answers[0]), ["refused unparsed"], "{broken}");
     outline(&answers[1])
+}
+
+/// The two answers of `catalog.list-counts`.
+fn listed() -> Vec<Vec<String>> {
+    let writes = [("t", "create view t as select a + 1 from s"), ("u", "create view u as select a from t")];
+    outlines(&request(&[("s", &["a"]), ("t", &["a"])], &writes))
+}
+
+/// The three answers of `catalog.two-queries-differ`.
+fn differing() -> Vec<Vec<String>> {
+    let writes = [
+        ("t", "create view t as select a from s"),
+        ("T", "create view t as select a, b from s"),
+        ("u", "create view u as select a from t"),
+    ];
+    outlines(&request(&[("s", &["a", "b"])], &writes))
+}
+
+/// The six orders of three writes.
+const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+/// The answers of `catalog.order-changes-nothing` to its first, second and third write, given
+/// in `order`, each answer found by its place in the response.
+fn reordered(order: [usize; 3]) -> Vec<Vec<String>> {
+    let writes = [
+        ("t", "create view t as select a from s"),
+        ("T", "insert into t select a from s"),
+        ("u", "create view u as select a from t"),
+    ];
+    let request = request(&[("s", &["a"])], &order.map(|at| writes[at]));
+    let answers = respond(&request);
+    assert_eq!(answers.iter().map(|answer| answer["write"].clone()).collect::<Vec<_>>(), order.map(|at| writes[at].0));
+    let at = |write: usize| order.iter().position(|&given| given == write).expect("each write is given");
+    (0..3).map(|write| outline(&answers[at(write)])).collect()
 }
 
 /// The answer of `dialect.tsql-ignores-case`.
@@ -241,8 +280,8 @@ cases! {
     ]);
     edge_unpivot_name_copied: lacks(&unpivoted(), |line| line == "s.a -> t.metric copy");
     answer_silent_none: assert!(!trace(&[], "select * from r").is_empty());
-    answer_refusal_spreads: assert_eq!(spread(), [vec!["refused unnamed_column"], vec!["gap unknown_relation t -"]]);
-    answer_stale_shape: lacks(&spread()[1], |line| line == "t.a -> u.a copy");
+    answer_refusal_spreads: assert_eq!(spread()[1..], [["refused unnamed_column"], ["gap unknown_relation t -"]]);
+    answer_stale_shape: lacks(&spread()[2], |line| line == "t.a -> u.a copy");
     answer_missing_column_is_a_gap: assert_eq!(missing(),
         [vec!["s.a -> t.a copy", "gap unresolved_reference - nope"], vec!["t.a -> u.a copy", "t.nope -> u.nope copy"]]);
     answer_missing_column_refuses:
@@ -261,6 +300,18 @@ cases! {
     };
     catalog_broken_contribute_as_unknown:
         lacks(&kept_after("insert into t (a) select from where"), |line| line == "gap unknown_relation t -");
+    catalog_list_counts: assert_eq!(listed(), [["refused unnamed_column"], ["t.a -> u.a copy"]]);
+    catalog_list_forgotten: lacks(&listed().concat(), |line| line == "gap unknown_relation t -");
+    catalog_two_queries_differ: assert_eq!(differing()[2], ["gap unknown_relation t -"]);
+    catalog_one_of_two_queries: lacks(&differing()[2], |line| line == "t.a -> u.a copy");
+    catalog_order_changes_nothing: {
+        // An edge spells its target as its write names it.
+        let expected = [["s.a -> t.a copy"], ["s.a -> T.a copy"], ["t.a -> u.a copy"]];
+        for order in ORDERS {
+            assert_eq!(reordered(order), expected, "{order:?}");
+        }
+    };
+    catalog_reader_given_first: lacks(&reordered([2, 0, 1]).concat(), |line| line == "gap unknown_relation t -");
     catalog_unknown_relation: traces(&[], "select a from r", &["gap unknown_relation r -"]);
     catalog_columns_guessed: lacks(&trace(&[], "select a from r"), |line| line.starts_with("r.a "));
     dialect_not_built: refused(&bigquery(), "bigquery");

@@ -67,7 +67,7 @@ impl<'w> Lineage<'w> {
             (needed.into_iter().map(|at| &graph.writes[at].write).collect(), catalog.clone());
         let refused = graph.findings.iter().filter(|finding| matches!(finding, Finding::Refused { write: true, .. }));
         let not_read = graph.findings.iter().filter(|finding| matches!(finding, Finding::NotRead { .. }));
-        let answers = catalog.answers(&writes, &Graph::dependencies(&writes).0, dialect, paths);
+        let answers = catalog.answers(&writes, dialect, paths);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
         for (write, answer) in writes.iter().zip(&answers) {
             for edge in &answer.edges {
@@ -101,7 +101,8 @@ impl<'w> Lineage<'w> {
                     write.target == from.relation
                         && answer.columns.as_ref().is_some_and(|columns| columns.contains(&from.column))
                 };
-                let declared = self.declared.get(&from.relation).is_some_and(|(_, known)| known.contains(&from.column));
+                let declared =
+                    self.declared.named(&from.relation).is_some_and(|(_, known)| known.contains(&from.column));
                 let ended = self.edges.iter().any(|(edge, _)| edge.parent == *from || edge.child == *from);
                 if !(declared || ended || self.writes.iter().copied().zip(&self.answers).any(output)) {
                     return Err(format!("no script knows the column {from}"));

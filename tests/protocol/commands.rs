@@ -218,8 +218,15 @@ cases! {
     // findings in reading order, `S` declared twice at its own file's place, before the
     // refused write, `u` refused in each, after it.
     graph_finds_a_relation_declared_again_in_another_file: prints("graph-duckdb-declared");
-    // The later declaration is kept, under the name as it spells it.
-    trace_keeps_the_later_declaration_of_another_file: prints("trace-duckdb-declared-t-c");
+    // `s` with one column, then with two: which it has is unknown, in either order.
+    trace_keeps_neither_of_two_declarations_that_differ: {
+        prints("trace-duckdb-declared-t-c");
+        let files = ["1", "2"].map(|name| format!("tests/scripts/duckdb/declared/{name}.sql"));
+        assert_eq!(
+            walked("trace", "duckdb", "t.c", &[&files[1], &files[0]]),
+            walked("trace", "duckdb", "t.c", &[&files[0], &files[1]])
+        );
+    };
     // No declaration, edge or output names these; nor does an argument with no relation.
     an_unknown_column_is_refused: {
         assert_refused(&command(&["trace", "--dialect", "tsql", "dbo.vBase.Nope", LINEAGE]), "dbo.vBase.Nope");
@@ -412,11 +419,12 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     let found = tsql(&[path]);
     assert!(found[1].starts_with(&format!("refused: {path}:1:1 ")) && found[1].contains("no column"), "{found:?}");
     assert!(found[2].starts_with(&format!("refused: {path}:3:1 ")) && found[2].contains("twice"), "{found:?}");
-    // `dbo.Stage`, then `[dbo].[Stage]`: one relation, declared again, the later kept.
+    // `dbo.Stage`, then `[dbo].[Stage]`: one relation, declared again, with a third column, so
+    // that what a `*` over it gives is unknown.
     assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- [dbo].[Stage]"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
-    let note = format!("[dbo].[Stage].[Note] -> dbo.vStage.[Note] copy {path}:9:1");
-    assert_eq!(walked("trace", "tsql", "dbo.vStage.Note", &[path]), [note]);
+    let gaps = ["unknown_relation", "wildcard"].map(|reason| format!("gap: {path}:9:1 {reason} dbo.Stage -"));
+    assert_eq!(walked("uses", "tsql", "dbo.Stage.Note", &[path]), gaps);
 }
 
 #[test]
@@ -443,8 +451,8 @@ fn tsql_storage_clauses_are_ignored() {
 
 #[test]
 fn graph_spells_reads_as_the_catalog_does() {
-    // Q8 of 2026-11-28: a read as its declaration spells it, then as the replace write before
-    // it does; one that a contribute write alone fills, and one unknown, as the write names it.
+    // Q8 of 2026-11-28: a read as its last replace write spells it, else as its declaration
+    // does; one that a contribute write alone fills, and one unknown, as the write names it.
     let path = "tests/scripts/tsql/28-spellings.sql";
     let writes = [
         (3, "[dbo].[vBase]", "[dbo].[Entity]"),
@@ -458,9 +466,10 @@ fn graph_spells_reads_as_the_catalog_does() {
     let json =
         writes.map(|(line, target, read)| json!({"id": format!("{path}:{line}:1"), "target": target, "reads": [read]}));
     assert_eq!(printed_json(&["graph", "--dialect", "tsql", "--json", path])["writes"], json!(json));
-    // Just before the write: a replace write after it does not respell its read.
+    // The `INSERT` stands before the replace write of its own target, comes after it, and reads
+    // the target as that write spells it.
     let path = "tests/scripts/duckdb/03-before.sql";
-    let expected = [format!("{path}:2:1 t <- t"), format!("{path}:3:1 T <- s"), "skipped: 0".to_string()];
+    let expected = [format!("{path}:3:1 T <- s"), format!("{path}:2:1 t <- T"), "skipped: 0".to_string()];
     assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
 }
 

@@ -19,6 +19,7 @@ use crate::in_parallel;
 use crate::lineage::{Lineage, Start, Walk};
 use crate::relation::{Defaults, Name, RelationName, listing};
 use crate::script::{Finding, Script, Scripted};
+use crate::write::Write;
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -488,18 +489,23 @@ impl Command {
         }
     }
 
-    /// What `graph` prints: `graph` in the command's format, each write's reads spelled as
-    /// `catalog`, the declarations', then each replace write before it in migration order
-    /// spell them, else as it names them. A graph knows no columns, so a replace write makes
-    /// its target known whatever its answer would be.
-    pub fn graph(&self, mut graph: Graph, mut catalog: Catalog) -> String {
+    /// What `graph` prints: `graph` in the command's format, each relation that a write reads
+    /// spelled as its last replace write spells it; else, or for the target that a replace write
+    /// reads, as its last declaration in `catalog` does; else as the write names it. A graph knows
+    /// no columns, so a replace write counts whatever its answer would be.
+    pub fn graph(&self, mut graph: Graph, catalog: Catalog) -> String {
+        let writes: Vec<&Write> = graph.writes.iter().map(|scripted| &scripted.write).collect();
+        let last = |(relation, all): (&RelationName, Vec<usize>)| {
+            (relation.clone(), writes[all[all.len() - 1]].target.clone())
+        };
+        let defined: HashMap<_, _> = Graph::replacing(&writes).into_iter().map(last).collect();
         for Scripted { write, .. } in &mut graph.writes {
             for read in &mut write.reads {
-                if let Some((known, _)) = catalog.get(read) {
+                let defined = defined.get(read).filter(|_| !write.replaces || *read != write.target);
+                if let Some(known) = defined.or(catalog.named(read).map(|(known, _)| known)) {
                     *read = known.clone();
                 }
             }
-            catalog.record(write.target.clone(), write.replaces, Some(Vec::new()));
         }
         graph.printed(self.format)
     }

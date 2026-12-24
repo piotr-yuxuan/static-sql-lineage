@@ -103,14 +103,11 @@ impl Search<'_> {
 }
 
 impl Graph {
-    /// The graph of `scripts`, their writes in reading order, and the catalog that their
-    /// declarations give, each declared in reading order by [`Catalog::declare`], its finding
-    /// among its script's at its place: a relation declared again, or one refused by the
-    /// catalog's rule. The strongly connected components of the writes' dependencies, as
-    /// [`Graph::dependencies`] finds them, come in one pass in order: among those whose
-    /// dependencies are all ordered, the one with the earliest write next, its writes in
-    /// reading order. A component of more than one write is a cycle, reported with its
-    /// writes' targets; so is a relation with more than one replace write, with those writes.
+    /// The graph of `scripts`, their writes in migration order, as [`Graph::order`] gives it, and
+    /// the catalog that their declarations give, each declared in reading order by
+    /// [`Catalog::declare`], its finding among its script's at its place: a relation declared
+    /// again, or one refused by the catalog's rule. A cycle is reported with its writes and their
+    /// targets; so is a relation with more than one replace write, with those writes.
     pub fn of(scripts: Vec<Script>) -> (Graph, Catalog) {
         let (mut writes, mut findings, mut skipped, mut catalog) =
             (Vec::new(), Vec::new(), Vec::new(), Catalog::default());
@@ -130,64 +127,98 @@ impl Graph {
             writes.extend(script.writes);
             skipped.extend(script.skipped);
         }
-        let written: Vec<&Write> = writes.iter().map(|scripted: &Scripted| &scripted.write).collect();
-        let (depends, by_target) = Graph::dependencies(&written);
-        let (component, components) = Search::components(&depends);
-        // The dependencies of each component on the others, which it waits on.
-        let mut waiting = vec![0; components.len()];
-        let mut waiters = vec![Vec::new(); components.len()];
-        let edges = depends.iter().enumerate().flat_map(|(at, needs)| needs.iter().map(move |&need| (need, at)));
-        for (need, waiter) in edges.map(|(need, at)| (component[need], component[at])).filter(|(need, at)| need != at) {
-            waiting[waiter] += 1;
-            waiters[need].push(waiter);
-        }
-        let mut free: BinaryHeap<Reverse<(usize, usize)>> =
-            (0..components.len()).filter(|&at| waiting[at] == 0).map(|at| Reverse((components[at][0], at))).collect();
-        let mut sequence = Vec::new();
-        while let Some(Reverse((_, at))) = free.pop() {
-            sequence.push(at);
-            for &waiter in &waiters[at] {
-                waiting[waiter] -= 1;
-                if waiting[waiter] == 0 {
-                    free.push(Reverse((components[waiter][0], waiter)));
-                }
-            }
-        }
+        writes.iter_mut().enumerate().for_each(|(rank, scripted): (_, &mut Scripted)| scripted.write.rank = rank);
+        let written: Vec<&Write> = writes.iter().map(|scripted| &scripted.write).collect();
+        let sequence = Graph::order(&Graph::dependencies(&written));
         let ids = |members: &[usize]| members.iter().map(|&at| written[at].id.clone()).collect::<Vec<_>>();
-        let cycles = sequence.iter().map(|&at| &components[at]).filter(|members| members.len() > 1);
-        findings.extend(cycles.map(|members| {
+        findings.extend(sequence.iter().filter(|members| members.len() > 1).map(|members| {
             let targets = unrepeated(members.iter().map(|&at| &written[at].target));
             Finding::Cycle { writes: ids(members), relations: targets.cloned().collect() }
         }));
-        let replaces = by_target.values().map(|all| all.iter().copied().filter(|&at| written[at].replaces).collect());
-        let mut twice: Vec<Vec<usize>> = replaces.filter(|replaces: &Vec<usize>| replaces.len() > 1).collect();
+        let mut twice: Vec<Vec<usize>> = Graph::replacing(&written).into_values().collect();
+        twice.retain(|replaces| replaces.len() > 1);
         twice.sort_unstable();
         findings.extend(twice.iter().map(|replaces| Finding::ReplacedTwice {
             relation: written[replaces[0]].target.clone(),
             writes: ids(replaces),
         }));
         let mut slots: Vec<Option<Scripted>> = writes.into_iter().map(Some).collect();
-        let order = sequence.iter().flat_map(|&at| &components[at]);
-        let writes = order.map(|&at| slots[at].take().expect("each write in one component")).collect();
+        let order = sequence.into_iter().flatten();
+        let writes = order.map(|at| slots[at].take().expect("each write in one component")).collect();
         (Graph { writes, findings, skipped }, catalog)
     }
 
-    /// The dependencies of `writes`, each by its index: a write depends on every write of
-    /// each relation that it reads, other than its own target, and on the writes of its own
-    /// target before it; and the writes of each relation, from which they are found.
-    pub fn dependencies<'a>(writes: &[&'a Write]) -> (Vec<Vec<usize>>, HashMap<&'a RelationName, Vec<usize>>) {
-        let mut by_target: HashMap<&RelationName, Vec<usize>> = HashMap::new();
-        for (at, write) in writes.iter().enumerate() {
-            by_target.entry(&write.target).or_default().push(at);
+    /// The migration order of writes by `depends`, their dependencies, each by its index: their
+    /// strongly connected components, among those whose dependencies are all ordered the one with
+    /// the earliest write next, its writes in their order. A component of more than one write is a
+    /// cycle.
+    pub fn order(depends: &[Vec<usize>]) -> Vec<Vec<usize>> {
+        let (component, components) = Search::components(depends);
+        // The dependencies of each component on the others, which it waits on.
+        let mut waiting = vec![0; components.len()];
+        let mut waiters = vec![Vec::new(); components.len()];
+        for (at, needs) in depends.iter().enumerate() {
+            for &need in needs {
+                let (need, waiter) = (component[need], component[at]);
+                if need != waiter {
+                    waiting[waiter] += 1;
+                    waiters[need].push(waiter);
+                }
+            }
         }
+        let mut free: BinaryHeap<Reverse<(usize, usize)>> =
+            (0..components.len()).filter(|&at| waiting[at] == 0).map(|at| Reverse((components[at][0], at))).collect();
+        let mut sequence = Vec::new();
+        while let Some(Reverse((_, at))) = free.pop() {
+            for &waiter in &waiters[at] {
+                waiting[waiter] -= 1;
+                if waiting[waiter] == 0 {
+                    free.push(Reverse((components[waiter][0], waiter)));
+                }
+            }
+            sequence.push(components[at].clone());
+        }
+        sequence
+    }
+
+    /// The migration order of writes by `depends`, as [`Graph::order`] gives it, in waves, each a
+    /// run of writes of which none depends on one before it in the run.
+    pub fn waves(depends: &[Vec<usize>]) -> Vec<Vec<usize>> {
+        let mut waves: Vec<Vec<usize>> = Vec::new();
+        // The wave of each write that is in one, from 1.
+        let mut waved = vec![0; depends.len()];
+        for at in Graph::order(depends).concat() {
+            if waves.is_empty() || depends[at].iter().any(|&other| waved[other] == waves.len()) {
+                waves.push(Vec::new());
+            }
+            waved[at] = waves.len();
+            waves.last_mut().expect("a wave").push(at);
+        }
+        waves
+    }
+
+    /// The replace writes of each relation, each by its index among `writes`, in the order in
+    /// which they are given.
+    pub fn replacing<'a>(writes: &[&'a Write]) -> HashMap<&'a RelationName, Vec<usize>> {
+        let mut replacing: Vec<usize> = (0..writes.len()).filter(|&at| writes[at].replaces).collect();
+        replacing.sort_by_key(|&at| writes[at].rank);
+        let mut by_target: HashMap<_, Vec<usize>> = HashMap::new();
+        replacing.into_iter().for_each(|at| by_target.entry(&writes[at].target).or_default().push(at));
+        by_target
+    }
+
+    /// The dependencies of `writes`, each by its index: a write depends on every write of each
+    /// relation that it reads, other than its own target; and a contribute write on the replace
+    /// writes of its target.
+    pub fn dependencies(writes: &[&Write]) -> Vec<Vec<usize>> {
+        let mut by_target: HashMap<&RelationName, Vec<usize>> = HashMap::new();
+        writes.iter().enumerate().for_each(|(at, write)| by_target.entry(&write.target).or_default().push(at));
         let writing = |relation: &RelationName| by_target.get(relation).into_iter().flatten().copied();
-        let depends = (writes.iter().enumerate())
-            .map(|(at, write)| {
-                let read = write.reads.iter().filter(|relation| **relation != write.target).flat_map(writing);
-                read.chain(writing(&write.target).take_while(|&earlier| earlier < at)).collect()
-            })
-            .collect();
-        (depends, by_target)
+        let depends = writes.iter().map(|write| {
+            let read = write.reads.iter().filter(|relation| **relation != write.target).flat_map(writing);
+            read.chain(writing(&write.target).filter(|&at| !write.replaces && writes[at].replaces)).collect()
+        });
+        depends.collect()
     }
 
     /// The writes `from`, by index among `writes`, and every write that one of them depends
@@ -195,7 +226,7 @@ impl Graph {
     /// without; by index, in migration order. Only a set closed upstream, which
     /// holds every write that one of its writes depends on, can be answered alone.
     pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
-        let (depends, _) = Graph::dependencies(&writes.iter().map(|scripted| &scripted.write).collect::<Vec<_>>());
+        let depends = Graph::dependencies(&writes.iter().map(|scripted| &scripted.write).collect::<Vec<_>>());
         let mut next = vec![Vec::new(); writes.len()];
         for (at, depended) in depends.into_iter().enumerate() {
             if upstream {

@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request_in, respond, traces_in};
+use super::{answered, outline, outlines, request, request_in, respond, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -106,8 +106,12 @@ cases! {
         "create view t as select from where",
         "create table t as select from where",
     ] {
-        let found = traced("snowflake", &[("t", sql), ("w", "select b from t")]);
+        // The catalog lists no `t`: with a list, the list counts, `catalog.list-counts`.
+        let found = outlines(&request(&[], &[("t", sql), ("w", "select b from t")]));
         assert_eq!(found, [["refused unparsed"], ["gap unknown_relation t -"]], "{sql}");
+        // Whatever the other write of `t` says.
+        let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
+        assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["gap unknown_relation t -"], "{sql}");
     };
     insert_maps_its_list_by_position: {
         // Ordered by the target's columns, `k`, `a`, `b`, which are its answer's.

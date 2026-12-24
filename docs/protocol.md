@@ -107,15 +107,16 @@ One JSON object, of which every object refuses a field that it does not name:
 - `catalog`: optional; the relations known before the first write, each a `relation`,
   a bare name of one to three parts, and its `columns`, at least one, each one
   identifier.
-- `writes`: required, in dependency order; each an `id`, which its answer echoes; a
+- `writes`: required, in any order; each an `id`, which its answer echoes; a
   `target`, a bare name, which may be in the catalog; and its `sql`, one query whose
   rows the target becomes, or one statement that writes the target: a replace
   statement, `CREATE VIEW`, `ALTER VIEW ... AS`, `CREATE TABLE ... AS`, a materialised
   view or a dynamic table, or `SELECT ... INTO`, whose query's rows the target becomes;
   or a contribute statement, `INSERT ... SELECT`, `UPDATE`, `DELETE` or `MERGE`, which
   adds rows to the target, changes or removes them, and leaves its columns as they are.
-  Two writes with one target are read in the request's order, each against the catalog
-  that the writes before it leave.
+  Several writes may have one target. The answers come in the order of the writes,
+  which changes nothing else: *What the catalog knows* says which write tells another
+  one what.
 
 Every name is SQL text, read under the dialect and normalised by its rules for quoting
 and case: in Snowflake, `orders` and `"ORDERS"` name one relation, and `"Orders"`
@@ -262,13 +263,29 @@ response to the request above:
   `unnamed_column`, an output column that its query does not name; `duplicate_column`,
   two output columns named alike. A refused answer has no edge and no gap.
 
-After each write, the catalog changes for the writes after it: a query or a replace
-statement that is refused or does not parse, or whose output columns are not all known,
-makes its target unknown; any other query or replace statement gives its target its
-output columns; a contribute statement, refused or not, even one that does not parse, and
-a statement refused as `not_a_query` or `other_target`, leave the catalog as it was. Of a
-statement that does not parse, its first words say which it is: `INSERT`, `UPDATE`,
-`DELETE` and `MERGE`, after a `WITH` or not, contribute.
+### What the catalog knows
+
+What the lists of columns and the writes given together say of a relation, they say
+together, in whatever order they are given. A request's `catalog` lists the columns of a
+relation once; in scripts, each `CREATE TABLE` with a column list does, so there may be
+several lists.
+
+- The columns of a relation are the output columns of its replace writes, queries and
+  replace statements. Where one of these is refused or does not parse, or its output
+  columns are not all known, the lists count in their place; without a list, the relation
+  is unknown.
+- Where two of those that count differ, by a name or by the order of the names, the
+  relation is unknown: its gap's `detail` says so.
+- A contribute statement, refused or not, even one that does not parse, and a statement
+  refused as `not_a_query` or `other_target`, change nothing. Of a statement that does not
+  parse, its first words say which it is: `INSERT`, `UPDATE`, `DELETE` and `MERGE`, after a
+  `WITH` or not, contribute.
+- A write that reads a relation is answered after every write of it, and a contribute
+  statement after the replace writes of its target. A replace write that reads its own
+  target finds there the columns of the lists alone. In a cycle, the write given first is
+  answered first, and what it reads of the others is unknown but for the lists.
+- A relation and its columns are spelled as in the last statement that counts, in the
+  order in which they are given.
 
 Within protocol 1, a response may gain a field, which a caller ignores, or a reason of
 a gap or a refusal, which a caller reads as one of no known reason; and a write once
@@ -330,7 +347,8 @@ Each file is a script, read in order:
   statement names it, and its columns, computed ones included, go to the catalog of the
   commands, in reading order, and it is not counted as skipped. One with no column, or a
   column twice, is a finding, `refused`, its relation left unknown; one that declares its
-  relation again is a finding, `declared_twice`, and the later is kept. In T-SQL, its
+  relation again is a finding, `declared_twice`, and both count, as *What the catalog
+  knows* says. In T-SQL, its
   storage clauses, which never bear on lineage, are replaced by spaces before it is
   parsed: in its column list, `SPARSE` and `FILESTREAM` after a column's first token; after
   the list, outside parentheses, `FILESTREAM_ON` with its filegroup, `WITH` with its options
@@ -351,17 +369,17 @@ Each file is a script, read in order:
   `-`. A statement read from SSMS's existence check is counted under its own keyword.
 
 A write depends on every write of each relation that it reads, other than its own
-target, and on the writes of its own target before it. Among the writes whose
-dependencies are all ordered, the earliest in reading order comes next; writes that
+target, and a contribute write on the replace writes of its target too, wherever they
+stand. Among the writes whose dependencies are all ordered, the earliest in reading order comes next; writes that
 depend on each other in a cycle come together, at the turn of the earliest, in reading
 order, and are a finding, `cycle`, with the relations that they write. A relation with
 more than one replace write is a finding, `replaced_twice`.
 
 The text, by default: one line per write, in migration order, its id, its target as its
 statement names it, then the relations that it reads, without repeats, each spelt as the
-catalog of the commands knows it just before the write, as its declarations, then each
-replace write before it in migration order, spell it, whether or not that write's answer
-would know its columns, else as the write names it; one line per finding, after its kind
+last of its replace writes in reading order spells it, whether or not that write's answer
+would know its columns, else as the last of its declarations does, else as the write names
+it, a replace write's own target by its declarations alone; one line per finding, after its kind
 and a colon; then the number of statements skipped, `skipped: <n>`, and, when it is above 0,
 the count of each keyword, `(<keyword> <count>, ...)`, the keywords in their byte order; when
 `SELECT` or `WITH` is among them, a line after it, `queries without a target: <k>; create
@@ -433,7 +451,7 @@ static-sql-lineage trace --dialect <name> [--format <format>] [--json] <write id
 
 The writes that the walk needs are answered in migration order, each as protocol 1
 answers it, with its statement's text and the defaults in force there, against the
-catalog as the scripts' declarations give it and the writes before it change it: for
+catalog as the scripts' declarations and the writes before it give it: for
 `trace`, the writes that fill the column's relation, or, from a step, the writes that
 fill its write's target, and every write that one of them depends on, transitively; for
 `uses`, the writes that fill the column's relation and those that read it, or, from a

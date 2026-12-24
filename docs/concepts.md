@@ -350,12 +350,12 @@ have. A reject scenario names an answer that must not be given.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
-- accept `answer.refusal-spreads`: catalog `s` and `t`, each with the column `a`; two
-  writes in this order, `create view t as select a + 1 from s` and
-  `create view u as select a from t`: the first answer is a refusal; the second has an
+- accept `answer.refusal-spreads`: catalog `s` with the column `a`; three writes,
+  `create view t as select a from s`, `create or replace view t as select a + 1 from s` and
+  `create view u as select a from t`: the second answer is a refusal; the third has an
   `unknown_relation` gap for `t`, and no edge.
-- reject `answer.stale-shape`: in that second answer, the edge `t.a -> u.a`, taken
-  from the catalog's shape of `t`.
+- reject `answer.stale-shape`: in that third answer, the edge `t.a -> u.a`, taken from the
+  other write of `t`.
 - accept `answer.missing-column-is-a-gap`: catalog `s` with the column `a`; two writes
   in this order, `create view t as select a, nope from s` and
   `create view u as select a, nope from t`: the first answer is the edge `s.a -> t.a`,
@@ -377,30 +377,30 @@ have. A reject scenario names an answer that must not be given.
 ## Catalog
 
 - tier: kernel
-- means: what is known of relations' names and columns. There is one per request, and
-  each write reads it as it stands just before that write. It starts as the request
-  gives it or, for a command, as its scripts' declarations give it, in reading order:
-  each `CREATE TABLE` with a column list is a declared relation, under the rule that a
-  request's declared relation follows (`decisions.md`, R15). The writes are read in the
-  request's order, or a command's in migration order. After each:
-  a replace write sets its target's columns to its output columns; a refused replace
-  write, one that does not parse, or one whose `*` leaves its output columns unknown,
-  makes its target unknown; a contribute write, refused or not, leaves its target as it
-  was (`decisions.md`, R12), even one that does not parse, and so does a statement that is
-  not a write.
+- means: what is known of relations' names and columns. There is one for all that is
+  given together, a request or a command's scripts, and the order in which it is given
+  changes nothing. A list gives a relation its columns: the request's declared relation, or,
+  in a script, each `CREATE TABLE` with a column list, under the same rule (`decisions.md`,
+  R15). A replace write defines its target by its output columns, in the place of the lists;
+  one that is refused, that does not parse, or whose `*` leaves its output columns unknown,
+  cannot tell them, and the lists count, or, without one, the target is unknown. Where two of
+  those that count differ, the relation is unknown. A contribute write, refused or not,
+  leaves its target as it was (`decisions.md`, R12), even one that does not parse, and so does
+  a statement that is not a write.
 - not: the warehouse: the tool never connects to one and never fetches a shape. Not the
   columns that a query happens to read, which say nothing of the columns a relation
   has.
 - avoid: schema, which is also a part of a name; metadata, information schema, sources.
-- home: `Catalog`, `Declared`.
+- home: `Catalog`, `Declared`, `Told`.
 - operations:
   - `Catalog::declared`: the catalog that the request declares.
-  - `Catalog::declare`: one declared relation, with a column and no column twice, in place of an earlier one.
+  - `Catalog::declare`: one declared relation, with a column and no column twice, beside an earlier one.
+  - `Catalog::define`: a relation as all its replace writes define it together, unless one cannot tell its columns.
+  - `Catalog::untold`: a relation that a replace write that does not parse defines, whose columns its lists alone tell.
   - `Catalog::get`: a relation as the catalog knows it, with its columns.
+  - `Catalog::named`: a relation as the last statement that counts spells it, with the columns that these statements name, whether they agree or not.
   - `Catalog::schema`: what the engine is told of the known relations that a write reads.
-  - `Catalog::record`: what a write makes of its target.
-  - `Catalog::answer`: the answer to one write against the catalog as it stands, then what it makes of its target.
-  - `Catalog::answers`: the answers to writes in migration order, each against the catalog as the writes before it leave it, then what each makes of its target.
+  - `Catalog::answers`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
 - accept `catalog.unknown-relation`: query `select a from r`, with no catalog: an
   `unknown_relation` gap for `r`; no edge.
 - reject `catalog.columns-guessed`: for that query, the edge `r.a -> t.a`, as if the
@@ -415,6 +415,20 @@ have. A reject scenario names an answer that must not be given.
   first refused, `unparsed`, the second the edge `t.a -> u.a`, `copy`; no gap.
 - reject `catalog.broken-contribute-as-unknown`: an `unknown_relation` gap for `t` in the
   second answer.
+- accept `catalog.list-counts`: catalog `s` and `t`, each with `a`; writes
+  `create view t as select a + 1 from s`, refused, then `create view u as select a from t`:
+  the second is the edge `t.a -> u.a`, `copy`; no gap.
+- reject `catalog.list-forgotten`: an `unknown_relation` gap for `t` in the second answer.
+- accept `catalog.two-queries-differ`: catalog `s` with `a` and `b`; writes
+  `create view t as select a from s`, `create view t as select a, b from s`, then
+  `create view u as select a from t`: the third an `unknown_relation` gap for `t`; no edge.
+- reject `catalog.one-of-two-queries`: the edge `t.a -> u.a` in the third answer.
+- accept `catalog.order-changes-nothing`: catalog `s` with `a`; writes
+  `create view t as select a from s`, `insert into t select a from s` and
+  `create view u as select a from t`, in each of their six orders: each write has the same
+  answer.
+- reject `catalog.reader-given-first`: an `unknown_relation` gap for `t` where `u` is given
+  before `t`.
 - accept `catalog.declared-by-create-table`: a script of `create table s (a int, "B" int);`
   then `create view t as select a, "B" from s;`: `trace t.a` gives the edge `s.a -> t.a`,
   `copy`, and `trace t."B"` the edge `s."B" -> t."B"`, `copy`; no gap.
@@ -481,8 +495,16 @@ have. A reject scenario names an answer that must not be given.
 | graph | the relations and the writes between them: a write links its target to each relation its query reads | `Graph`, `Search` |
 | trace | a column's edges upstream, followed through earlier writes to base relations | |
 | uses | a column's edges downstream | |
-| migration order | an order of the writes in which each comes after every write of each relation that it reads, other than its own target, and after the writes of its own target that precede it in reading order; among the strongly connected components of these dependencies whose dependencies are all ordered, the one with the earliest write in reading order comes next, its writes in reading order; a component of more than one write is a cycle, reported with its writes and the relations that they write, and a relation with more than one replace write is reported with those writes | |
+| migration order | an order of the writes in which each comes after every write of each relation that it reads, other than its own target, and a contribute write after the replace writes of its target; among the strongly connected components of these dependencies whose dependencies are all ordered, the one with the earliest write in reading order comes next, its writes in reading order; a component of more than one write is a cycle, reported with its writes and the relations that they write, and a relation with more than one replace write is reported with those writes | |
 | outline | a short form of one write's answer, with its locations, text or JSON | |
+
+The derived term *migration order*:
+
+- operations:
+  - `Graph::dependencies`: the writes on which each write depends.
+  - `Graph::order`: the migration order by those dependencies, each cycle's writes together.
+  - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
+  - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.
 
 The derived term *lineage*:
 
@@ -495,7 +517,7 @@ The derived term *lineage*:
 | Term | Defined as | Home |
 |---|---|---|
 | view, materialised view, dynamic table, table made by `CREATE TABLE ... AS` | a relation with one replace write; the kind of object is a label from its statement | |
-| request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes in dependency order | `Request`, `Asked` |
+| request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
@@ -505,7 +527,8 @@ The derived term *lineage*:
 The context term *request*:
 
 - operations:
-  - `Asked::answer`: the answer to a write as the request gives it, then what the write makes of its target.
+  - `Asked::read`: a write as the request gives it, read before it is answered, or its refusal, and whether it hides its target's columns.
+  - `Asked::answers`: the answers to the writes of a request, in its order.
 
 The context term *command*:
 
@@ -519,7 +542,7 @@ The context term *command*:
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
   - `Drawing::printed`: a drawing spelt with a format's marks, in the order and the numbering of `docs/protocol.md`.
   - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
-  - `Command::graph`: what `graph` prints, each write's reads spelled as the declarations and the replace writes before it spell them, else as it names them.
+  - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
   - `Command::in_file`: a write's answer with each place in the script's file, its steps', its clauses' and its expressions', and its location part's clauses, each with what it reads where the answer lists it.
 

@@ -166,12 +166,19 @@ impl Gap {
         Gap { reason, relation: None, column, detail: detail.into() }
     }
 
-    /// The gap of `relation`, which the catalog does not know.
-    fn unknown(relation: &RelationName) -> Gap {
-        Gap {
-            relation: Some(relation.to_string()),
-            ..Gap::of(GapReason::UnknownRelation, None, "unknown to the catalog")
-        }
+    /// The gap of each of `relations` whose columns `catalog` does not know, as nothing gives
+    /// them, or as the statements that do differ.
+    fn unknown<'a>(
+        relations: impl IntoIterator<Item = &'a RelationName>,
+        catalog: &Catalog,
+    ) -> impl Iterator<Item = Gap> {
+        relations.into_iter().filter(|relation| catalog.get(relation).is_none()).map(|relation| {
+            let detail = match catalog.named(relation) {
+                Some(_) => "the statements that give its columns differ",
+                None => "unknown to the catalog",
+            };
+            Gap { relation: Some(relation.to_string()), ..Gap::of(GapReason::UnknownRelation, None, detail) }
+        })
     }
 }
 
@@ -245,8 +252,7 @@ impl Answer {
         let lacked = named.iter().filter(|column| !columns.contains(column)).map(|column| {
             Gap::of(GapReason::UnresolvedReference, Some(column.to_string()), format!("{found} has no column {column}"))
         });
-        let (ends, gaps) = (End::of_columns(target, &columns), known.is_none().then(|| Gap::unknown(&found)));
-        let gaps = gaps.into_iter().chain(lacked).collect();
+        let (ends, gaps) = (End::of_columns(target, &columns), Gap::unknown([&found], catalog).chain(lacked).collect());
         let answer = Answer { columns: known.map(|_| columns), ..answer };
         answer.merged(answers, &ends, gaps)
     }
@@ -299,9 +305,9 @@ impl Answer {
         let reach = Reach::of(&sql, &query, tree);
         let answer = Answer { steps: reach.steps.clone(), ..answer };
         let relations = &reach.relations;
-        let (known, unknown): (Vec<_>, Vec<_>) = relations.iter().partition(|relation| catalog.get(relation).is_some());
+        let known: Vec<_> = relations.iter().filter(|relation| catalog.get(relation).is_some()).collect();
         let lacked = workaround::keys_a_side_lacks(&query, &sql);
-        let mut gaps: Vec<Gap> = unknown.into_iter().map(Gap::unknown).chain(lacked).collect();
+        let mut gaps: Vec<Gap> = Gap::unknown(relations, catalog).chain(lacked).collect();
         let schema = catalog.schema(relations);
         let text = dialect.polyglot_text(&piece.text);
         let checked = tracing::trace_span!("validate_with_schema")

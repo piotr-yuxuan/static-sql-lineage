@@ -80,7 +80,8 @@ const WRITES: [(TokenType, &[TokenType], &[TokenType], bool); 14] = [
 
 /// A write, from a request or a script: its id; its target, as the request or its statement
 /// names it; whether it replaces its target; the relations that its pieces read, as they name
-/// them, without repeats; its SQL, a query or a statement; and the defaults in force there.
+/// them, without repeats; its SQL, a query or a statement; the defaults in force there; and
+/// its rank in the order in which the writes are given, a request's or the scripts'.
 #[derive(Serialize)]
 pub struct Write {
     pub id: String,
@@ -92,6 +93,8 @@ pub struct Write {
     pub sql: String,
     #[serde(skip)]
     pub defaults: Vec<Name>,
+    #[serde(skip)]
+    pub rank: usize,
 }
 
 /// The names of a write's output columns, or, when a `*` leaves them unknown, the
@@ -297,9 +300,9 @@ impl Reading<'_> {
 impl Write {
     /// The write `id` that `tree`, a statement parsed from `sql`, is, under `defaults`, and the
     /// reach of each of its pieces, read against an empty catalog, since nothing that is kept of
-    /// a write depends on one, with its steps where `steps` says so. Its target is the one that
-    /// the statement names, which must be `given` where a request gives one, or, for a query,
-    /// `given`. Refused when the statement is not a write that the tool reads, or names
+    /// a write depends on one, with its steps where `steps` says so; its rank left to whoever
+    /// gives it. Its target is the one that the statement names, which must be `given` where a
+    /// request gives one, or, for a query, `given`. Refused when the statement is not a write that the tool reads, or names
     /// another target.
     pub fn of(
         id: String,
@@ -324,7 +327,7 @@ impl Write {
             })
             .collect();
         let reads = unrepeated(reaches.iter().flat_map(|reach| &reach.relations)).cloned().collect();
-        Ok((Write { id, target, replaces: read.replaces, reads, sql: sql.to_string(), defaults }, reaches))
+        Ok((Write { id, target, replaces: read.replaces, reads, sql: sql.to_string(), defaults, rank: 0 }, reaches))
     }
 
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without

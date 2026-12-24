@@ -7,9 +7,10 @@ use std::io::Read;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::answer::{Answer, RefusalReason};
+use crate::answer::{Answer, Refusal, RefusalReason};
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
+use crate::in_parallel;
 use crate::relation::{Defaults, Name, RelationName, repeated};
 use crate::write::Write;
 
@@ -32,22 +33,43 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// The answer to this write, whose target is `target`, under `defaults`, against `catalog` as
-    /// it stands, once what the write makes of its target is recorded; one that does not parse
-    /// makes its target unknown, unless its first words make it a contribute write.
-    pub fn answer(self, target: RelationName, catalog: &mut Catalog, dialect: Dialect, defaults: &[Name]) -> Answer {
-        let write = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
-            Write::of(self.id.clone(), (&tree, &text), Some(&target), false, dialect, defaults.to_vec())
+    /// This write as it is read before it is answered, whose target is `target`, under
+    /// `defaults`, its rank left to the request; or its refusal, and whether it hides the columns of
+    /// its target: it does not parse, and its first words do not make it a contribute write.
+    pub fn read(&self, target: &RelationName, dialect: Dialect, defaults: &[Name]) -> Result<Write, (Refusal, bool)> {
+        let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
+            Write::of(self.id.clone(), (&tree, &text), Some(target), false, dialect, defaults.to_vec())
         });
-        match write {
-            Ok((write, _)) => catalog.answer(&Write { sql: self.sql, ..write }, dialect, true),
-            Err(refusal) => {
-                let mode = Write::mode_by_words(&dialect.tokens(&self.sql).unwrap_or_default());
-                let unparsed = matches!(refusal.reason, RefusalReason::Unparsed);
-                catalog.record(target, unparsed && mode != Some(false), None);
-                Answer::unread(self.id, refusal)
+        read.map(|(write, _)| Write { sql: self.sql.clone(), ..write }).map_err(|refusal| {
+            let mode = Write::mode_by_words(&dialect.tokens(&self.sql).unwrap_or_default());
+            let hides = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(false);
+            (refusal, hides)
+        })
+    }
+
+    /// The answers to `asked`, each a write and its target, given together, in their order,
+    /// under `defaults`, against `catalog`, the request's: those that are read, as
+    /// [`Catalog::answers`] answers them, and the refusal of each other.
+    pub fn answers(
+        asked: &[(Asked, RelationName)],
+        mut catalog: Catalog,
+        dialect: Dialect,
+        defaults: &[Name],
+    ) -> Vec<Answer> {
+        let mut read = in_parallel(asked, |(asked, target)| asked.read(target, dialect, defaults));
+        for (rank, (read, (_, target))) in read.iter_mut().zip(asked).enumerate() {
+            match read {
+                Ok(write) => write.rank = rank,
+                Err((_, hides)) if *hides => catalog.untold(target.clone()),
+                Err(_) => {}
             }
         }
+        let mut answered = catalog.answers(&read.iter().flatten().collect::<Vec<_>>(), dialect, true).into_iter();
+        let answers = read.into_iter().zip(asked).map(|(read, (asked, _))| match read {
+            Ok(_) => answered.next().expect("an answer to each write that is read"),
+            Err((refusal, _)) => Answer::unread(asked.id.clone(), refusal),
+        });
+        answers.collect()
     }
 }
 
@@ -95,16 +117,15 @@ impl Request {
     pub fn respond(self) -> Result<Response, String> {
         let dialect = Dialect::named(&self.dialect)?;
         let defaults = self.defaults.read(dialect)?;
-        let mut catalog = Catalog::declared(&self.catalog, dialect, &defaults)?;
+        let catalog = Catalog::declared(&self.catalog, dialect, &defaults)?;
         let targets: Vec<RelationName> = (self.writes.iter())
             .map(|write| RelationName::read(&write.target, dialect, &defaults))
             .collect::<Result<_, _>>()?;
         if let Some(id) = repeated(self.writes.iter().map(|write| &write.id)) {
             return Err(format!("two writes have the id {id:?}"));
         }
-        let answers = (self.writes.into_iter().zip(targets))
-            .map(|(asked, target)| asked.answer(target, &mut catalog, dialect, &defaults))
-            .collect();
+        let asked: Vec<(Asked, RelationName)> = self.writes.into_iter().zip(targets).collect();
+        let answers = Asked::answers(&asked, catalog, dialect, &defaults);
         Ok(Response { protocol: self.protocol, answers })
     }
 }

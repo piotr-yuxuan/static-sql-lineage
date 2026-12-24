@@ -182,6 +182,10 @@ Ruled by the owner on 2026-12-24:
   folder, it alone says what the concept means, in the place of `concepts.md` (R6).
   That page becomes a guide that points to the entries; it keeps the scenarios, the
   homes of the types, the lists for reuse and *Kept apart*.
+- R30. The program reads what is given together as one state, not as steps: the order in
+  which files or writes are given changes no answer. Two statements that give a relation
+  different columns leave it unknown, and a contribute write comes after the replace writes
+  of its target wherever it stands.
 
 ## Widening, in order
 
@@ -228,10 +232,10 @@ concept's yet.
   with a message on standard error, for a request refused as a whole, such as
   malformed JSON, an unknown field, another protocol, a dialect that the build lacks,
   or a relation's name that is not a bare name.
-- Writes come in dependency order, and each changes the catalog as `concepts.md`
-  says: a replace write's output columns become its target's for the writes after it;
-  a refused replace write, or a `*` that leaves its output unknown, makes its target
-  unknown; a contribute write, refused or not, leaves its target as it was.
+- Writes come in any order (R30), and the catalog is what they and the lists of columns
+  say together, as `concepts.md` says: a replace write's output columns are its target's;
+  where a replace write is refused, or a `*` leaves its output unknown, the lists count, or
+  the target is unknown; a contribute write, refused or not, leaves its target as it was.
 - Names are SQL text, settled by the dialect on both sides of the protocol. An edge
   spells a relation and its columns as the catalog or the write that made it known
   does.
