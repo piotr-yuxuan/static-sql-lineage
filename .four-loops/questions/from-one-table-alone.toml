@@ -17,3 +17,9 @@ says = "Where a query cannot tell the columns of the relation that it defines, t
 [recommendation]
 ending = 1
 because = "A `*` over one table takes its columns under their own names, so `inc.amount` can come from nowhere else. Over two tables nobody could tell which, and a line would say so."
+
+[answer]
+on = 2026-12-24
+choice = "1"
+words = "Take both"
+relayed = true
