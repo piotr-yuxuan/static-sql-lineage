@@ -27,7 +27,8 @@ request in a dialect that the build does not include is refused as a whole, and 
 - name (request, dialect): the request is read under this dialect, one of the build's, or refused.
 - read (spelling): the spelling names a relation, or a column of one. The name of a relation is completed by the
   request's default database and schema where it gives fewer parts, then each part is normalized by the dialect's rules
-  for quoting and case. Two spellings that normalize alike are one name.
+  for quoting and case. Two spellings that normalize alike are one name. Without a default schema, `orders` and
+  `public.orders` are two. The name of a step inside a query is compared by the same rules for quoting and case.
 
 ## Words to use
 

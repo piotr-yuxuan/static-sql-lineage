@@ -9,9 +9,9 @@ column, or to change it, never takes what is unknown for nothing.
 
 After a write is read against the catalog, whoever asks about it is given one answer. An answer tells the edges of one
 write, and each place where an edge may be missing. The kind of each edge says whether the value is copied, whether it
-is computed, or whether the column only decides which rows there are. A write of which nothing can be traced has no edge
-and no gap: its answer says why. Only where the answer has no gap and no refusal may they say that a column has no
-upstream: unknown is not none.
+is computed, or whether the column only decides which rows there are. A write that is refused has no edge and no gap,
+and its answer says why. Only where the answer has no gap and no refusal may they say that a column has no upstream:
+unknown is not none.
 
 ## State
 
@@ -49,7 +49,8 @@ upstream: unknown is not none.
   catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
   which the engine cannot tell apart; a clause whose reach the analysis cannot place; an analysis that failed.
 - refusal: the write is not one query or statement that the tool reads, is a statement whose target is not the write's,
-  has an output column that its query does not name, or two named alike, or is not valid against the catalog.
+  has an output column that its query does not name, or two named alike, or is not valid against the catalog, as one
+  that gives more columns than its target has. A relation or a column that the catalog does not know is a gap instead.
 
 ## Words to avoid
 

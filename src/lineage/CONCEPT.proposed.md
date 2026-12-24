@@ -36,7 +36,7 @@ through that column. Where several steps of the write have this name, the edges 
 
 - lineage: the edges of all the writes given; where several writes give one pair of columns, the first of `copy`,
   `derive`, `rows`.
-- trace: a column's edges upstream, followed through earlier writes to the relations that no write fills.
+- trace: a column's edges upstream, followed from write to write, to the columns that no write fills.
 - uses: a column's edges downstream.
 - walk: the edges met from one column on, in one direction, each with how many edges away it lies.
 

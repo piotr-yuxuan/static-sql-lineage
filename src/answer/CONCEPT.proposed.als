@@ -63,7 +63,7 @@ pred sound[s: State] {
   all w: s.told - s.refused | w.unknown in s.gaps[w].about
 }
 
--- "A write of which nothing can be traced has no edge and no gap: its answer says why."
+-- "A write that is refused has no edge and no gap, and its answer says why."
 assert Sound {
   all pre, post: State | sound[pre] and step[pre, post] implies sound[post]
 }

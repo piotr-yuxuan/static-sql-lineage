@@ -31,7 +31,7 @@ is found in a script by reading the file, and what was not read is told.
   file. Any other statement was not read.
 - read (statement): the statement is known as a write, with its target, its mode, its query and its location. Of a
   statement that does not parse, the first words say whether it is a write, its mode and, where they can be read, its
-  target.
+  target. In a script it is told as not read, and has no place in the order.
 - replace (write): the target holds exactly the query's rows, and the query's output columns become its columns. Each
   output column is named by the query, and no two alike under the dialect, or the write is refused.
 - contribute (write): rows are added to the target, changed in it or removed from it. The output columns are mapped
@@ -48,8 +48,8 @@ is found in a script by reading the file, and what was not read is told.
   `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE`, `MERGE`, or a bare query given with the target that it
   builds.
 - script: a file of SQL statements read in order, as a person or a tool wrote it.
-- target: the relation into which a write puts rows.
-- mode: whether a write replaces its target or contributes to it.
+- target: the relation whose rows a write puts in, changes or removes.
+- mode: whether a write replaces its target or contributes to it. A bare query given with its target replaces it.
 - step: a CTE, a derived table, a subquery or a branch of a set operation inside the write's query, with its kind, its
   name where it has one, as the write spells it, and its place. A step belongs to its write alone and is never a
   relation.
@@ -64,8 +64,9 @@ is found in a script by reading the file, and what was not read is told.
 
 ## What it is not
 
-The relation, which may have several writes or none. Not a statement that reads no relation: `INSERT ... VALUES`,
-`TRUNCATE`, or `CREATE TABLE` with a column list.
+The relation, which may have several writes or none. Not a statement that takes no rows from a query and looks at none:
+`INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list. A `CREATE TABLE ... AS SELECT` of constants is a
+write that reads no relation, and an `UPDATE` or a `DELETE` reads at least its own target.
 
 ## Done here and nowhere else
 

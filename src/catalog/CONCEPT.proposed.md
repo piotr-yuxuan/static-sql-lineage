@@ -20,10 +20,12 @@ contribute write, refused or not, leaves its target as it was, even one that doe
 ## Actions
 
 - declare (relation, columns): the relation is known with these columns, in the place of an earlier declaration. A
-  request declares its catalog; in a script, each `CREATE TABLE` with a column list does.
+  request declares its catalog; in a script, each `CREATE TABLE` with a column list does. All the declarations count
+  before the first write, wherever they stand in the scripts.
 - record (write): the target of the write is known by what the write makes of it. A replace write that is refused, that
-  does not parse, or whose `*` leaves its output columns unknown, makes its target unknown. A statement that is not a
-  write, or whose target cannot be read either, changes nothing.
+  does not parse, or whose `*` leaves its output columns unknown, makes its target unknown. Where not even the target
+  can be read, nobody knows which relation it was, and the catalog stays as it is. So it does after a statement that is
+  not a write, even one that drops or alters a relation: such a statement is told as not read.
 
 ## Words to use
 
