@@ -89,8 +89,8 @@ Give it this text whole, with the project's root for `<root>` and the first agen
    again what the entry says is done in one place. The owner has spoken there. Bring the code to the entry, run
    `four-loops check`, and tell them. If that takes more than a few lines, only say what is to be done.
 3. **Ask the rest, five at most**, the heaviest first: a purpose, then the edge between two concepts, then a word. File
-   each with `four-loops question ask <id>`, in the form that step 6 of [concept-design](../concept-design/SKILL.md) gives:
-   one small case with two endings. `about` is the concept that the finding touches most, and `from` is
+   each with `four-loops question ask <id>`, in the form that step 6 of [concept-design](../concept-design/SKILL.md) gives,
+   read there first by a `question-reader`: one small case with two endings. `about` is the concept that the finding touches most, and `from` is
    `reader of meaning`, then the two places. The case comes from the finding:
    - one idea or two: one person makes the change that was looked for. Do both things follow it, or one alone?
    - no entry: one person meets the idea at its edge. What do they see?

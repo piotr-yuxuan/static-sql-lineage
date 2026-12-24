@@ -64,7 +64,8 @@ run Story {
 ```
 
 - **The sentence** stands in double quotes in the comment right above its assertion or its `run`: one sentence
-  for one claim, word for word as in the entry; a part of it will do. No other double quotes in that comment.
+  for one claim, word for word as in the entry. Quote no more than the claim asks: a part of the sentence will do.
+  No other double quotes in that comment.
   A claim that every `step` keeps `sound` quotes one too: the sentence of the entry's *State* that `sound` restates.
 - **Every assertion has its `check`**: without one it was never asked.
 - **There is no time**: a moment is an atom of `State`, and an action relates two of them.
@@ -79,6 +80,8 @@ run Story {
 | what is true at every moment: "a cover is one of the album's own" | a predicate `sound` of one moment, which every `step` keeps |
 | what two actions come to: "what is restored is as it was" | over three moments: `delete[a, b, x] and restore[b, c, x] implies c.place[x] = a.place[x]` |
 | who alone may do it: "only the owner accepts" | `step` with the person as a parameter: whoever else acts leaves it as it was |
+| who else may do it: "an agent may propose" | a `run` in which they do it: a claim that all are treated alike holds where all are refused |
+| which of several it is: "the first of `copy`, `derive`, `rows` is kept" | the very value, worked out from the fields: a claim that their order does not matter holds where the last is kept |
 
 ## Try each claim
 
@@ -104,6 +107,11 @@ in the copy. Spoil one line at a time, from the text as it was. In *Run*:
 
 The last line says that no claim needs that condition: claim the sentence that it serves, or drop it.
 
+A claim that breaks somewhere may still hold while its sentence is false. So go through the sentences too: for each one
+quoted, spoil the actions as somebody might build them by mistake, so that the sentence is false. Where every check still
+passes, state a stronger claim, or quote only what the claim asks. A stronger claim that breaks on the text as it stands is
+what you are after. Once is enough: whoever goes on looking nearly always finds another mistake that passes.
+
 ## When a claim breaks
 
 Tell the counterexample as a story in the entry's words, then judge the story, not the Alloy.
@@ -113,7 +121,8 @@ Tell the counterexample as a story in the entry's words, then judge the story, n
 - **It begins at a moment that no story could reach**: say what is true at every moment in `sound`, claim that
   each `step` keeps it, and take `sound[pre]` as given.
 - **By the entry as it is written, it can happen**: the entry is at odds with itself, or silent. It is a
-  question to the owner, and the counterexample is its case.
+  question to the owner, and the counterexample is its case. Give that half of the sentence a claim of its own:
+  while a claim breaks, it notices nothing else.
 
 Never make a claim pass by a fact, a smaller scope, a weaker sentence or one more condition on an action,
 unless the entry says that condition. This one breaks, and is the owner's:
@@ -187,6 +196,7 @@ Beside your claims, `four-loops check` asks four questions of the file. An error
 | an action that says nothing of one field | that field may become anything, and claims break for no reason | a line for each field of `State`, such as `post.outcome = pre.outcome` |
 | `pre.outcome + r -> o`, when the field is `lone` | a second outcome becomes impossible instead of wrong, so the claim holds for nothing | `++`, which replaces |
 | a claim that repeats a condition of its own action | it holds whatever the entry means | what follows, over `step` |
+| a claim that calls the `fun` or the `pred` with which its action decides | where that one is wrong, both are, and the claim holds | what the sentence says, from the fields alone |
 | a `fact` for what the actions should keep | nothing can break it any more | `sound`; keep a `fact` for what no action can change, such as "two pictures with the same pixels are one" |
 | `pre.outcome[r] in Done` | true also when `r` has no outcome | `pre.outcome[r] = Done` |
 | `some r: Run \| ... or some w: Work \| ...` | where there is no run, the second half is never tried | parentheses round each part |
