@@ -1,10 +1,14 @@
 # static-sql-lineage
 
-Column lineage from SQL text alone. For every column that a SQL statement writes,
-static-sql-lineage says which columns of which tables and views reach it, and how:
-copied, computed, or only used to choose the rows. It needs no database, no warehouse
-and no running pipeline. Use it to plan the port of a SQL Server estate to Snowflake,
-or to give another tool column lineage over JSON.
+Helps agents, and people, understand and change a dbt project from its compiled SQL:
+where a column comes from, what a change would reach, and how tables relate. The answers
+follow fixed rules, cost few tokens, and say what they do not know.
+
+For every column that a SQL statement writes, static-sql-lineage says which columns of
+which tables and views reach it, and how: copied, computed, or only used to choose the
+rows. It reads SQL text alone, and needs no database, no warehouse and no running
+pipeline. Use it also to plan the port of a SQL Server estate to Snowflake, or to give
+another tool column lineage over JSON.
 
 [![CI](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/piotr-yuxuan/static-sql-lineage?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
