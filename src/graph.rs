@@ -6,9 +6,10 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::catalog::Catalog;
-use crate::format::{Drawing, Format, Marks};
+use crate::format::{Drawing, Marks, Printed};
 use crate::relation::{RelationName, listing, unrepeated};
 use crate::script::{Finding, Script, Scripted, Skipped};
 use crate::write::{Mode, Write};
@@ -22,24 +23,6 @@ pub struct Graph {
     #[serde(skip)]
     pub skipped: Skipped,
 }
-
-/// The headings of the graph's CSV after `item`, as the JSON pointers that they read in an
-/// item's value: a write's fields, a finding's, a keyword's with its count, and `value`,
-/// the count of statements skipped.
-const HEADINGS: &[&str] = &[
-    "/id",
-    "/target",
-    "/reads",
-    "/kind",
-    "/place",
-    "/detail",
-    "/relation",
-    "/writes",
-    "/relations",
-    "/keyword",
-    "/count",
-    "/value",
-];
 
 /// Tarjan's search for the strongly connected components of nodes, such as writes, by
 /// `depends`, the nodes that each depends on.
@@ -275,25 +258,34 @@ impl Graph {
         }
         (0..writes.len()).filter(|&at| found[at]).collect()
     }
+}
 
-    /// The graph in `format`: drawn, as [`Graph::drawing`] draws it; as JSON, JSON Lines or
-    /// CSV, by [`Format::rendered`] under its headings, its fields in the order of their names,
-    /// with those of [`Skipped::fields`]; or as text, its [`Graph::lines`].
-    pub fn printed(&self, format: Format) -> String {
-        if let Some(marks) = format.marks() {
-            return self.drawing().printed(&marks);
-        }
-        if format == Format::Text {
-            return self.lines().join("\n");
-        }
-        let mut value = serde_json::to_value(self).expect("a graph serializes");
-        self.skipped.fields().into_iter().for_each(|(name, field)| value[name] = field);
-        format.rendered(value, HEADINGS)
+impl Printed for Graph {
+    /// A write's fields, a finding's, a keyword's with its count, and `value`,
+    /// the count of statements skipped.
+    const HEADINGS: &'static [&'static str] = &[
+        "/id",
+        "/target",
+        "/reads",
+        "/kind",
+        "/place",
+        "/detail",
+        "/relation",
+        "/writes",
+        "/relations",
+        "/keyword",
+        "/count",
+        "/value",
+    ];
+
+    /// The fields of the graph, with those of [`Skipped::told_in`].
+    fn json(&self) -> Value {
+        self.skipped.told_in(serde_json::to_value(self).expect("a graph serializes"))
     }
 
     /// The drawing of the graph's text: each write that reads relations a plain arrow from each
     /// relation that it reads to its target, labeled with its id, each other line a note.
-    pub fn drawing(&self) -> Drawing<'_> {
+    fn drawing(&self) -> Drawing<'_> {
         let mut drawing = Drawing::default();
         for (at, line) in self.lines().into_iter().enumerate() {
             match self.writes.get(at).map(|scripted| &scripted.write).filter(|write| !write.reads.is_empty()) {
@@ -310,7 +302,7 @@ impl Graph {
 
     /// The lines of the graph's text: one per write in migration order,
     /// `<id> <target> <- <relation>, ...`; one per finding; then [`Skipped::lines`].
-    pub fn lines(&self) -> Vec<String> {
+    fn lines(&self) -> Vec<String> {
         let writes = (self.writes.iter()).map(|Scripted { write, .. }| {
             format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
         });

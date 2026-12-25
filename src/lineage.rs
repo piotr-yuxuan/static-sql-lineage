@@ -11,7 +11,7 @@ use crate::answer::{Answer, Gap, Refusal, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
-use crate::format::{Drawing, Format};
+use crate::format::{Drawing, Printed};
 use crate::graph::{Graph, Search};
 use crate::relation::{Defaults, Name, RelationName, listing, unrepeated};
 use crate::script::{Finding, Scripted, Skipped};
@@ -303,67 +303,68 @@ impl<'w> Start<'w> {
     }
 }
 
-/// The headings of a walk's CSV after `item`, as the JSON pointers that they read in an
-/// item's value: an edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
-/// those of the column or step that the walk is from, a keyword's with its count, and `value`,
-/// a cycle's list or the count of statements skipped.
-const HEADINGS: &[&str] = &[
-    "/parent/relation",
-    "/parent/column",
-    "/child/relation",
-    "/child/column",
-    "/kind",
-    "/writes",
-    "/depth",
-    "/write",
-    "/step",
-    "/relation",
-    "/column",
-    "/reason",
-    "/place",
-    "/detail",
-    "/keyword",
-    "/count",
-    "/value",
-];
-
 impl Walk<'_> {
-    /// The walk in `format`: drawn, as [`Walk::drawing`] draws it; as JSON, or as JSON
-    /// Lines or CSV by [`Format::rendered`] under its headings; or as text, its
-    /// [`Walk::lines`].
-    pub fn printed(&self, format: Format) -> String {
-        if let Some(marks) = format.marks() {
-            return self.drawing().printed(&marks);
-        }
-        if format != Format::Text {
-            let edges = self.edges.iter().map(|(edge, writes, depth)| {
-                let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);
-                json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
-            });
-            let gaps = self.gaps.iter().map(|(write, gap)| {
-                let (reason, relation, column) = (gap.reason, &gap.relation, &gap.column);
-                json!({"write": write, "reason": reason, "relation": relation, "column": column})
-            });
-            let refusals =
-                self.refusals.iter().map(|(write, refusal)| json!({"write": write, "reason": refusal.reason}));
-            let mut value = json!({
-                "column": self.from,
-                "edges": edges.collect::<Vec<_>>(),
-                "gaps": gaps.collect::<Vec<_>>(),
-                "refusals": refusals.chain(self.found("refused")).collect::<Vec<_>>(),
-                "not_read": self.found("not_read"),
-                "replaced_twice": self.found("replaced_twice"),
-                "cycles": self.cycles,
-            });
-            self.skipped.fields().into_iter().for_each(|(name, field)| value[name] = field);
-            return format.rendered(value, HEADINGS);
-        }
-        self.lines().join("\n")
+    /// The findings of `kind` as JSON, each as `graph` gives it, less its kind.
+    pub fn found(&self, kind: &str) -> Vec<Value> {
+        let found = self.findings.iter().filter_map(|finding| {
+            let mut value = json!(finding);
+            (value.as_object_mut()?.remove("kind")? == kind).then_some(value)
+        });
+        found.collect()
+    }
+}
+
+impl Printed for Walk<'_> {
+    /// An edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
+    /// those of the column or step that the walk is from, a keyword's with its count, and `value`,
+    /// a cycle's list or the count of statements skipped.
+    const HEADINGS: &'static [&'static str] = &[
+        "/parent/relation",
+        "/parent/column",
+        "/child/relation",
+        "/child/column",
+        "/kind",
+        "/writes",
+        "/depth",
+        "/write",
+        "/step",
+        "/relation",
+        "/column",
+        "/reason",
+        "/place",
+        "/detail",
+        "/keyword",
+        "/count",
+        "/value",
+    ];
+
+    /// The column or step that the walk is from, its edges, its gaps, its refusals, its findings, each kind
+    /// under its name, and its cycles, with the fields of [`Skipped::told_in`](crate::script::Skipped::told_in).
+    fn json(&self) -> Value {
+        let edges = self.edges.iter().map(|(edge, writes, depth)| {
+            let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);
+            json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
+        });
+        let gaps = self.gaps.iter().map(|(write, gap)| {
+            let (reason, relation, column) = (gap.reason, &gap.relation, &gap.column);
+            json!({"write": write, "reason": reason, "relation": relation, "column": column})
+        });
+        let refusals = self.refusals.iter().map(|(write, refusal)| json!({"write": write, "reason": refusal.reason}));
+        let value = json!({
+            "column": self.from,
+            "edges": edges.collect::<Vec<_>>(),
+            "gaps": gaps.collect::<Vec<_>>(),
+            "refusals": refusals.chain(self.found("refused")).collect::<Vec<_>>(),
+            "not_read": self.found("not_read"),
+            "replaced_twice": self.found("replaced_twice"),
+            "cycles": self.cycles,
+        });
+        self.skipped.told_in(value)
     }
 
     /// The drawing of the walk's text: each edge an arrow from its parent's node to its child's,
     /// labeled with its kind and marked by it, each other line a note.
-    pub fn drawing(&self) -> Drawing<'_> {
+    fn drawing(&self) -> Drawing<'_> {
         let mut drawing = Drawing::default();
         for (at, line) in self.lines().into_iter().enumerate() {
             match self.edges.get(at) {
@@ -378,19 +379,10 @@ impl Walk<'_> {
         drawing
     }
 
-    /// The findings of `kind` as JSON, each as `graph` gives it, less its kind.
-    pub fn found(&self, kind: &str) -> Vec<Value> {
-        let found = self.findings.iter().filter_map(|finding| {
-            let mut value = json!(finding);
-            (value.as_object_mut()?.remove("kind")? == kind).then_some(value)
-        });
-        found.collect()
-    }
-
     /// The lines of the walk's text: one per edge, indented by two spaces for each depth after
     /// the first, with the ids of its writes; then one per gap, per refusal of the writes met,
     /// per finding, and per cycle, after its kind and a colon; then [`Skipped::lines`].
-    pub fn lines(&self) -> Vec<String> {
+    fn lines(&self) -> Vec<String> {
         let edges = self
             .edges
             .iter()

@@ -606,7 +606,7 @@ The derived term *lineage*:
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
 | script | a file of SQL statements read in order, as a person or a tool wrote it; what a reader finds in it: writes, statements skipped, statements refused, each with its place | `Script`, `Scripted`, `FileText`, `Position`, `Finding`, `Skipped` |
-| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Drawing`, `Marks` |
+| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Format`, `Printed`, `Drawing`, `Marks` |
 
 The context term *request*:
 
@@ -642,7 +642,7 @@ The context term *script*:
   - `Script::declares`: whether a `CREATE TABLE` without a query gives its relation a list of columns.
   - `Script::declared`: the relation that such a statement declares, and its columns.
   - `Skipped::add`: the statements skipped in one script counted with those of the others.
-  - `Skipped::fields`: what the statements skipped give a command's JSON, their number and each keyword's.
+  - `Skipped::told_in`: a command's JSON with what the statements skipped give it, their number and each keyword's.
   - `Skipped::lines`: what they give a command's text, with the line on queries without a target.
 
 The context term *command*:
@@ -660,6 +660,7 @@ The context term *command*:
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
   - `Drawing::printed`: a drawing spelled with a format's marks, in the order and the numbering of `docs/protocol.md`.
   - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
+  - `Printed::printed`: what a command finds in a format: its drawing, its lines, or its JSON as the format renders it.
   - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
   - `Command::in_file`: a write's answer and its location part's clauses, with each place in the script's file, the steps', the clauses' and the expressions'.
@@ -676,13 +677,13 @@ why. Only the owner adds a line, through a plan.
 - `filters` and `workaround::filtering_kind`: both know that the second branch of an
   `INTERSECT` or `EXCEPT` decides rows, but read two structures of the engine, the scope
   path and the lineage's `set_branch`.
-- `Walk::printed` and the serialization of `Gap` and `Finding`: a walk lists a gap with
+- `Walk::json` and the serialization of `Gap` and `Finding`: a walk lists a gap with
   its write and without its detail, and a refusal or a finding not read by its place and
   detail, as `docs/protocol.md` gives.
-- The `refused:` lines of `Walk::printed`, `Answer::fmt` and `Finding::fmt`: a met
+- The `refused:` lines of `Walk::lines`, `Answer::fmt` and `Finding::fmt`: a met
   write's refusal, one write's refusal with its detail, and a refused statement by its
   place; three facts, one word.
-- The `cycle:` lines of `Walk::printed` and `Finding::fmt`: columns that reach each
+- The `cycle:` lines of `Walk::lines` and `Finding::fmt`: columns that reach each
   other, and writes that depend on each other.
 - `CUTS` in `src/script.rs`, `WRITES` in `src/write.rs`, `CLAUSES` in
   `src/write/location.rs`, and `HELD` in `src/workaround.rs`: where a T-SQL window may
@@ -703,7 +704,7 @@ why. Only the owner adds a line, through a plan.
   each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
   field they test.
-- The edges of `Walk::printed`'s JSON and the serialization of `Edge`: the walk names an
+- The edges of `Walk::json` and the serialization of `Edge`: the walk names an
   edge's three fields beside its writes and depth, a line shorter than the edge
   serialized with two fields set.
 - The matches of `ctes_and_left`, `with` and `Reach::limited` on a query's kinds: polyglot-sql's

@@ -114,6 +114,31 @@ impl Format {
     }
 }
 
+/// What a command finds, which prints in every format.
+pub trait Printed {
+    /// The headings of its CSV after `item`, as the JSON pointers that they read in an item's value.
+    const HEADINGS: &'static [&'static str];
+
+    /// The lines of its text.
+    fn lines(&self) -> Vec<String>;
+
+    /// The drawing of its text.
+    fn drawing(&self) -> Drawing<'_>;
+
+    /// Its JSON object.
+    fn json(&self) -> Value;
+
+    /// What it prints in `format`: its drawing, by the format's marks; its lines; or its JSON object, as
+    /// [`Format::rendered`] gives it under its headings.
+    fn printed(&self, format: Format) -> String {
+        match format.marks() {
+            Some(marks) => self.drawing().printed(&marks),
+            None if format == Format::Text => self.lines().join("\n"),
+            None => format.rendered(self.json(), Self::HEADINGS),
+        }
+    }
+}
+
 /// The syntax of one drawing format: the lines of its header and of its footer; a cluster's
 /// opening, with `{id}` and `{label}`, and its end; a node and a note, with `{id}` and
 /// `{label}`; the arrows of `copy`, `derive` and `rows`, then a plain one, with `{id}`, the

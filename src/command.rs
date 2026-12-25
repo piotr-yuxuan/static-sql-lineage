@@ -16,7 +16,7 @@ use tracing::field::Empty;
 use crate::answer::{Answer, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::format::Format;
+use crate::format::{Format, Printed};
 use crate::graph::Graph;
 use crate::in_parallel;
 use crate::lineage::{Lineage, Start};

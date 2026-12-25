@@ -140,11 +140,13 @@ impl Skipped {
         }
     }
 
-    /// The fields that these statements give a command's JSON: `skipped`, their number, and
-    /// `skipped_by`, each keyword with its count.
-    pub fn fields(&self) -> [(&'static str, Value); 2] {
+    /// `value`, a command's JSON object, with the fields that these statements give it: `skipped`,
+    /// their number, and `skipped_by`, each keyword with its count.
+    pub fn told_in(&self, mut value: Value) -> Value {
         let by = self.counts.iter().map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
-        [("skipped", json!(self.counts.values().sum::<usize>())), ("skipped_by", by.collect())]
+        value["skipped"] = json!(self.counts.values().sum::<usize>());
+        value["skipped_by"] = by.collect();
+        value
     }
 
     /// The lines that these statements give a command's text: their number, with the count of
