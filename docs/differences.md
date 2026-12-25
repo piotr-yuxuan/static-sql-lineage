@@ -434,6 +434,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   where the Write entry reads it: polyglot-sql does not parse that lock strength, which
   PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
   (row `postgresql_lock_strengths` of `tests/engine.rs`). Class: a defect of the code.
+- The second branch of an `INTERSECT` or an `EXCEPT` in parentheses, as `select a from s
+  intersect (select a from u)`, gives its `rows` edges, but also an `unresolved_reference`
+  gap for each column that it reads, and no clause lists them, where the Answer entry
+  gives a gap only for what is unknown, and a clause for each `rows` edge: polyglot-sql's
+  analysis resolves no column of that branch (row `filtering_branch_in_parentheses` of
+  `tests/engine.rs`). Class: a defect of the code.
 - A `WITH` that `Location::opened` does not find, after `INSERT INTO <relation>` or after
   T-SQL's leading `;`, before a query in parentheses, as `insert into t with c as (select
   ...) (select ...)` or `;with c as (select ...) (select ...)`, makes the location part

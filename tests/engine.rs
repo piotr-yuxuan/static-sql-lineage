@@ -873,6 +873,15 @@ cases! {
         let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
         assert_eq!(named(references), ["s.t.b", "s.t.c"]);
     };
+    // The second branch of an INTERSECT or an EXCEPT filters in parentheses as without them (SQL's
+    // <query primary>): what it reads is of the table of its own FROM. Not filed.
+    #[ignore = "nowhere yet: an unresolved_reference gap, and no clause (docs/differences.md)"]
+    filtering_branch_in_parentheses: for operation in ["intersect", "except"] {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["a"]), ("s.u", &["a"])];
+        let found = analysis(PostgreSQL, tables, &format!("select a from s.t {operation} (select a from s.u)"));
+        let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
+        assert_eq!(named(references), ["s.u.a"], "{operation}");
+    };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.
