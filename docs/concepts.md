@@ -219,7 +219,11 @@ have. A reject scenario names an answer that must not be given.
   - `Routes::onwards`: the routes on from the rows of a scope whose clause holds a use to an output column.
   - `Routes::search`: each route from a column down to those of a kind, a column visited once.
   - `Routes::reads`: the columns that a column of a scope reads, each with its kind.
+  - `Routes::read`: what a node of a select item reads, a column or a scalar subquery.
+  - `Routes::source`: the source that qualifies a column in a scope or in one that holds it.
+  - `Routes::step`: the step that the scope at a path is.
   - `Routes::resolve`: the column that a column written in a scope reads, through the source that qualifies it.
+  - `Read::towards`: a read in a search for one column of a relation, any other relation's being all alike.
   - `Read::column_of`: the position of a column read, where it is one of a scope.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.

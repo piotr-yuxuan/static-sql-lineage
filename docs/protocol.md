@@ -222,8 +222,8 @@ response to the request above:
   no route crosses a step, `null` where the routes are not known, or are too many to
   follow: each search of a reference's routes, down from its output column or from the
   column that its clause writes, follows at most 1,000 reads, each from a column to what
-  it reads, once however often its expression reads it, and one reference gives at most
-  1,000 paths. One edge per pair of
+  it reads, once however often its expression reads it, the columns of relations other than
+  the parent together as one, and one reference gives at most 1,000 paths. One edge per pair of
   columns, ordered by the child column's place, then by the parent's relation and
   column; its paths by their hops' steps, columns and kinds. For the view
   `create view t as with a as (select id, flag from s), b as (select id from a where flag) select id from b`:

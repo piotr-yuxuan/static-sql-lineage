@@ -186,6 +186,20 @@ fn paths_too_many_to_follow_are_unknown() {
 }
 
 #[test]
+fn columns_that_are_not_the_parent_are_one_read() {
+    // Thirty columns that each read the same forty: from the output column, the thirty, then the
+    // parent and the thirty-nine others as one from each, 90 reads, where one for each column of
+    // `s` would be 1,230. Each parent has a path through each of the thirty.
+    let list = |name: &str, count: usize| (0..count).map(|at| format!("{name}{at}")).collect::<Vec<_>>();
+    let (parents, wide) = (list("c", 40), list("y", 30));
+    let columns: Vec<&str> = parents.iter().map(String::as_str).collect();
+    let items: Vec<String> = wide.iter().map(|name| format!("coalesce({}) as {name}", parents.join(", "))).collect();
+    let sql = format!("select coalesce({}) as x from (select {} from s) d", wide.join(", "), items.join(", "));
+    let paths = stepped(&[("s", &columns)], &sql).pop().expect("the paths");
+    assert_eq!(paths.iter().map(|paths| paths.split("; ").count()).collect::<Vec<_>>(), [30; 40]);
+}
+
+#[test]
 fn a_column_read_twice_is_one_read() {
     // Twelve CTEs each of whose column reads the one before twice: one path of thirteen hops,
     // where reading each twice would follow 4,096 routes.
