@@ -461,12 +461,17 @@ impl<'g> Script<'g> {
     /// The statement that `execute`, the `EXEC` that `text` is, runs, as SSMS's existence check
     /// writes it: the national string given as `@statement`, where it parses; with its text, and
     /// the offset in `text` of each of its characters, between the string's quotes, each doubled
-    /// quote once.
+    /// quote once. None where `sp_executesql` is called in a database that is named, since the
+    /// string then runs there.
     pub fn run(
         execute: &ExecuteStatement,
         text: &str,
         dialect: &dyn Grammar,
     ) -> Option<(Expression, String, Vec<usize>)> {
+        let Expression::Table(called) = &execute.this else { return None };
+        if called.catalog.is_some() {
+            return None;
+        }
         let given = execute.parameters.iter().find(|parameter| parameter.name.eq_ignore_ascii_case("@statement"))?;
         let Expression::Literal(literal) = &given.value else { return None };
         let Literal::NationalString(statement) = literal.as_ref() else { return None };

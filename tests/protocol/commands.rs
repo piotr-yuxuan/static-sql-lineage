@@ -761,12 +761,35 @@ fn each_form_of_dynamic_sql_is_told_with_its_place() {
                 EXEC @procedure 1;\n\
                 EXEC dbo.run @sql = N'sp_executesql';\n";
     assert_eq!(told("tsql", tsql), not_read(4).chain(["skipped: 2 (EXEC 2)".to_string()]).collect::<Vec<_>>());
+    // The first statement of a batch may leave EXEC out.
+    let bare = "sp_executesql N'INSERT INTO t SELECT a FROM s';\n";
+    assert_eq!(told("tsql", bare), not_read(1).chain(["skipped: 0".to_string()]).collect::<Vec<_>>());
     // Snowflake's and Databricks's EXECUTE IMMEDIATE; Snowflake's EXECUTE TASK runs no string.
     let immediate = "execute immediate 'insert into t select a from s';\n";
     let skipped = |line: &str| vec![line.to_string()];
     assert_eq!(told("databricks", immediate), [not_read(1).collect(), skipped("skipped: 0")].concat());
     let snowflake = format!("{immediate}execute immediate $$insert into t select a from s$$;\nexecute task t1;\n");
     assert_eq!(told("snowflake", &snowflake), [not_read(2).collect(), skipped("skipped: 1 (EXECUTE 1)")].concat());
+}
+
+#[test]
+fn a_string_that_runs_in_another_database_is_not_read() {
+    // The string runs in the database that the procedure's name gives, so that its `dbo.s` is not
+    // the one of the script; under a schema alone, it runs in the script's own.
+    let statement = "@statement = N'CREATE VIEW dbo.v AS SELECT a FROM dbo.s'";
+    for (procedure, read) in [
+        ("sp_executesql", true),
+        ("dbo.sp_executesql", true),
+        ("sys.sp_executesql", true),
+        ("other.sys.sp_executesql", false),
+        ("[other]..sp_executesql", false),
+        ("linked.other.sys.sp_executesql", false),
+    ] {
+        let path = scratch("runs-elsewhere.sql", &format!("EXEC {procedure} {statement};\n"));
+        let told = if read { "dbo.v <- dbo.s" } else { "dynamic SQL" };
+        let line = format!("{}{path}:1:1 {told}", if read { "" } else { "not_read: " });
+        assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), [line, "skipped: 0".into()], "{procedure}");
+    }
 }
 
 #[test]

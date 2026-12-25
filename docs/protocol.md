@@ -350,9 +350,10 @@ Each file is a script, read in order:
   schema `default`; a database without a schema takes the usual one. PostgreSQL's and
   Redshift's `SET search_path` is skipped.
 - Dynamic SQL is the `EXEC` of a string or a variable in parentheses, `sp_executesql`, in
-  any database and under any schema, and `EXECUTE IMMEDIATE`. SSMS's existence check,
-  `sp_executesql` with `@statement` a national string that parses as one statement, is read
-  as that statement, at its `EXEC`'s place; any other is a finding, `not_read`.
+  any database and under any schema, and `EXECUTE IMMEDIATE`. SSMS's existence check, the
+  `EXEC` of `sp_executesql` with `@statement` a national string that parses as one
+  statement, is read as that statement, at its `EXEC`'s place, but where a database stands
+  before the procedure's name, in which the string runs; any other is a finding, `not_read`.
 - A `CREATE TABLE` with a column list and no query is a declaration: its relation, as its
   statement names it, and its columns, computed ones included, go to the catalog of the
   commands, in reading order, and it is not counted as skipped. One with no column, or a
