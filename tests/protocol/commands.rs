@@ -712,9 +712,12 @@ fn a_walk_goes_through_a_star_over_an_undescribed_table() {
 
 #[test]
 fn a_use_of_more_than_a_database_and_a_schema_sets_nothing() {
-    // The Write entry: a `USE` completes the names after it. No dialect's names a third part.
-    let path = scratch("use-of-three-parts.sql", "use a.b.c;\ncreate view v as select x from s;\n");
-    let expected = [format!("{path}:2:1 v <- s"), "skipped: 1 (USE 1)".to_string()];
+    // The Write entry: a `USE` completes the names after it. No dialect's names a third part, so
+    // `v` is not `a.b.v`, and `w`, which reads that, waits for no write.
+    let sql = "use a.b.c;\ncreate view w as select x from a.b.v;\ncreate view v as select x from s;\n";
+    let path = scratch("use-of-three-parts.sql", sql);
+    let writes = [format!("{path}:2:1 w <- a.b.v"), format!("{path}:3:1 v <- s")];
+    let expected = [&writes[..], &["skipped: 1 (USE 1)".to_string()]].concat();
     assert_eq!(lines(&["graph", "--dialect", "snowflake", &path]), expected);
 }
 
@@ -725,6 +728,33 @@ fn a_word_and_a_number_on_a_line_end_no_batch() {
     let path = scratch("top-on-its-line.sql", sql);
     let expected = [format!("{path}:1:1 v <- s"), format!("{path}:5:1 w <- v"), "skipped: 0".to_string()];
     assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), expected);
+}
+
+#[test]
+fn a_statement_that_is_no_write_nor_list_is_skipped() {
+    // Two that do not parse, whose first words make them neither, then two `CREATE TABLE` without a
+    // list of columns: each is counted, and what `t` and `u` have is unknown.
+    let sql = "create function f() from;\nalter table t add add column;\ncreate table t like s;\n\
+               create table u clone s;\ncreate view v as select t.a, u.b from t join u;\n";
+    let path = scratch("neither-write-nor-list.sql", sql);
+    let skipped = "skipped: 4 (ALTER TABLE 1, CREATE FUNCTION 1, CREATE TABLE 2)".to_string();
+    let graph = [format!("{path}:5:1 v <- t, u"), skipped.clone()];
+    assert_eq!(lines(&["graph", "--dialect", "snowflake", &path]), graph);
+    let gaps = ["t", "u"].map(|relation| format!("gap: {path}:5:1 unknown_relation {relation} -"));
+    assert_eq!(lines(&["lineage", "--dialect", "snowflake", &path]), [&gaps[..], &[skipped]].concat());
+}
+
+#[test]
+fn an_existence_check_may_give_its_parameters_first() {
+    // The places are in the file, past the `N'` of `@statement`, whatever string stands before it.
+    let sql = "IF NOT EXISTS (SELECT 1) EXEC dbo.sp_executesql @params = N'@a int', \
+               @statement = N'CREATE VIEW dbo.v AS SELECT Id FROM dbo.s'\n";
+    let path = scratch("existence-check-with-parameters.sql", sql);
+    let found = walked("outline", "tsql", &format!("{path}:1:26"), &[&path]);
+    let at = |word: &str| 1 + sql.find(word).expect("a word of the script");
+    let places =
+        [("SELECT", "SELECT Id"), ("FROM", "FROM dbo.s")].map(|(name, word)| format!("clause: {name} 1:{}", at(word)));
+    assert_eq!(found[found.len() - 2..], places, "{found:?}");
 }
 
 #[test]
