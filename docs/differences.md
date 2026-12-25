@@ -324,6 +324,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   Elsewhere a string keeps its spelling. Proposed for the owner: "`Dialect::name_of`:
   the name of an identifier parsed from a write's SQL, as it spells it, or, in T-SQL, of
   a string read as a name, as the dialect quotes an identifier." Class: an intended gap.
+- A column in parentheses without an alias, as `select (k) from s`, names no output column,
+  and the write is refused `unnamed_column`, where the Write entry has the query name it if
+  its database does. PostgreSQL's documentation names an output column after the column that
+  it is, and says nothing of parentheses; no database was run to settle it, for any dialect.
+  Class: an aspiration.
 - A use in a CTE of the outermost `WITH` that the outermost query does not read,
   directly or through another CTE, gives an `unattributed_use` gap, where the Answer
   entry gives no edge, since no route reaches the target, and the Answer entry's gap is
