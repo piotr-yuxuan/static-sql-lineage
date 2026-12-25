@@ -17,8 +17,9 @@ are those of the concepts' entries, to which `concepts.md` leads.
 | Use case | Caller | Interface | Relies on |
 |---|---|---|---|
 | U1. Column lineage of a dbt project's compiled models: for dbt-oss users, who have no other, and compared with dbt's own where the proprietary build writes it | dbt-lsp-plus, and dbt-mode through it | one JSON request on standard input, one response on standard output; `--describe` | replace writes, the catalog, answers |
-| U2. Porting a legacy SQL Server estate to Snowflake: which relations each write reads, the order to migrate them in, a column's sources and readers, one write in brief | an agent, or a person | `graph`, `trace`, `uses`, `outline`: short text by default, JSON on request | every kind of write, routines (deferred), the derived terms; later, the linter's own concepts |
+| U2. Porting a legacy SQL Server estate to Snowflake: which relations each write reads, the order to migrate them in, a column's sources and readers, one write in brief | an agent, or a person | `graph`, `trace`, `uses`, `outline`, `lineage`: short text by default, JSON on request | every kind of write, routines (deferred), the derived terms; later, the linter's own concepts |
 | U3. Refactoring a dbt project: duplicated logic and conflicting rules, found by fingerprints of units of logic rooted through `copy` edges | the owner, or an agent | none before its own plan | edges, and concepts that its plan declares |
+| U4. Understanding and simplifying a dbt project from the SQL that it compiles to: how its relations relate, where a column comes from, what a change to it reaches, each surely and in few words | an agent | the commands of U2, on the compiled files, without dbt and without a database | every kind of write, the catalog, answers, lineage |
 
 ## Rulings
 
