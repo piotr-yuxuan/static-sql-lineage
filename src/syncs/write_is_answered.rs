@@ -14,10 +14,22 @@ use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::scoped::Scoped;
 use crate::engine::sql::Sql;
+use crate::graph::Graph;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
+use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
 use crate::write::{Clause, Location, Mode, Piece, Place, Step, Unread, Write};
+
+/// A write of a request, read before it is answered: its id and its target; the write, or why it is
+/// not read; and whether it hides the columns of its target, so that nobody can tell them by the
+/// writes that fill it.
+pub struct Given {
+    pub id: String,
+    pub target: RelationName,
+    pub read: Result<Write, Unread>,
+    pub hides: bool,
+}
 
 /// A write with its answer, as protocol 1 tells them: its id; the steps of its query, in the order
 /// of their places; where each output column's expression starts and ends, in the order of the
@@ -46,6 +58,49 @@ impl From<Unread> for Refusal {
 }
 
 impl Answered {
+    /// The answers to `given`, the writes of a request, together, in their order, against
+    /// `catalog`, the request's: those that are read, as [`Answered::all`] gives them, and the
+    /// refusal of each other. The catalog cannot tell by its writes the columns of a target that
+    /// one hides.
+    pub fn given(mut given: Vec<Given>, mut catalog: Catalog, dialect: &dyn Grammar) -> Vec<Answered> {
+        given
+            .iter_mut()
+            .enumerate()
+            .for_each(|(rank, given)| given.read.iter_mut().for_each(|write| write.rank = rank));
+        catalog.untold(given.iter().filter(|given| given.hides).map(|given| given.target.clone()));
+        let writes: Vec<&Write> = given.iter().flat_map(|given| &given.read).collect();
+        let mut answered = Answered::all(&writes, &mut catalog, dialect, true).into_iter();
+        let answers = given.into_iter().map(|given| match given.read {
+            Ok(_) => answered.next().expect("an answer to each write that is read"),
+            Err(unread) => Answered::unread(given.id, unread),
+        });
+        answers.collect()
+    }
+
+    /// The answers to `writes`, given together, in their order, each `full` or not, as
+    /// [`Answered::of`] says. They are answered in migration order, each against `catalog` as the
+    /// lists and the writes before it make it, a relation being defined once all its replace
+    /// writes are answered. Each of [`Graph::waves`] is answered in parallel, then the relations
+    /// that it defines are recorded.
+    pub fn all(writes: &[&Write], catalog: &mut Catalog, dialect: &dyn Grammar, full: bool) -> Vec<Answered> {
+        let replacing = Graph::replacing(writes);
+        let mut answers: Vec<Option<Answered>> = Vec::new();
+        answers.resize_with(writes.len(), Default::default);
+        for wave in Graph::waves(&Graph::dependencies(writes)) {
+            let answered = in_parallel(&wave, |&at| {
+                let write = writes[at];
+                Answered::logged(&write.id, Some(write.mode), || Answered::of(write, catalog, dialect, full))
+            });
+            wave.iter().zip(answered).for_each(|(&at, answer)| answers[at] = Some(answer));
+            for &at in wave.iter().filter(|&&at| writes[at].mode == Mode::Replace) {
+                let defining = &replacing[&writes[at].target];
+                let columns = defining.iter().map(|&at| answers[at].as_ref()?.answer.columns.as_ref());
+                catalog.define(&writes[defining[defining.len() - 1]].target, columns);
+            }
+        }
+        answers.into_iter().map(|answer| answer.expect("each write is in a wave")).collect()
+    }
+
     /// The answer to `write` against `catalog` as it stands just before it, `full` or not: only
     /// then with its steps, the paths of its edges, its clauses and its expressions.
     pub fn of(write: &Write, catalog: &Catalog, dialect: &dyn Grammar, full: bool) -> Answered {

@@ -116,7 +116,7 @@ impl<'w> Lineage<'w> {
             |finding| matches!(finding, Finding::ReplacedTwice { .. }),
         ];
         let findings = bearing.into_iter().flat_map(|bears| graph.findings.iter().filter(bears)).collect();
-        let answers = catalog.answers(&writes, dialect, full);
+        let answers = Answered::all(&writes, &mut catalog, dialect, full);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
         for (write, answer) in writes.iter().zip(&answers) {
             for edge in &answer.answer.edges {

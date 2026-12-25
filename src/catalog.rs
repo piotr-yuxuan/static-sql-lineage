@@ -1,26 +1,11 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! What is known of relations' names and columns as each write is read.
+//! What is known of relations' names and columns.
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Deserialize;
-
-use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
-use crate::graph::Graph;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::parallel::in_parallel;
 use crate::shared::text::{repeated, unrepeated};
-use crate::syncs::write_is_answered::Answered;
-use crate::write::{Mode, Write};
-
-/// The request's form of a relation of its catalog: its name and its columns.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Declared {
-    relation: String,
-    columns: Vec<String>,
-}
 
 /// What the statements that count for a relation say together of its columns: the columns, as
 /// the last of them spells them, or, where two of them differ, all that they name.
@@ -54,20 +39,6 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// The catalog that the request declares, or why the request is refused.
-    pub fn declared(declared: &[Declared], dialect: &dyn Grammar, defaults: &[Name]) -> Result<Catalog, String> {
-        let mut catalog = Catalog::default();
-        for entry in declared {
-            let relation = dialect.relation_spelled(&entry.relation, defaults)?;
-            let columns =
-                (entry.columns.iter()).map(|column| dialect.name_spelled(column)).collect::<Result<Vec<_>, _>>()?;
-            if catalog.declare(&relation, columns)? {
-                return Err(format!("the catalog declares {relation} twice"));
-            }
-        }
-        Ok(catalog)
-    }
-
     /// A catalog that knows `relation` alone, with `columns`; none where it cannot have them.
     pub fn alone(relation: &RelationName, columns: Vec<Name>) -> Option<Catalog> {
         let mut catalog = Catalog::default();
@@ -91,14 +62,12 @@ impl Catalog {
         Ok(again)
     }
 
-    /// Defines a relation by `defining`, all its replace writes that parse, in the order in which
-    /// they are given, each by its index among `writes` and `answers`: their output columns, in
-    /// place of the lists, unless one of these writes, or one that does not parse, cannot tell
-    /// them, or is not answered yet.
-    pub fn define(&mut self, defining: &[usize], writes: &[&Write], answers: &[Option<Answered>]) {
-        let relation = &writes[defining[defining.len() - 1]].target;
-        let columns =
-            defining.iter().map(|&at| answers[at].as_ref()?.answer.columns.as_ref()).collect::<Option<Vec<_>>>();
+    /// Defines `relation`, as the last of its replace writes names it, by `columns`, the output
+    /// columns of each of these writes that parses, in the order in which they are given, in place
+    /// of the lists; unless one of these writes, whose columns are none, or one that does not
+    /// parse, cannot tell them.
+    pub fn define<'a>(&mut self, relation: &RelationName, columns: impl IntoIterator<Item = Option<&'a Vec<Name>>>) {
+        let columns = columns.into_iter().collect::<Option<Vec<_>>>();
         if let Some(columns) = columns.filter(|_| !self.untold.contains(relation)) {
             // Removed first, so that its name becomes the last write's.
             self.relations.remove(relation);
@@ -111,28 +80,6 @@ impl Catalog {
     /// are those of its lists alone.
     pub fn untold(&mut self, relations: impl IntoIterator<Item = RelationName>) {
         self.untold.extend(relations);
-    }
-
-    /// The answers to `writes`, given together, in their order, each `full` or not, as
-    /// [`Answered::of`] says. They are answered in migration order, each against the catalog that
-    /// the lists and the writes before it make, a relation being defined once all its replace
-    /// writes are answered. Each of [`Graph::waves`] is answered in parallel, then the relations
-    /// that it defines are recorded.
-    pub fn answers(&mut self, writes: &[&Write], dialect: &dyn Grammar, full: bool) -> Vec<Answered> {
-        let replacing = Graph::replacing(writes);
-        let mut answers: Vec<Option<Answered>> = Vec::new();
-        answers.resize_with(writes.len(), Default::default);
-        for wave in Graph::waves(&Graph::dependencies(writes)) {
-            let answered = in_parallel(&wave, |&at| {
-                let write = writes[at];
-                Answered::logged(&write.id, Some(write.mode), || Answered::of(write, self, dialect, full))
-            });
-            wave.iter().zip(answered).for_each(|(&at, answer)| answers[at] = Some(answer));
-            for &at in wave.iter().filter(|&&at| writes[at].mode == Mode::Replace) {
-                self.define(&replacing[&writes[at].target], writes, &answers);
-            }
-        }
-        answers.into_iter().map(|answer| answer.expect("each write is in a wave")).collect()
     }
 }
 

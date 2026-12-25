@@ -409,6 +409,8 @@ have. A reject scenario names an answer that must not be given.
   request.
 - home: `Answer`, `Answered`, `Query`, `Steps`, `Gap`, `GapReason`, `Refusal`, `ClauseReads`, `Listed`.
 - operations:
+  - `Answered::given`: the answers to the writes of a request, in its order, the refusal of each that is not read among them.
+  - `Answered::all`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
   - `Answered::of`: the answer to one write against the catalog, with the places of its steps, its clauses and its output columns' expressions.
   - `Answered::whole`: the same from the answers to the write's pieces, before its clauses are placed, or why it is refused.
   - `Answered::merged`: a contribute write's answer from its pieces', with its steps.
@@ -474,9 +476,8 @@ have. A reject scenario names an answer that must not be given.
   columns that a query happens to read, which say nothing of the columns a relation
   has.
 - avoid: schema, which is also a part of a name; metadata, information schema, sources.
-- home: `Catalog`, `Declared`, `Told`, `Known`.
+- home: `Catalog`, `Told`, `Known`.
 - operations:
-  - `Catalog::declared`: the catalog that the request declares.
   - `Catalog::declare`: one declared relation, with a column and no column twice, beside an earlier one.
   - `Catalog::define`: a relation as all its replace writes define it together, unless one cannot tell its columns.
   - `Catalog::untold`: the relations that replace writes that do not parse define, whose columns their lists alone tell.
@@ -484,7 +485,6 @@ have. A reject scenario names an answer that must not be given.
   - `Catalog::named`: a relation as the last statement that counts spells it, with the columns that these statements name, whether they agree or not.
   - `Known::schema`: what the engine is told of the known relations that a write reads.
   - `Catalog::alone`: the catalog that knows one relation, with the columns that it is taken to have.
-  - `Catalog::answers`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
 - accept `catalog.unknown-relation`: query `select a from r`, with no catalog: an
   `unknown_relation` gap for `r`; no edge.
 - reject `catalog.columns-guessed`: for that query, the edge `r.a -> t.a`, as if the
@@ -635,7 +635,7 @@ The derived term *lineage*:
 | Term | Defined as | Home |
 |---|---|---|
 | view, materialized view, dynamic table, table made by `CREATE TABLE ... AS` | a relation with one replace write; the kind of object is a label from its statement | |
-| request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked` |
+| request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared`, `Given` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
@@ -646,8 +646,8 @@ The context term *request*:
 
 - operations:
   - `Protocol::of`: the protocol of a request, one that this build reads, or why it is refused.
-  - `Asked::read`: a write as the request gives it, read before it is answered, or its refusal, and whether it hides its target's columns.
-  - `Asked::answers`: the answers to the writes of a request, in its order.
+  - `Declared::catalog`: the catalog that the request declares.
+  - `Asked::read`: a write as the request gives it, read before it is answered, or why it is not read, and whether it hides its target's columns.
 
 The context term *script*:
 
