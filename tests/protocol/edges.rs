@@ -111,6 +111,7 @@ cases! {
         "with c as (select a from s order by b) select a from c qualify row_number() over (partition by a) = 1",
         "with c as (select a from s order by b) select a from c qualify row_number() over v = 1 window v as (partition by a)",
         "with c as (select a from s order by b) select a from c qualify row_number() over w = 1 window v as (partition by a), w as (v)",
+        "with c as (select a from s order by b) select a from c qualify row_number() over w = 1 window v as (w), w as (v)",
         "with c as (select a from s order by b), d as (select a, row_number() over (order by (select null)) as n from c) select a from d where n = 1",
     ] {
         traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
