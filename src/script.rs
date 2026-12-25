@@ -16,7 +16,7 @@ use crate::dialect::Dialect;
 use crate::engine::sql::Sql;
 use crate::engine::words::{Words, nesting, word};
 use crate::engine::workaround;
-use crate::relation::{Defaults, Name, RelationName};
+use crate::relation::{Name, RelationName};
 use crate::shared::text::{listing, one_line};
 use crate::write::{Place, Write};
 
@@ -280,7 +280,7 @@ pub struct Script {
     pub untold: Vec<RelationName>,
     path: String,
     dialect: Dialect,
-    defaults: Defaults,
+    defaults: Vec<Name>,
 }
 
 impl Script {
@@ -288,7 +288,7 @@ impl Script {
     /// completed by `defaults` until a `USE` changes them, read against an empty catalog,
     /// since nothing that it keeps of a write depends on one. A file that does not decode or
     /// tokenize is not read.
-    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Defaults) -> Script {
+    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Vec<Name>) -> Script {
         let mut script = Script {
             writes: Vec::new(),
             findings: Vec::new(),
@@ -348,8 +348,8 @@ impl Script {
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
             let place = self.id(&position);
             self.findings.push(Finding::Refused { place, detail });
-            let defaults = self.defaults.read(self.dialect).expect("the defaults read, as they did when given");
-            self.untold.extend(Write::target_by_words(&Sql::of(text, self.dialect, &defaults, None), &words));
+            let sql = Sql::of(text, self.dialect, &self.defaults, None);
+            self.untold.extend(Write::target_by_words(&sql, &words));
         } else {
             self.skip(text);
         }
@@ -385,7 +385,7 @@ impl Script {
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
         let dialect = self.dialect;
         let id = self.id(&position);
-        let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
+        let defaults = self.defaults.clone();
         let sql = Sql::of(text, dialect, &defaults, None);
         if let Ok(write) = Write::of(id.clone(), &tree, &sql, None) {
             self.writes.push(Scripted { write, position });
@@ -431,23 +431,24 @@ impl Script {
 
     /// The defaults after `used`, the `USE` that `text` is: the parts of its name are what follows
     /// `USE` and the word of its kind, whatever that word. None where it sets no default.
-    pub fn after_use(&self, used: &Use, text: &str) -> Option<Defaults> {
+    pub fn after_use(&self, used: &Use, text: &str) -> Option<Vec<Name>> {
         let (words, sql) = (Words::read(text, self.dialect), text.chars().collect::<Vec<_>>());
         let named = words.tokens.iter().skip(1 + usize::from(used.kind.is_some()));
         let named = named.filter(|token| token.token_type != TokenType::Dot);
         let parts: Vec<String> = named.map(|token| sql[token.span.start..token.span.end].iter().collect()).collect();
-        self.defaults.after_use(used.kind, &parts, self.dialect)
+        self.dialect.after_use(&self.defaults, used.kind, &parts)
     }
 
     /// Whether `execute`, the `EXEC` that `text` is, runs dynamic SQL: a string, a variable, or
     /// `sp_executesql`, bare or under `dbo`, which SSMS's existence check calls.
     pub fn dynamic(execute: &ExecuteStatement, text: &str, dialect: Dialect) -> bool {
-        let dbo: Vec<Name> = Name::read("dbo", dialect).into_iter().collect();
         match &execute.this {
             Expression::Paren(_) => true,
             Expression::Table(table) => {
-                let executesql = RelationName::read("dbo.sp_executesql", dialect, &dbo).ok();
-                Sql::of(text, dialect, &dbo, None).relation(table) == executesql
+                let called = Sql::of(text, dialect, &[], None).relation(table);
+                let executesql =
+                    ["sp_executesql", "dbo.sp_executesql"].map(|name| RelationName::read(name, dialect, &[]));
+                executesql.into_iter().any(|name| name.ok() == called)
             }
             _ => false,
         }

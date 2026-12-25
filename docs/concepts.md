@@ -79,7 +79,6 @@ have. A reject scenario names an answer that must not be given.
   - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
-  - `Defaults::after_use`: the defaults after a `USE`.
   - `Sql::name`: the name of an identifier parsed from a text, under the dialect that the text is read under.
   - `Sql::relation`: the relation that a table reference parsed from a text names, under its dialect and its defaults.
   - `Sql::one_name`: whether two identifiers parsed from a text are one name.
@@ -544,6 +543,7 @@ have. A reject scenario names an answer that must not be given.
   - `Dialect::strategy`: the rule by which the dialect normalizes a name for comparison.
   - `Dialect::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
+  - `Dialect::after_use`: the defaults after a `USE`.
   - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.
   - `Dialect::batches`: whether a script holds batches, and statements that need no `;` between them.
   - `Dialect::pivots`: whether the columns of a pivot and of an unpivot are told.

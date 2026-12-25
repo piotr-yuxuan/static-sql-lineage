@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 
-use polyglot_sql::expressions::Expression;
+use polyglot_sql::expressions::{Expression, UseKind};
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, get_normalization_strategy};
 use polyglot_sql::scope::{Scope, build_scope_for_dialect};
 use polyglot_sql::{DialectType, Token};
 use serde::Serialize;
 
 use crate::engine::workaround;
+use crate::relation::Name;
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.
@@ -103,6 +104,31 @@ impl Dialect {
     /// The schema of a database given without one.
     pub fn default_schema(self) -> &'static str {
         self.rules().schema
+    }
+
+    /// The defaults, the names that complete a name of one part, outermost first, after a `USE` of
+    /// `kind` that names `parts`, each spelled as SQL text, `defaults` before it: a schema alone
+    /// keeps the database; a database takes its schema, or the dialect's usual one. In Databricks, a
+    /// `USE` of no kind or of a database is one of a schema, and one of a catalog is one of a
+    /// database. None for a `USE` of anything else, such as a role, or of a name that does not read.
+    pub fn after_use(self, defaults: &[Name], kind: Option<UseKind>, parts: &[String]) -> Option<Vec<Name>> {
+        let kind = match (self, kind) {
+            (Dialect::Databricks, None | Some(UseKind::Database)) => Some(UseKind::Schema),
+            (Dialect::Databricks, Some(UseKind::Catalog)) => Some(UseKind::Database),
+            (_, kind) => kind,
+        };
+        let name = |text: &str| Name::read(text, self).ok();
+        match (kind, parts) {
+            (Some(UseKind::Schema), [schema]) => {
+                let database = &defaults[..defaults.len().saturating_sub(1)];
+                Some([database, &[name(schema)?]].concat())
+            }
+            (None | Some(UseKind::Database | UseKind::Schema), [database, schema @ ..]) if schema.len() < 2 => {
+                let schema = schema.first().map_or(self.default_schema(), String::as_str);
+                Some(vec![name(database)?, name(schema)?])
+            }
+            _ => None,
+        }
     }
 
     /// The rule by which a name is normalized: polyglot-sql's rule for the dialect, but

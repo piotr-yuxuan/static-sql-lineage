@@ -19,7 +19,7 @@ use crate::dialect::Dialect;
 use crate::format::{Format, Printed};
 use crate::graph::Graph;
 use crate::lineage::{Lineage, Start};
-use crate::relation::{Defaults, RelationName};
+use crate::relation::{Defaults, Name, RelationName};
 use crate::script::{Finding, Position, Script, Scripted};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
@@ -183,7 +183,7 @@ impl Verb {
 pub struct Command {
     verb: Verb,
     dialect: Dialect,
-    defaults: Defaults,
+    defaults: Vec<Name>,
     format: Format,
 }
 
@@ -199,8 +199,7 @@ impl Command {
         if matches!(verb, Verb::Outline(_)) && !matches!(format, Format::Text | Format::Json) {
             return Err("outline prints text or json".to_string());
         }
-        let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect);
-        defaults.read(dialect)?;
+        let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect).read(dialect)?;
         Ok(Command { verb, dialect, defaults, format })
     }
 

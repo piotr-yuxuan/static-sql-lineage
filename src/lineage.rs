@@ -13,7 +13,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::format::{Drawing, Printed};
 use crate::graph::Graph;
-use crate::relation::{Defaults, Name, RelationName};
+use crate::relation::{Name, RelationName};
 use crate::script::{Finding, Scripted, Skipped};
 use crate::shared::search::Search;
 use crate::shared::text::{listing, spelled, unrepeated};
@@ -276,8 +276,8 @@ impl<'w> Start<'w> {
     /// The start that `argument` names under `dialect`: after the last `/` whose part
     /// before it is the id of one of `writes`, `<step>.<column>`; else
     /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
-    /// not: neither, or defaults that do not read.
-    pub fn read(argument: &str, writes: &'w [Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Self, String> {
+    /// not: neither.
+    pub fn read(argument: &str, writes: &'w [Scripted], dialect: Dialect, defaults: &[Name]) -> Result<Self, String> {
         let unnamed = || format!("{argument:?} is not <relation>.<column>");
         // The relation or the step is read before the column, so that it is refused first.
         if let Some((write, named)) = Start::write(argument, writes) {
@@ -285,7 +285,7 @@ impl<'w> Start<'w> {
             return Ok(Start::Step(write, Name::read(&step, dialect)?, Name::read(&column, dialect)?));
         }
         let (relation, column) = Start::parts(argument, dialect).ok_or_else(unnamed)?;
-        let relation = RelationName::read(&relation, dialect, &defaults.read(dialect)?)?;
+        let relation = RelationName::read(&relation, dialect, defaults)?;
         Ok(Start::Column(End { relation, column: Name::read(&column, dialect)? }))
     }
 
