@@ -334,7 +334,8 @@ code, a defect of the definition, an aspiration or an intended gap.
   entry gives no edge, since no route reaches the target, and the Answer entry's gap is
   for "a clause whose reach the analysis cannot place": the tool attributes the reach of
   a use only in a CTE that the outermost query reads (row
-  `a_clause_in_an_unread_cte_is_a_gap`). Class: an aspiration.
+  `a_clause_in_an_unread_cte_is_a_gap`). One in a CTE of a subquery's own `WITH` gives the
+  `rows` edges of a use in that subquery, read or not. Class: an aspiration.
 - A select list with an item that starts with `*`, or has one third or last, as `t.*`,
   `* exclude (...)` or `-a * b`, gives none of its output columns where its expression
   starts and ends, where the Write entry's location part places each: a `*`'s columns
@@ -394,8 +395,8 @@ code, a defect of the definition, an aspiration or an intended gap.
   and lists no `ORDER BY` clause, where the Answer entry gives `rows` from an `ORDER BY`
   under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
   `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on
-  a `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the
-  code.
+  a `SELECT` or a set operation alone, not on the parentheses, as in `(select a from s
+  order by c) limit 3` either. Class: a defect of the code.
 - A set operation in parentheses that is the first branch of another inside an expression, and
   whose own first branch keeps its parentheses, as `k in (((select k from s limit 1) union
   select k from u) except select k from w)`, is refused `unparsed`, where the Write entry reads

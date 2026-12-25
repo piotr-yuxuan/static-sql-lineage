@@ -74,7 +74,11 @@ cases! {
     order_by_under_a_limit_in_a_step_decides_rows: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["x", "b"])];
         let limited = "select a from s order by b limit 3";
-        for sql in [format!("with c as ({limited}) select a from c"), format!("select d.a from ({limited}) as d")] {
+        for sql in [
+            format!("with c as ({limited}) select a from c"),
+            format!("with c as (({limited})) select a from c"),
+            format!("select d.a from ({limited}) as d"),
+        ] {
             traces(catalog, &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
         }
         let set = "with c as (select a, b from s union all select x, b from u order by b limit 3) select a from c";
@@ -89,8 +93,18 @@ cases! {
         "with c as (select a from s order by b), d as (select a from c) select a from d limit 3",
         "select d.a from (select a from s order by b) as d limit 3",
         "select d.a from ((select a from s order by b) union all select a from s) as d limit 3",
+        "with c as (select a from s order by b) select d.a from ((select a from c)) as d limit 3",
+        "with c as (select a from s order by b) select a from s union all (select a from c limit 3)",
+        "with c as (select a from s order by b) select a from s where a in (values ((select a from c limit 1)))",
     ] {
         traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
+    };
+    // In a branch in parentheses the column is not resolved, and that is told (docs/differences.md).
+    order_by_under_a_limit_in_a_parenthesized_branch_is_a_gap: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
+        let limited = format!("(select a from s order by b {limit})");
+        for sql in [format!("{limited} union all select a from s"), format!("select a from s union all {limited}")] {
+            traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "gap unresolved_reference - a"]);
+        }
     };
     // One that no limited query reads decides no more than the order, wherever else a limit is, and
     // a subquery's clause reads no order.

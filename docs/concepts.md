@@ -291,8 +291,9 @@ tests, which are its home (`decisions.md`, R7).
   - `Reach::reads_all`: whether the rows of a scope are those of every output column.
   - `Reach::with_outputs`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
-  - `Reach::readers`: the scopes that read the rows of another in the order in which it gives them.
-  - `Reach::limited_onwards`: whether a query under a limit reads a scope's rows in their order, directly or through others.
+  - `Reach::reads`: whether a scope reads the rows of another in the order in which it gives them.
+  - `Reach::readers`: the scopes that read a scope's rows in their order, directly or through others.
+  - `Reach::limited_onwards`: whether a query under a limit may read a scope's rows in their order.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
@@ -524,6 +525,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Scoped::step_kind`: the kind of the step that a scope is, none for one that is no step.
   - `Scoped::first_name`: the offset of the first name that a scope's query writes.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
+  - `parenthesized`: a query, then the one that it holds in parentheses, and so on.
   - `alias_of`: the identifier of a derived table's alias, a step's, told from an equal twin's by their order.
   - `first_name`: the offset of the first name that a query writes in its own scope.
   - `in_scope`: the nodes of an expression in its own scope.

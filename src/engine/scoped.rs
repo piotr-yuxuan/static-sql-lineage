@@ -8,7 +8,7 @@ use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use crate::engine::naming::query_of;
+use crate::engine::naming::{parenthesized, query_of};
 use crate::engine::sql::Sql;
 use crate::shared::name::Name;
 
@@ -132,11 +132,9 @@ impl<'a> Scoped<'a> {
     /// [`first_name`] finds it.
     pub fn first_name(&self) -> Option<usize> {
         let first = std::iter::successors(Some(self.scope), |scope| scope.union_scopes.first()).last()?;
-        let held = |query: &&'a Expression| match query {
-            Expression::Subquery(subquery) => Some(&subquery.this),
-            _ => None,
-        };
-        first_name(std::iter::successors(Some(query_of(first)), held).last()?)
+        // A derived table in two pairs of parentheses, a `Paren`, has no place (docs/differences.md).
+        let paired = |query: &&Expression| !matches!(query, Expression::Paren(_));
+        first_name(parenthesized(query_of(first)).take_while(paired).last()?)
     }
 
     /// Every scope of `root`, the engine's scopes of a query parsed from `sql`; without a text,

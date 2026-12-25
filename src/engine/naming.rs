@@ -298,6 +298,15 @@ pub fn query_of(scope: &Scope) -> &Expression {
     }
 }
 
+/// `query`, then the one that it holds in parentheses, and so on to the one that is in none.
+pub fn parenthesized(query: &Expression) -> impl Iterator<Item = &Expression> {
+    std::iter::successors(Some(query), |query| match query {
+        Expression::Subquery(held) => Some(&held.this),
+        Expression::Paren(held) => Some(&held.this),
+        _ => None,
+    })
+}
+
 /// Whether `join` merges keys, by its `USING` or as `NATURAL`.
 pub fn merges_keys(join: &Join) -> bool {
     !join.using.is_empty() || natural(join)
