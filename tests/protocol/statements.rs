@@ -69,9 +69,12 @@ cases! {
         for operation in ["intersect", "except"] {
             expect("snowflake", &format!("select k from s {operation} ({later})"), &filters);
         }
-        // After an `INSERT`'s target with its columns, and after a list of CTEs.
-        for before in ["insert into t (k)", "with c as (select 1 as one)"] {
-            expect("postgresql", &format!("{before} ({first}) union all ({later})"), &edges);
+        // After a list of CTEs, and after an `INSERT`'s first branch without parentheses.
+        for sql in [
+            format!("with c as (select 1 as one) ({first}) union all ({later})"),
+            format!("insert into t (k) {first} union all ({later})"),
+        ] {
+            expect("postgresql", &sql, &edges);
         }
         // T-SQL's `WITH` of a table's hint opens no CTE.
         let hinted = "select k from s where x > 0 union all (select k from u with (nolock) where z > 0)";

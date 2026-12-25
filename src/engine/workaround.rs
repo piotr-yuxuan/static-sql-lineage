@@ -35,7 +35,7 @@ const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "
 /// The words before a query in parentheses, as [`joined`] gives them, after which polyglot-sql ends
 /// that query with them, or after which it is a branch or a statement's whole query: those of a set
 /// operation, the first four, as [`SETS`] gives them, then the others.
-const READ: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "", ")", "AS", "FROM", "IN", "EXISTS"];
+const READ: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "", "AS", "FROM", "IN", "EXISTS"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -97,9 +97,10 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
 }
 
 /// The word before the query in parentheses at `open`, but those that may follow a set operation's,
-/// as in `UNION ALL BY NAME`; `""` where it begins the text or the parentheses that hold it.
+/// as in `UNION ALL BY NAME`, and other parentheses, as the last CTE's; `""` where it begins the text
+/// or the parentheses that hold it.
 fn joined(words: &Words, open: usize) -> &str {
-    words.preceding(open).find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word)).unwrap_or("")
+    words.preceding(open).find(|word| !["ALL", "DISTINCT", "BY", "NAME", "(", ")"].contains(word)).unwrap_or("")
 }
 
 /// The token before which the branches that [`unparenthesized`] reads open: the end of the text; or,

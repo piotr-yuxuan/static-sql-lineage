@@ -407,10 +407,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   defect of the code.
 - A branch of a set operation in parentheses that filters by a column, in a statement that
   holds a subquery elsewhere than after `FROM`, `IN` or `EXISTS`, as `select a from s union
-  all (select a from u where b > (select max(c) from w))`, gives no `rows` edge from `u.b`,
-  and an `unresolved_reference` gap in its place, where the Answer entry gives the edge, but
-  in the first branch of a view's query: without the parentheses, polyglot-sql could lose
-  the branch after it (rows `filter_of_a_later_branch_in_parentheses` and
+  all (select a from u where b > (select max(c) from w))`, or that is an `INSERT` whose
+  first branch is in parentheses too, gives no `rows` edge from `u.b`, and an
+  `unresolved_reference` gap in its place, where the Answer entry gives the edge, but in the
+  first branch of a view's query: without the parentheses, polyglot-sql could lose the
+  branch after it (rows `filter_of_a_later_branch_in_parentheses` and
   `set_operation_after_a_subquery` of `tests/engine.rs`). Class: a defect of the code.
 - A branch of a set operation in two pairs of parentheses, as `select a from s union all
   ((select a from u where b > 0))`, gives no `rows` edge from `u.b`, and an
