@@ -166,7 +166,7 @@ a step and a place are, and in which order writes are told.
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Unread::of`: why a statement is not read, by its reason and its detail.
   - `Unread::no_query`: the same, where a query is needed and the statement is of another kind.
-  - `Write::parsed`: the tree of a request's statement, its text as the engine reads it, and whether that text gives the engine another tree.
+  - `Write::parsed`: the tree of a request's statement, its text as the engine reads it, and the other text, if any, from which the engine reads that tree.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
   - `Reading::of_view`: a view's statement read into its one piece, its query.
   - `Reading::of_table`: a `CREATE TABLE ... AS` read into its one piece, its query.

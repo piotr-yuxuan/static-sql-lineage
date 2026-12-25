@@ -19,7 +19,7 @@ use polyglot_sql::{
 };
 
 use crate::answer::{Gap, GapReason, Holder, Key, Kind, filters};
-use crate::engine::grammar::{Grammar, branches};
+use crate::engine::grammar::{Grammar, branches, held};
 use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, projected_as, query_of, relations_of,
     source_columns, sources, tables_of_one_part,
@@ -46,8 +46,7 @@ const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "
 /// `star_listed`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on this
 /// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an `Annotated`,
 /// which those functions do not unwrap, since every text whose answer they give is blanked of
-/// comments first. The statement that `sp_executesql` runs keeps its comments, but is read for its
-/// relations and its steps' places only, and its answer reads it again through `Write::pieces`.
+/// comments first.
 /// Removing this function once a version of polyglot-sql passes both rows means having those
 /// functions unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
@@ -61,11 +60,13 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 }
 
 /// The characters of `text`, a statement, as polyglot-sql is given them under `dialect`, without what
-/// [`unparenthesized`] and [`without_grants_and_tags`] read as spaces, and their words, those of the
-/// grants and tags among them.
+/// [`uncommented`], [`unparenthesized`] and [`without_grants_and_tags`] read as spaces, and their
+/// words, those of the grants and tags among them.
 pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
     let (mut words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
-    while unparenthesized(&mut chars, &words) {
+    uncommented(&mut chars, &words.tokens);
+    let hint = |words: &Words| words.tokens.iter().any(|token| token.token_type == TokenType::Hint);
+    while hint(&words) || unparenthesized(&mut chars, &words) {
         words = Words::read(&String::from_iter(&chars), dialect);
     }
     without_grants_and_tags(&mut chars, &words, dialect);
@@ -109,31 +110,47 @@ fn branch(words: &Words, open: usize, close: usize) -> bool {
 }
 
 /// The tree under `dialect` of `text`, what [`given`] gives for a statement, whose words are `words`,
-/// as [`subqueried`] reads it; and whether polyglot-sql would read `text` itself otherwise. Each query
-/// that [`operands`] finds is read in two more pairs of parentheses, which change nothing of its
-/// meaning, each at the place of the one that it stands beside.
-pub fn parsed(text: &str, words: &Words, dialect: &dyn Grammar) -> Result<(Expression, bool), polyglot_sql::Error> {
-    if operands(words).next().is_none() {
-        return dialect.parse(text).map(subqueried);
-    }
-    // The words of `text` alone, which may hold no comment any more.
+/// as [`paired`] and [`subqueried`] have it read; and, for a query that polyglot-sql would read
+/// otherwise from `text`, the text from which it reads that tree: `text` with the pairs of the
+/// first, or, for the second, what it writes for the tree.
+pub fn parsed(
+    text: &str,
+    words: &Words,
+    dialect: &dyn Grammar,
+) -> Result<(Expression, Option<String>), polyglot_sql::Error> {
+    let (tokens, paired) = paired(text, words, dialect).unzip();
+    let read = tokens.map_or_else(|| dialect.parse(text), |tokens| dialect.parse_tokens(tokens, text));
+    let (tree, rewritten) = subqueried(read?);
+    let query = if rewritten { held(tree.clone()) } else { None };
+    let generated = query.map(|query| dialect.generated(&query));
+    Ok((tree, generated.transpose()?.or(paired)))
+}
+
+/// The tokens and the text under `dialect` of `text`, a statement whose words are `words`, those of
+/// its grants and tags among them, with each query that [`operands`] finds in two more pairs of
+/// parentheses, which change nothing of its meaning; none where it finds none. Each added token
+/// stands at the place of the one beside it, so that every place is that of `text`.
+fn paired(text: &str, words: &Words, dialect: &dyn Grammar) -> Option<(Vec<Token>, String)> {
+    operands(words).next()?;
     let words = Words::read(text, dialect);
-    let held: Vec<usize> = operands(&words).flatten().collect();
-    let thrice = |(at, token): (usize, &Token)| vec![token.clone(); if held.contains(&at) { 3 } else { 1 }];
-    let tokens = words.tokens.iter().enumerate().flat_map(thrice).collect();
-    Ok((subqueried(dialect.parse_tokens(tokens, text)?).0, true))
+    let places: Vec<usize> = operands(&words).flatten().map(|at| words.tokens[at].span.start).collect();
+    let times = |place| if places.contains(&place) { 3 } else { 1 };
+    let tokens = words.tokens.iter().flat_map(|token| std::iter::repeat_n(token.clone(), times(token.span.start)));
+    let chars = text.chars().enumerate().flat_map(|(at, char)| std::iter::repeat_n(char, times(at)));
+    Some((tokens.collect(), chars.collect()))
 }
 
 /// The `(` and the `)` of each query in parentheses of `words` that ends an expression or a join right
 /// before the words of a set operation, as in `where x = (select ...) union ...`: polyglot-sql takes
 /// the operation for that query's own, and the branch after it goes, in every dialect (row
 /// `set_operation_after_a_subquery`), unless three pairs of parentheses hold the query. It ends one
-/// after `FROM`, but that of `IS DISTINCT FROM`, `IN` or `EXISTS` with its `)`.
+/// after `FROM`, but that of `IS DISTINCT FROM`, `IN` or `EXISTS` with its `)`. DuckDB's query may
+/// begin with its `FROM`, as the operand of `TRIM (FROM ...)`, which is no query, does.
 fn operands(words: &Words) -> impl Iterator<Item = [usize; 2]> {
-    let query = |at: &usize| words.word(*at) == "(" && ["SELECT", "WITH"].contains(&words.inside(*at));
+    let query = |at: &usize| words.word(*at) == "(" && ["SELECT", "WITH", "FROM"].contains(&words.inside(*at));
     (0..words.tokens.len()).filter(query).filter_map(|open| {
         let close = words.closing(open)?;
-        let ended = ["FROM", "IN", "EXISTS"].contains(&words.before(0, open));
+        let ended = ["FROM", "IN", "EXISTS", "TRIM"].contains(&words.before(0, open));
         let ended = ended && !words.follow(open.saturating_sub(2), &["DISTINCT", "FROM"]);
         let taken = HELD[..4].contains(&words.word(close + 1)) && !ended && !branch(words, open, close);
         taken.then_some([open, close])

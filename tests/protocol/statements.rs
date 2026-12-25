@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request, request_in, respond, trace_in, traces_in};
+use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace_in, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -114,6 +114,28 @@ cases! {
                 }
             }
         }
+    };
+    // Nor does a comment beside its parentheses, `/*+ ... */` too, nor a query that begins with its
+    // `FROM`, as DuckDB's may.
+    a_subquery_beside_a_comment_or_that_begins_with_from_hides_no_later_branch: {
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["z"]), ("w", &["k", "y"])];
+        let edges = ["s.k -> t.k copy", "u.z -> t.k rows", "w.k -> t.k copy"];
+        for query in ["(select max(z) from u) /*+ h */", "(/*+ h */ select max(z) from u)", "(select max(z) from u) -- h\n", "(from u select max(z))"] {
+            for before in ["", "create view t as "] {
+                let sql = format!("{before}select k from s where k = {query} union all select k from w");
+                assert_eq!(trace_in("duckdb", tables, &sql), edges, "{sql}");
+            }
+        }
+        let commented = "select k from s union all /*+ h */ (select k from w where y > 0)";
+        assert_eq!(trace_in("duckdb", tables, commented), ["s.k -> t.k copy", "w.k -> t.k copy", "w.y -> t.k rows"]);
+        // What `TRIM` takes from a column is no query.
+        let trimmed = "select trim(from k) as k from s union all select k from w";
+        assert_eq!(trace_in("duckdb", tables, trimmed), ["s.k -> t.k derive", "w.k -> t.k copy"]);
+    };
+    // A column is named as the query names it, whatever its conditions hold.
+    a_subquery_before_a_set_operation_respells_no_column: for condition in ["k = 1", "k = (select max(k) from s)"] {
+        let sql = format!("select k as \"A b\" from s where {condition} union all select k from s");
+        assert_eq!(answer_in("tsql", &[("s", &["k"])], &sql)["columns"], json!(["\"A b\""]), "{sql}");
     };
     // `IN`, a comparison and a select list take a query, a set operation whose first branch is in
     // parentheses with its own limit among them.
