@@ -107,13 +107,6 @@ pub struct Write {
     pub rank: usize,
 }
 
-/// The names of a write's output columns, or, when a `*` leaves them unknown, the
-/// relation that it reads, if any.
-pub enum Outputs {
-    Named(Vec<Name>),
-    Unknown(Option<String>),
-}
-
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
 /// output columns map by position, or none where its query names them; whether it reads
 /// the target's own row, whose conditions then give no edge; and its tree in the
@@ -139,6 +132,26 @@ impl Piece {
             None => mapped.cloned().collect(),
         }
     }
+
+    /// The text and the tree by which its statement, `statement`, gives this piece, whose query is
+    /// `query`: the piece's own where the statement is that query.
+    pub fn written<'a>(&'a self, statement: &'a str, query: &'a Expression) -> (&'a str, &'a Expression) {
+        self.tree.as_ref().map_or((&self.text, query), |tree| (statement, tree))
+    }
+
+    /// The steps of this piece, whose query, parsed from `sql`, has the scopes `all`: read from its
+    /// tree in `statement`, the text of its statement, whose scopes are the query's path for path,
+    /// else from its own scopes, as [`Step::of_scopes`] gives them.
+    pub fn steps(&self, all: &[Scoped], sql: &Sql, statement: &str) -> Vec<Step> {
+        match &self.tree {
+            // A piece without a step has no scope but its root: its statement is not scoped.
+            Some(tree) if all.len() > 1 => {
+                let statement = Sql::of(statement, sql.dialect, sql.defaults, sql.catalog);
+                Step::of_scopes(&Scoped::all(&sql.dialect.scope(tree), Some(&statement)), &statement)
+            }
+            _ => Step::of_scopes(all, sql),
+        }
+    }
 }
 
 /// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
@@ -153,9 +166,9 @@ pub struct Step {
     pub name: Option<Name>,
     pub place: Option<Place>,
     #[serde(skip)]
-    scope: ScopePath,
+    pub scope: ScopePath,
     #[serde(skip)]
-    columns: Vec<Option<Name>>,
+    pub columns: Vec<Option<Name>>,
 }
 
 impl Step {
@@ -331,12 +344,17 @@ impl Write {
     }
 
     /// The names of the output columns of `query`, parsed from `sql`, as [`named`] gives
-    /// them, or `columns` onto which they map by position; refused when they are not as
-    /// many as `columns`, or when one is unnamed, or two are named alike.
-    pub fn outputs(sql: &Sql, query: &Expression, columns: Option<&[Name]>) -> Result<Outputs, Unread> {
+    /// them, or `columns` onto which they map by position, or, where a `*` leaves them unknown, the
+    /// relation that it reads, if any; refused when they are not as many as `columns`, or when one
+    /// is unnamed, or two are named alike.
+    pub fn outputs(
+        sql: &Sql,
+        query: &Expression,
+        columns: Option<&[Name]>,
+    ) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
         let names = match named(query, &[], sql) {
             Ok(names) => names,
-            Err(relation) => return Ok(Outputs::Unknown(relation)),
+            Err(relation) => return Ok(Err(relation)),
         };
         let names = match columns {
             Some(columns) if columns.len() == names.len() => columns.iter().cloned().map(Some).collect(),
@@ -355,7 +373,7 @@ impl Write {
             let detail = format!("two output columns are named {name}");
             return Err(Unread::of(UnreadReason::DuplicateColumn, detail));
         }
-        Ok(Outputs::Named(names))
+        Ok(Ok(names))
     }
 
     /// Of `listed`, the list of the columns of this write's target, those that a `*` of its query,

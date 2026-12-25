@@ -11,7 +11,7 @@ use crate::answer::{Gap, GapReason};
 use crate::engine::known::Known;
 use crate::engine::scoped::ClauseUse;
 use crate::shared::end::End;
-use crate::shared::name::{Name, RelationName};
+use crate::shared::name::Name;
 use crate::shared::text::spelled;
 use crate::write::{Reach, Reaching, Routes};
 
@@ -100,14 +100,12 @@ impl Edge {
     /// The edge that `found`, a reference that `reach` gives, makes to `child`, the end of the
     /// output column that it reaches, from the end that [`Reach::end_of`] gives, of the kind
     /// with which `reach` says that it does, its paths not known yet. None where it makes none, as
-    /// where `own`, a target whose own row the query reads (Q4), decides rows; or the gap that it
-    /// leaves.
+    /// where a target whose own row the query reads (Q4) decides rows; or the gap that it leaves.
     pub fn of_reaching(
         found: &Reaching,
         reach: &Reach,
         child: &End,
         catalog: &dyn Known,
-        own: Option<&RelationName>,
         folded: &[(End, Name)],
     ) -> Result<Option<Edge>, Gap> {
         let gap = |reason, detail| Gap::of(reason, Some(child.column.to_string()), detail);
@@ -117,7 +115,7 @@ impl Edge {
         let unsaid = "the engine's lineage does not say how its values reach it";
         let kind = kind.ok_or_else(|| gap(GapReason::UnattributedUse, unsaid.to_string()))?;
         let source = found.reference.source_name.as_deref().unwrap_or_default();
-        let itself = kind == Kind::Rows && own.is_some_and(|own| own.reported_as(source));
+        let itself = kind == Kind::Rows && reach.query.own.is_some_and(|own| own.reported_as(source));
         Ok((!itself).then(|| Edge { parent, child: child.clone(), kind, paths: None }))
     }
 
@@ -131,13 +129,12 @@ impl Edge {
         reach: &Reach,
         children: &[End],
         catalog: &dyn Known,
-        own: Option<&RelationName>,
         folded: &[(End, Name)],
     ) -> (Vec<Edge>, Vec<Gap>, Vec<(ClauseUse<'a>, Edge)>) {
         let (routes, (found, mut gaps)) = (Routes::of(reach, catalog), reach.references(analysis));
         let (mut edges, mut uses) = (Vec::new(), Vec::new());
         for found in found {
-            match Edge::of_reaching(&found, reach, &children[found.index], catalog, own, folded) {
+            match Edge::of_reaching(&found, reach, &children[found.index], catalog, folded) {
                 Ok(Some(edge)) => {
                     let paths = routes.paths(found.index, &edge.parent, found.used.as_ref());
                     uses.extend(found.used.zip(Some(edge.clone())));

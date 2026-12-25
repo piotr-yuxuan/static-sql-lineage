@@ -11,7 +11,8 @@ use crate::engine::known::Known;
 use crate::engine::naming::{query_of, reported};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, first_name, same};
 use crate::shared::end::End;
-use crate::write::{Reach, Step, filters};
+use crate::shared::name::Name;
+use crate::write::{Reach, filters};
 
 /// The most reads that one search of routes follows, and the most paths that one reference
 /// gives: past either, the reference's paths are unknown.
@@ -48,20 +49,20 @@ impl Read {
 /// outermost query's first, none where they are not prepared; its steps; and, for each scope, the
 /// index of the step that it is, if any.
 pub struct Routes<'r> {
-    reach: &'r Reach,
+    reach: &'r Reach<'r>,
     catalog: &'r dyn Known,
     scopes: Vec<Scoped<'r>>,
-    steps: &'r [Step],
+    steps: &'r [(&'r ScopePath, &'r [Option<Name>])],
     step_of: Vec<Option<usize>>,
 }
 
 impl<'r> Routes<'r> {
     /// The routes of the query whose reach is `reach`, against `catalog`.
-    pub fn of(reach: &'r Reach, catalog: &'r dyn Known) -> Routes<'r> {
+    pub fn of(reach: &'r Reach<'r>, catalog: &'r dyn Known) -> Routes<'r> {
         // The prepared query's text is not kept: its scopes are known by their paths alone.
         let scopes = reach.scoped.as_ref().map_or_else(Vec::new, |root| Scoped::all(root, None));
-        let steps = reach.steps.as_deref().unwrap_or_default();
-        let step_of = scopes.iter().map(|scoped| steps.iter().position(|step| step.scope == scoped.path)).collect();
+        let steps = reach.query.steps.as_deref().unwrap_or_default();
+        let step_of = scopes.iter().map(|scoped| steps.iter().position(|(path, _)| **path == scoped.path)).collect();
         Routes { reach, catalog, scopes, steps, step_of }
     }
 
@@ -74,7 +75,7 @@ impl<'r> Routes<'r> {
     /// [`ROUTES`] reads, or the reference gives more than [`ROUTES`] paths.
     pub fn paths(&self, index: usize, parent: &End, used: Option<&ClauseUse>) -> Paths {
         if self.scopes.is_empty() {
-            return self.reach.steps.as_ref()?.is_empty().then(Vec::new);
+            return self.reach.query.steps.as_ref()?.is_empty().then(Vec::new);
         }
         let (starts, onwards) = self.sides(Read::Scope(0, self.reach.order[index]), parent, used)?;
         let down = self.down(starts, parent)?;
@@ -156,7 +157,7 @@ impl<'r> Routes<'r> {
 
     /// The hop of `kind` at `column` of the step at `step`, by its position, or at the step's rows.
     fn hop(&self, step: usize, column: Option<usize>, kind: Kind) -> Hop {
-        let column = column.and_then(|at| self.steps[step].columns.get(at).cloned().flatten());
+        let column = column.and_then(|at| self.steps[step].1.get(at).cloned().flatten());
         Hop { step, column, kind }
     }
 
@@ -258,7 +259,7 @@ impl<'r> Routes<'r> {
     /// scope is a step, by the names of the step's columns.
     fn column(&self, body: &Expression, name: &str) -> Option<Read> {
         let scope = self.scopes.iter().position(|scoped| same(&scoped.scope.expression, body))?;
-        let mut columns = self.steps[self.step_of[scope]?].columns.iter();
+        let mut columns = self.steps[self.step_of[scope]?].1.iter();
         let at = columns.position(|known| known.as_ref().is_some_and(|known| known.reported_as(name)))?;
         Some(Read::Scope(scope, at))
     }

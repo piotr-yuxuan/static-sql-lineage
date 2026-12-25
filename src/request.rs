@@ -7,7 +7,6 @@ use std::io::Read;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::answer::Answer;
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::grammar::Grammar;
@@ -16,6 +15,7 @@ use crate::engine::words::Words;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
+use crate::syncs::write_is_answered::Answered;
 use crate::write::{Mode, Unread, UnreadReason, Write};
 
 /// The number of the request's and the response's format.
@@ -72,7 +72,7 @@ impl Asked {
         mut catalog: Catalog,
         dialect: &dyn Grammar,
         defaults: &[Name],
-    ) -> Vec<Answer> {
+    ) -> Vec<Answered> {
         let mut read = in_parallel(asked, |(asked, target)| asked.read(target, dialect, defaults));
         for (rank, (read, (_, target))) in read.iter_mut().zip(asked).enumerate() {
             match read {
@@ -84,7 +84,7 @@ impl Asked {
         let mut answered = catalog.answers(&read.iter().flatten().collect::<Vec<_>>(), dialect, true).into_iter();
         let answers = read.into_iter().zip(asked).map(|(read, (asked, _))| match read {
             Ok(_) => answered.next().expect("an answer to each write that is read"),
-            Err((unread, _)) => Answer::unread(asked.id.clone(), unread.into()),
+            Err((unread, _)) => Answered::unread(asked.id.clone(), unread),
         });
         answers.collect()
     }
@@ -107,7 +107,7 @@ pub struct Request {
 #[derive(Serialize)]
 pub struct Response {
     protocol: Protocol,
-    answers: Vec<Answer>,
+    answers: Vec<Answered>,
 }
 
 impl Request {

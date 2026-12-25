@@ -5,13 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
-use crate::answer::Answer;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::graph::Graph;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{repeated, unrepeated};
+use crate::syncs::write_is_answered::Answered;
 use crate::write::{Mode, Write};
 
 /// The request's form of a relation of its catalog: its name and its columns.
@@ -95,9 +95,10 @@ impl Catalog {
     /// they are given, each by its index among `writes` and `answers`: their output columns, in
     /// place of the lists, unless one of these writes, or one that does not parse, cannot tell
     /// them, or is not answered yet.
-    pub fn define(&mut self, defining: &[usize], writes: &[&Write], answers: &[Option<Answer>]) {
+    pub fn define(&mut self, defining: &[usize], writes: &[&Write], answers: &[Option<Answered>]) {
         let relation = &writes[defining[defining.len() - 1]].target;
-        let columns = defining.iter().map(|&at| answers[at].as_ref()?.columns.as_ref()).collect::<Option<Vec<_>>>();
+        let columns =
+            defining.iter().map(|&at| answers[at].as_ref()?.answer.columns.as_ref()).collect::<Option<Vec<_>>>();
         if let Some(columns) = columns.filter(|_| !self.untold.contains(relation)) {
             // Removed first, so that its name becomes the last write's.
             self.relations.remove(relation);
@@ -113,18 +114,18 @@ impl Catalog {
     }
 
     /// The answers to `writes`, given together, in their order, each `full` or not, as
-    /// [`Answer::of`] says. They are answered in migration order, each against the catalog that
+    /// [`Answered::of`] says. They are answered in migration order, each against the catalog that
     /// the lists and the writes before it make, a relation being defined once all its replace
     /// writes are answered. Each of [`Graph::waves`] is answered in parallel, then the relations
     /// that it defines are recorded.
-    pub fn answers(&mut self, writes: &[&Write], dialect: &dyn Grammar, full: bool) -> Vec<Answer> {
+    pub fn answers(&mut self, writes: &[&Write], dialect: &dyn Grammar, full: bool) -> Vec<Answered> {
         let replacing = Graph::replacing(writes);
-        let mut answers: Vec<Option<Answer>> = Vec::new();
+        let mut answers: Vec<Option<Answered>> = Vec::new();
         answers.resize_with(writes.len(), Default::default);
         for wave in Graph::waves(&Graph::dependencies(writes)) {
             let answered = in_parallel(&wave, |&at| {
                 let write = writes[at];
-                Answer::logged(&write.id, Some(write.mode), || Answer::of(write, self, dialect, full))
+                Answered::logged(&write.id, Some(write.mode), || Answered::of(write, self, dialect, full))
             });
             wave.iter().zip(answered).for_each(|(&at, answer)| answers[at] = Some(answer));
             for &at in wave.iter().filter(|&&at| writes[at].mode == Mode::Replace) {

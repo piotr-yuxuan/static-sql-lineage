@@ -15,6 +15,7 @@ mod lineage;
 mod request;
 mod script;
 mod shared;
+mod syncs;
 mod write;
 
 use std::process::ExitCode;

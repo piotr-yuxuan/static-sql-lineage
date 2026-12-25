@@ -7,9 +7,8 @@ use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis, ReferenceConfidence};
 
-use crate::answer::{Gap, GapReason};
+use crate::answer::{Gap, GapReason, Query};
 use crate::edge::Kind;
-use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_and_left, joined, merges_keys, of_one_part, query_of};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped};
@@ -17,7 +16,6 @@ use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::write::{Step, Write};
 
 /// Where a subquery sits in the `SELECT` that holds it: in a clause, whose uses have the
 /// context it gives; in the select list of the outermost query or of one of its
@@ -46,18 +44,16 @@ pub struct Key {
     pub right: Option<RelationName>,
 }
 
-/// One reading of the query of a piece of a write, from the engine's scopes, built once:
-/// the relations that it reads; whether a `SELECT` of it is under a limit; the paths of the
-/// scopes whose `ORDER BY` is known to decide which rows they keep, as [`Reach::by_order`]
-/// gives them; whether it holds an `INTERSECT` or an `EXCEPT`;
-/// which CTEs of its outermost `WITH` that query reads, directly or through others of that
-/// `WITH`; the holders of its subqueries; the keys that its joins merge, if their sides are
-/// told; its steps, in the order of their places; and, once
-/// [`Reach::with_outputs`] gives them, the indices of its output columns, the engine's
-/// lineage of each, where the write needs it, and the scopes of the query prepared for
-/// paths, where its answer gives them.
-pub struct Reach {
-    pub relations: Vec<RelationName>,
+/// One reading of a query, from the engine's scopes, built once: whether a `SELECT` of it is under
+/// a limit; the paths of the scopes whose `ORDER BY` is known to decide which rows they keep, as
+/// [`Reach::by_order`] gives them; whether it holds an `INTERSECT` or an `EXCEPT`; which CTEs of
+/// its outermost `WITH` that query reads, directly or through others of that `WITH`; the holders of
+/// its subqueries; the keys that its joins merge, if their sides are told; and, once
+/// [`Reach::with_outputs`] gives them, the indices of its output columns, the engine's lineage of
+/// each, where the write needs it, and the scopes of the query prepared for paths, where its answer
+/// gives them.
+pub struct Reach<'q> {
+    pub query: &'q Query<'q>,
     limited: bool,
     ordered: Vec<ScopePath>,
     filtering: bool,
@@ -65,9 +61,8 @@ pub struct Reach {
     pub order: Vec<usize>,
     holders: Vec<(ScopePath, Option<Holder>)>,
     keys: Option<Vec<Key>>,
-    pub steps: Option<Vec<Step>>,
     engine_lineage: Vec<Option<LineageNode>>,
-    pub(super) scoped: Option<Scope>,
+    pub scoped: Option<Scope>,
 }
 
 /// A reference of the engine to a column that a query reads, and the index of an output column that
@@ -80,38 +75,24 @@ pub struct Reaching<'a> {
     pub used: Option<ClauseUse<'a>>,
 }
 
-impl Reach {
-    /// The reach of the clauses of `query`, parsed from `sql`, a piece's, before its output
-    /// columns are known: its relations, as [`Write::relations`] finds them, the holders of
-    /// its subqueries, as [`Reach::holders`] finds them, and the keys that its joins merge
-    /// against the catalog, as [`Reach::keys`] finds them, all three from the one reading of
-    /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
-    /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
-    /// path for path, else from its own scopes, as [`Step::of_scopes`] gives them; none where the
-    /// answer is not `full`.
-    pub fn of(sql: &Sql, query: &Expression, tree: Option<(&str, &Expression)>, full: bool) -> Reach {
-        let root = sql.dialect.scope(query);
-        let all = Scoped::all(&root, Some(sql));
-        let steps = full.then(|| match tree {
-            // A piece without a step has no scope but its root: its statement is not scoped.
-            Some((text, tree)) if all.len() > 1 => {
-                let statement = Sql::of(text, sql.dialect, sql.defaults, sql.catalog);
-                Step::of_scopes(&Scoped::all(&sql.dialect.scope(tree), Some(&statement)), &statement)
-            }
-            _ => Step::of_scopes(&all, sql),
-        });
-        let relations = Write::relations(&all, sql, query);
+impl<'q> Reach<'q> {
+    /// The reach of the clauses of `query`, before the places of its output columns are known: the
+    /// holders of its subqueries, as [`Reach::holders`] finds them, and the keys that its joins
+    /// merge against the catalog, as [`Reach::keys`] finds them. A CTE is matched by its name under
+    /// the dialect.
+    pub fn of(query: &'q Query<'q>) -> Reach<'q> {
+        let (sql, tree, all) = (query.sql, query.tree, query.scopes);
         // The CTEs of the outermost `WITH`, in its order, which the engine's scopes number.
-        let ctes: Vec<&Cte> = ctes_and_left(query).0.iter().collect();
-        let holders = Reach::holders(&all, sql);
-        let keys = Reach::keys(&all, &ctes, sql);
-        let filtering = query.dfs().any(|node| matches!(node, Expression::Intersect(_) | Expression::Except(_)));
-        let read = Reach::ctes_read(query, &ctes, sql);
+        let ctes: Vec<&Cte> = ctes_and_left(tree).0.iter().collect();
+        let holders = Reach::holders(all, sql);
+        let keys = Reach::keys(all, &ctes, sql);
+        let filtering = tree.dfs().any(|node| matches!(node, Expression::Intersect(_) | Expression::Except(_)));
+        let read = Reach::ctes_read(tree, &ctes, sql);
         let selects = |node: &&Expression| matches!(node, Expression::Select(_));
-        let limited = Reach::limited(query) || query.dfs().filter(selects).any(Reach::limited);
-        let ordered = Reach::by_order(&all, Reach::limited(query));
+        let limited = Reach::limited(tree) || tree.dfs().filter(selects).any(Reach::limited);
+        let ordered = Reach::by_order(all, Reach::limited(tree));
         let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
-        Reach { relations, limited, ordered, filtering, read, order, holders, keys, steps, engine_lineage, scoped }
+        Reach { query, limited, ordered, filtering, read, order, holders, keys, engine_lineage, scoped }
     }
 
     /// Each subquery of the query whose scopes `all` lists, parsed from `sql`, that no
@@ -211,27 +192,21 @@ impl Reach {
 
     /// This reach with the indices of the output columns, whose projections `order` gives,
     /// and the engine's lineage of each against `schema`, as [`workaround::lineages`] reads
-    /// it from the text that the engine reads for `sql`, the piece's; none where the engine
+    /// it from the text that the engine reads for the query's; none where the engine
     /// gives none; where [`Reach::gated`] says so, and for no other. Where its steps are read, and
-    /// it has one: the scopes of the query that the engine reads, `query`, the piece's, where that
-    /// text is `sql`, prepared once, as [`Grammar::prepared`] does.
-    pub fn with_outputs(
-        mut self,
-        sql: &str,
-        query: &Expression,
-        order: &[usize],
-        schema: &ValidationSchema,
-        dialect: &dyn Grammar,
-    ) -> Reach {
+    /// it has one: the scopes of the query that the engine reads, the query itself where that
+    /// text is its own, prepared once, as [`Grammar::prepared`] does.
+    pub fn with_outputs(mut self, order: &[usize], schema: &ValidationSchema) -> Reach<'q> {
+        let (sql, dialect) = (self.query.sql.text, self.query.sql.dialect);
         self.order = order.to_vec();
-        let (gated, paths) = (self.gated(), self.steps.iter().flatten().next().is_some());
+        let (gated, paths) = (self.gated(), self.query.steps.iter().flatten().next().is_some());
         if !gated && !paths {
             return self;
         }
         let (text, polyglot) = (dialect.polyglot_text(sql), dialect.polyglot());
         let schema = dialect.mapped(schema);
         let read = (gated || text != sql).then(|| dialect.query(&text).ok().flatten()).flatten();
-        let prepared = if text == sql { Some(query) } else { read.as_ref() };
+        let prepared = if text == sql { Some(self.query.tree) } else { read.as_ref() };
         self.scoped = prepared.filter(|_| paths).and_then(|query| dialect.prepared(query, &schema));
         // The engine's lineage only where the rules take it.
         self.engine_lineage = workaround::lineages(read.as_ref(), order.iter().filter(|_| gated), &schema, polyglot);
@@ -332,7 +307,7 @@ impl Reach {
     /// gap says it; the engine's text when it names no such column, or several.
     pub fn end(&self, source: &str, column: &str, catalog: &dyn Known) -> Result<Option<End>, String> {
         let unresolved = || format!("{source}.{column}");
-        let mut read = self.relations.iter().filter(|relation| relation.reported_as(source));
+        let mut read = self.query.relations.iter().filter(|relation| relation.reported_as(source));
         let relation = read.next().ok_or_else(unresolved)?;
         if read.any(|other| other != relation) {
             return Err(unresolved());

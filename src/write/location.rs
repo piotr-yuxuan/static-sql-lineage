@@ -244,15 +244,16 @@ impl Location {
     /// The places of the first and the last character of the expression of each output column, as
     /// the select list of the outermost query's first clause gives them, where that clause is a
     /// `SELECT`, `tree` being the query's, as [`Location::expression`] reads each item. None where
-    /// it reads none of one, or the list has no item.
-    pub fn expressions(&self, tree: &Expression) -> Option<Vec<(Place, Place)>> {
+    /// it reads none of one, the list has no item, or not as many as `count`, the output columns.
+    pub fn expressions(&self, tree: &Expression, count: usize) -> Option<Vec<(Place, Place)>> {
         let select = self.outermost().filter(|outermost| outermost.keyword == "SELECT")?;
         let aliases =
             tree.dfs().filter_map(|node| if let Expression::Alias(alias) = node { alias.alias.span } else { None });
         let aliases: Vec<usize> = aliases.map(|span| span.start).collect();
         let listed = self.select_list(select);
         let items = listed.split(|&at| self.words.tokens[at].token_type == TokenType::Comma);
-        items.map(|item| self.expression(item, &aliases)).collect()
+        let places: Option<Vec<_>> = items.map(|item| self.expression(item, &aliases)).collect();
+        places.filter(|places| places.len() == count)
     }
 
     /// The places of the first and the last character of the expression of an item of a select

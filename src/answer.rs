@@ -9,78 +9,63 @@ use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{QueryAnalysis, ValidationError, ValidationSeverity};
 use serde::Serialize;
 
-use crate::catalog::Catalog;
-use crate::edge::{Edge, Hop};
-use crate::engine::grammar::Grammar;
+use crate::edge::Edge;
 use crate::engine::known::Known;
-use crate::engine::scoped::ClauseUse;
+use crate::engine::scoped::{ClauseUse, ScopePath, Scoped};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{listing, one_line, spelled};
-use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Step, Unread, Write};
+use crate::shared::text::{one_line, spelled};
+use crate::write::Reach;
 
-/// The answer to one write.
-#[derive(Default, Serialize)]
+/// The answer to one query that a write is read into, then to the whole write.
+#[derive(Default)]
 pub struct Answer {
-    /// The write's id.
-    pub write: String,
     /// The output columns, when they are all known and the write is not refused.
     pub columns: Option<Vec<Name>>,
-    /// Where each output column's expression starts and ends, in the order of the columns,
-    /// where the location part places each.
-    pub expressions: Option<Vec<(Place, Place)>>,
-    /// The steps of its query, in the order of their places; none when it is refused.
-    pub steps: Vec<Step>,
+    /// Whether the engine traced the query: where it did not, a gap or the refusal says why.
+    pub traced: bool,
     pub edges: Vec<Edge>,
-    /// The clauses that hold a use from which an edge comes, in the order of their places.
+    /// The clauses that hold a use from which an edge comes, in their order in the write.
     pub clauses: Vec<ClauseReads>,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
 }
 
-/// A clause that an answer lists: the clause of its write's location part, and the columns of
-/// relations that it reads, each the parent of an edge that one of its uses gives; not serialized,
-/// those edges.
-#[derive(Clone, Serialize)]
+/// A clause that an answer lists, by its index among those of its write; and the columns of
+/// relations that it reads, each the parent of an edge that one of its uses gives, with those
+/// edges.
 pub struct ClauseReads {
-    #[serde(flatten)]
-    pub clause: Clause,
+    pub clause: usize,
     pub reads: Vec<End>,
-    #[serde(skip)]
     edges: Vec<Edge>,
 }
 
-impl fmt::Display for Answer {
-    /// The answer, a line for each of its parts: its columns, `-` when they are unknown, none
-    /// listed when they are known and none; each step, its kind, its name and its place; each
-    /// edge, then each of its paths, a hop its step's name, or its kind and its place, its
-    /// column and its kind, or `via: unknown` where they are unknown; each gap; and its
-    /// refusal.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
-        let place = |step: &Step| spelled(&step.place);
-        let steps = self
-            .steps
-            .iter()
-            .map(|step| format!("step: {} {} {}", spelled(&step.kind), spelled(&step.name), place(step)));
-        let hop = |hop: &Hop| {
-            let step = &self.steps[hop.step];
-            let named =
-                step.name.as_ref().map_or_else(|| format!("{}@{}", spelled(&step.kind), place(step)), Name::to_string);
-            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
-        };
-        let edges = self.edges.iter().flat_map(|edge| {
-            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
-            let unknown = edge.paths.is_none().then_some("via: unknown".to_string());
-            std::iter::once(format!("edge: {edge}")).chain(paths).chain(unknown)
-        });
-        let gaps = self.gaps.iter().map(|gap| format!("gap: {gap}"));
-        let refusal = self.refusal.iter().map(|refusal| format!("refused: {refusal}"));
-        let lines = std::iter::once(columns).chain(steps).chain(edges).chain(gaps).chain(refusal);
-        formatter.write_str(&lines.collect::<Vec<_>>().join("\n"))
-    }
+/// What paths need of the steps of a query, in their order in the write: the path of each one's
+/// scope and the names of its columns; none where nobody asks for paths.
+pub type Steps<'q> = Option<Vec<(&'q ScopePath, &'q [Option<Name>])>>;
+
+/// A query whose columns are followed, with what is read of it in its write: its text, `sql`, and
+/// its tree there; the text and the tree that its statement gives it, its own where the statement
+/// is that query; its scopes; the relations that it reads; its steps; the
+/// names of its output columns, or the relation whose `*` leaves them unknown, if any, or why they
+/// make the write refused; whether they map by position onto those of the write's target,
+/// `target`; `own`, that target as the statement names it, where the query reads the target's own
+/// row, whose conditions give no edge; and the index of the clause of the write that holds a use,
+/// none where nobody asks for clauses.
+pub struct Query<'q> {
+    pub sql: &'q Sql<'q>,
+    pub tree: &'q Expression,
+    pub written: (&'q str, &'q Expression),
+    pub scopes: &'q [Scoped<'q>],
+    pub relations: Vec<RelationName>,
+    pub steps: Steps<'q>,
+    pub outputs: Result<Result<Vec<Name>, Option<String>>, Refusal>,
+    pub mapped: bool,
+    pub target: &'q RelationName,
+    pub own: Option<&'q RelationName>,
+    pub clause: &'q dyn Fn(&ClauseUse) -> Option<usize>,
 }
 
 /// A place where an edge may be missing, and why.
@@ -138,18 +123,11 @@ pub enum GapReason {
 }
 
 /// Why nothing of a write is traced.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Refusal {
     /// The reason, one word, as protocol 1 spells it.
     pub reason: String,
     pub detail: String,
-}
-
-impl From<Unread> for Refusal {
-    /// The refusal of a write whose statement is not read, for the same reason.
-    fn from(unread: Unread) -> Refusal {
-        Refusal { reason: spelled(&unread.reason), detail: unread.detail }
-    }
 }
 
 impl Refusal {
@@ -175,268 +153,178 @@ impl fmt::Display for Refusal {
 }
 
 impl Answer {
-    /// The answer to `write` against `catalog` as it stands just before it, `full` or not: only
-    /// then with its steps, the paths of its edges, its clauses and its expressions.
-    pub fn of(write: &Write, catalog: &Catalog, dialect: &dyn Grammar, full: bool) -> Answer {
-        let answer = Answer { write: write.id.clone(), ..Answer::default() };
-        let (found, pieces) = match write.pieces(catalog, dialect) {
-            Ok(read) => read,
-            Err(unread) => return answer.refused(unread.into()),
-        };
-        tracing::debug!(pieces = pieces.len(), "read");
-        let (target, location) = (&write.target, full.then(|| Location::of(&write.sql, dialect)));
-        let location = location.as_ref();
-        let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, location));
-        if write.mode == Mode::Replace {
-            let answer = answers.next().expect("a replace write is one piece");
-            return answer.by_list(write, &found, &pieces[0], catalog, dialect, location).told();
+    /// The answer to `query` against `catalog`: its output columns, its edges and its gaps, with
+    /// their paths and its clauses where it gives what they need; or why its write is refused.
+    pub fn of(query: &Query, catalog: &dyn Known) -> Result<Answer, Refusal> {
+        let (sql, tree, dialect) = (query.sql, query.tree, query.sql.dialect);
+        let lacked = workaround::keys_a_side_lacks(tree, sql);
+        let mut gaps: Vec<Gap> = Gap::unknown(&query.relations, catalog).chain(lacked).collect();
+        let schema = catalog.schema(&query.relations);
+        // But for the columns of a table function, which the engine does not know.
+        let checked = workaround::without_function_columns(dialect.checked(sql.text, &schema), tree, sql);
+        gaps.extend(workaround::unread_functions(query.written, dialect));
+        let (keys, natural) = (workaround::folded_keys(tree, sql), workaround::folded_natural(tree, sql));
+        let through = workaround::folded_through_pivots(tree, sql);
+        let folded = [workaround::folded(&checked, tree, sql), keys, natural, through].concat();
+        if let Some(refusal) = Refusal::invalid(&checked, tree) {
+            return Err(refusal);
         }
-        // A contribute write's columns are its target's that its pieces map onto, or, the
-        // target unknown, a gap for it and those that the statement names.
-        let known = catalog.get(target).map(|(_, columns)| columns);
-        let columns = Piece::target_columns(&pieces, known);
-        // A column that the pieces name and the target lacks is a gap.
-        let named = Piece::target_columns(&pieces, None);
-        let lacked = named.iter().filter(|column| !columns.contains(column)).map(|column| {
-            Gap::of(GapReason::UnresolvedReference, Some(column.to_string()), format!("{found} has no column {column}"))
-        });
-        let (ends, gaps) = (End::of_columns(target, &columns), Gap::unknown([&found], catalog).chain(lacked).collect());
-        let answer = Answer { columns: known.map(|_| columns), ..answer };
-        answer.merged(answers, &ends, gaps).told()
+        let outputs = match query.outputs.clone()? {
+            Ok(outputs) => outputs,
+            Err(relation) => {
+                gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
+                return Ok(Answer::default().ended(gaps));
+            }
+        };
+        let (analysis, order) = match Answer::analyzed(query, &schema, &outputs) {
+            Ok(analyzed) => analyzed,
+            Err(untraced) => {
+                gaps.extend(untraced);
+                return Ok(Answer { columns: Some(outputs), ..Answer::default() }.ended(gaps));
+            }
+        };
+        gaps.extend(workaround::wildcard_arguments(tree, &analysis, sql.text));
+        gaps.extend(workaround::dropped_through_pivots(&checked, tree, sql, &analysis, &order, &outputs));
+        let children = End::of_columns(query.target, &outputs);
+        let reach = Reach::of(query).with_outputs(&order, &schema);
+        let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, &folded);
+        gaps.extend(found);
+        let read =
+            |(used, edge)| Some(ClauseReads { clause: (query.clause)(&used)?, reads: Vec::new(), edges: vec![edge] });
+        let clauses = uses.into_iter().filter_map(read).collect();
+        Ok(Answer { columns: Some(outputs), traced: true, edges, clauses, ..Answer::default() }.ended(gaps))
+    }
+
+    /// The answer to a write that is refused: nothing of it is traced.
+    pub fn refused(refusal: Refusal) -> Answer {
+        Answer { refusal: Some(refusal), ..Answer::default() }
     }
 
     /// This answer to a whole write, its clauses without the edges that their uses give, many times
-    /// what they read: no other piece's answer is to be merged with it.
+    /// what they read: no other query's answer is to be merged with it.
     pub fn told(mut self) -> Answer {
         self.clauses.iter_mut().for_each(|listed| listed.edges = Vec::new());
         self
     }
 
-    /// This answer, to `piece`, the query of the replace write `write`, whose statement names its
-    /// target `found`; or, where a `*` leaves its output columns unknown, that with the edges that
-    /// the list of its target's columns in `catalog` tells. They are told of a query that reads
-    /// one relation alone, which nobody describes, and that gives the list, neither more nor less,
-    /// when that relation has the columns that [`Write::taken_by_star`] finds. The gaps stay, and
-    /// the output columns are still unknown.
-    pub fn by_list(
-        self,
-        write: &Write,
-        found: &RelationName,
-        piece: &Piece,
-        catalog: &Catalog,
-        dialect: &dyn Grammar,
-        location: Option<&Location>,
+    /// The relation from which a `*` takes the output columns that this answer, to a query that
+    /// reads `reads`, leaves unknown, where the list of the target's columns may tell them: the one
+    /// that the query reads alone, which `catalog` says that nobody describes; none for a query
+    /// whose columns are `mapped` by position.
+    pub fn starred<'a>(
+        &self,
+        mapped: bool,
+        reads: &'a [RelationName],
+        catalog: &dyn Known,
+    ) -> Option<&'a RelationName> {
+        match (&self.columns, &self.refusal, mapped, reads) {
+            (None, None, false, [relation]) => Some(relation).filter(|relation| catalog.named(relation).is_none()),
+            _ => None,
+        }
+    }
+
+    /// This answer, whose output columns a `*` leaves unknown, with the edges that `listed`, the
+    /// list of its target's columns, tells: those of `given`, the answer to the same query where
+    /// the relation that [`Answer::starred`] finds has the columns that the `*` takes, if it gives
+    /// the list, neither more nor less. The gaps stay, and the output columns are still unknown.
+    pub fn by_list(self, listed: &[Name], given: Answer) -> Answer {
+        if given.columns.as_deref() != Some(listed) {
+            return self;
+        }
+        Answer { columns: None, gaps: self.gaps, ..given }
+    }
+
+    /// The answer to a contribute write, whose target, `target`, its statement names `found`, from
+    /// the answers to its queries, each with the index among the write's steps of each of its own:
+    /// their edges to `columns`, those of the target that they write, one per pair of columns, of
+    /// the first kind, their clauses and their gaps, with one for the target that `catalog` does
+    /// not know, and for each column of `named`, those that the statement names, that it lacks. Its
+    /// output columns are unknown where the target is.
+    pub fn merged(
+        answers: Vec<(Answer, Vec<usize>)>,
+        (target, found): (&RelationName, &RelationName),
+        columns: Vec<Name>,
+        named: &[Name],
+        catalog: &dyn Known,
     ) -> Answer {
-        let unknown = (&self.columns, &self.refusal, &piece.columns, &write.reads[..]);
-        let (None, None, None, [relation]) = unknown else { return self };
-        let given = || {
-            let (_, listed) = catalog.get(&write.target).filter(|_| catalog.named(relation).is_none())?;
-            let all = Catalog::alone(relation, listed.to_vec())?;
-            let columns = write.taken_by_star(&piece.text, &all, listed, dialect)?;
-            let given = Answer::of_piece(write, found, piece, &Catalog::alone(relation, columns)?, dialect, location);
-            (given.columns.as_deref() == Some(listed)).then_some(given)
-        };
-        match given() {
-            Some(given) => Answer { columns: None, expressions: None, gaps: self.gaps, ..given },
-            None => self,
+        let lacked = named.iter().filter(|column| !columns.contains(column)).map(|column| {
+            Gap::of(GapReason::UnresolvedReference, Some(column.to_string()), format!("{found} has no column {column}"))
+        });
+        let mut gaps: Vec<Gap> = Gap::unknown([found], catalog).chain(lacked).collect();
+        let traced = answers.iter().all(|(answer, _)| answer.traced);
+        let (ends, mut edges, mut clauses) = (End::of_columns(target, &columns), Vec::new(), Vec::new());
+        for (mut answer, steps) in answers {
+            for hop in answer.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
+                hop.step = steps[hop.step];
+            }
+            edges.extend(answer.edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge)));
+            gaps.extend(answer.gaps);
+            clauses.extend(answer.clauses);
         }
+        let columns = catalog.get(target).map(|_| columns);
+        Answer { columns, traced, edges: Edge::ordered(edges), clauses, ..Answer::default() }.ended(gaps)
     }
 
-    /// This answer, a contribute write's, with the edges, the gaps, the steps and the clauses
-    /// of its pieces' `answers`, answered in turn, and its own `gaps`: each hop's step, one of its
-    /// piece's, mapped onto the merged steps, and the edges ordered by `ends`, those of the
-    /// target's columns, one per pair of columns, of the first kind; or the first refused
-    /// piece's answer, the pieces after it not answered.
-    pub fn merged(self, answers: impl Iterator<Item = Answer>, ends: &[End], mut gaps: Vec<Gap>) -> Answer {
-        let (mut pieces, mut clauses) = (Vec::new(), Vec::new());
-        for answer in answers {
-            if answer.refusal.is_some() {
-                return answer;
-            }
-            pieces.push(answer);
-        }
-        let steps = Step::merged(pieces.iter().flat_map(|piece| piece.steps.clone()).collect());
-        let mut edges = Vec::new();
-        for mut piece in pieces {
-            for hop in piece.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
-                hop.step =
-                    steps.iter().position(|step| *step == piece.steps[hop.step]).expect("a step of a piece is merged");
-            }
-            edges.extend(piece.edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge)));
-            gaps.extend(piece.gaps);
-            clauses.extend(piece.clauses);
-        }
-        Answer { steps, edges: Edge::ordered(edges), clauses, ..self }.ended(gaps)
-    }
-
-    /// The answer to `piece`, one of `write`'s, whose target the statement names `found`,
-    /// against `catalog`: its output columns, or its target's columns onto which they map, its
-    /// edges and its gaps, or its refusal; with its steps, its edges' paths, its clauses and its
-    /// expressions where `location` gives the write's location part.
-    pub fn of_piece(
-        write: &Write,
-        found: &RelationName,
-        piece: &Piece,
-        catalog: &Catalog,
-        dialect: &dyn Grammar,
-        location: Option<&Location>,
-    ) -> Answer {
-        let answer = Answer { write: write.id.clone(), ..Answer::default() };
-        let query = match Write::query(&piece.text, dialect) {
-            Ok(query) => query,
-            Err(unread) => return answer.refused(unread.into()),
-        };
-        let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
-        let sql = Sql::of(&piece.text, dialect, &write.defaults, Some(catalog));
-        let reach = Reach::of(&sql, &query, tree, location.is_some());
-        let answer = Answer { steps: reach.steps.clone().unwrap_or_default(), ..answer };
-        let relations = &reach.relations;
-        let lacked = workaround::keys_a_side_lacks(&query, &sql);
-        let mut gaps: Vec<Gap> = Gap::unknown(relations, catalog).chain(lacked).collect();
-        let schema = catalog.schema(relations);
-        // But for the columns of a table function, which the engine does not know.
-        let checked = workaround::without_function_columns(dialect.checked(&piece.text, &schema), &query, &sql);
-        gaps.extend(workaround::unread_functions(tree.unwrap_or((piece.text.as_str(), &query)), dialect));
-        let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
-        let through = workaround::folded_through_pivots(&query, &sql);
-        let folded = [workaround::folded(&checked, &query, &sql), keys, natural, through].concat();
-        if let Some(refusal) = Refusal::invalid(&checked, &query) {
-            return answer.refused(refusal);
-        }
-        let outputs = match Write::outputs(&sql, &query, piece.columns.as_deref()) {
-            Ok(Outputs::Named(outputs)) => outputs,
-            Ok(Outputs::Unknown(relation)) => {
-                gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
-                return answer.ended(gaps);
-            }
-            Err(unread) => return answer.refused(unread.into()),
-        };
-        let answer = Answer { columns: Some(outputs.clone()), ..answer };
-        let (analysis, order) = match Answer::analyzed(piece, &query, &sql, relations, &schema, &outputs) {
-            Ok(analyzed) => analyzed,
-            Err(untraced) => {
-                gaps.extend(untraced);
-                return answer.ended(gaps);
-            }
-        };
-        gaps.extend(workaround::wildcard_arguments(&query, &analysis, &piece.text));
-        gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
-        let children = End::of_columns(&write.target, &outputs);
-        let reach = reach.with_outputs(&piece.text, &query, &order, &schema, dialect);
-        let own = piece.own.then_some(found);
-        let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
-        gaps.extend(found);
-        Answer { edges, ..answer }.with_location(location, piece, &query, &reach, uses).ended(gaps)
-    }
-
-    /// The engine's analysis of `piece`, whose query, `query`, reads `relations`, against `schema`,
-    /// that of the known ones, with the place of
-    /// the projection that gives each of `outputs`, its output columns; or the gaps that say why
-    /// there is none: those of a query that the engine misreads, which is not analyzed, its columns
-    /// kept, or that of an analysis that fails.
+    /// The engine's analysis of `query` against `schema`, that of the known relations, with the
+    /// place of the projection that gives each of `outputs`, its output columns; or the gaps that
+    /// say why there is none: those of a query that the engine misreads, which is not analyzed, its
+    /// columns kept, or that of an analysis that fails.
     pub fn analyzed(
-        piece: &Piece,
-        query: &Expression,
-        sql: &Sql,
-        relations: &[RelationName],
+        query: &Query,
         schema: &ValidationSchema,
         outputs: &[Name],
     ) -> Result<(QueryAnalysis, Vec<usize>), Vec<Gap>> {
-        let known: Vec<_> = relations.iter().filter(|relation| sql.columns(relation).is_some()).collect();
+        let (sql, tree, dialect) = (query.sql, query.tree, query.sql.dialect);
+        let known: Vec<_> = query.relations.iter().filter(|relation| sql.columns(relation).is_some()).collect();
         let misread: Vec<Gap> = workaround::ambiguous_relations(&known)
-            .chain(workaround::taken_for_ctes(query, sql))
-            .chain(workaround::unread_pivots(query))
-            .chain(workaround::misnamed_pivots(query))
-            .chain(workaround::listed_tables(query))
-            .chain(workaround::folded_pivot_columns(query, sql))
+            .chain(workaround::taken_for_ctes(tree, sql))
+            .chain(workaround::unread_pivots(tree))
+            .chain(workaround::misnamed_pivots(tree))
+            .chain(workaround::listed_tables(tree))
+            .chain(workaround::folded_pivot_columns(tree, sql))
             .collect();
         if !misread.is_empty() {
             return Err(misread);
         }
         let failed = |detail: String| vec![Gap::of(GapReason::AnalysisFailed, None, detail)];
-        let analysis = sql.dialect.analyzed(&piece.text, schema).map_err(|error| failed(error.to_string()))?;
-        let order = workaround::unswapped(Answer::order(outputs, piece, &analysis), piece, sql, query, &analysis);
-        let order = workaround::unswapped_by_derived_tables(order, query, sql.dialect);
-        let order = workaround::order_without_cte_lists(order, query, sql.dialect);
+        let analysis = dialect.analyzed(sql.text, schema).map_err(|error| failed(error.to_string()))?;
+        let order = Answer::order(outputs, query.mapped, &analysis);
+        let order = workaround::unswapped(order, query.mapped, sql, tree, &analysis);
+        let order = workaround::unswapped_by_derived_tables(order, tree, dialect);
+        let order = workaround::order_without_cte_lists(order, tree, dialect);
         Ok((analysis, order.ok_or_else(|| failed("the analysis names other output columns".to_string()))?))
     }
 
-    /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location
-    /// part, tells where it is given: where its output columns' expressions start and end, where
-    /// they are as many as its columns; and, for each of `uses`, a use and an edge that it gives,
-    /// the clause that [`Location::clause`] finds, `reach` being the piece's, with that edge.
-    pub fn with_location(
-        self,
-        location: Option<&Location>,
-        piece: &Piece,
-        query: &Expression,
-        reach: &Reach,
-        uses: Vec<(ClauseUse, Edge)>,
-    ) -> Answer {
-        let Some(location) = location else { return self };
-        let clause = |(used, edge)| {
-            let steps = reach.steps.as_deref().unwrap_or_default();
-            let clause = location.clauses[location.clause(&used, steps, piece.index)?].clone();
-            Some(ClauseReads { clause, reads: Vec::new(), edges: vec![edge] })
-        };
-        let count = self.columns.as_ref().map(Vec::len);
-        let expressions = location.expressions(piece.tree.as_ref().unwrap_or(query));
-        let expressions = expressions.filter(|expressions| Some(expressions.len()) == count);
-        Answer { clauses: uses.into_iter().filter_map(clause).collect(), expressions, ..self }
-    }
-
-    /// The index of the projection of `analysis` that names each of `outputs`, a piece's
-    /// output columns: the one at its index, else as `workaround::reordered` finds it; for a
-    /// piece whose outputs map by position, the one at its index. None where the analysis
+    /// The index of the projection of `analysis` that names each of `outputs`, a query's
+    /// output columns: the one at its index, else as `workaround::reordered` finds it; for
+    /// outputs that are `mapped` by position, the one at its index. None where the analysis
     /// has more or fewer projections, or one names no projection.
-    pub fn order(outputs: &[Name], piece: &Piece, analysis: &QueryAnalysis) -> Option<Vec<usize>> {
+    pub fn order(outputs: &[Name], mapped: bool, analysis: &QueryAnalysis) -> Option<Vec<usize>> {
         let projections = &analysis.projections;
         let found = (outputs.iter().enumerate()).map(|(index, output)| {
             let named = || projections[index].name.as_deref().is_some_and(|name| output.reported_as(name));
-            if piece.columns.is_some() || named() { Some(index) } else { workaround::reordered(projections, output) }
+            if mapped || named() { Some(index) } else { workaround::reordered(projections, output) }
         });
         (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
     }
 
-    /// The answer that `answered` makes to the write `id`, logged: its mode, `mode`, unless it is
-    /// refused, its numbers of edges and of gaps, and whether it is refused.
-    #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %id))]
-    pub fn logged(id: &str, mode: Option<Mode>, answered: impl FnOnce() -> Answer) -> Answer {
-        let answer = answered();
-        let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
-        let replaces = mode.filter(|_| !refused).map(|mode| mode == Mode::Replace);
-        tracing::debug!(replaces, edges, gaps, refused, "answered");
-        answer
-    }
-
-    /// The answer to the write `id`, which is refused as it is read.
-    pub fn unread(id: String, refusal: Refusal) -> Answer {
-        let answer = Answer { write: id.clone(), ..Answer::default() };
-        Answer::logged(&id, None, || answer.refused(refusal))
-    }
-
-    /// This answer refused, with nothing traced.
-    fn refused(self, refusal: Refusal) -> Answer {
-        Answer { write: self.write, refusal: Some(refusal), ..Answer::default() }
-    }
-
-    /// This answer with `gaps`, in their order, each once; and its clauses in the order of
-    /// their places, each once with the edges of all its uses whose ends are those of one of its
+    /// This answer with `gaps`, in their order, each once; and its clauses in their order,
+    /// each once with the edges of all its uses whose ends are those of one of its
     /// edges, and their parents as what it reads, ordered as edges' parents are, each once, a
     /// clause that reads none left out.
     fn ended(mut self, mut gaps: Vec<Gap>) -> Answer {
         gaps.sort();
         gaps.dedup();
         self.gaps = gaps;
-        self.clauses.sort_by_key(|listed| listed.clause.place);
+        self.clauses.sort_by_key(|listed| listed.clause);
         let ends: HashSet<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
-        let alike = self.clauses.chunk_by(|one, other| one.clause.place == other.clause.place).map(|alike| {
+        let alike = self.clauses.chunk_by(|one, other| one.clause == other.clause).map(|alike| {
             let edges = alike.iter().flat_map(|listed| listed.edges.clone());
             let edges: Vec<Edge> = edges.filter(|edge| ends.contains(&(&edge.parent, &edge.child))).collect();
             let mut reads: Vec<End> = edges.iter().map(|edge| edge.parent.clone()).collect();
             reads.sort_by_cached_key(End::key);
             reads.dedup();
-            ClauseReads { reads, edges, clause: alike[0].clause.clone() }
+            ClauseReads { clause: alike[0].clause, reads, edges }
         });
         self.clauses = alike.filter(|listed| !listed.reads.is_empty()).collect();
         self

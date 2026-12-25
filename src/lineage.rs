@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::answer::{Answer, Gap, Refusal};
+use crate::answer::{Gap, Refusal};
 use crate::catalog::Catalog;
 use crate::edge::{Edge, Hop};
 use crate::engine::grammar::Grammar;
@@ -18,6 +18,7 @@ use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::search::Search;
 use crate::shared::text::{listing, spelled, unrepeated};
+use crate::syncs::write_is_answered::Answered;
 use crate::write::Write;
 
 /// Writes of scripts in migration order and their answers; the edges of all these
@@ -29,7 +30,7 @@ pub struct Lineage<'w> {
     writes: Vec<&'w Write>,
     findings: Vec<&'w Finding>,
     skipped: &'w Skipped,
-    pub answers: Vec<Answer>,
+    pub answers: Vec<Answered>,
     edges: Vec<(Edge, Vec<String>)>,
     declared: Catalog,
     dialect: &'w dyn Grammar,
@@ -98,7 +99,7 @@ impl<'w> Lineage<'w> {
     /// that one of them depends on, transitively, in migration order, each answered with its
     /// text and the defaults in force at its statement against `catalog`, as the scripts'
     /// declarations give it and the writes before it change it, under `dialect`, `full` or not, as
-    /// [`Answer::of`] says: these writes, their answers and the edges of those answers.
+    /// [`Answered::of`] says: these writes, their answers and the edges of those answers.
     pub fn of(
         graph: &'w Graph,
         from: impl IntoIterator<Item = usize>,
@@ -118,7 +119,7 @@ impl<'w> Lineage<'w> {
         let answers = catalog.answers(&writes, dialect, full);
         let (mut edges, mut found) = (Vec::new(), HashMap::new());
         for (write, answer) in writes.iter().zip(&answers) {
-            for edge in &answer.edges {
+            for edge in &answer.answer.edges {
                 let at = *found.entry((edge.parent.clone(), edge.child.clone())).or_insert(edges.len());
                 if at == edges.len() {
                     edges.push((edge.clone(), Vec::new()));
@@ -156,8 +157,8 @@ impl<'w> Lineage<'w> {
 
     /// Whether a declaration, an edge or an answer's output names the column `end`.
     pub fn knows(&self, end: &End) -> bool {
-        let output = |(write, answer): (&&Write, &Answer)| {
-            write.target == end.relation && answer.columns.iter().flatten().any(|column| *column == end.column)
+        let output = |(write, answer): (&&Write, &Answered)| {
+            write.target == end.relation && answer.answer.columns.iter().flatten().any(|column| *column == end.column)
         };
         self.declared.named(&end.relation).is_some_and(|(_, known)| known.contains(&end.column))
             || self.edges.iter().any(|(edge, _)| edge.parent == *end || edge.child == *end)
@@ -172,7 +173,7 @@ impl<'w> Lineage<'w> {
         let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
         let hopped =
             |hop: &Hop| answer.steps[hop.step].name.as_ref() == Some(step) && hop.column.as_ref() == Some(column);
-        let edges = answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
+        let edges = answer.answer.edges.iter().filter(|edge| edge.paths.iter().flatten().flatten().any(hopped));
         let edges: Vec<_> = edges.map(|edge| (edge, ids, 1)).collect();
         if edges.is_empty() { Err(self.no_hop(at, step, column)) } else { Ok(edges) }
     }
@@ -184,8 +185,8 @@ impl<'w> Lineage<'w> {
     pub fn no_hop(&self, at: usize, step: &Name, column: &Name) -> String {
         let answer = &self.answers[at];
         let named = answer.steps.iter().any(|known| known.name.as_ref() == Some(step));
-        let unknown = answer.edges.iter().filter(|edge| edge.paths.is_none()).count();
-        let why = match (&answer.refusal, named) {
+        let unknown = answer.answer.edges.iter().filter(|edge| edge.paths.is_none()).count();
+        let why = match (&answer.answer.refusal, named) {
             (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
             (None, false) => "the write has no such step".to_string(),
             (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
@@ -203,10 +204,13 @@ impl<'w> Lineage<'w> {
         let children = unrepeated(self.edges.iter().map(|(edge, _)| (&edge.child, 0)));
         let (mut walk, _) = self.search(Value::Null, children.collect(), true);
         let answers = self.answers.iter();
-        walk.gaps =
-            answers.clone().flat_map(|answer| answer.gaps.iter().map(|gap| (answer.write.as_str(), gap))).collect();
-        walk.refusals =
-            answers.flat_map(|answer| answer.refusal.iter().map(|refusal| (answer.write.as_str(), refusal))).collect();
+        walk.gaps = answers
+            .clone()
+            .flat_map(|answer| answer.answer.gaps.iter().map(|gap| (answer.write.as_str(), gap)))
+            .collect();
+        walk.refusals = answers
+            .flat_map(|answer| answer.answer.refusal.iter().map(|refusal| (answer.write.as_str(), refusal)))
+            .collect();
         walk.findings.clone_from(&self.findings);
         let broken = walk.findings.iter().any(|finding| matches!(finding, Finding::Refused { .. }));
         let refused = fail_on_refusal && (broken || !walk.refusals.is_empty());
@@ -253,9 +257,9 @@ impl<'w> Lineage<'w> {
     /// relation on the way that is replaced twice, as one of its definitions alone holds.
     pub fn told<'l>(&'l self, mut walk: Walk<'l>, way: &Way) -> Walk<'l> {
         for (write, answer) in self.writes.iter().zip(&self.answers).filter(|(write, _)| way.meets(write)) {
-            let hiding = answer.gaps.iter().filter(|gap| way.hides(write, gap, self.dialect));
+            let hiding = answer.answer.gaps.iter().filter(|gap| way.hides(write, gap, self.dialect));
             walk.gaps.extend(hiding.map(|gap| (write.id.as_str(), gap)));
-            walk.refusals.extend(answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
+            walk.refusals.extend(answer.answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
         }
         walk.findings.clone_from(&self.findings);
         walk.findings.retain(|finding| match finding {

@@ -141,7 +141,7 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Mode`, `Unread`, `UnreadReason`, `Outputs`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `ClauseUse`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
+- home: `Write`, `Mode`, `Unread`, `UnreadReason`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `ClauseUse`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Unread::of`: why a statement is not read, by its reason and its detail.
@@ -175,6 +175,8 @@ have. A reject scenario names an answer that must not be given.
   - `first_at`: the same, among tokens that stand without their words.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
+  - `Piece::written`: the text and the tree by which a piece stands in its statement.
+  - `Piece::steps`: the steps of a piece, each with its place in the statement.
   - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
   - `Write::relations`: the relations that a piece's query reads, as its text names them.
   - `Write::outputs`: the names of a piece's output columns, as its text names them, unknown, or its refusal.
@@ -238,7 +240,7 @@ have. A reject scenario names an answer that must not be given.
   - `Location::onwards`: the clauses of the text that holds a clause, from that clause on.
   - `Location::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Location::by_join` finds it.
   - `Location::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
-  - `Location::expressions`: where each output column's expression starts and ends; none where one of them is not read, or where the list has no item.
+  - `Location::expressions`: where each output column's expression starts and ends; none where one of them is not read, or where the list has no item or not as many as the output columns.
   - `Location::expression`: where the expression of an item of the select list starts and ends, without its alias; none where the item starts with `*` or has one third or last.
   - `Location::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
   - `Location::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
@@ -405,20 +407,25 @@ have. A reject scenario names an answer that must not be given.
   refusal. Unknown is not none.
 - avoid: result, report, output; response, which carries all the answers to one
   request.
-- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `ClauseReads`.
+- home: `Answer`, `Answered`, `Query`, `Steps`, `Gap`, `GapReason`, `Refusal`, `ClauseReads`, `Listed`.
 - operations:
-  - `Answer::of`: the answer to one write against the catalog.
-  - `Answer::unread`: the answer to a write that is refused as it is read.
+  - `Answered::of`: the answer to one write against the catalog, with the places of its steps, its clauses and its output columns' expressions.
+  - `Answered::whole`: the same from the answers to the write's pieces, before its clauses are placed, or why it is refused.
+  - `Answered::merged`: a contribute write's answer from its pieces', with its steps.
+  - `Answered::of_piece`: the answer to one piece of a write, merged into the write's.
+  - `Answered::by_list`: a replace write's answer with the edges that the list of its target's columns tells.
+  - `Answered::unread`: the answer to a write that is refused as it is read.
+  - `Answered::logged`: the answer to a write as it is made, its numbers and its time told in the log.
+  - `Answer::of`: the answer to one query against the catalog, or why its write is refused.
+  - `Answer::refused`: the answer to a write that is refused.
   - `Answer::told`: the answer to a whole write, without the edges by which its pieces' clauses were merged.
-  - `Answer::logged`: the answer to a write as it is made, its numbers and its time told in the log.
-  - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
   - `Refusal::invalid`: the refusal of a query that the engine's check finds invalid.
+  - `Answer::starred`: the relation that nobody describes from which a `*` takes the output columns that an answer leaves unknown.
   - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
-  - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
-  - `Answer::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
-  - `Answer::with_location`: an answer to a piece with its write's location part: each clause with the parents of the edges that the uses it holds give, and where the output columns' expressions start and end, where they are as many as its columns.
+  - `Answer::merged`: a contribute write's edges, clauses and gaps from the answers to its queries.
+  - `Answered::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
 - accept `answer.unknown-star`: query `select * from r`, with no catalog: an
   `unknown_relation` gap for `r` and a `wildcard` gap; no edge.
 - reject `answer.silent-none`: for that query, no edge and no gap.
@@ -707,7 +714,7 @@ why. Only the owner adds a line, through a plan.
 - `Walk::json` and the serialization of `Gap` and `Finding`: a walk lists a gap with
   its write and without its detail, and a refusal or a finding not read by its place and
   detail, as `docs/protocol.md` gives.
-- The `refused:` lines of `Walk::lines`, `Answer::fmt` and `Finding::fmt`: a met
+- The `refused:` lines of `Walk::lines`, `Answered::fmt` and `Finding::fmt`: a met
   write's refusal, one write's refusal with its detail, and a refused statement by its
   place; three facts, one word.
 - The `cycle:` lines of `Walk::lines` and `Finding::fmt`: columns that reach each
@@ -721,7 +728,7 @@ why. Only the owner adds a line, through a plan.
 - `Script::dynamic`'s `dbo` and `Dialect::default_schema`'s: the schema under which SSMS
   calls `sp_executesql`, and the schema of a database given without one.
 - `tests/protocol/main.rs`'s `outline`, the `Display` of `Edge` and `Gap`, and
-  `Answer::fmt`: the tests take their expectations from the protocol, and cannot link
+  `Answered::fmt`: the tests take their expectations from the protocol, and cannot link
   the binary.
 - `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.

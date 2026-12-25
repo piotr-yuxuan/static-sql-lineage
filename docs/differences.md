@@ -273,7 +273,7 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   that a list hides through to the derived table's query, which would give it a wrong
   edge, and the tool does not look up which list a column reads. Class: a defect of the
   code.
-- The item of `Answer::fmt` among the Answer entry's operations says that its line of
+- The item of `Answered::fmt` among the Answer entry's operations says that its line of
   columns is `-` for none, where `-` stands for columns that are unknown (`null`) and the
   line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
   means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
@@ -342,10 +342,10 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   owner: "`Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells
   it, or, in T-SQL, of a string read as a name, as the dialect quotes an identifier."
   Class: an intended gap.
-- The item of `Answer::fmt` among the Answer entry's operations lists a line for each path
+- The item of `Answered::fmt` among the Answer entry's operations lists a line for each path
   of an edge, where `outline` also prints `via: unknown` after an edge whose paths are
   unknown, which is no path. Proposed for the owner, taking in the proposal of the earlier
-  item on the same item's line of columns: "`Answer::fmt`: the answer as `outline` prints
+  item on the same item's line of columns: "`Answered::fmt`: the answer as `outline` prints
   it: a line of its columns, `-` for unknown, then a line for each step, each edge and each
   of its paths, `via: unknown` where they are unknown, each gap, and its refusal." Class: a
   defect of the definition.

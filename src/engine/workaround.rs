@@ -28,7 +28,7 @@ use crate::engine::sql::Sql;
 use crate::engine::words::{SETS, Words, first_at, nesting};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::write::{Holder, Key, Piece, filters};
+use crate::write::{Holder, Key, filters};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
@@ -171,19 +171,19 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
 
 /// A `*` over a join that merges keys, which polyglot-sql expands with each key at its
 /// first place in every dialect, where Snowflake, PostgreSQL, Redshift and Databricks list
-/// the keys first (row `star_order_over_using`): `order`, but none for `piece` mapped by
+/// the keys first (row `star_order_over_using`): `order`, but none for outputs `mapped` by
 /// position, a contribute write's or a column list's, where its query's own outputs, as
 /// `sql` names them, keys first by the dialect, are not the projections of `analysis` in
 /// their order by [`Name::reported_as`], an output that the query does not name compared
 /// with none.
 pub fn unswapped(
     order: Option<Vec<usize>>,
-    piece: &Piece,
+    mapped: bool,
     sql: &Sql,
     query: &Expression,
     analysis: &QueryAnalysis,
 ) -> Option<Vec<usize>> {
-    if piece.columns.is_none() {
+    if !mapped {
         return order;
     }
     let names = named(query, &[], sql).unwrap_or_default();

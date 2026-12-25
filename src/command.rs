@@ -13,7 +13,6 @@ use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::known::Known;
@@ -24,6 +23,7 @@ use crate::script::{Finding, Position, Script, Scripted};
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
+use crate::syncs::write_is_answered::Answered;
 use crate::write::{Clause, Location, Mode, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
@@ -364,11 +364,12 @@ impl Command {
             format!("place: {place}"),
             answer.to_string(),
         ];
-        let expressions = answer.expressions.iter().flatten().zip(answer.columns.iter().flatten());
+        let expressions = answer.expressions.iter().flatten().zip(answer.answer.columns.iter().flatten());
         let expressions = expressions.map(|((place, end), column)| format!("expression: {column} {place} to {end}"));
         let clauses = clauses.iter().map(|clause| {
-            let listed = answer.clauses.iter().find(|listed| listed.clause.place == clause.place);
-            let reads = listed.map(|listed| format!(" to {} reads {}", listed.clause.end, listing(&listed.reads)));
+            let mut listed = answer.clauses.iter().zip(&answer.answer.clauses);
+            let listed = listed.find(|(listed, _)| listed.place == clause.place);
+            let reads = listed.map(|(listed, read)| format!(" to {} reads {}", listed.end, listing(&read.reads)));
             format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
         });
         let lines = fields.into_iter().chain(expressions).chain(clauses);
@@ -378,10 +379,9 @@ impl Command {
     /// `answer`, to the write that stands at `position` in its file, and the clauses of `location`,
     /// its location part, with the place in that file of each of their places: the steps', the
     /// clauses' and the expressions'.
-    pub fn in_file(position: &Position, mut answer: Answer, mut location: Location) -> (Answer, Vec<Clause>) {
+    pub fn in_file(position: &Position, mut answer: Answered, mut location: Location) -> (Answered, Vec<Clause>) {
         let steps = answer.steps.iter_mut().filter_map(|step| step.place.as_mut());
-        let listed = answer.clauses.iter_mut().map(|listed| &mut listed.clause);
-        let clauses = location.clauses.iter_mut().chain(listed);
+        let clauses = location.clauses.iter_mut().chain(&mut answer.clauses);
         let clauses = clauses.flat_map(|clause| [&mut clause.place, &mut clause.end]);
         let expressions = answer.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
         steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
