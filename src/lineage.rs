@@ -140,7 +140,7 @@ impl<'w> Lineage<'w> {
             Start::Column(end) => (json!(end), None, Vec::new(), vec![(end, 0)]),
             Start::Step(write, step, column) => {
                 let first = self.through(write, step, column)?;
-                let ends = first.iter().map(|(edge, ..)| if upstream { &edge.parent } else { &edge.child });
+                let ends = first.iter().map(|(edge, ..)| edge.ends(upstream).1);
                 let start = unrepeated(ends).map(|end| (end, 1)).collect();
                 (json!({"write": write.id, "step": step, "column": column}), Some(*write), first, start)
             }
@@ -213,11 +213,9 @@ impl<'w> Lineage<'w> {
     /// [`Lineage::walk`] goes, with nothing yet of what may hide an edge; and the columns that it
     /// meets, those of `start` first.
     fn search<'l>(&'l self, from: Value, start: Vec<(&'l End, usize)>, upstream: bool) -> (Walk<'l>, Vec<&'l End>) {
-        // Each edge's ends, the one that the walk comes from first.
-        let ends = |edge: &'l Edge| if upstream { (&edge.child, &edge.parent) } else { (&edge.parent, &edge.child) };
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
         for (at, (edge, _)) in self.edges.iter().enumerate() {
-            next.entry(ends(edge).0).or_default().push(at);
+            next.entry(edge.ends(upstream).0).or_default().push(at);
         }
         // The columns in the order of their reaching, each with its depth, and the columns
         // that each reaches.
@@ -227,7 +225,7 @@ impl<'w> Lineage<'w> {
         let mut at = 0;
         while let Some(&(column, depth)) = columns.get(at) {
             for &edge in next.get(column).into_iter().flatten() {
-                let ((known, ids), reached) = (&self.edges[edge], ends(&self.edges[edge].0).1);
+                let ((known, ids), reached) = (&self.edges[edge], self.edges[edge].0.ends(upstream).1);
                 let place = *places.entry(reached).or_insert(columns.len());
                 if place == columns.len() {
                     columns.push((reached, depth + 1));
@@ -239,9 +237,8 @@ impl<'w> Lineage<'w> {
             at += 1;
         }
         let columns: Vec<&End> = columns.into_iter().map(|(column, _)| column).collect();
-        let (_, mut cycles) = Search::components(&reaches);
-        cycles.retain(|members| members.len() > 1 || reaches[members[0]].contains(&members[0]));
-        let cycles = cycles.into_iter().map(|members| members.into_iter().map(|at| columns[at]).collect()).collect();
+        let cycles = Search::cycles(&reaches).into_iter();
+        let cycles = cycles.map(|members| members.into_iter().map(|at| columns[at]).collect()).collect();
         let (gaps, refusals, findings) = (Vec::new(), Vec::new(), Vec::new());
         (Walk { from, edges, gaps, refusals, findings, cycles, skipped: self.skipped }, columns)
     }
@@ -278,24 +275,31 @@ impl<'w> Start<'w> {
     /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
     /// not: neither, or defaults that do not read.
     pub fn read(argument: &str, writes: &'w [Scripted], dialect: Dialect, defaults: &Defaults) -> Result<Self, String> {
-        let written = argument.rsplit_once('/');
-        let mut writes = writes.iter().map(|scripted| &scripted.write);
-        let written = written.and_then(|(write, named)| writes.find(|known| known.id == write).zip(Some(named)));
-        let named = written.map_or(argument, |(_, named)| named);
-        let tokens = dialect.tokens(named).unwrap_or_default();
-        let dot = tokens.iter().rposition(|token| token.token_type == TokenType::Dot);
-        let dot = dot.ok_or_else(|| format!("{argument:?} is not <relation>.<column>"))?;
-        let chars: Vec<char> = named.chars().collect();
-        let (before, column) = (&chars[..tokens[dot].span.start], &chars[tokens[dot].span.end..]);
-        let (before, column) = (before.iter().collect::<String>(), column.iter().collect::<String>());
+        let unnamed = || format!("{argument:?} is not <relation>.<column>");
         // The relation or the step is read before the column, so that it is refused first.
-        Ok(match written {
-            Some((write, _)) => Start::Step(write, Name::read(&before, dialect)?, Name::read(&column, dialect)?),
-            None => {
-                let relation = RelationName::read(&before, dialect, &defaults.read(dialect)?)?;
-                Start::Column(End { relation, column: Name::read(&column, dialect)? })
-            }
-        })
+        if let Some((write, named)) = Start::write(argument, writes) {
+            let (step, column) = Start::parts(named, dialect).ok_or_else(unnamed)?;
+            return Ok(Start::Step(write, Name::read(&step, dialect)?, Name::read(&column, dialect)?));
+        }
+        let (relation, column) = Start::parts(argument, dialect).ok_or_else(unnamed)?;
+        let relation = RelationName::read(&relation, dialect, &defaults.read(dialect)?)?;
+        Ok(Start::Column(End { relation, column: Name::read(&column, dialect)? }))
+    }
+
+    /// The write of `writes` whose id `argument` gives before its last `/`, and what follows it.
+    pub fn write<'a>(argument: &'a str, writes: &'w [Scripted]) -> Option<(&'w Write, &'a str)> {
+        let (id, named) = argument.rsplit_once('/')?;
+        let known = writes.iter().find(|scripted| scripted.write.id == id)?;
+        Some((&known.write, named))
+    }
+
+    /// The two sides of the last `.` of `named` outside its quoted names, under `dialect`; none
+    /// where it has none.
+    pub fn parts(named: &str, dialect: Dialect) -> Option<(String, String)> {
+        let tokens = dialect.tokens(named).unwrap_or_default();
+        let dot = tokens.iter().rfind(|token| token.token_type == TokenType::Dot)?.span;
+        let chars: Vec<char> = named.chars().collect();
+        Some((chars[..dot.start].iter().collect(), chars[dot.end..].iter().collect()))
     }
 }
 

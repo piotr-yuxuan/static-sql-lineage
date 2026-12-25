@@ -73,6 +73,14 @@ impl Search<'_> {
         (search.component, search.components)
     }
 
+    /// The cycles of the nodes by `depends`, the nodes that each depends on: the components of more
+    /// than one node, or of one that depends on itself.
+    pub fn cycles(depends: &[Vec<usize>]) -> Vec<Vec<usize>> {
+        let (_, mut cycles) = Search::components(depends);
+        cycles.retain(|members| members.len() > 1 || depends[members[0]].contains(&members[0]));
+        cycles
+    }
+
     /// Searches from `write`, closing each component that it finds; the lowest place that
     /// it reaches.
     fn connect(&mut self, write: usize) -> usize {
@@ -131,22 +139,39 @@ impl Graph {
         writes.iter_mut().enumerate().for_each(|(rank, scripted): (_, &mut Scripted)| scripted.write.rank = rank);
         let written: Vec<&Write> = writes.iter().map(|scripted| &scripted.write).collect();
         let sequence = Graph::order(&Graph::dependencies(&written));
-        let ids = |members: &[usize]| members.iter().map(|&at| written[at].id.clone()).collect::<Vec<_>>();
-        findings.extend(sequence.iter().filter(|members| members.len() > 1).map(|members| {
-            let targets = unrepeated(members.iter().map(|&at| &written[at].target));
-            Finding::Cycle { writes: ids(members), relations: targets.cloned().collect() }
-        }));
-        let mut twice: Vec<Vec<usize>> = Graph::replacing(&written).into_values().collect();
-        twice.retain(|replaces| replaces.len() > 1);
-        twice.sort_unstable();
-        findings.extend(twice.iter().map(|replaces| Finding::ReplacedTwice {
-            relation: written[replaces[0]].target.clone(),
-            writes: ids(replaces),
-        }));
+        findings.extend(Graph::cycles(&written, &sequence));
+        findings.extend(Graph::replaced_twice(&written));
         let mut slots: Vec<Option<Scripted>> = writes.into_iter().map(Some).collect();
         let order = sequence.into_iter().flatten();
         let writes = order.map(|at| slots[at].take().expect("each write in one component")).collect();
         (Graph { writes, findings, skipped }, catalog)
+    }
+
+    /// The cycles of `sequence`, the migration order of `writes`, as [`Graph::order`] gives it, each
+    /// with its writes and their targets.
+    pub fn cycles(writes: &[&Write], sequence: &[Vec<usize>]) -> Vec<Finding> {
+        let cycle = |members: &Vec<usize>| {
+            let targets = unrepeated(members.iter().map(|&at| &writes[at].target));
+            Finding::Cycle { writes: Graph::ids(writes, members), relations: targets.cloned().collect() }
+        };
+        sequence.iter().filter(|members| members.len() > 1).map(cycle).collect()
+    }
+
+    /// The relations with more than one replace write among `writes`, each with those writes.
+    pub fn replaced_twice(writes: &[&Write]) -> Vec<Finding> {
+        let mut twice: Vec<Vec<usize>> = Graph::replacing(writes).into_values().collect();
+        twice.retain(|replaces| replaces.len() > 1);
+        twice.sort_unstable();
+        let found = twice.iter().map(|replaces| Finding::ReplacedTwice {
+            relation: writes[replaces[0]].target.clone(),
+            writes: Graph::ids(writes, replaces),
+        });
+        found.collect()
+    }
+
+    /// The ids of the writes at `members` among `writes`.
+    fn ids(writes: &[&Write], members: &[usize]) -> Vec<String> {
+        members.iter().map(|&at| writes[at].id.clone()).collect()
     }
 
     /// The migration order of writes by `depends`, their dependencies, each by its index: their

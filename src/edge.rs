@@ -149,6 +149,11 @@ impl fmt::Display for Edge {
 }
 
 impl Edge {
+    /// Its ends, the one that a walk comes from first: the child for a walk `upstream`.
+    pub fn ends(&self, upstream: bool) -> (&End, &End) {
+        if upstream { (&self.child, &self.parent) } else { (&self.parent, &self.child) }
+    }
+
     /// The edge that `found`, a reference that `reach` gives, makes to `child`, the end of the
     /// output column that it reaches, from the end that [`End::of_reference`] gives, of the kind
     /// with which `reach` says that it does, its paths not known yet. None where it makes none, as

@@ -21,6 +21,14 @@ pub struct Protocol(u32);
 impl Protocol {
     /// The protocols that this build reads.
     pub const READ: [Protocol; 1] = [Protocol(1)];
+
+    /// The protocol of `request`, one of [`Protocol::READ`]; or why it is refused.
+    pub fn of(request: &Value) -> Result<Protocol, String> {
+        let protocol = request.get("protocol").ok_or("the request has no protocol")?;
+        let number = protocol.as_u64().ok_or_else(|| format!("the protocol {protocol} is not an integer"))?;
+        let read = Protocol::READ.into_iter().find(|read| u64::from(read.0) == number);
+        read.ok_or_else(|| format!("protocol {number} is not one that this build reads: {:?}", Protocol::READ))
+    }
 }
 
 /// The request's form of a write: its id, its target and its SQL, a query or a statement.
@@ -104,12 +112,8 @@ impl Request {
         }
         let text = String::from_utf8(bytes).map_err(|error| format!("the request is not UTF-8: {error}"))?;
         let value: Value = serde_json::from_str(&text).map_err(|error| format!("the request is not JSON: {error}"))?;
-        let protocol = value.get("protocol").ok_or("the request has no protocol")?;
-        let number = protocol.as_u64().ok_or_else(|| format!("the protocol {protocol} is not an integer"))?;
-        if !Protocol::READ.iter().any(|read| u64::from(read.0) == number) {
-            return Err(format!("protocol {number} is not one that this build reads: {:?}", Protocol::READ));
-        }
-        serde_json::from_value(value).map_err(|error| format!("the request does not fit protocol {number}: {error}"))
+        let protocol = Protocol::of(&value)?.0;
+        serde_json::from_value(value).map_err(|error| format!("the request does not fit protocol {protocol}: {error}"))
     }
 
     /// The response to this request, or why it is refused as a whole.
