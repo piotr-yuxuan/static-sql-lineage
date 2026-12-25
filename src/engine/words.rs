@@ -48,7 +48,7 @@ impl Words {
 
     /// The words before the token at `at` in the parentheses that hold it, or in the text, the
     /// nearest first, without those of parentheses within.
-    pub fn preceding(&self, at: usize) -> impl Iterator<Item = &str> + Clone {
+    pub fn preceding(&self, at: usize) -> impl Iterator<Item = &str> {
         let held = (0..at).rev().take_while(move |&before| self.depths[before] >= self.depths[at]);
         held.filter(move |&before| self.depths[before] == self.depths[at]).map(|before| self.word(before))
     }

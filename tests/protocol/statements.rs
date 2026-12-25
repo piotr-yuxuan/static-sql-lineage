@@ -95,6 +95,9 @@ cases! {
             "where z = ((select max(y) from w))",
             "where z = ((select max(y) from w) union (select max(k) from s))",
             "where z = (with c as (select y from w) select max(y) from c)",
+            "where z is distinct from (select max(y) from w)",
+            "where z like some (select y from w)",
+            "group by k, z, (select max(y) from w)",
         ] {
             for before in ["insert into t (k)", "select k from s union all"] {
                 let sql = format!("{before} (select k from u {ends}) union all select y from w");

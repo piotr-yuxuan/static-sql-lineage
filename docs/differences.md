@@ -396,21 +396,22 @@ code, a defect of the definition, an aspiration or an intended gap.
   from s cross join (select z from u) union all select k from w`, gives no edge, and no gap
   in its place, where the Answer entry gives its edges: polyglot-sql reads the operation as
   the subquery's own (row `set_operation_after_a_subquery` of `tests/engine.rs`), but after
-  `FROM`, `IN`, `EXISTS`, `ANY`, `SOME` and `ALL`. Class: a defect of the code.
-- A set operation inside an `IN` whose first branch keeps its parentheses, as `k in
-  ((select k from s limit 1) union all select k from u)` or `k in ((select k from s union
-  select k from u) union select k from w)`, gives no edge from its branches, and no gap in
-  its place, where the Answer entry gives `rows` edges: polyglot-sql's analysis reads no
-  query there (row `set_operation_in_an_in_after_a_parenthesized_branch` of
-  `tests/engine.rs`). Class: a defect of the code.
+  `FROM`, `IN` and `EXISTS`, and after `ANY`, `SOME` or `ALL` in a comparison. Class: a
+  defect of the code.
+- A set operation inside a condition whose first branch keeps its parentheses, as `k in
+  ((select k from s limit 1) union all select k from u)`, `k in ((select k from s union
+  select k from u) union select k from w)`, or the same after `not in` or `=`, gives no edge
+  from its branches, and no gap in its place, where the Answer entry gives `rows` edges:
+  polyglot-sql's analysis reads no query there (row
+  `set_operation_in_an_in_after_a_parenthesized_branch` of `tests/engine.rs`). Class: a
+  defect of the code.
 - A branch of a set operation in parentheses that filters by a column, in a statement that
-  holds a subquery elsewhere than after `FROM`, `IN`, `EXISTS`, `ANY`, `SOME` or `ALL`, as
-  `select a from s union all (select a from u where b > (select max(c) from w))`, gives no
-  `rows` edge from `u.b`, and an `unresolved_reference` gap in its place, where the Answer
-  entry gives the edge, but in the first branch of a view's query: without the parentheses,
-  polyglot-sql could lose the next branch, as the difference before this one says (rows
-  `filter_of_a_later_branch_in_parentheses` and `set_operation_after_a_subquery` of
-  `tests/engine.rs`). Class: a defect of the code.
+  holds a subquery elsewhere than after `FROM`, `IN` or `EXISTS`, as `select a from s union
+  all (select a from u where b > (select max(c) from w))`, gives no `rows` edge from `u.b`,
+  and an `unresolved_reference` gap in its place, where the Answer entry gives the edge, but
+  in the first branch of a view's query: without the parentheses, polyglot-sql could lose
+  the branch after it (rows `filter_of_a_later_branch_in_parentheses` and
+  `set_operation_after_a_subquery` of `tests/engine.rs`). Class: a defect of the code.
 - A branch of a set operation in two pairs of parentheses, as `select a from s union all
   ((select a from u where b > 0))`, gives no `rows` edge from `u.b`, and an
   `unresolved_reference` gap in its place, where the Answer entry gives the edge: the tool

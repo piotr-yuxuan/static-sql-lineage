@@ -32,13 +32,10 @@ use crate::shared::name::{Name, RelationName};
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
 /// [`SETS`] gives them, then those of a query's own order and limit.
 const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP"];
-/// The words before a query in parentheses, `""` at the text's start, after which polyglot-sql ends
+/// The words before a query in parentheses, as [`joined`] gives them, after which polyglot-sql ends
 /// that query with them, or after which it is a branch or a statement's whole query: those of a set
-/// operation, the first four, as [`SETS`] gives them, and what may follow them; then the others.
-const READ: [&str; 17] = [
-    SETS[0], SETS[1], SETS[2], SETS[3], "ALL", "DISTINCT", "BY", "NAME", "", "AS", "(", ")", "FROM", "IN", "EXISTS",
-    "ANY", "SOME",
-];
+/// operation, the first four, as [`SETS`] gives them, then the others.
+const READ: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "", ")", "AS", "FROM", "IN", "EXISTS"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -89,12 +86,9 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
     let operations = &HELD[..4];
     for open in (0..branches_end(words)).filter(|&at| words.follow(at, &["(", "SELECT"])) {
         let Some(close) = words.closing(open) else { return };
-        // After an operation's words, as `UNION ALL BY NAME`, or before one and after no `SELECT`.
-        let mut before = words.preceding(open);
-        let read = before.clone().any(|word| ["SELECT", "FROM"].contains(&word));
+        let read = words.preceding(open).any(|word| ["SELECT", "FROM"].contains(&word));
         let first = !read && operations.contains(&words.word(close + 1));
-        let after = before.find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word));
-        let branch = first || after.is_some_and(|word| operations.contains(&word));
+        let branch = first || operations.contains(&joined(words, open));
         if branch && words.among(open + 1..close, &HELD).is_none() {
             blank(chars, covered(&words.tokens[open..open + 1]));
             blank(chars, covered(&words.tokens[close..close + 1]));
@@ -102,15 +96,22 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
     }
 }
 
+/// The word before the query in parentheses at `open`, but those that may follow a set operation's,
+/// as in `UNION ALL BY NAME`; `""` where it begins the text or the parentheses that hold it.
+fn joined(words: &Words, open: usize) -> &str {
+    words.preceding(open).find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word)).unwrap_or("")
+}
+
 /// The token before which the branches that [`unparenthesized`] reads open: the end of the text; or,
-/// where a query in parentheses stands after none of [`READ`], as in `where x = (select ...)`, the
-/// end of what may open the first branch of a view's query, none where the text writes no view.
-/// polyglot-sql takes an operation after such a query for the query's own (row
-/// `set_operation_after_a_subquery`), so that a branch read without its parentheses could hide the
-/// next one; but it refuses a view whose first branch has them.
+/// where a query in parentheses stands after none of [`READ`], as in `where x = (select ...)`, or
+/// after `IS DISTINCT FROM`, the end of what may open the first branch of a view's query, the start
+/// of a text that writes no view. polyglot-sql takes an operation after such a query for the
+/// query's own (row `set_operation_after_a_subquery`), so that a branch read without its
+/// parentheses could hide the next one; but it refuses a view whose first branch has them.
 fn branches_end(words: &Words) -> usize {
-    let query = |at: usize| words.word(at) == "(" && ["SELECT", "WITH"].contains(&words.inside(at));
-    if !(0..words.tokens.len()).any(|at| query(at) && !READ.contains(&words.before(0, at))) {
+    let query = |at: &usize| words.word(*at) == "(" && ["SELECT", "WITH"].contains(&words.inside(*at));
+    let compared = |at: usize| words.follow(at.saturating_sub(2), &["DISTINCT", "FROM"]);
+    if !(0..words.tokens.len()).filter(query).any(|at| compared(at) || !READ.contains(&joined(words, at))) {
         return words.tokens.len();
     }
     let view = |at: &usize| (0..*at).any(|before| words.word(before) == "VIEW");
