@@ -89,7 +89,7 @@ impl<'q> Reach<'q> {
         let read = Reach::ctes_read(tree, &ctes, sql);
         let selects = |node: &&Expression| matches!(node, Expression::Select(_));
         let limited = Reach::limited(tree) || tree.dfs().filter(selects).any(Reach::limited);
-        let ordered = Reach::by_order(all, Reach::limited(tree));
+        let ordered = Reach::by_order(all);
         let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
         Reach { query, limited, ordered, filtering, read, order, holders, keys, engine_lineage, scoped }
     }
@@ -179,14 +179,12 @@ impl<'q> Reach<'q> {
     }
 
     /// The paths of the scopes among `all`, a query's, whose `ORDER BY` decides which rows they
-    /// keep: the outermost, where it is `limited`, and each `SELECT` with a `DISTINCT ON`, which
+    /// keep: each whose own query is under a limit, and each `SELECT` with a `DISTINCT ON`, which
     /// keeps the first row of each value of its keys.
-    pub fn by_order(all: &[Scoped], limited: bool) -> Vec<ScopePath> {
-        let chosen =
-            |scope: &Scope| matches!(query_of(scope), Expression::Select(select) if select.distinct_on.is_some());
-        let outermost = ScopePath::default();
-        let kept = all.iter().filter(|scoped| chosen(scoped.scope) || (limited && scoped.path == outermost));
-        kept.map(|scoped| scoped.path.clone()).collect()
+    pub fn by_order(all: &[Scoped]) -> Vec<ScopePath> {
+        let chosen = |query: &Expression| matches!(query, Expression::Select(select) if select.distinct_on.is_some());
+        let kept = |query: &Expression| Reach::limited(query) || chosen(query);
+        all.iter().filter(|scoped| kept(query_of(scoped.scope))).map(|scoped| scoped.path.clone()).collect()
     }
 
     /// This reach with the indices of the output columns, whose projections `order` gives,

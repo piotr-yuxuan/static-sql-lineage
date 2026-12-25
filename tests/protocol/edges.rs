@@ -69,9 +69,23 @@ cases! {
             assert!(found.contains(&"s.b -> t.a rows".to_string()), "{sql}: {found:?}");
         }
     };
-    // In a CTE its reach cannot be placed, and that is told: unknown is not none.
-    order_by_under_a_limit_in_a_cte_is_a_gap: traces(&[("s", &["a", "b"])],
-        "with c as (select a from s order by b limit 3) select a from c",
+    // In a step as in the outermost query: a CTE, a derived table, a set operation in one, or a
+    // subquery, where it decides what the subquery's holder reads.
+    order_by_under_a_limit_in_a_step_decides_rows: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["x", "b"])];
+        let limited = "select a from s order by b limit 3";
+        for sql in [format!("with c as ({limited}) select a from c"), format!("select d.a from ({limited}) as d")] {
+            traces(catalog, &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
+        }
+        let set = "with c as (select a, b from s union all select x, b from u order by b limit 3) select a from c";
+        traces(catalog, set, &["s.a -> t.a copy", "s.b -> t.a rows", "u.b -> t.a rows", "u.x -> t.a copy"]);
+        traces(catalog, "select a from s where a in (select x from u order by b limit 3)",
+            &["s.a -> t.a copy", "u.b -> t.a rows", "u.x -> t.a rows"]);
+    };
+    // Under the limit of another step its reach cannot be placed, and that is told: unknown is not
+    // none.
+    order_by_under_the_limit_of_another_step_is_a_gap: traces(&[("s", &["a", "b"])],
+        "with c as (select a from s order by b), d as (select a from c limit 3) select a from d",
         &["s.a -> t.a copy", "gap unattributed_use - -"]);
     a_lateral_table_functions_input_decides_rows: traces(&[("s", &["k", "items"])],
         "select s.k, f.value as v from s, lateral flatten(input => s.items) f",
