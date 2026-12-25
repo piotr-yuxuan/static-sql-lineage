@@ -26,7 +26,7 @@ use crate::engine::naming::{
 };
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of, in_scope};
 use crate::engine::sql::Sql;
-use crate::engine::words::{SETS, Words, covered, first_at};
+use crate::engine::words::{COMPARED, SETS, Words, covered, first_at};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 
@@ -152,7 +152,7 @@ fn operands(words: &Words) -> impl Iterator<Item = [usize; 2]> {
     (0..words.tokens.len()).filter(query).filter_map(|open| {
         let close = words.closing(open)?;
         let ended = ["FROM", "IN", "EXISTS", "TRIM"].contains(&words.before(0, open));
-        let ended = ended && !words.follow(open.saturating_sub(2), &["DISTINCT", "FROM"]);
+        let ended = ended && !words.follow(open.saturating_sub(2), &COMPARED);
         let taken = HELD[..4].contains(&words.word(close + 1)) && !ended && !branch(words, open, close);
         taken.then_some([open, close])
     })

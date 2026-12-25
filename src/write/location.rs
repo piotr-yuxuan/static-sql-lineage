@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
 use crate::engine::scoped::{ClauseUse, ScopePath};
-use crate::engine::words::{LEFT_OUT, SETS, Words};
+use crate::engine::words::{COMPARED, LEFT_OUT, SETS, Words};
 use crate::write::{Place, QUERIES, Step};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
@@ -41,9 +41,8 @@ const JOINS: [&str; 7] = ["INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "N
 /// The words that end those of a join's clause.
 const JOINED: [&str; 2] = ["JOIN", "APPLY"];
 
-/// Words of [`CLAUSES`] that open no clause after the word before them: `FROM` in `IS [NOT]
-/// DISTINCT FROM`, and [`LEFT_OUT`].
-const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], LEFT_OUT];
+/// Words of [`CLAUSES`] that open no clause after the word before them.
+const NO_CLAUSE: [[&str; 2]; 2] = [COMPARED, LEFT_OUT];
 
 /// Words that close the clause before them, at its depth, and open none of [`CLAUSES`], each with
 /// the word after it: the standard's `FETCH`, T-SQL's `OPTION` and `FOR XML`, `JSON` or

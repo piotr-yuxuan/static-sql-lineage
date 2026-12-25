@@ -16,6 +16,10 @@ pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY"
 /// and no set operation.
 pub const LEFT_OUT: [&str; 2] = ["*", "EXCEPT"];
 
+/// The end of `IS DISTINCT FROM` and of `IS NOT DISTINCT FROM`, which compare two values: no `FROM`
+/// of a query.
+pub const COMPARED: [&str; 2] = ["DISTINCT", "FROM"];
+
 /// The tokens of a text of SQL, each with its word in upper case, `""` for a quoted name, a
 /// string or a national string, whose text is no word, and with its depth outside its own
 /// parentheses: a `(` and its `)` at the depth around them. The three are made together, so that
