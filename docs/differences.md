@@ -365,9 +365,9 @@ code, a defect of the definition, an aspiration or an intended gap.
   first clause, which is then the set operation's word, not the first branch's `SELECT`
   inside its parentheses. Class: an aspiration.
 - A step that begins with its `FROM`, as DuckDB's `z = (from w select max(y))`, or a derived
-  table or a branch that does, is placed at the `SELECT` before it, that of another query,
-  where the Write entry gives each step its own place: the tool looks for the last `SELECT`
-  before the first name that the step's own scope writes. Class: a defect of the code.
+  table or a branch that does, is placed at the `SELECT` before it, that of another query, or
+  has no place, where the Write entry gives each step its own: the tool looks for the last
+  `SELECT` before the first name that the step's own scope writes. Class: a defect of the code.
 - A use in a step that has no place, as a subquery whose first branch writes no name
   (`exists (select 1 union select k from u where ...)`) or a derived table in two pairs
   of parentheses (`from ((select a from s where ...)) d`), is read by no clause, where
@@ -409,7 +409,9 @@ code, a defect of the definition, an aspiration or an intended gap.
   from s order by b) select distinct on (a) a from c`, gives nothing, where the Answer entry
   gives a gap for a clause whose reach the analysis cannot place: the tool gives it only where
   the outermost query or a `SELECT` is under a limit (row
-  `order_by_under_the_limit_of_another_step_is_a_gap`). Class: a defect of the code.
+  `order_by_under_the_limit_of_another_step_is_a_gap`). Where that query numbers the rows as
+  they come and keeps some by their number, as `qualify row_number() over (partition by a) = 1`,
+  it never gives it. Class: a defect of the code.
 - A set operation in parentheses that is the first branch of another inside an expression, and
   whose own first branch keeps its parentheses, as `k in (((select k from s limit 1) union
   select k from u) except select k from w)`, is refused `unparsed`, where the Write entry reads
