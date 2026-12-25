@@ -45,8 +45,9 @@ pub struct Key {
     pub right: Option<RelationName>,
 }
 
-/// One reading of a query, from the engine's scopes, built once: the query, where it is under a
-/// limit, and each `SELECT` of it that is; the paths of the scopes whose `ORDER BY` is known to decide which rows they keep, as
+/// One reading of a query, from the engine's scopes, built once: where the query or a `SELECT` of it
+/// is under a limit, each of its queries that keeps rows by their order, as [`Reach::kept`] says, or
+/// by a limit on its parentheses; the paths of the scopes whose `ORDER BY` is known to decide which rows they keep, as
 /// [`Reach::by_order`] gives them; whether it holds an `INTERSECT` or an `EXCEPT`; which CTEs of
 /// its outermost `WITH` that query reads, directly or through others of that `WITH`; the holders of
 /// its subqueries; the keys that its joins merge, if their sides are told; and, once
@@ -55,7 +56,7 @@ pub struct Key {
 /// gives them.
 pub struct Reach<'q> {
     pub query: &'q Query<'q>,
-    limits: Vec<&'q Expression>,
+    keeping: Vec<&'q Expression>,
     ordered: Vec<ScopePath>,
     filtering: bool,
     read: Vec<usize>,
@@ -89,12 +90,15 @@ impl<'q> Reach<'q> {
         let keys = Reach::keys(all, &ctes, sql);
         let filtering = tree.dfs().any(|node| matches!(node, Expression::Intersect(_) | Expression::Except(_)));
         let read = Reach::ctes_read(tree, &ctes, sql);
-        let selects = |node: &&Expression| matches!(node, Expression::Select(_));
-        let limited = |query: &&'q Expression| Reach::limited(query);
-        let limits = std::iter::once(tree).chain(tree.dfs().filter(selects)).filter(limited).collect();
+        // The limit of a set operation that the query holds, or of parentheses, or a `DISTINCT ON`,
+        // tells nothing of another step's order where no other limit is (docs/differences.md).
+        let selected = |node: &Expression| matches!(node, Expression::Select(_)) && Reach::limited(node);
+        let told = Reach::limited(tree) || tree.dfs().any(selected);
+        let held = |node: &Expression| matches!(node, Expression::Subquery(held) if held.limit.is_some() || held.offset.is_some());
+        let keeping = tree.dfs().filter(|query| told && (Reach::kept(query) || held(query))).collect();
         let ordered = Reach::by_order(all);
         let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
-        Reach { query, limits, ordered, filtering, read, order, holders, keys, engine_lineage, scoped }
+        Reach { query, keeping, ordered, filtering, read, order, holders, keys, engine_lineage, scoped }
     }
 
     /// Each subquery of the query whose scopes `all` lists, parsed from `sql`, that no
@@ -181,13 +185,17 @@ impl<'q> Reach<'q> {
         read
     }
 
+    /// Whether `query` keeps some of its rows alone, by their order: one that is [`Reach::limited`],
+    /// or a `SELECT` with a `DISTINCT ON`, which keeps the first row of each value of its keys.
+    pub fn kept(query: &Expression) -> bool {
+        let chosen = matches!(query, Expression::Select(select) if select.distinct_on.is_some());
+        chosen || Reach::limited(query)
+    }
+
     /// The paths of the scopes among `all`, a query's, whose `ORDER BY` decides which rows they
-    /// keep: each whose own query is under a limit, and each `SELECT` with a `DISTINCT ON`, which
-    /// keeps the first row of each value of its keys, in parentheses or not.
+    /// keep: each whose own query is [`Reach::kept`], in parentheses or not.
     pub fn by_order(all: &[Scoped]) -> Vec<ScopePath> {
-        let chosen = |query: &Expression| matches!(query, Expression::Select(select) if select.distinct_on.is_some());
-        let kept = |query: &Expression| Reach::limited(query) || chosen(query);
-        let ordered = |scoped: &&Scoped| parenthesized(query_of(scoped.scope)).any(kept);
+        let ordered = |scoped: &&Scoped| parenthesized(query_of(scoped.scope)).any(Reach::kept);
         all.iter().filter(ordered).map(|scoped| scoped.path.clone()).collect()
     }
 
@@ -205,33 +213,29 @@ impl<'q> Reach<'q> {
         }
     }
 
-    /// The scopes that read the rows of the scope at `path` in their order, as [`Reach::reads`]
-    /// says, directly or through others.
+    /// The scope at `path`, then those that read its rows in their order, as [`Reach::reads`] says,
+    /// directly or through others.
     pub fn readers(&self, path: &ScopePath) -> Vec<&Scoped<'q>> {
         let all = self.query.scopes;
-        let (mut found, mut next) = (Vec::new(), all.iter().find(|scoped| scoped.path == *path));
+        let mut found: Vec<&Scoped> = all.iter().filter(|scoped| scoped.path == *path).collect();
         let mut read = 0;
-        while let Some(given) = next {
-            let known = |reader: &Scoped, found: &[&Scoped]| found.iter().any(|other| other.path == reader.path);
-            for reader in all {
-                if self.reads(reader, given) && !known(reader, &found) {
-                    found.push(reader);
-                }
-            }
-            next = found.get(read).copied();
+        while let Some(given) = found.get(read).copied() {
+            let new = |reader: &&Scoped| !found.iter().any(|other| other.path == reader.path);
+            let next: Vec<&Scoped> = all.iter().filter(new).filter(|reader| self.reads(reader, given)).collect();
+            found.extend(next);
             read += 1;
         }
         found
     }
 
-    /// Whether a query under a limit may read the rows of the scope at `path` in their order: one of
-    /// its [`Reach::readers`], or one to which the engine gives no scope, as in `VALUES`, so that
-    /// what it reads is not known.
-    pub fn limited_onwards(&self, path: &ScopePath) -> bool {
+    /// Whether another query, or a limit on its parentheses, may keep rows of the scope at `path` by
+    /// the order in which that scope gives them: one of its [`Reach::readers`], or one to which the engine gives no scope, as in
+    /// `VALUES`, so that what it reads is not known.
+    pub fn kept_onwards(&self, path: &ScopePath) -> bool {
         let readers = LazyCell::new(|| self.readers(path));
-        let is = |scoped: &Scoped, limit| parenthesized(query_of(scoped.scope)).any(|query| same(query, limit));
-        self.limits.iter().any(|limit| {
-            readers.iter().any(|reader| is(reader, limit)) || !self.query.scopes.iter().any(|scoped| is(scoped, limit))
+        let is = |scoped: &Scoped, kept| parenthesized(query_of(scoped.scope)).any(|query| same(query, kept));
+        self.keeping.iter().any(|kept| {
+            readers.iter().any(|reader| is(reader, kept)) || !self.query.scopes.iter().any(|scoped| is(scoped, kept))
         })
     }
 
@@ -301,8 +305,8 @@ impl<'q> Reach<'q> {
     /// The indices of the output columns whose rows a use of `context` in the scope at
     /// `path` decides; none when where it reaches cannot be placed. An `ORDER BY` decides
     /// rows only where they are kept by their order; it depends on the database whether another
-    /// query, under a limit, that reads them by [`Reach::limited_onwards`] keeps them so, and where it
-    /// reaches cannot be placed then. A clause that decides rows reaches
+    /// query, as [`Reach::kept_onwards`] finds it, keeps them so, and where it reaches cannot be
+    /// placed then. A clause that decides rows reaches
     /// every output column where [`Reach::reads_all`] says so, and a use in a subquery reaches what
     /// the subquery's holder does, as [`Reach::subquery_rows`] finds it.
     pub fn rows(&self, path: &ScopePath, context: ColumnUseContext) -> Option<Vec<usize>> {
@@ -312,7 +316,7 @@ impl<'q> Reach<'q> {
             | ColumnUseContext::WindowOrder
             | ColumnUseContext::WindowFrame
             | ColumnUseContext::AggregateOrder => Some(Vec::new()),
-            ColumnUseContext::Order if !self.ordered.contains(path) => (!self.limited_onwards(path)).then(Vec::new),
+            ColumnUseContext::Order if !self.ordered.contains(path) => (!self.kept_onwards(path)).then(Vec::new),
             _ => match path.subquery() {
                 Some(subquery) => self.subquery_rows(&subquery),
                 None => self.reads_all(path).then(|| (0..self.order.len()).collect()),

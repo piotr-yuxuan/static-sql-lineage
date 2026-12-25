@@ -96,6 +96,13 @@ cases! {
         "with c as (select a from s order by b) select d.a from ((select a from c)) as d limit 3",
         "with c as (select a from s order by b) select a from s union all (select a from c limit 3)",
         "with c as (select a from s order by b) select a from s where a in (values ((select a from c limit 1)))",
+        // A set operation or parentheses under a limit, or a `DISTINCT ON`, beside another limit
+        // (docs/differences.md).
+        "with c as (select a from s order by b) select d.a from (select a from c union all select a from s limit 3) as d where exists (select 1 from s limit 1)",
+        "select d.a from ((select a from s order by b) union select a from s limit 3) as d where exists (select 1 from s limit 1)",
+        "with c as (select a from s order by b) select distinct on (a) a from c where exists (select 1 from s limit 1)",
+        "with c as (select a from s order by b) select d.a from ((select a from c) limit 3) as d where exists (select 1 from s limit 1)",
+        "select d.a from ((select a from s order by b) limit 3) as d where exists (select 1 from s limit 1)",
     ] {
         traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
     };

@@ -397,6 +397,12 @@ code, a defect of the definition, an aspiration or an intended gap.
   `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on
   a `SELECT` or a set operation alone, not on the parentheses, as in `(select a from s
   order by c) limit 3` either. Class: a defect of the code.
+- An `ORDER BY` without a limit in a step whose rows another query keeps by their order, by the
+  limit of a set operation or of parentheses, or by a `DISTINCT ON`, as `with c as (select a
+  from s order by b) select distinct on (a) a from c`, gives nothing, where the Answer entry
+  gives a gap for a clause whose reach the analysis cannot place: the tool gives it only where
+  the outermost query or a `SELECT` is under a limit (row
+  `order_by_under_the_limit_of_another_step_is_a_gap`). Class: a defect of the code.
 - A set operation in parentheses that is the first branch of another inside an expression, and
   whose own first branch keeps its parentheses, as `k in (((select k from s limit 1) union
   select k from u) except select k from w)`, is refused `unparsed`, where the Write entry reads
