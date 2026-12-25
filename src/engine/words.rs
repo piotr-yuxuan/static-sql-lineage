@@ -46,6 +46,13 @@ impl Words {
         if at == start { "" } else { self.word(at - 1) }
     }
 
+    /// The words before the token at `at` in the parentheses that hold it, or in the text, the
+    /// nearest first, without those of parentheses within.
+    pub fn preceding(&self, at: usize) -> impl Iterator<Item = &str> + Clone {
+        let held = (0..at).rev().take_while(move |&before| self.depths[before] >= self.depths[at]);
+        held.filter(move |&before| self.depths[before] == self.depths[at]).map(|before| self.word(before))
+    }
+
     /// The depth of the token at `at`.
     pub fn depth(&self, at: usize) -> i32 {
         self.depths[at]

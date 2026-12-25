@@ -391,6 +391,12 @@ code, a defect of the definition, an aspiration or an intended gap.
   `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on
   a `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the
   code.
+- A branch of a set operation in two pairs of parentheses, as `select a from s union all
+  ((select a from u where b > 0))`, gives no `rows` edge from `u.b`, and an
+  `unresolved_reference` gap in its place, where the Answer entry gives the edge: the tool
+  reads a branch without its parentheses where it has one pair alone (row
+  `filter_of_a_later_branch_in_parentheses` of `tests/engine.rs`). Class: a defect of the
+  code.
 - A branch of a set operation in parentheses that holds its own `ORDER BY`, `LIMIT`,
   `OFFSET`, `FETCH`, `TOP` or `WITH`, as `(select distinct on (k) a from s order by k, ts)
   union all select x from u`, gives an `unresolved_reference` gap, where the Answer entry

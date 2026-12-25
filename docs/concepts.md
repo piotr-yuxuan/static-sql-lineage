@@ -495,6 +495,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Words::read`: the tokens of a text of SQL, each with its word in upper case and its depth of parentheses.
   - `Words::word`: the word of a token, none for a quoted name, a string or a place past the last.
   - `Words::before`: the word before a token, none for the first of a text.
+  - `Words::preceding`: the words before a token in the parentheses that hold it, the nearest first.
   - `Words::depth`: the depth of a token outside its own parentheses.
   - `Words::follow`: whether the words from a token on are the given ones.
   - `Words::outside`: the first token outside parentheses whose word is one of the given ones.

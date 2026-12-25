@@ -30,8 +30,8 @@ use crate::shared::name::{Name, RelationName};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
-/// [`SETS`] gives them, then those of a query's own order, limit and CTEs.
-const HELD: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP", "WITH"];
+/// [`SETS`] gives them, then those of a query's own order and limit.
+const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -74,18 +74,19 @@ pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
 /// view's `AS` for the view's whole query, and refuses the statement (row
 /// `parenthesized_first_branch`), and it resolves no column that the clauses of a later branch read
 /// (rows `filter_of_a_later_branch_in_parentheses` and `filtering_branch_in_parentheses`). A branch
-/// that holds one of [`HELD`] is left as it is. A first branch is one only at the text's start,
-/// after an `AS` or after a `(`: `from (select ...) union ...` reads a derived table.
+/// that holds one of [`HELD`], or that begins with its own `WITH`, is left as it is. A first branch
+/// is one only where no `SELECT` comes before it in the parentheses that hold it, or in the text:
+/// `select ... from (select ...) union ...` reads a derived table.
 fn unparenthesized(chars: &mut [char], words: &Words) {
     let operations = &HELD[..4];
     for open in (0..words.tokens.len()).filter(|&at| words.follow(at, &["(", "SELECT"])) {
         let Some(close) = words.closing(open) else { return };
-        // The word before it, but those of `UNION ALL BY NAME` after the first; a text's start is
-        // as an `AS`.
-        let mut before = (0..open).rev().map(|at| words.word(at));
-        let before = before.find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word)).unwrap_or("AS");
-        let first = ["AS", "("].contains(&before) && operations.contains(&words.word(close + 1));
-        if (first || operations.contains(&before)) && words.among(open + 1..close, &HELD).is_none() {
+        // After an operation's words, as `UNION ALL BY NAME`, or before one and after no `SELECT`.
+        let mut before = words.preceding(open);
+        let first = operations.contains(&words.word(close + 1)) && !before.clone().any(|word| word == "SELECT");
+        let after = before.find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word));
+        let branch = first || after.is_some_and(|word| operations.contains(&word));
+        if branch && words.among(open + 1..close, &HELD).is_none() {
             blank(chars, covered(&words.tokens[open..open + 1]));
             blank(chars, covered(&words.tokens[close..close + 1]));
         }

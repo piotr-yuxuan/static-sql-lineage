@@ -69,7 +69,19 @@ cases! {
         for operation in ["intersect", "except"] {
             expect("snowflake", &format!("select k from s {operation} ({later})"), &filters);
         }
+        // After an `INSERT`'s target with its columns, and after a list of CTEs.
+        for before in ["insert into t (k)", "with c as (select 1 as one)"] {
+            expect("postgresql", &format!("{before} ({first}) union all ({later})"), &edges);
+        }
+        // T-SQL's `WITH` of a table's hint opens no CTE.
+        let hinted = "select k from s where x > 0 union all (select k from u with (nolock) where z > 0)";
+        expect("tsql", hinted, &edges);
     };
+    // A subquery in a select list is no branch, though the word `EXCEPT` stands before it.
+    a_subquery_after_an_except_of_a_star_is_no_branch: traces_in("databricks",
+        &[("s", &["k", "x"]), ("u", &["k", "z"])],
+        "select * except (x), (select max(z) from u) as m from s union all (select k, z from u where z > 0)",
+        &["s.k -> t.k copy", "u.k -> t.k copy", "u.z -> t.k rows", "u.z -> t.m derive"]);
     // Parentheses after `FROM` hold a derived table, not a branch, whatever follows them.
     a_derived_table_before_a_set_operation_is_no_branch: expect("duckdb",
         "select k from (select k from s where x > 0) union all select k from u",
