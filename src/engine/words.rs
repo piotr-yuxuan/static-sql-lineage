@@ -85,9 +85,9 @@ impl Words {
         (open + 1..self.tokens.len()).find(|&at| self.depths[at] == self.depths[open])
     }
 
-    /// The parenthesis that the one at `close` closes; none where none does.
-    pub fn opening(&self, close: usize) -> Option<usize> {
-        (0..close).rev().find(|&at| self.depths[at] == self.depths[close])
+    /// The first word inside the parenthesis at `open`, past those that open right after it.
+    pub fn inside(&self, open: usize) -> &str {
+        (open + 1..self.tokens.len()).map(|at| self.word(at)).find(|word| *word != "(").unwrap_or("")
     }
 
     /// The first token that starts at `offset` or after it, the number of tokens where none does.

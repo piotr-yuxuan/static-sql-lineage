@@ -918,6 +918,16 @@ cases! {
             assert!(matches!(parse_one(&sql, dialect), Ok(Expression::Union(_))), "{dialect:?}: {sql}");
         }
     };
+    // IN takes a query (SQL's <in predicate value>), a set operation whose first branch is in
+    // parentheses with its own LIMIT among them: `k` is read in each branch. Not filed.
+    #[ignore = "nowhere yet: no edge from its branches, and no gap (docs/differences.md)"]
+    set_operation_in_an_in_after_a_parenthesized_branch: {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["k"]), ("s.u", &["k"]), ("s.w", &["k"])];
+        let sql = "select k from s.t where k in ((select k from s.u limit 1) union all select k from s.w)";
+        let found = analysis(PostgreSQL, tables, sql);
+        let references = named(found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference));
+        assert!(["s.u.k", "s.w.k"].iter().all(|k| references.contains(&k.to_string())), "{references:?}");
+    };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.

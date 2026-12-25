@@ -90,7 +90,12 @@ cases! {
     // after it: what the first one's condition reads is a gap, and the other's edge is there.
     a_branch_that_ends_with_a_subquery_hides_no_later_branch: {
         let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k", "y"])];
-        for ends in ["where z = (select max(y) from w)", "where z = (with c as (select y from w) select max(y) from c)"] {
+        for ends in [
+            "where z = (select max(y) from w)",
+            "where z = ((select max(y) from w))",
+            "where z = ((select max(y) from w) union (select max(k) from s))",
+            "where z = (with c as (select y from w) select max(y) from c)",
+        ] {
             for before in ["insert into t (k)", "select k from s union all"] {
                 let sql = format!("{before} (select k from u {ends}) union all select y from w");
                 let found = trace_in("snowflake", tables, &sql);
@@ -102,7 +107,7 @@ cases! {
     // A subquery in a select list is no branch, though the word `EXCEPT` stands before it.
     a_subquery_after_an_except_of_a_star_is_no_branch: traces_in("databricks",
         &[("s", &["k", "x"]), ("u", &["k", "z"])],
-        "select * except (x), (select max(z) from u) as m from s union all (select k, z from u where z > 0)",
+        "select * except (x), (select max(z) from u) as m from s union all select k, z from u where z > 0",
         &["s.k -> t.k copy", "u.k -> t.k copy", "u.z -> t.k rows", "u.z -> t.m derive"]);
     // Parentheses after `FROM` hold a derived table, not a branch, whatever follows them.
     a_derived_table_before_a_set_operation_is_no_branch: expect("duckdb",
