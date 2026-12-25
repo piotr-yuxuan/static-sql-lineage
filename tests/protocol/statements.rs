@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request, request_in, respond, traces_in};
+use super::{answered, outline, outlines, request, request_in, respond, trace_in, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -76,6 +76,28 @@ cases! {
         // T-SQL's `WITH` of a table's hint opens no CTE.
         let hinted = "select k from s where x > 0 union all (select k from u with (nolock) where z > 0)";
         expect("tsql", hinted, &edges);
+    };
+    // Nor is DuckDB's derived table after a `FROM` with no `SELECT` before it.
+    a_derived_table_of_a_query_that_begins_with_from_is_no_branch: expect("duckdb",
+        "create view t as from (select k from s where x > 0) union all select k from u",
+        &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy"]);
+    // In parentheses of its own, a set operation begins anew: the `SELECT` before them is not its.
+    a_first_branch_inside_a_condition_is_read: traces_in("postgresql",
+        &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k"])],
+        "select k from s where k in ((select k from u where z > 0) union select k from w)",
+        &["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows", "w.k -> t.k rows"]);
+    // A branch that ends with a subquery keeps its parentheses, for the engine to read the branch
+    // after it: what the first one's condition reads is a gap, and the other's edge is there.
+    a_branch_that_ends_with_a_subquery_hides_no_later_branch: {
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k", "y"])];
+        for ends in ["where z = (select max(y) from w)", "where z = (with c as (select y from w) select max(y) from c)"] {
+            for before in ["insert into t (k)", "select k from s union all"] {
+                let sql = format!("{before} (select k from u {ends}) union all select y from w");
+                let found = trace_in("snowflake", tables, &sql);
+                assert!(found.contains(&"w.y -> t.k copy".to_string()), "{sql}: {found:?}");
+                assert!(found.iter().any(|line| line.starts_with("gap ")), "{sql}: {found:?}");
+            }
+        }
     };
     // A subquery in a select list is no branch, though the word `EXCEPT` stands before it.
     a_subquery_after_an_except_of_a_star_is_no_branch: traces_in("databricks",

@@ -32,6 +32,8 @@ use crate::shared::name::{Name, RelationName};
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
 /// [`SETS`] gives them, then those of a query's own order and limit.
 const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP"];
+/// The words before a query in parentheses after which polyglot-sql ends that query with them.
+const READ: [&str; 6] = ["FROM", "IN", "EXISTS", "ANY", "SOME", "ALL"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -74,23 +76,40 @@ pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
 /// view's `AS` for the view's whole query, and refuses the statement (row
 /// `parenthesized_first_branch`), and it resolves no column that the clauses of a later branch read
 /// (rows `filter_of_a_later_branch_in_parentheses` and `filtering_branch_in_parentheses`). A branch
-/// that holds one of [`HELD`], or that begins with its own `WITH`, is left as it is. A first branch
-/// is one only where no `SELECT` comes before it in the parentheses that hold it, or in the text:
-/// `select ... from (select ...) union ...` reads a derived table.
+/// that begins with its own `WITH`, or that [`parentheses_kept`] says, is left as it is. A first
+/// branch is one only where no `SELECT` and no `FROM` comes before it in the parentheses that hold
+/// it, or in the text: `select ... from (select ...) union ...`, whose `select ...` DuckDB may
+/// leave out, reads a derived table.
 fn unparenthesized(chars: &mut [char], words: &Words) {
     let operations = &HELD[..4];
     for open in (0..words.tokens.len()).filter(|&at| words.follow(at, &["(", "SELECT"])) {
         let Some(close) = words.closing(open) else { return };
         // After an operation's words, as `UNION ALL BY NAME`, or before one and after no `SELECT`.
         let mut before = words.preceding(open);
-        let first = operations.contains(&words.word(close + 1)) && !before.clone().any(|word| word == "SELECT");
+        let read = before.clone().any(|word| ["SELECT", "FROM"].contains(&word));
+        let first = !read && operations.contains(&words.word(close + 1));
         let after = before.find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word));
         let branch = first || after.is_some_and(|word| operations.contains(&word));
-        if branch && words.among(open + 1..close, &HELD).is_none() {
+        if branch && !parentheses_kept(words, open, close) {
             blank(chars, covered(&words.tokens[open..open + 1]));
             blank(chars, covered(&words.tokens[close..close + 1]));
         }
     }
+}
+
+/// Whether the branch in parentheses between the tokens at `open` and at `close` keeps them: it
+/// holds one of [`HELD`]; or it ends with a subquery and another operation follows it, since
+/// polyglot-sql takes an operation after a query in parentheses for that query's own, but where one
+/// of [`READ`] stands before it (row `set_operation_after_a_subquery`). The first branch of a view's
+/// query does not keep them for that: polyglot-sql would refuse the view.
+fn parentheses_kept(words: &Words, open: usize, close: usize) -> bool {
+    let begins = |at: usize| open <= at + 2 && (0..at).any(|before| words.word(before) == "VIEW");
+    let query = |at: usize| ["SELECT", "WITH"].contains(&words.word(at + 1)) && !READ.contains(&words.word(at - 1));
+    words.among(open + 1..close, &HELD).is_some()
+        || HELD[..4].contains(&words.word(close + 1))
+            && words.word(close - 1) == ")"
+            && words.opening(close - 1).is_some_and(query)
+            && !words.outside(&["AS"]).is_some_and(begins)
 }
 
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which

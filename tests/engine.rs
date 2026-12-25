@@ -906,12 +906,15 @@ cases! {
         let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
         assert!(named(references).contains(&"s.u.b".to_string()), "{operation}");
     };
-    // A set operation joins two whole queries (SQL's <query expression body>), and a comparison's
-    // right side is a <scalar subquery>, which its parentheses end: the query is the UNION. Not filed.
+    // A set operation joins two whole queries (SQL's <query expression body>), and the parentheses
+    // of a subquery end it, whether a condition compares it or a join reads it, whose alias
+    // Snowflake and Databricks let one leave out: the query is the UNION. Not filed.
     #[ignore = "nowhere yet: no edge from the later branch, and no gap (docs/differences.md)"]
-    set_operation_after_a_compared_subquery: for dialect in ALL {
-        for (clause, end) in [("where", "k = "), ("where", "not "), ("group by k having", "k > ")] {
-            let sql = format!("select k from s.t {clause} {end}(select max(k) from s.u) union all select k from s.w");
+    set_operation_after_a_subquery: {
+        let compared = ["where k =", "where not", "group by k having k >"];
+        let compared = ALL.iter().flat_map(|dialect| compared.map(|clause| (*dialect, clause)));
+        for (dialect, clause) in compared.chain([(Snowflake, "cross join"), (Databricks, "cross join")]) {
+            let sql = format!("select k from s.t {clause} (select max(k) from s.u) union all select k from s.w");
             assert!(matches!(parse_one(&sql, dialect), Ok(Expression::Union(_))), "{dialect:?}: {sql}");
         }
     };

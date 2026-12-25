@@ -391,12 +391,15 @@ code, a defect of the definition, an aspiration or an intended gap.
   `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on
   a `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the
   code.
-- A branch of a set operation after a condition that ends with a subquery, as `select k
-  from s where x = (select max(z) from u) union all select k from w`, gives no edge, and
-  no gap in its place, where the Answer entry gives its edges: polyglot-sql reads the
-  operation as the subquery's own, so that `w` is read within the condition (row
-  `set_operation_after_a_compared_subquery` of `tests/engine.rs`). `IN (...)` and `EXISTS
-  (...)` are read rightly. Class: a defect of the code.
+- A branch of a set operation after one that ends with a subquery, as `select k from s
+  where x = (select max(z) from u) union all select k from w`, or, but in DuckDB, `select k
+  from s cross join (select z from u) union all select k from w`, gives no edge, and no gap
+  in its place, where the Answer entry gives its edges: polyglot-sql reads the operation as
+  the subquery's own (row `set_operation_after_a_subquery` of `tests/engine.rs`), but after
+  `FROM`, `IN`, `EXISTS`, `ANY`, `SOME` and `ALL`. Where the branch that ends so is in
+  parentheses, and does not begin a view's query, the next branch keeps its edges, and what
+  the clauses of the one in parentheses read is an `unresolved_reference` gap. Class: a
+  defect of the code.
 - A branch of a set operation in two pairs of parentheses, as `select a from s union all
   ((select a from u where b > 0))`, gives no `rows` edge from `u.b`, and an
   `unresolved_reference` gap in its place, where the Answer entry gives the edge: the tool
