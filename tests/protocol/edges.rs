@@ -325,6 +325,8 @@ cases! {
             ("duckdb", "insert into t ^from s select k union ^from u select k"),
             ("duckdb", "insert into t (k) ^from (^from s select k) d select k union ^select k from u"),
             ("duckdb", "create view t as ^from s select k union ^from u select k"),
+            ("duckdb", "insert into t ^from s select k union distinct ^from u select k"),
+            ("databricks", "insert into t replace where k is distinct from 1 ^select k from s union ^select k from u"),
             ("duckdb", "select k from (^from s select trim(from k) as k) d"),
             ("duckdb", "select k from (^select trim(from k) as k from s) d"),
             ("duckdb", "select k from (^select extract(year from k) as k from s) d"),
