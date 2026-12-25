@@ -19,13 +19,17 @@ use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
 
+mod graph;
 mod location;
 mod place;
 mod reading;
+mod script;
 
+pub use graph::Graph;
 pub use location::{Clause, Location};
 pub use place::Place;
 pub use reading::Reading;
+pub use script::{Finding, Position, Script, Scripted, Skipped};
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
 /// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its

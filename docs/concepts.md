@@ -722,7 +722,7 @@ why. Only the owner adds a line, through a plan.
   place; three facts, one word.
 - The `cycle:` lines of `Walk::lines` and `Finding::fmt`: columns that reach each
   other, and writes that depend on each other.
-- `CUTS` in `src/script.rs`, `WRITES` in `src/write.rs`, `CLAUSES` in
+- `CUTS` in `src/write/script.rs`, `WRITES` in `src/write/mod.rs`, `CLAUSES` in
   `src/write/location.rs`, and `HELD` in `src/engine/workaround.rs`: where a T-SQL window may
   end, whether a refused statement was a write, where a clause starts, and whether a
   parenthesized branch of a set operation means the same without its parentheses.
@@ -737,7 +737,7 @@ why. Only the owner adds a line, through a plan.
   reading of `src/`, and a command's reading of scripts with its rule for links.
 - `Gap`'s column and `Way::hides`'s reading of it: the gap keeps the spelling, by
   which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
-- The two `Catalog::get(...).map(...)` of `src/write.rs` and
+- The two `Catalog::get(...).map(...)` of `src/write/mod.rs` and
   `src/syncs/write_is_answered.rs`: one call
   each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the

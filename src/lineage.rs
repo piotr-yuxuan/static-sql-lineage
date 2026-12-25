@@ -11,14 +11,12 @@ use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::format::{Drawing, Printed};
-use crate::graph::Graph;
-use crate::script::{Finding, Scripted, Skipped};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::search::Search;
 use crate::shared::text::{listing, spelled, unrepeated};
 use crate::syncs::write_is_answered::Answered;
-use crate::write::Write;
+use crate::write::{Finding, Graph, Scripted, Skipped, Write};
 
 /// Writes of scripts in migration order and their answers; the edges of all these
 /// answers, one per pair of ends, of the first kind where several writes give it, each with
@@ -343,7 +341,7 @@ impl Printed for Walk<'_> {
 
     /// The column or step that the walk is from, its edges, its gaps, its refusals, its findings,
     /// each kind under its name, and its cycles, with the fields of
-    /// [`Skipped::told_in`](crate::script::Skipped::told_in).
+    /// [`Skipped::told_in`](crate::write::Skipped::told_in).
     fn json(&self) -> Value {
         let edges = self.edges.iter().map(|(edge, writes, depth)| {
             let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);

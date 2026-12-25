@@ -17,15 +17,13 @@ use crate::catalog::Catalog;
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::known::Known;
 use crate::format::{Format, Printed};
-use crate::graph::Graph;
 use crate::lineage::{Lineage, Start};
-use crate::script::{Finding, Position, Script, Scripted};
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
 use crate::syncs::script_is_read::graph_and_catalog;
 use crate::syncs::write_is_answered::Answered;
-use crate::write::{Clause, Location, Mode, Write};
+use crate::write::{Clause, Finding, Graph, Location, Mode, Position, Script, Scripted, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]

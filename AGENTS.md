@@ -209,8 +209,8 @@ Until it moves into the folders that the next section names:
 
 - **Dialect**: `src/dialect/mod.rs`; the names it makes are values of `src/shared/name.rs`.
 - **Catalog**: `src/catalog/mod.rs`.
-- **Write**: `src/write.rs`, `src/write/`, `src/script.rs` for the scripts, and
-  `src/graph.rs` for the order.
+- **Write**: `src/write/mod.rs`, `src/write/`, `src/write/script.rs` for the scripts, and
+  `src/write/graph.rs` for the order.
 - **Answer**: `src/answer/mod.rs`, `src/answer/edge.rs`, and `src/answer/reach.rs`.
 - **Lineage**: `src/lineage.rs`.
 - No concept's: `src/main.rs`, `src/command.rs`, `src/format.rs`, `src/request.rs`, `src/describe.rs` and

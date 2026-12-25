@@ -3,8 +3,7 @@
 //! of a declaration is told among the script's findings.
 
 use crate::catalog::Catalog;
-use crate::graph::Graph;
-use crate::script::{Finding, Script};
+use crate::write::{Finding, Graph, Script};
 
 /// The graph of `scripts`, as [`Graph::of`] gives it, and the catalog that their declarations give,
 /// each declared in reading order by [`Catalog::declare`], its finding among its script's at its

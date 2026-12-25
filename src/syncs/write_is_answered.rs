@@ -13,12 +13,11 @@ use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::scoped::Scoped;
 use crate::engine::sql::Sql;
-use crate::graph::Graph;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
-use crate::write::{Clause, Location, Mode, Piece, Place, Step, Unread, Write};
+use crate::write::{Clause, Graph, Location, Mode, Piece, Place, Step, Unread, Write};
 
 /// A write of a request, read before it is answered: its id and its target; the write, or why it is
 /// not read; and whether it hides the columns of its target, so that nobody can tell them by the
