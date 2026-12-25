@@ -35,11 +35,12 @@ another tool column lineage over JSON.
 - **Five commands, one question each**: `graph`, the order to migrate the writes in;
   `trace`, where a column comes from; `uses`, what a change to a column reaches;
   `outline`, one write in brief; `lineage`, every write's edges at once. `trace` and
-  `uses` also start from a column of a CTE.
+  `uses` also start from a column of a CTE, named after its write's id, as in
+  `marts.sql:3:1/paid.amount`.
 - **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
-  what it cannot read is a refusal or a finding, such as a statement that does not
-  parse, dynamic SQL or a cycle of writes. With `--fail-on-refusal`, `lineage` exits
-  with status 1 on a refusal.
+  a statement that does not parse is refused; dynamic SQL, or a file that is not text,
+  is `not_read`; and `graph` tells each cycle of writes. With `--fail-on-refusal`,
+  `lineage` exits with status 1 where something is refused.
 - **Output for people and for programs**: short text by default; JSON, JSON Lines or
   CSV with `--format`; or a drawing, in Mermaid, which GitHub draws, or in DOT, for
   Graphviz. `outline` prints text or JSON only.
@@ -76,7 +77,8 @@ static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
 
 [`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the tables of TPC-H:
 staging views, marts, reports and a nightly load. Each command runs from the root of a
-clone; `--dialect`, which every command needs, names the SQL that the scripts are in.
+clone; `--dialect`, which every command needs, names the SQL that the scripts are in:
+`snowflake`, `tsql`, `duckdb`, `postgresql`, `redshift` or `databricks`.
 
 ### In what order should the writes run?
 
@@ -158,7 +160,8 @@ m1>"skipped: 0"]
 
 One line per write: its id (file, line, column), the table or view that it fills, and
 what it reads. Each write comes after those it depends on, whatever the files' order.
-`skipped` counts the statements that it does not read, such as stored procedures.
+`skipped` counts the statements that it does not read, such as stored procedures. A
+statement that does not parse has a line `refused:`, with its place and why.
 
 ### Where does `order_revenue.revenue` come from?
 
@@ -347,6 +350,8 @@ The same edges, walked downstream.
 
 ### What does `region_report` do?
 
+A write is named by the id that `graph` printed.
+
 ```console
 $ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch
 ```
@@ -374,10 +379,11 @@ clause: GROUP BY 11:1 to 11:15 reads nation_revenue.region
 ```
 </details>
 
-The write is named by the id that `graph` printed. `mode: replace` says that it
-replaces its target, as a `CREATE VIEW` does; an `INSERT` would say `contribute`. Then
-come where each output column's expression lies, and where each clause starts, with the
-columns that a clause choosing rows reads.
+`mode: replace` says that it replaces its target, as a `CREATE VIEW` does; an `INSERT`
+would say `contribute`. Then come where each output column's expression lies, and where
+each clause starts, with the columns that a clause choosing rows reads. Where the query
+has steps, such as CTEs, a line `step:` gives each, and under an edge a line `via:` gives
+the steps that it goes through.
 
 ### What does it miss?
 
@@ -431,7 +437,8 @@ m3>"skipped: 0"]
 </details>
 
 Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads it
-has a gap: the tool says what it does not know rather than guess.
+has a gap: the tool says what it does not know rather than guess. After the reason come
+the table and the column concerned, or `-` where there is none.
 
 ### How do I ask this of a dbt project?
 
@@ -447,8 +454,9 @@ static-sql-lineage uses --dialect postgresql shop.core.stg_orders.amount models.
 ```
 
 Name the columns of the tables that the models start from in `create table` statements,
-in a file given beside `models.sql`: without them, a `select *` over one of these tables
-is a gap.
+in a file given beside `models.sql`: a model that reads a table without them has a gap,
+`unknown_relation`, in the place of the edges from it. In the answers, `models.sql:4:1`
+is a place in the script; `graph` gives the table that each such write fills.
 
 ### Legacy SQL Server support
 
@@ -469,7 +477,7 @@ skipped: 0
   [the protocol](docs/protocol.md), each with its target.
 - It does not translate SQL from one dialect to another.
 - It does not read stored procedures or the bodies of functions yet, and counts them
-  as skipped. Dynamic SQL is a finding, save SSMS's existence check.
+  as skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
 - It does not read BigQuery or ClickHouse yet.
 
 ## Further reading

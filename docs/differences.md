@@ -278,7 +278,7 @@ code, a defect of the definition, an aspiration or an intended gap.
 - A table function in a `FROM` or a join, but one after `LATERAL` and Snowflake's
   `TABLE(...)`, which the engine reads, gives an `unattributed_use` gap that names it as the
   write spells it, as the Answer entry says, and each output column that reads it an
-  `unresolved_reference` gap: the kernel models no table function yet, and the tool reads
+  `unresolved_reference` gap: no concept holds table functions yet, and the tool reads
   neither its parameters, nor its body, nor the columns that it returns; its arguments are
   read as the query's other expressions (row `table_function_sources`). Class: an
   aspiration.

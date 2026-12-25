@@ -656,7 +656,7 @@ why. Only the owner adds a line, through a plan.
 
 ## Not yet modeled
 
-Each needs a fact that the kernel lacks, and joins it, or becomes a derived term,
+Each needs a fact that the concepts lack, and joins it, or becomes a derived term,
 through the plan for routines (`decisions.md`, Q2 and Q6):
 
 - *routine*, a stored procedure: its branches, and dynamic SQL;
