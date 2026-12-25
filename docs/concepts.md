@@ -533,6 +533,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Grammar::normalized`: the form of an identifier's name by that rule.
   - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
   - `Grammar::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
+  - `branches`: the two branches of a set operation.
   - `unwrapped`: a set operation without the parentheses of its branches.
   - `held`: the query that a statement is, the outermost one where it is parenthesized.
   - `Grammar::query`: the query that a text holds, the outermost one where it is parenthesized.

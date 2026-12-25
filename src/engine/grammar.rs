@@ -156,16 +156,20 @@ pub fn held(statement: Expression) -> Option<Expression> {
     }
 }
 
+/// The two branches of `node`, where it is a set operation.
+pub fn branches(node: &mut Expression) -> Option<[&mut Expression; 2]> {
+    match node {
+        Expression::Union(set) => Some([&mut set.left, &mut set.right]),
+        Expression::Intersect(set) => Some([&mut set.left, &mut set.right]),
+        Expression::Except(set) => Some([&mut set.left, &mut set.right]),
+        _ => None,
+    }
+}
+
 /// `node`, where it is a set operation, with each of its branches that stands in parentheses
 /// without them.
 pub fn unwrapped(mut node: Expression) -> polyglot_sql::Result<Expression> {
-    let branches = match &mut node {
-        Expression::Union(set) => [&mut set.left, &mut set.right],
-        Expression::Intersect(set) => [&mut set.left, &mut set.right],
-        Expression::Except(set) => [&mut set.left, &mut set.right],
-        _ => return Ok(node),
-    };
-    for branch in branches {
+    for branch in branches(&mut node).into_iter().flatten() {
         if let Expression::Subquery(subquery) = branch
             && subquery.alias.is_none()
         {
