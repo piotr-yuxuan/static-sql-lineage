@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use polyglot_sql::ast_transforms::set_limit;
 use polyglot_sql::expressions::{Expression, Identifier, Null, TableRef, UseKind};
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
@@ -153,16 +154,39 @@ pub trait Grammar: Sync {
     }
 }
 
-/// The query that `statement` is, the outermost one where it is parenthesized; none for a statement
-/// that is not one.
+/// The query that `statement` is, the outermost one where it is parenthesized: under a limit of its
+/// own, whose count tells nothing, where the parentheses keep some of its rows alone, as
+/// `(select ...) limit 3` means `select ... limit 3`, but where both order the rows: its own order
+/// then keeps none of them. None for a statement that is not a query.
 pub fn held(statement: Expression) -> Option<Expression> {
+    let (ordered, limited) = tail(&statement);
     match statement {
-        Expression::Subquery(subquery) if subquery.alias.is_none() => Some(subquery.this),
+        Expression::Subquery(held) if held.alias.is_none() => {
+            let kept = limited && !(ordered && tail(&held.this).0);
+            Some(if kept { set_limit(held.this, 1) } else { held.this })
+        }
         query @ (Expression::Select(_) | Expression::Union(_) | Expression::Intersect(_) | Expression::Except(_)) => {
             Some(query)
         }
         _ => None,
     }
+}
+
+/// Whether `query`, or the parentheses that it is, has an `ORDER BY` of its own; and whether it keeps
+/// some of its rows alone, by its own limit, offset, `FETCH` or `TOP`.
+pub fn tail(query: &Expression) -> (bool, bool) {
+    let (order, limit, offset, other) = match query {
+        Expression::Select(select) => {
+            let other = select.fetch.is_some() || select.top.is_some();
+            (&select.order_by, select.limit.is_some(), select.offset.is_some(), other)
+        }
+        Expression::Union(set) => (&set.order_by, set.limit.is_some(), set.offset.is_some(), false),
+        Expression::Intersect(set) => (&set.order_by, set.limit.is_some(), set.offset.is_some(), false),
+        Expression::Except(set) => (&set.order_by, set.limit.is_some(), set.offset.is_some(), false),
+        Expression::Subquery(held) => (&held.order_by, held.limit.is_some(), held.offset.is_some(), false),
+        _ => return (false, false),
+    };
+    (order.is_some(), limit || offset || other)
 }
 
 /// The two branches of `node`, where it is a set operation.

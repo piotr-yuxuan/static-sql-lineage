@@ -284,17 +284,17 @@ tests, which are its home (`decisions.md`, R7).
   - `Reach::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
   - `Reach::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
   - `Reach::of`: where the clauses of one write's query reach.
-  - `Reach::limited`: whether a query keeps some of its rows alone, by a limit, an offset, `FETCH` or `TOP`.
   - `Reach::ctes_read`: which CTEs of its outermost `WITH` a query reads, directly or through others.
   - `Reach::gated`: whether the rules take the engine's lineage of a query.
   - `Reach::references`: each reference of the engine's analysis with the output column that it reaches, and the gap of each use that cannot be placed.
   - `Reach::reads_all`: whether the rows of a scope are those of every output column.
   - `Reach::with_outputs`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::kept`: whether a query keeps some of its rows by their order, under a limit or by a `DISTINCT ON`.
+  - `Reach::numbered`: whether a query numbers the rows that it reads as they come, by a `ROW_NUMBER` without an order.
   - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
   - `Reach::reads`: whether a scope reads the rows of another in the order in which it gives them.
-  - `Reach::readers`: a scope, and those that read its rows in their order, directly or through others.
-  - `Reach::kept_onwards`: whether another query may keep rows of a scope by the order in which it gives them.
+  - `Reach::readers`: the scopes that read the rows of a scope in their order, directly or through others.
+  - `Reach::kept_onwards`: whether another query may keep rows of a scope by the order in which it gives them, or by the numbers that it gives them in that order.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.

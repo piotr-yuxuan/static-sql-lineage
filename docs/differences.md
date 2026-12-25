@@ -401,17 +401,16 @@ code, a defect of the definition, an aspiration or an intended gap.
   from s) order by c limit 3`, gives no `rows` edge from the column that it orders by
   and lists no `ORDER BY` clause, where the Answer entry gives `rows` from an `ORDER BY`
   under a limit: polyglot-sql's analysis gives no use of that `ORDER BY` (row
-  `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on
-  a `SELECT` or a set operation alone, not on the parentheses, as in `(select a from s
-  order by c) limit 3` either. Class: a defect of the code.
-- An `ORDER BY` without a limit in a step whose rows another query keeps by their order, by the
-  limit of a set operation or of parentheses, or by a `DISTINCT ON`, as `with c as (select a
-  from s order by b) select distinct on (a) a from c`, gives nothing, where the Answer entry
-  gives a gap for a clause whose reach the analysis cannot place: the tool gives it only where
-  the outermost query or a `SELECT` is under a limit (row
-  `order_by_under_the_limit_of_another_step_is_a_gap`). Where that query numbers the rows as
-  they come and keeps some by their number, as `qualify row_number() over (partition by a) = 1`,
-  it never gives it. Class: a defect of the code.
+  `order_of_a_parenthesized_query` of `tests/engine.rs`). A subquery in that limit, as in
+  `(select a from s) limit (select max(b) from u)`, is no step, and gives nothing. Class: a
+  defect of the code.
+- An `ORDER BY` without a limit in a step whose rows another query numbers or takes in that order
+  by another function than `ROW_NUMBER`, as `ntile(4) over ()`, `first_value(a) over ()` or
+  `array_agg(a)`, gives nothing, where the Answer entry gives a gap for a clause whose reach the
+  analysis cannot place: the tool gives it where a query keeps rows by a limit or a `DISTINCT ON`,
+  or numbers them by a `ROW_NUMBER` without an order (row
+  `order_by_under_the_limit_of_another_step_is_a_gap`). Nor does it under a limit on two pairs of
+  parentheses around the whole query. Class: a defect of the code.
 - A column that a query in `ARRAY (...)` reads inside a clause, as `z` in `where x = array(select
   z from u)`, gives neither edge nor gap, where the Answer entry gives `rows` from a column that
   a clause reads through a subquery: polyglot-sql's analysis gives that query no scope. In a
