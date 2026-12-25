@@ -670,7 +670,7 @@ cases! {
     #[ignore = "the code's general rule: the Dialect entry's rule for case, which Dialect::polyglot_text gives the engine"]
     tsql_delimited_qualifier_case: assert_eq!(upstream(&analysis(TSQL, TU, "select [X].k from s.t as x"), 0), ["s.t.k"]);
     // SQL Server's default collation compares names ignoring case, delimited or not.
-    #[ignore = "src/engine/workaround.rs tsql_strategy"]
+    #[ignore = "the code's general rule: Dialect's table states each dialect's rule for case"]
     tsql_ignores_case: {
         let normalized = |name: Identifier| normalize_identifier(name, get_normalization_strategy(Some(TSQL))).name;
         assert_eq!(normalized(Identifier::quoted("A")), normalized(Identifier::new("a")));

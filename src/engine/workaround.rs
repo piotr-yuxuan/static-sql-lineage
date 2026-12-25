@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Join, Literal, Select, TableRef, ViewColumn};
-use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
@@ -758,13 +757,6 @@ pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Resul
         sql.name(&identifier).ok_or_else(|| Refusal::of(RefusalReason::Invalid, text.clone()))
     });
     names.collect::<Result<_, _>>().map(Some)
-}
-
-/// T-SQL's rule for case, that of SQL Server's default collation, under which a name ignores
-/// case whether it is delimited or not, where polyglot-sql's rule for T-SQL keeps a delimited
-/// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
-pub fn tsql_strategy(dialect: DialectType) -> Option<NormalizationStrategy> {
-    (dialect == DialectType::TSQL).then_some(NormalizationStrategy::CaseInsensitive)
 }
 
 /// polyglot-sql's analysis gives a projection's references without the steps that their
