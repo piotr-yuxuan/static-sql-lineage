@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! Where a write's clauses reach: [`Reach`], with the kinds and the paths of the write's edges.
 
-use polyglot_sql::expressions::{Cte, Expression, Identifier, JoinKind, NamedWindow, TableRef};
+use polyglot_sql::expressions::{Cte, Expression, JoinKind, Over, TableRef};
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::ValidationSchema;
@@ -170,19 +170,21 @@ impl<'q> Reach<'q> {
     }
 
     /// Whether `query` is a `SELECT` that numbers the rows that it reads as they come: by a
-    /// `ROW_NUMBER` over a window whose own order, or that of the window that it names, reads no
-    /// column, as T-SQL's `ORDER BY (SELECT NULL)`.
+    /// `ROW_NUMBER` over a window whose own order, or that of a window that it names, directly or
+    /// through others, reads no column but in a subquery, as T-SQL's `ORDER BY (SELECT NULL)`.
     pub fn numbered(query: &Expression) -> bool {
         let Expression::Select(select) = query else { return false };
-        let named = |window: &Identifier| {
-            let same = |other: &&NamedWindow| other.name.name.eq_ignore_ascii_case(&window.name);
-            select.windows.iter().flatten().find(same).map_or(&[][..], |other| &other.spec.order_by)
+        let windows = select.windows.as_deref().unwrap_or_default();
+        let named = |over: &&Over| {
+            let name = &over.window_name.as_ref()?.name;
+            windows.iter().find(|window| window.name.name.eq_ignore_ascii_case(name)).map(|window| &window.spec)
         };
         in_scope(query).any(|node| {
             let Expression::WindowFunction(window) = node else { return false };
-            let orders = window.over.order_by.iter().chain(window.over.window_name.iter().flat_map(named));
-            let read = orders.flat_map(|key| key.this.dfs()).any(|node| matches!(node, Expression::Column(_)));
-            matches!(window.this, Expression::RowNumber(_)) && !read
+            // No more windows than there are, lest two that name each other never end.
+            let overs = std::iter::successors(Some(&window.over), named).take(windows.len() + 1);
+            let mut keys = overs.flat_map(|over| &over.order_by).flat_map(|key| in_scope(&key.this));
+            matches!(window.this, Expression::RowNumber(_)) && !keys.any(|node| matches!(node, Expression::Column(_)))
         })
     }
 
@@ -238,8 +240,8 @@ impl<'q> Reach<'q> {
     /// what it reads is not known; or by parentheses around its own query, which order them anew.
     pub fn kept_onwards(&self, path: &ScopePath) -> bool {
         let readers = self.readers(path);
-        let keeping = self.query.tree.dfs().filter(|query| Reach::kept(query) || Reach::numbered(query));
-        keeping.into_iter().any(|query| match Reach::scope_of(self.query.scopes, query) {
+        let mut keeping = self.query.tree.dfs().filter(|query| Reach::kept(query) || Reach::numbered(query));
+        keeping.any(|query| match Reach::scope_of(self.query.scopes, query) {
             Some(scoped) if scoped.path == *path => Reach::kept(query),
             Some(scoped) => readers.iter().any(|reader| reader.path == scoped.path),
             None => true,

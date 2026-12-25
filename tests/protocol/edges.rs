@@ -110,10 +110,15 @@ cases! {
         "with c as (select a from s order by b) select a from c qualify row_number() over () = 1",
         "with c as (select a from s order by b) select a from c qualify row_number() over (partition by a) = 1",
         "with c as (select a from s order by b) select a from c qualify row_number() over v = 1 window v as (partition by a)",
+        "with c as (select a from s order by b) select a from c qualify row_number() over w = 1 window v as (partition by a), w as (v)",
         "with c as (select a from s order by b), d as (select a, row_number() over (order by (select null)) as n from c) select a from d where n = 1",
     ] {
         traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
     };
+    // A subquery reads its own rows: as an order, it leaves these as they come.
+    order_by_under_an_order_by_a_subquery_is_a_gap: traces(&[("s", &["a", "b"]), ("u", &["x"])],
+        "with c as (select a from s order by b) select a from c qualify row_number() over (order by (select max(x) from u)) = 1",
+        &["s.a -> t.a copy", "u.x -> t.a rows", "gap unattributed_use - -"]);
     // A limit on the parentheses of a query is its own.
     order_by_under_the_limit_of_its_parentheses_decides_rows: for tail in ["limit 3", "offset 3", "limit 3 offset 1"] {
         let limited = format!("(select a from s order by b) {tail}");
@@ -149,6 +154,7 @@ cases! {
             "with c as (select a, b from s limit 3), d as (select a from c order by b) select a from d",
             "select d.a from (select a, b from s limit 3) as d order by d.b",
             "with c as (select a, b from s order by b) select a from c qualify row_number() over (order by a) = 1",
+            "with c as (select a, b from s order by b) select a from c qualify row_number() over w = 1 window v as (order by a), w as (v)",
             "select d.a from ((select a, b from s) limit 3) as d order by d.b",
         ] {
             traces(catalog, sql, &["s.a -> t.a copy"]);
