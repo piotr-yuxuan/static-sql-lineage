@@ -12,8 +12,8 @@ use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnal
 
 use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
+use crate::engine::grammar::Grammar;
 use crate::engine::naming::{ctes_and_left, of_one_part, query_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
@@ -148,7 +148,7 @@ impl Reach {
         query: &Expression,
         order: &[usize],
         schema: &ValidationSchema,
-        dialect: Dialect,
+        dialect: &dyn Grammar,
     ) -> Reach {
         self.order = order.to_vec();
         let (gated, paths) = (self.gated(), self.steps.iter().flatten().next().is_some());
@@ -176,7 +176,7 @@ impl Reach {
     /// The scopes of `query` prepared against `schema` as the engine prepares a query for its
     /// lineage, its branches in parentheses read without them, which the engine would wrap in a
     /// derived table of its own; none where the preparation fails.
-    pub fn prepared(query: &Expression, schema: &MappingSchema, dialect: Dialect) -> Option<Scope> {
+    pub fn prepared(query: &Expression, schema: &MappingSchema, dialect: &dyn Grammar) -> Option<Scope> {
         let polyglot = dialect.polyglot();
         // Unaliased tables kept, unaliased subqueries aliased, set operations kept.
         let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);

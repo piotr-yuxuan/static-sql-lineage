@@ -4,7 +4,7 @@
 use polyglot_sql::expressions::{Identifier, TableRef};
 
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
+use crate::engine::grammar::Grammar;
 use crate::engine::naming::of_one_part;
 use crate::shared::name::{Name, RelationName};
 
@@ -14,23 +14,23 @@ use crate::shared::name::{Name, RelationName};
 pub struct Sql<'a> {
     pub text: &'a str,
     pub chars: Vec<char>,
-    pub dialect: Dialect,
+    pub dialect: &'a dyn Grammar,
     pub defaults: &'a [Name],
     pub catalog: Option<&'a Catalog>,
 }
 
 impl<'a> Sql<'a> {
     /// The text `text`, read under `dialect` and `defaults`, against `catalog`.
-    pub fn of(text: &'a str, dialect: Dialect, defaults: &'a [Name], catalog: Option<&'a Catalog>) -> Sql<'a> {
+    pub fn of(text: &'a str, dialect: &'a dyn Grammar, defaults: &'a [Name], catalog: Option<&'a Catalog>) -> Sql<'a> {
         Sql { text, chars: text.chars().collect(), dialect, defaults, catalog }
     }
 
-    /// The name of `identifier`, parsed from this text, as [`Dialect::name_of`] reads it.
+    /// The name of `identifier`, parsed from this text, as [`Grammar::name_of`] reads it.
     pub fn name(&self, identifier: &Identifier) -> Option<Name> {
         self.dialect.name_of(identifier, &self.chars)
     }
 
-    /// The relation that `table`, parsed from this text, names, as [`Dialect::relation_of`] reads
+    /// The relation that `table`, parsed from this text, names, as [`Grammar::relation_of`] reads
     /// it.
     pub fn relation(&self, table: &TableRef) -> Option<RelationName> {
         self.dialect.relation_of(table, &self.chars, self.defaults)

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: EUPL-1.2
+//! What polyglot-sql is asked by the rules of the product that a text of SQL is written for.
+
+use std::collections::HashMap;
+
+use polyglot_sql::expressions::{Expression, Identifier, TableRef, UseKind};
+use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
+use polyglot_sql::scope::{Scope, build_scope_for_dialect};
+use polyglot_sql::{DialectType, Error, Token, generate, parse_one};
+
+use crate::shared::name::{Name, RelationName};
+
+/// The rules by which one product reads SQL, which the concept Dialect alone gives, and what
+/// polyglot-sql makes of a text under them.
+pub trait Grammar: Sync {
+    /// The product as polyglot-sql names it.
+    fn polyglot(&self) -> DialectType;
+
+    /// The rule by which the case of a name is normalized.
+    fn strategy(&self) -> NormalizationStrategy;
+
+    /// The name that `text` spells, read alone as one identifier.
+    fn name_spelled(&self, text: &str) -> Result<Name, String>;
+
+    /// The name of `identifier`, parsed from `sql`; none for one that the parser made.
+    fn name_of(&self, identifier: &Identifier, sql: &[char]) -> Option<Name>;
+
+    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
+    /// column, `aggregate` its aggregate; none where the product does not say it.
+    fn name_of_pivot_value(&self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name>;
+
+    /// The relation that `text` names, a bare name completed by `defaults`.
+    fn relation_spelled(&self, text: &str, defaults: &[Name]) -> Result<RelationName, String>;
+
+    /// The relation that `table`, parsed from `sql`, names, completed by `defaults`.
+    fn relation_of(&self, table: &TableRef, sql: &[char], defaults: &[Name]) -> Option<RelationName>;
+
+    /// The defaults after a `USE` of `kind` that names `parts`, `defaults` before it.
+    fn after_use(&self, defaults: &[Name], kind: Option<UseKind>, parts: &[String]) -> Option<Vec<Name>>;
+
+    /// Whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first.
+    fn keys_first(&self) -> bool;
+
+    /// Whether a script holds batches, and statements that need no `;` between them.
+    fn batches(&self) -> bool;
+
+    /// Whether the columns of a pivot and of an unpivot are told.
+    fn pivots(&self) -> bool;
+
+    /// `MINUS`, where the product gives it as `EXCEPT`, else none.
+    fn minus(&self) -> Option<&'static str>;
+
+    /// The form of the name of `identifier` under the product's rule for case.
+    fn normalized(&self, identifier: &Identifier) -> String {
+        normalize_identifier(identifier.clone(), self.strategy()).name
+    }
+
+    /// The text that polyglot-sql reads for `sql`: `sql` lowered where the product's names
+    /// ignore case, delimited or not; elsewhere, `sql` itself. The whole text is lowered, as
+    /// polyglot-sql ignores the case of keywords, and no edge depends on a literal's.
+    fn polyglot_text(&self, sql: &str) -> String {
+        if self.strategy() == NormalizationStrategy::CaseInsensitive { sql.to_lowercase() } else { sql.to_string() }
+    }
+
+    /// polyglot-sql's tokens of `text`.
+    fn tokens(&self, text: &str) -> Result<Vec<Token>, Error> {
+        polyglot_sql::Dialect::get(self.polyglot()).tokenize(text)
+    }
+
+    /// The tree of `text`, one statement.
+    fn parse(&self, text: &str) -> Result<Expression, Error> {
+        parse_one(text, self.polyglot())
+    }
+
+    /// The text that polyglot-sql writes for `tree`.
+    fn generated(&self, tree: &Expression) -> Result<String, Error> {
+        generate(tree, self.polyglot())
+    }
+
+    /// polyglot-sql's root scope of `query`.
+    fn scope(&self, query: &Expression) -> Scope {
+        build_scope_for_dialect(query, &HashMap::new(), Some(self.polyglot()))
+    }
+}

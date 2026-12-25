@@ -17,8 +17,8 @@ use polyglot_sql::{
 };
 
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
-use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
+use crate::engine::grammar::Grammar;
 use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, of_one_part, query_of, relations_of,
     source_columns, sources,
@@ -63,7 +63,7 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 
 /// The words of `text`, a statement, under `dialect`, and its characters as polyglot-sql is given
 /// them: without what [`unparenthesized`] and [`without_grants_and_tags`] read as spaces.
-pub fn given(text: &str, dialect: Dialect) -> (Words, Vec<char>) {
+pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
     let (words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
     unparenthesized(&mut chars, &words);
     without_grants_and_tags(&mut chars, &words, dialect);
@@ -95,7 +95,7 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
 /// words are `words`, with each before the statement's first `AS` outside parentheses as spaces, a
 /// tag's list with it; neither bears on lineage. A CTE named `tag` after that `AS`, and every other
 /// dialect's text, are left as they are.
-fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) {
+fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: &dyn Grammar) {
     if dialect.polyglot() != DialectType::Snowflake || words.word(0) != "CREATE" {
         return;
     }
@@ -121,7 +121,7 @@ fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) 
 /// piece's, or else `statement`, with each such item as `<expression> AS [<name>]`; `tree`
 /// itself where no item is one, and in any other dialect. A piece so rewritten is read from
 /// its generated text, as a view's is.
-pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
+pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: &dyn Grammar) -> Option<Expression> {
     if dialect.polyglot() != DialectType::TSQL {
         return tree;
     }
@@ -204,7 +204,7 @@ pub fn unswapped(
 pub fn unswapped_by_derived_tables(
     order: Option<Vec<usize>>,
     query: &Expression,
-    dialect: Dialect,
+    dialect: &dyn Grammar,
 ) -> Option<Vec<usize>> {
     let merging = holds_merged_star(query);
     let renamed = query.dfs().any(|item| {
@@ -221,7 +221,11 @@ pub fn unswapped_by_derived_tables(
 /// branches, which polyglot-sql maps in its own order (row `star_order_over_using`):
 /// `order`, but none where such a list renames such a `*` at any level of `query`, in the
 /// `WITH` of a set operation too.
-pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, dialect: Dialect) -> Option<Vec<usize>> {
+pub fn order_without_cte_lists(
+    order: Option<Vec<usize>>,
+    query: &Expression,
+    dialect: &dyn Grammar,
+) -> Option<Vec<usize>> {
     let root = dialect.scope(query);
     let keyed = dialect.keys_first() && holds_merged_star(query);
     let renamed = |scoped: &Scoped| {
@@ -414,7 +418,7 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
 }
 
 /// polyglot-sql's analysis takes a column's name apart by case alone from the column of a
-/// pivot's value, as [`Dialect::name_of_pivot_value`] names it, or from an unpivot's name or value
+/// pivot's value, as [`Grammar::name_of_pivot_value`] names it, or from an unpivot's name or value
 /// column, for that column, which its validation does not check (row
 /// `pivot_columns_apart_by_case`), as `"q1"` for the column `Q1` of `'Q1' as q1` in Snowflake;
 /// so too under PostgreSQL's dialect, which has no `PIVOT` or `UNPIVOT` but under which
@@ -550,7 +554,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// whose texts are the engine's name's parts, ignoring case, joined by `.`, then the call's `(`:
 /// the last such run before the function's alias, else the first; by the engine's name where
 /// none is.
-pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> Vec<Gap> {
+pub fn unread_functions((text, tree): (&str, &Expression), dialect: &dyn Grammar) -> Vec<Gap> {
     let calls: Vec<_> = tree.dfs().filter_map(Expression::as_select).flat_map(table_function_calls).collect();
     let tokens = if calls.is_empty() { Vec::new() } else { dialect.tokens(text).unwrap_or_default() };
     let chars: Vec<char> = text.chars().collect();
@@ -1048,7 +1052,7 @@ pub fn holders_at(
 /// parentheses, that holds a storage clause, though none bears on lineage (row
 /// `tsql_storage_clauses`): in T-SQL, where `words` are such a declaration's, the place of the `)`
 /// of its column list, its first parentheses; none otherwise.
-pub fn declared_list(words: &Words, dialect: Dialect) -> Option<usize> {
+pub fn declared_list(words: &Words, dialect: &dyn Grammar) -> Option<usize> {
     let first: Vec<TokenType> = words.tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect.polyglot() == DialectType::TSQL && first == [TokenType::Create, TokenType::Table];
     words.outside(&[")"]).filter(|_| declaration && words.outside(&["AS"]).is_none())

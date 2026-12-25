@@ -221,7 +221,7 @@ impl Command {
         match self.verb {
             Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
             Verb::Lineage { fail_on_refusal, .. } => {
-                let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, self.dialect, false);
+                let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
                 let (walk, refused) = lineage.whole(fail_on_refusal);
                 Ok((walk.printed(self.format), ExitCode::from(u8::from(refused))))
             }
@@ -234,7 +234,7 @@ impl Command {
     /// The scripts of the command's paths, read in the order given, the files of each in the order
     /// of [`Command::files`], each file alone and in parallel; or why the first whose bytes do not
     /// read does not.
-    pub fn scripts(&self) -> Result<Vec<Script>, String> {
+    pub fn scripts(&self) -> Result<Vec<Script<'_>>, String> {
         let mut scripts = Vec::new();
         for given in &self.verb.parts().1.paths {
             // The bytes of each file, on this thread, up to the first that does not read, which
@@ -247,7 +247,7 @@ impl Command {
                 }
                 Err(error) => Some(Command::unread(&file, &error)),
             });
-            let script = |path: &str, bytes: &[u8]| Script::read(path, bytes, self.dialect, self.defaults.clone());
+            let script = |path: &str, bytes: &[u8]| Script::read(path, bytes, &self.dialect, self.defaults.clone());
             scripts.extend(in_parallel(&read, |(path, bytes)| script(path, bytes)));
             if let Some(reason) = failed {
                 return Err(reason);
@@ -316,7 +316,7 @@ impl Command {
     /// column's relation, or the step's write's target, and, for `uses`, those that read it
     /// and every write that reads what one of them fills, transitively.
     pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
-        let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
+        let from = Start::read(argument, &graph.writes, &self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
         let relation = match &from {
             Start::Column(end) => &end.relation,
@@ -327,7 +327,7 @@ impl Command {
             write.target == *relation || !upstream && write.reads.contains(relation)
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
-        let lineage = Lineage::of(graph, from_writes, catalog, self.dialect, matches!(from, Start::Step(..)));
+        let lineage = Lineage::of(graph, from_writes, catalog, &self.dialect, matches!(from, Start::Step(..)));
         Ok((lineage.walk(&from, upstream)?.printed(self.format), ExitCode::SUCCESS))
     }
 
@@ -341,10 +341,10 @@ impl Command {
         let Some(at) = graph.writes.iter().position(|scripted| scripted.write.id == argument) else {
             return Err(Command::no_write(graph, argument));
         };
-        let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
+        let lineage = Lineage::of(graph, [at], catalog, &self.dialect, true);
         let Scripted { write, position } = &graph.writes[at];
         let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
-        let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, self.dialect));
+        let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, &self.dialect));
         let place = position.start();
         let mode = spelled(&write.mode);
         if self.format == Format::Json {

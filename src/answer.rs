@@ -10,8 +10,8 @@ use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationError, Validati
 use serde::Serialize;
 
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
+use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -183,7 +183,7 @@ pub enum RefusalReason {
 impl Answer {
     /// The answer to `write` against `catalog` as it stands just before it, `full` or not: only
     /// then with its steps, the paths of its edges, its clauses and its expressions.
-    pub fn of(write: &Write, catalog: &Catalog, dialect: Dialect, full: bool) -> Answer {
+    pub fn of(write: &Write, catalog: &Catalog, dialect: &dyn Grammar, full: bool) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let (found, pieces) = match write.pieces(catalog, dialect) {
             Ok(read) => read,
@@ -230,7 +230,7 @@ impl Answer {
         found: &RelationName,
         piece: &Piece,
         catalog: &Catalog,
-        dialect: Dialect,
+        dialect: &dyn Grammar,
         location: Option<&Location>,
     ) -> Answer {
         let unknown = (&self.columns, &self.refusal, &piece.columns, &write.reads[..]);
@@ -283,7 +283,7 @@ impl Answer {
         found: &RelationName,
         piece: &Piece,
         catalog: &Catalog,
-        dialect: Dialect,
+        dialect: &dyn Grammar,
         location: Option<&Location>,
     ) -> Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };

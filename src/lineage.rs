@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal};
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
+use crate::engine::grammar::Grammar;
 use crate::format::{Drawing, Printed};
 use crate::graph::Graph;
 use crate::script::{Finding, Scripted, Skipped};
@@ -31,7 +31,7 @@ pub struct Lineage<'w> {
     pub answers: Vec<Answer>,
     edges: Vec<(Edge, Vec<String>)>,
     declared: Catalog,
-    dialect: Dialect,
+    dialect: &'w dyn Grammar,
 }
 
 /// An edge that a walk follows, with the ids of its writes and the depth of its first reaching.
@@ -83,7 +83,7 @@ impl<'l> Way<'l> {
     /// Whether `gap`, one of `write`, which the walk meets under `dialect`, may hide an edge of
     /// it: any gap downstream, since the column that it leaves out may be read there; upstream,
     /// a gap on the whole write or on a column that the walk meets.
-    pub fn hides(&self, write: &Write, gap: &Gap, dialect: Dialect) -> bool {
+    pub fn hides(&self, write: &Write, gap: &Gap, dialect: &dyn Grammar) -> bool {
         let met = |column: &String| {
             let column = dialect.name_spelled(column);
             column.is_ok_and(|column| self.columns.contains(&End { relation: write.target.clone(), column }))
@@ -102,7 +102,7 @@ impl<'w> Lineage<'w> {
         graph: &'w Graph,
         from: impl IntoIterator<Item = usize>,
         mut catalog: Catalog,
-        dialect: Dialect,
+        dialect: &'w dyn Grammar,
         full: bool,
     ) -> Lineage<'w> {
         let needed = Graph::transitive(&graph.writes, from, true);
@@ -277,7 +277,12 @@ impl<'w> Start<'w> {
     /// before it is the id of one of `writes`, `<step>.<column>`; else
     /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
     /// not: neither.
-    pub fn read(argument: &str, writes: &'w [Scripted], dialect: Dialect, defaults: &[Name]) -> Result<Self, String> {
+    pub fn read(
+        argument: &str,
+        writes: &'w [Scripted],
+        dialect: &dyn Grammar,
+        defaults: &[Name],
+    ) -> Result<Self, String> {
         let unnamed = || format!("{argument:?} is not <relation>.<column>");
         // The relation or the step is read before the column, so that it is refused first.
         if let Some((write, named)) = Start::write(argument, writes) {
@@ -298,7 +303,7 @@ impl<'w> Start<'w> {
 
     /// The two sides of the last `.` of `named` outside its quoted names, under `dialect`; none
     /// where it has none.
-    pub fn parts(named: &str, dialect: Dialect) -> Option<(String, String)> {
+    pub fn parts(named: &str, dialect: &dyn Grammar) -> Option<(String, String)> {
         let tokens = dialect.tokens(named).unwrap_or_default();
         let dot = tokens.iter().rfind(|token| token.token_type == TokenType::Dot)?.span;
         let chars: Vec<char> = named.chars().collect();

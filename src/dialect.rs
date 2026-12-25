@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The dialects of this build.
 
-use std::collections::HashMap;
-
+use polyglot_sql::DialectType;
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
-use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
-use polyglot_sql::scope::{Scope, build_scope_for_dialect};
-use polyglot_sql::{DialectType, Token, generate, parse_one};
+use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use serde::{Deserialize, Serialize};
 
+use crate::engine::grammar::Grammar;
 use crate::shared::name::{Name, RelationName};
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
@@ -93,28 +91,25 @@ impl Dialect {
         named.ok_or_else(|| format!("the dialect {name:?} is not one of this build's: {:?}", Dialect::built()))
     }
 
-    /// The dialect as polyglot-sql names it.
-    pub fn polyglot(self) -> DialectType {
-        self.rules().polyglot
-    }
-
-    /// polyglot-sql's tokens of `text` under the dialect.
-    pub fn tokens(self, text: &str) -> Result<Vec<Token>, polyglot_sql::Error> {
-        polyglot_sql::Dialect::get(self.polyglot()).tokenize(text)
-    }
-
-    /// polyglot-sql's root scope of `query`, built under the dialect.
-    pub fn scope(self, query: &Expression) -> Scope {
-        build_scope_for_dialect(query, &HashMap::new(), Some(self.polyglot()))
-    }
-
     /// The schema of a database given without one.
     pub fn default_schema(self) -> &'static str {
         self.rules().schema
     }
+}
+
+impl Grammar for Dialect {
+    /// The dialect as polyglot-sql names it.
+    fn polyglot(&self) -> DialectType {
+        self.rules().polyglot
+    }
+
+    /// The rule by which the case of a name is normalized.
+    fn strategy(&self) -> NormalizationStrategy {
+        self.rules().case
+    }
 
     /// The name that `text` spells, read alone as one identifier.
-    pub fn name_spelled(self, text: &str) -> Result<Name, String> {
+    fn name_spelled(&self, text: &str) -> Result<Name, String> {
         match self.relation_spelled(text, &[]).as_ref().map(RelationName::parts) {
             Ok([name]) => Ok(name.clone()),
             _ => Err(format!("{text:?} is not one identifier")),
@@ -125,14 +120,14 @@ impl Dialect {
     /// read as a name in T-SQL, as `'x'` in `a as 'x'`, spelled as T-SQL quotes the string's
     /// text, `[x]`, as SQL Server names such a column by that text; none for an identifier
     /// that the parser made rather than read.
-    pub fn name_of(self, identifier: &Identifier, sql: &[char]) -> Option<Name> {
+    fn name_of(&self, identifier: &Identifier, sql: &[char]) -> Option<Name> {
         let span = identifier.span?;
         let spelling: String = sql.get(span.start..span.end)?.iter().collect();
-        if self == Dialect::Tsql && spelling.starts_with('\'') {
+        if *self == Dialect::Tsql && spelling.starts_with('\'') {
             let named = Expression::Identifier(Identifier::quoted(identifier.name.clone()));
-            return self.name_spelled(&generate(&named, self.polyglot()).ok()?).ok();
+            return self.name_spelled(&self.generated(&named).ok()?).ok();
         }
-        let normalized = normalize_identifier(identifier.clone(), self.strategy()).name;
+        let normalized = self.normalized(identifier);
         Some(Name::of(spelling, identifier.name.clone(), normalized))
     }
 
@@ -143,12 +138,12 @@ impl Dialect {
     /// Snowflake adds to each value's text inside its quotes in a case that it does not state,
     /// for a string holding a single quote, whose name no document states, and for any other
     /// value.
-    pub fn name_of_pivot_value(self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name> {
+    fn name_of_pivot_value(&self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name> {
         if matches!(aggregate, Expression::Alias(_)) {
             return None;
         }
         match value {
-            Expression::Column(column) if self == Dialect::Tsql => self.name_of(&column.name, sql),
+            Expression::Column(column) if *self == Dialect::Tsql => self.name_of(&column.name, sql),
             Expression::PivotAlias(alias) => {
                 let Expression::Column(column) = &alias.alias else { return None };
                 self.name_of(&column.name, sql)
@@ -166,10 +161,10 @@ impl Dialect {
 
     /// The relation that `text` names, a bare name read as the table of
     /// `SELECT * FROM <text>`, with no text outside its parts.
-    pub fn relation_spelled(self, text: &str, defaults: &[Name]) -> Result<RelationName, String> {
+    fn relation_spelled(&self, text: &str, defaults: &[Name]) -> Result<RelationName, String> {
         let sql = format!("SELECT * FROM {text}");
         let refused = || format!("{text:?} is not a bare name");
-        let Ok(Expression::Select(select)) = parse_one(&sql, self.polyglot()) else { return Err(refused()) };
+        let Ok(Expression::Select(select)) = self.parse(&sql) else { return Err(refused()) };
         let Some(Expression::Table(table)) = select.from.as_ref().and_then(|from| from.expressions.first()) else {
             return Err(refused());
         };
@@ -180,7 +175,7 @@ impl Dialect {
     /// The relation that `table`, parsed from `sql`, names, its missing schema then its
     /// missing database taken from `defaults`, the names that complete a name of one
     /// part, outermost first.
-    pub fn relation_of(self, table: &TableRef, sql: &[char], defaults: &[Name]) -> Option<RelationName> {
+    fn relation_of(&self, table: &TableRef, sql: &[char], defaults: &[Name]) -> Option<RelationName> {
         let parts = [table.catalog.as_ref(), table.schema.as_ref(), Some(&table.name)].into_iter().flatten();
         let written: Vec<Name> = parts.map(|part| self.name_of(part, sql)).collect::<Option<_>>()?;
         let missing = defaults.len().saturating_sub(written.len() - 1);
@@ -193,8 +188,8 @@ impl Dialect {
     /// a `USE` of no kind or of a database is one of a schema, and one of a catalog is one of a
     /// database. None for a `USE` of anything else, such as a role, or of a name that does not
     /// read.
-    pub fn after_use(self, defaults: &[Name], kind: Option<UseKind>, parts: &[String]) -> Option<Vec<Name>> {
-        let kind = match (self, kind) {
+    fn after_use(&self, defaults: &[Name], kind: Option<UseKind>, parts: &[String]) -> Option<Vec<Name>> {
+        let kind = match (&self, kind) {
             (Dialect::Databricks, None | Some(UseKind::Database)) => Some(UseKind::Schema),
             (Dialect::Databricks, Some(UseKind::Catalog)) => Some(UseKind::Database),
             (_, kind) => kind,
@@ -213,33 +208,20 @@ impl Dialect {
         }
     }
 
-    /// The rule by which the case of a name is normalized.
-    pub fn strategy(self) -> NormalizationStrategy {
-        self.rules().case
-    }
-
-    /// The text that polyglot-sql reads for `sql`: `sql` lowered where the dialect's names
-    /// ignore case, as the Dialect entry gives it, T-SQL's delimited or not; elsewhere, `sql`
-    /// itself. The whole text is lowered, as polyglot-sql ignores the case of keywords, and no
-    /// edge depends on a literal's.
-    pub fn polyglot_text(self, sql: &str) -> String {
-        if self.strategy() == NormalizationStrategy::CaseInsensitive { sql.to_lowercase() } else { sql.to_string() }
-    }
-
     /// Whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first.
-    pub fn keys_first(self) -> bool {
+    fn keys_first(&self) -> bool {
         self.rules().keys_first
     }
 
     /// Whether a script holds batches, which lines of `GO` separate, and statements that need no
     /// `;` between them, as T-SQL's does.
-    pub fn batches(self) -> bool {
+    fn batches(&self) -> bool {
         self.rules().batches
     }
 
     /// Whether the columns of a pivot and of an unpivot are told: Snowflake's, whose documentation
     /// says how it names and orders them.
-    pub fn pivots(self) -> bool {
+    fn pivots(&self) -> bool {
         self.rules().pivots
     }
 
@@ -247,8 +229,8 @@ impl Dialect {
     /// (*Set operators*), Redshift's (`r_UNION`) and Databricks's
     /// (`sql-ref-syntax-qry-select-setops`), each a synonym of `EXCEPT`; not DuckDB's,
     /// PostgreSQL's or T-SQL's, whose set operators are `UNION`, `INTERSECT` and `EXCEPT` alone.
-    pub fn minus(self) -> Option<&'static str> {
-        matches!(self, Dialect::Snowflake | Dialect::Redshift | Dialect::Databricks).then_some("MINUS")
+    fn minus(&self) -> Option<&'static str> {
+        matches!(&self, Dialect::Snowflake | Dialect::Redshift | Dialect::Databricks).then_some("MINUS")
     }
 }
 

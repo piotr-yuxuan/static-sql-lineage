@@ -528,7 +528,7 @@ have. A reject scenario names an answer that must not be given.
 - not: the engine that parses it, polyglot-sql, which can be replaced behind the
   protocol. Not the warehouse product.
 - avoid: flavour, engine, adapter, database.
-- home: `Dialect`, `Rules`, `Defaults`.
+- home: `Dialect`, `Rules`, `Defaults`, `Grammar`.
 - operations:
   - `Dialect::built`: the dialects that the build includes.
   - `Dialect::name`: the dialect's name, as `--describe` spells it.
@@ -541,10 +541,13 @@ have. A reject scenario names an answer that must not be given.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Dialect::polyglot`: the dialect as polyglot-sql names it.
-  - `Dialect::tokens`: polyglot-sql's tokens of a text under the dialect.
-  - `Dialect::scope`: polyglot-sql's root scope of a query, built under the dialect.
+  - `Grammar::tokens`: polyglot-sql's tokens of a text under the dialect.
+  - `Grammar::scope`: polyglot-sql's root scope of a query, built under the dialect.
   - `Dialect::strategy`: the rule by which the dialect normalizes a name for comparison.
-  - `Dialect::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
+  - `Grammar::normalized`: the form of an identifier's name by that rule.
+  - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
+  - `Grammar::generated`: the text that polyglot-sql writes for a tree.
+  - `Grammar::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
   - `Dialect::after_use`: the defaults after a `USE`.
   - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.

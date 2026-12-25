@@ -667,7 +667,7 @@ cases! {
     // Databricks's `` `X` `` names the alias `x`: its names ignore case.
     delimited_qualifier_case: assert_eq!(upstream(&analysis(Databricks, TU, "select `X`.k from s.t as x"), 0), ["s.t.k"]);
     // T-SQL's `[X]` names the alias `x`: its names ignore case, delimited or not.
-    #[ignore = "the code's general rule: the Dialect entry's rule for case, which Dialect::polyglot_text gives the engine"]
+    #[ignore = "the code's general rule: the Dialect entry's rule for case, which Grammar::polyglot_text gives the engine"]
     tsql_delimited_qualifier_case: assert_eq!(upstream(&analysis(TSQL, TU, "select [X].k from s.t as x"), 0), ["s.t.k"]);
     // SQL Server's default collation compares names ignoring case, delimited or not.
     #[ignore = "the code's general rule: Dialect's table states each dialect's rule for case"]

@@ -2,6 +2,7 @@
 //! polyglot-sql: every call of it, and what reads its trees and its answers without deciding what a
 //! concept decides.
 
+pub mod grammar;
 pub mod naming;
 pub mod scoped;
 pub mod sql;

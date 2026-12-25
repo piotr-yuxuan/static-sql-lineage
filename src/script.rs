@@ -8,11 +8,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use polyglot_sql::expressions::{CreateTable, ExecuteStatement, Expression, Literal, TableConstraint, Use};
-use polyglot_sql::{Token, TokenType, parse_one};
+use polyglot_sql::{Token, TokenType};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::dialect::Dialect;
+use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
 use crate::engine::words::{Words, nesting, word};
 use crate::engine::workaround;
@@ -150,16 +150,16 @@ impl Skipped {
 
 /// The text of a file, from which its statements are cut: its characters, without its comments;
 /// its tokens; where its lines start; and its dialect.
-pub struct FileText {
+pub struct FileText<'g> {
     chars: Vec<char>,
     tokens: Vec<Token>,
     starts: Arc<Vec<usize>>,
-    dialect: Dialect,
+    dialect: &'g dyn Grammar,
 }
 
-impl FileText {
+impl<'g> FileText<'g> {
     /// The text that `bytes`, a file's, hold under `dialect`; or why it is not read.
-    pub fn read(bytes: &[u8], dialect: Dialect) -> Result<FileText, String> {
+    pub fn read(bytes: &[u8], dialect: &'g dyn Grammar) -> Result<FileText<'g>, String> {
         let text = FileText::decoded(bytes).ok_or("not UTF-8, nor UTF-16 after a byte order mark")?;
         let tokens = dialect.tokens(&text).map_err(|error| error.to_string())?;
         let mut chars: Vec<char> = text.chars().collect();
@@ -272,23 +272,23 @@ impl FileText {
 /// each with its place, its relation, its columns and the number of findings before it; the
 /// targets of its replace writes that do not parse, where their names read; its path, its
 /// dialect, and the defaults as they stand.
-pub struct Script {
+pub struct Script<'g> {
     pub writes: Vec<Scripted>,
     pub findings: Vec<Finding>,
     pub skipped: Skipped,
     pub declarations: Vec<(String, RelationName, Vec<Name>, usize)>,
     pub untold: Vec<RelationName>,
     path: String,
-    dialect: Dialect,
+    dialect: &'g dyn Grammar,
     defaults: Vec<Name>,
 }
 
-impl Script {
+impl<'g> Script<'g> {
     /// The script that `bytes`, the file at `path`, hold under `dialect`, its names
     /// completed by `defaults` until a `USE` changes them, read against an empty catalog,
     /// since nothing that it keeps of a write depends on one. A file that does not decode or
     /// tokenize is not read.
-    pub fn read(path: &str, bytes: &[u8], dialect: Dialect, defaults: Vec<Name>) -> Script {
+    pub fn read(path: &str, bytes: &[u8], dialect: &'g dyn Grammar, defaults: Vec<Name>) -> Script<'g> {
         let mut script = Script {
             writes: Vec::new(),
             findings: Vec::new(),
@@ -441,7 +441,7 @@ impl Script {
 
     /// Whether `execute`, the `EXEC` that `text` is, runs dynamic SQL: a string, a variable, or
     /// `sp_executesql`, bare or under `dbo`, which SSMS's existence check calls.
-    pub fn dynamic(execute: &ExecuteStatement, text: &str, dialect: Dialect) -> bool {
+    pub fn dynamic(execute: &ExecuteStatement, text: &str, dialect: &dyn Grammar) -> bool {
         match &execute.this {
             Expression::Paren(_) => true,
             Expression::Table(table) => {
@@ -457,7 +457,11 @@ impl Script {
     /// writes it: the national string given as `@statement`, where it parses; with its text, and
     /// the offset in `text` of each of its characters, between the string's quotes, each doubled
     /// quote once.
-    pub fn run(execute: &ExecuteStatement, text: &str, dialect: Dialect) -> Option<(Expression, String, Vec<usize>)> {
+    pub fn run(
+        execute: &ExecuteStatement,
+        text: &str,
+        dialect: &dyn Grammar,
+    ) -> Option<(Expression, String, Vec<usize>)> {
         let given = execute.parameters.iter().find(|parameter| parameter.name.eq_ignore_ascii_case("@statement"))?;
         let Expression::Literal(literal) = &given.value else { return None };
         let Literal::NationalString(statement) = literal.as_ref() else { return None };
@@ -492,11 +496,11 @@ impl Script {
 /// [`workaround::declared_list`] finds, as [`workaround::without_sparse_or_filestream`] and
 /// [`workaround::without_storage_clauses`] read it. Words in strings and quoted names are no
 /// clauses' words; comments, newlines and every place are kept.
-fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
+fn parse(text: &str, dialect: &dyn Grammar) -> Result<Expression, polyglot_sql::Error> {
     let (words, mut chars) = workaround::given(text, dialect);
     if let Some(list) = workaround::declared_list(&words, dialect) {
         workaround::without_sparse_or_filestream(&mut chars, &words, list);
         workaround::without_storage_clauses(&mut chars, &words, list);
     }
-    parse_one(&chars.into_iter().collect::<String>(), dialect.polyglot())
+    dialect.parse(&chars.into_iter().collect::<String>())
 }

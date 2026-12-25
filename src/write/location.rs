@@ -9,7 +9,7 @@ use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use crate::dialect::Dialect;
+use crate::engine::grammar::Grammar;
 use crate::engine::words::Words;
 use crate::write::Place;
 
@@ -79,7 +79,7 @@ impl Location {
     /// The location part of the statement `sql` under `dialect`: the clauses of each of its texts
     /// that hold a query, the statement's, then that inside each `(` before one of [`QUERIES`], up
     /// to its `)`.
-    pub fn of(sql: &str, dialect: Dialect) -> Location {
+    pub fn of(sql: &str, dialect: &dyn Grammar) -> Location {
         let (words, starts) = (Words::read(sql, dialect), Place::starts(&sql.chars().collect::<Vec<_>>()));
         let location = Location { words, starts, clauses: Vec::new() };
         let words = &location.words;
@@ -98,7 +98,7 @@ impl Location {
     /// to the last token, but a `;`, before the next clause of the text, or, for a set operation's
     /// word, before the next such word or the set operation's `ORDER BY` or `LIMIT`, else to the
     /// text's end; and no further than [`Location::closer`] says.
-    pub fn bounds(&self, within: usize, text: Range<usize>, dialect: Dialect) -> Vec<Clause> {
+    pub fn bounds(&self, within: usize, text: Range<usize>, dialect: &dyn Grammar) -> Vec<Clause> {
         let (tokens, opened) = (&self.words.tokens, self.opened(text.clone(), dialect));
         let bounded = opened.iter().enumerate().map(|(at, (keyword, first))| {
             let operation = SETS[..4].contains(&keyword.as_str());
@@ -119,7 +119,7 @@ impl Location {
 
     /// The clauses that the text whose tokens are at `text` opens under `dialect`, each its words
     /// and its first token: outside parentheses and `CASE`, those that [`Location::opens`] finds.
-    pub fn opened(&self, text: Range<usize>, dialect: Dialect) -> Vec<(String, usize)> {
+    pub fn opened(&self, text: Range<usize>, dialect: &dyn Grammar) -> Vec<(String, usize)> {
         let words = &self.words;
         let outside = text.clone().next().map(|at| words.depth(at));
         let (mut opened, mut cases) = (Vec::new(), 0);
@@ -141,7 +141,7 @@ impl Location {
     /// its first word to its last, and each word of [`CLAUSES`], or the `MINUS` of `dialect`, but
     /// one that the word before it makes one of [`NO_CLAUSE`]. None for any other token, a word in
     /// a string or a quoted name included.
-    pub fn opens(&self, start: usize, at: usize, dialect: Dialect) -> Option<usize> {
+    pub fn opens(&self, start: usize, at: usize, dialect: &dyn Grammar) -> Option<usize> {
         let before = self.words.before(start, at);
         match self.words.word(at) {
             "WITH" => ["", "AS"].contains(&before).then_some(at),

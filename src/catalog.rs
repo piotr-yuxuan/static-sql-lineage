@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::answer::Answer;
-use crate::dialect::Dialect;
+use crate::engine::grammar::Grammar;
 use crate::graph::Graph;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
@@ -56,7 +56,7 @@ pub struct Catalog {
 
 impl Catalog {
     /// The catalog that the request declares, or why the request is refused.
-    pub fn declared(declared: &[Declared], dialect: Dialect, defaults: &[Name]) -> Result<Catalog, String> {
+    pub fn declared(declared: &[Declared], dialect: &dyn Grammar, defaults: &[Name]) -> Result<Catalog, String> {
         let mut catalog = Catalog::default();
         for entry in declared {
             let relation = dialect.relation_spelled(&entry.relation, defaults)?;
@@ -145,7 +145,7 @@ impl Catalog {
     /// the lists and the writes before it make, a relation being defined once all its replace
     /// writes are answered. Each of [`Graph::waves`] is answered in parallel, then the relations
     /// that it defines are recorded.
-    pub fn answers(&mut self, writes: &[&Write], dialect: Dialect, full: bool) -> Vec<Answer> {
+    pub fn answers(&mut self, writes: &[&Write], dialect: &dyn Grammar, full: bool) -> Vec<Answer> {
         let replacing = Graph::replacing(writes);
         let mut answers: Vec<Option<Answer>> = Vec::new();
         answers.resize_with(writes.len(), Default::default);

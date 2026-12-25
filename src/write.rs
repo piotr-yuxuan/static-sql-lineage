@@ -7,13 +7,13 @@ use std::cell::LazyCell;
 use polyglot_sql::expressions::{Cte, Expression, JoinKind};
 use polyglot_sql::scope::Scope;
 use polyglot_sql::traversal::ExpressionWalk;
-use polyglot_sql::{ColumnUseContext, TokenType, generate, parse_one};
+use polyglot_sql::{ColumnUseContext, TokenType};
 use serde::Serialize;
 
 use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
 use crate::edge::Kind;
+use crate::engine::grammar::Grammar;
 use crate::engine::naming::{ctes_in_scope, joined, merges_keys, named, query_of, relations_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
 use crate::engine::sql::Sql;
@@ -225,7 +225,7 @@ impl Write {
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
     /// its comments, a view's first branch without its parentheses, and what bears on no
     /// lineage; refused when it does not parse.
-    pub fn parsed(sql: &str, dialect: Dialect) -> Result<(Expression, String), Refusal> {
+    pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String), Refusal> {
         let (words, mut chars) = workaround::given(sql, dialect);
         workaround::uncommented(&mut chars, &words.tokens);
         let read = String::from_iter(chars);
@@ -233,8 +233,8 @@ impl Write {
     }
 
     /// The tree that the engine reads in `sql`; refused when it does not parse.
-    pub fn tree(sql: &str, dialect: Dialect) -> Result<Expression, Refusal> {
-        let tree = tracing::trace_span!("parse_one").in_scope(|| parse_one(sql, dialect.polyglot()));
+    pub fn tree(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Refusal> {
+        let tree = tracing::trace_span!("parse_one").in_scope(|| dialect.parse(sql));
         tree.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
@@ -243,7 +243,7 @@ impl Write {
     /// target's columns, as `catalog` knows them, or, the target unknown, onto those that the
     /// statement names; a piece that would need the target's columns is left out. Refused as
     /// [`Write::of`] refuses it, or when it names a column that the target lacks.
-    pub fn pieces(&self, catalog: &Catalog, dialect: Dialect) -> Result<(RelationName, Vec<Piece>), Refusal> {
+    pub fn pieces(&self, catalog: &Catalog, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Refusal> {
         let (statement, text) = Write::parsed(&self.sql, dialect)?;
         let sql = Sql::of(&text, dialect, &self.defaults, Some(catalog));
         let known = sql.columns(&self.target).map(|(_, columns)| columns);
@@ -315,13 +315,13 @@ impl Write {
     /// statement's own text for none, else the tree generated under the dialect; refused
     /// when it does not generate.
     pub fn text(tree: Option<&Expression>, sql: &Sql) -> Result<String, Refusal> {
-        let text = tree.map_or_else(|| Ok(sql.text.to_string()), |tree| generate(tree, sql.dialect.polyglot()));
+        let text = tree.map_or_else(|| Ok(sql.text.to_string()), |tree| sql.dialect.generated(tree));
         text.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
     /// The query that `sql` holds, the outermost one when it is parenthesized, as the
     /// engine reads it; refused when it is not one statement, or not a query.
-    pub fn query(sql: &str, dialect: Dialect) -> Result<Expression, Refusal> {
+    pub fn query(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Refusal> {
         match Write::tree(sql, dialect)? {
             Expression::Subquery(subquery) if subquery.alias.is_none() => Ok(subquery.this),
             query @ (Expression::Select(_)
@@ -382,7 +382,7 @@ impl Write {
         text: &str,
         relation: &RelationName,
         listed: &[Name],
-        dialect: Dialect,
+        dialect: &dyn Grammar,
     ) -> Option<Vec<Name>> {
         let query = Write::query(text, dialect).ok()?;
         let all = Catalog::alone(relation, listed.to_vec())?;

@@ -136,7 +136,7 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
 /// The columns of `source`, an item of a `FROM` or a join as [`sources`] gives it, under
 /// `ctes`, read from `sql`: where the dialect tells them, a pivot's, those of what it reads but the
 /// columns that its aggregate and its `FOR` read, then one for each value of its `IN`, as
-/// [`Dialect::name_of_pivot_value`] names it; an unpivot's, those of what it reads but the columns
+/// [`Grammar::name_of_pivot_value`] names it; an unpivot's, those of what it reads but the columns
 /// that its `IN` lists, then its name column and its value column, as Snowflake orders them.
 /// Unknown for a pivot or an unpivot of another form, as one over another or with a list of
 /// columns, for a value that names no column, and in any other dialect. Any other item's as
@@ -169,7 +169,7 @@ pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<V
 }
 
 /// The columns that `source`, read from `sql`, adds to those of what it reads: a pivot's,
-/// one for each value of its `IN`, as [`Dialect::name_of_pivot_value`] names it, where it has one
+/// one for each value of its `IN`, as [`Grammar::name_of_pivot_value`] names it, where it has one
 /// aggregate and one `IN`; an unpivot's name column and value column. None for a pivot of
 /// another shape, and for any other expression.
 pub fn added_columns(source: &Expression, sql: &Sql) -> Option<Vec<Option<Name>>> {

@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::answer::{Answer, Refusal, RefusalReason};
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::{Defaults, Dialect};
+use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
 use crate::engine::words::Words;
 use crate::shared::name::{Name, RelationName};
@@ -47,7 +48,12 @@ impl Asked {
     /// This write as it is read before it is answered, whose target is `target`, under
     /// `defaults`, its rank left to the request; or its refusal, and whether it hides the columns
     /// of its target: it does not parse, and its first words do not make it a contribute write.
-    pub fn read(&self, target: &RelationName, dialect: Dialect, defaults: &[Name]) -> Result<Write, (Refusal, bool)> {
+    pub fn read(
+        &self,
+        target: &RelationName,
+        dialect: &dyn Grammar,
+        defaults: &[Name],
+    ) -> Result<Write, (Refusal, bool)> {
         let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
             Write::of(self.id.clone(), &tree, &Sql::of(&text, dialect, defaults, None), Some(target))
         });
@@ -64,7 +70,7 @@ impl Asked {
     pub fn answers(
         asked: &[(Asked, RelationName)],
         mut catalog: Catalog,
-        dialect: Dialect,
+        dialect: &dyn Grammar,
         defaults: &[Name],
     ) -> Vec<Answer> {
         let mut read = in_parallel(asked, |(asked, target)| asked.read(target, dialect, defaults));
@@ -124,7 +130,7 @@ impl Request {
     pub fn respond(self) -> Result<Response, String> {
         let dialect = Dialect::named(&self.dialect)?;
         let defaults = self.defaults.read(dialect)?;
-        let catalog = Catalog::declared(&self.catalog, dialect, &defaults)?;
+        let catalog = Catalog::declared(&self.catalog, &dialect, &defaults)?;
         let targets: Vec<RelationName> = (self.writes.iter())
             .map(|write| dialect.relation_spelled(&write.target, &defaults))
             .collect::<Result<_, _>>()?;
@@ -132,7 +138,7 @@ impl Request {
             return Err(format!("two writes have the id {id:?}"));
         }
         let asked: Vec<(Asked, RelationName)> = self.writes.into_iter().zip(targets).collect();
-        let answers = Asked::answers(&asked, catalog, dialect, &defaults);
+        let answers = Asked::answers(&asked, catalog, &dialect, &defaults);
         Ok(Response { protocol: self.protocol, answers })
     }
 }

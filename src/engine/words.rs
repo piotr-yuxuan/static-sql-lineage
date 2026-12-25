@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use polyglot_sql::{Token, TokenType};
 
-use crate::dialect::Dialect;
+use crate::engine::grammar::Grammar;
 
 /// The tokens of a text of SQL, each with its word in upper case, `""` for a quoted name, a
 /// string or a national string, whose text is no word, and with its depth outside its own
@@ -19,7 +19,7 @@ pub struct Words {
 
 impl Words {
     /// The words of `text` under `dialect`; none where it does not tokenize.
-    pub fn read(text: &str, dialect: Dialect) -> Words {
+    pub fn read(text: &str, dialect: &dyn Grammar) -> Words {
         let tokens = dialect.tokens(text).unwrap_or_default();
         let upper = tokens.iter().map(|token| word(token).unwrap_or_default().to_uppercase()).collect();
         let mut depth = 0;
