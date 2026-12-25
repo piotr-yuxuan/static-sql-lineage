@@ -14,7 +14,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::relation::{Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Write};
+use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Used, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -56,11 +56,14 @@ impl fmt::Display for Answer {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let columns = format!("columns: {}", self.columns.as_ref().map_or_else(|| "-".to_string(), listing));
         let place = |step: &Step| spelled(&step.place);
-        let steps =
-            self.steps.iter().map(|step| format!("step: {} {} {}", step.kind, spelled(&step.name), place(step)));
+        let steps = self
+            .steps
+            .iter()
+            .map(|step| format!("step: {} {} {}", spelled(&step.kind), spelled(&step.name), place(step)));
         let hop = |hop: &Hop| {
             let step = &self.steps[hop.step];
-            let named = step.name.as_ref().map_or_else(|| format!("{}@{}", step.kind, place(step)), Name::to_string);
+            let named =
+                step.name.as_ref().map_or_else(|| format!("{}@{}", spelled(&step.kind), place(step)), Name::to_string);
             format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
         };
         let edges = self.edges.iter().flat_map(|edge| {
@@ -327,16 +330,14 @@ impl Answer {
         let children = End::of_columns(&write.target, &outputs);
         let reach = reach.with_lineage(&piece.text, &query, &order, &schema, dialect);
         let own = piece.own.then_some(found);
-        let mut uses = Vec::new();
-        let (edges, found) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded, &mut uses);
+        let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
         gaps.extend(found);
         Answer { edges, ..answer }.with_location(location, piece, &query, &reach, uses).ended(gaps)
     }
 
     /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location
     /// part, tells where it is given: where its output columns' expressions start and end, where they are as many as
-    /// its columns; and its clauses, each with the edges that `uses` give it, each the path of a
-    /// use's scope, as [`scopes`](crate::write::scopes) writes it, its expression path and an
+    /// its columns; and its clauses, each with the edges that `uses` give it, each a use and an
     /// edge that it gives, in the clause that [`Reach::clause`] finds, `reach` being the
     /// piece's.
     pub fn with_location(
@@ -345,12 +346,12 @@ impl Answer {
         piece: &Piece,
         query: &Expression,
         reach: &Reach,
-        uses: Vec<((String, &str), Edge)>,
+        uses: Vec<(Used, Edge)>,
     ) -> Answer {
         let Some(location) = location else { return self };
         let mut given: BTreeMap<usize, Vec<Edge>> = BTreeMap::new();
-        for ((path, head), edge) in uses {
-            if let Some(at) = reach.clause(&path, head, location, piece.index) {
+        for (used, edge) in uses {
+            if let Some(at) = reach.clause(&used, location, piece.index) {
                 given.entry(at).or_default().push(edge);
             }
         }

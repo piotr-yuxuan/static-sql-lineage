@@ -5,13 +5,13 @@ use std::fmt;
 
 use polyglot_sql::expressions::JoinKind;
 use polyglot_sql::scope::SourceKind;
-use polyglot_sql::{ColumnReferenceFact, ColumnUseReferenceFact, QueryAnalysis, ReferenceConfidence, TransformKind};
+use polyglot_sql::{ColumnReferenceFact, QueryAnalysis, ReferenceConfidence, TransformKind};
 use serde::Serialize;
 
 use crate::answer::{Gap, GapReason, spelled};
 use crate::catalog::Catalog;
 use crate::relation::{Name, RelationName};
-use crate::write::Reach;
+use crate::write::{Reach, Reaching, Routes, Used};
 
 /// How a parent column reaches a child column, in the order in which one is kept when
 /// several apply.
@@ -84,6 +84,29 @@ impl End {
         }
     }
 
+    /// The end that `reference` reads: the column, reported as the reference's, of the one known
+    /// relation among `relations` reported as its source. None for a relation unknown to the
+    /// catalog, whose gap says it; the engine's text for a reference that resolves to no such
+    /// column, or several; and, for one of `folded`, the columns that the engine reaches by
+    /// folding case, each with the name that reaches it, never an end but a text that names both
+    /// (row `columns_apart_by_case`).
+    pub fn of_reference(
+        reference: &ColumnReferenceFact,
+        relations: &[RelationName],
+        catalog: &Catalog,
+        folded: &[(End, Name)],
+    ) -> Result<Option<End>, String> {
+        let source = reference.source_name.as_deref().unwrap_or_default();
+        if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
+            return Err(format!("{source}.{}", reference.column));
+        }
+        let parent = End::of(source, &reference.column, relations, catalog)?;
+        match parent.as_ref().and_then(|parent| folded.iter().find(|(end, _)| end == parent)) {
+            Some((parent, name)) => Err(format!("{name}, which names {parent} only by folding case")),
+            None => Ok(parent),
+        }
+    }
+
     /// The ends of `columns`, columns of `relation`, in their order.
     pub fn of_columns(relation: &RelationName, columns: &[Name]) -> Vec<End> {
         columns.iter().map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
@@ -126,42 +149,35 @@ impl fmt::Display for Edge {
 }
 
 impl Edge {
-    /// The edge of `kind` from what `reference` reads to `child`: the column, reported as
-    /// the reference's, of the one known relation among `relations` reported as its
-    /// source. None for a relation unknown to the catalog, whose gap says it; the
-    /// engine's text for a reference that resolves to no such column, or several; and, for
-    /// one of `folded`, the columns that the engine reaches by folding case, each with the
-    /// name that reaches it, never an edge but a text that names both (row
-    /// `columns_apart_by_case`).
-    pub fn of_reference(
-        reference: &ColumnReferenceFact,
-        kind: Kind,
-        child: End,
-        relations: &[RelationName],
+    /// The edge that `found`, a reference that `reach` gives, makes to `child`, the end of the
+    /// output column that it reaches, from the end that [`End::of_reference`] gives, of the kind
+    /// with which `reach` says that it does, its paths not known yet. None where it makes none, as
+    /// where `own`, a target whose own row the query reads (Q4), decides rows; or the gap that it
+    /// leaves.
+    pub fn of_reaching(
+        found: &Reaching,
+        reach: &Reach,
+        child: &End,
         catalog: &Catalog,
+        own: Option<&RelationName>,
         folded: &[(End, Name)],
-    ) -> Result<Option<Edge>, String> {
-        let source = reference.source_name.as_deref().unwrap_or_default();
-        if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
-            return Err(format!("{source}.{}", reference.column));
-        }
-        let edge = |parent| Edge { parent, child, kind, paths: None };
-        let parent = End::of(source, &reference.column, relations, catalog)?;
-        match parent.as_ref().and_then(|parent| folded.iter().find(|(end, _)| end == parent)) {
-            Some((parent, name)) => Err(format!("{name}, which names {parent} only by folding case")),
-            None => Ok(parent.map(edge)),
-        }
+    ) -> Result<Option<Edge>, Gap> {
+        let gap = |reason, detail| Gap::of(reason, Some(child.column.to_string()), detail);
+        let read = End::of_reference(found.reference, &reach.relations, catalog, folded);
+        let Some(parent) = read.map_err(|detail| gap(GapReason::UnresolvedReference, detail))? else { return Ok(None) };
+        let kind = found.value.map_or(Some(Kind::Rows), |kind| reach.kind(found.place, &parent, kind, catalog));
+        let unsaid = "the engine's lineage does not say how its values reach it";
+        let kind = kind.ok_or_else(|| gap(GapReason::UnattributedUse, unsaid.to_string()))?;
+        let source = found.reference.source_name.as_deref().unwrap_or_default();
+        let itself = kind == Kind::Rows && own.is_some_and(|own| own.reported_as(source));
+        Ok((!itself).then(|| Edge { parent, child: child.clone(), kind, paths: None }))
     }
 
     /// The edges to `children`, the ends of a write's output columns in their order, and
-    /// the gaps, from the engine's `analysis` of its query, whose projections `reach`'s
-    /// `order` gives for each: each projection's upstream references by their kind, as
-    /// `reach` says they reach, and each use's references as `rows` to the output columns
-    /// that `reach` places it at, each edge with the paths that `reach` gives its
-    /// references; one edge per pair of columns, of the first kind. No `rows` edge comes
-    /// from `own`, a target whose own row the query reads (Q4), and no edge from `folded`,
-    /// as [`Edge::of_reference`] says. Each use from which it keeps an edge goes to `uses`:
-    /// the path of its scope, its expression path, polyglot-sql's, and the edge.
+    /// the gaps, from the engine's `analysis` of its query, by the references that `reach` gives of
+    /// it, as [`Edge::of_reaching`] reads each, with the paths that [`Routes::paths`] gives; one
+    /// edge per pair of columns, of the first kind. Then each use from which it keeps an edge, with
+    /// the edge.
     pub fn of_analysis<'a>(
         analysis: &'a QueryAnalysis,
         reach: &Reach,
@@ -169,61 +185,21 @@ impl Edge {
         catalog: &Catalog,
         own: Option<&RelationName>,
         folded: &[(End, Name)],
-        uses: &mut Vec<((String, &'a str), Edge)>,
-    ) -> (Vec<Edge>, Vec<Gap>) {
-        let mut gaps = Vec::new();
-        // Each reference with its place and, for a projection's, its kind; a use's is rows,
-        // with the path of its scope and the offset of its reference.
-        let mut found: Vec<_> = (reach.order.iter().enumerate())
-            .flat_map(|(place, &at)| {
-                let values = analysis.projections[at].upstream.iter();
-                values.filter_map(move |reference| {
-                    Some((place, reference, Some(Kind::of(reference.path_transform_kind?)?), None, None))
-                })
-            })
-            .collect();
-        for use_ in &analysis.column_uses {
-            // The engine names the projection that holds a subquery in its path; `scopes` does not.
-            let steps = use_.scope_path.split('.').filter(|step| !step.starts_with("expressions["));
-            let path = steps.collect::<Vec<_>>().join(".");
-            let Some(places) = reach.rows(&path, use_.context) else {
-                let detail = format!("{:?} at {}: {}", use_.context, path, use_.expression_sql);
-                gaps.push(Gap::of(GapReason::UnattributedUse, None, detail));
-                continue;
-            };
-            let used = places.into_iter().flat_map(|place| use_.references.iter().map(move |used| (place, used)));
-            let at = |used: &ColumnUseReferenceFact| Some((path.clone(), used.span.map(|span| span.start)));
-            let held = Some((path.clone(), use_.expression_path.as_str()));
-            found.extend(used.map(|(place, used)| (place, &used.reference, None, at(used), held.clone())));
-        }
-        let mut edges = Vec::new();
-        for (place, reference, value, used, held) in found {
-            let child = &children[place];
-            let read = Edge::of_reference(reference, Kind::Rows, child.clone(), &reach.relations, catalog, folded);
-            let edge = match read {
-                Ok(Some(edge)) => edge,
-                Ok(None) => continue,
-                Err(detail) => {
-                    gaps.push(Gap::of(GapReason::UnresolvedReference, Some(child.column.to_string()), detail));
-                    continue;
+    ) -> (Vec<Edge>, Vec<Gap>, Vec<(Used<'a>, Edge)>) {
+        let (routes, (found, mut gaps)) = (Routes::of(reach, catalog), reach.references(analysis));
+        let (mut edges, mut uses) = (Vec::new(), Vec::new());
+        for found in found {
+            match Edge::of_reaching(&found, reach, &children[found.place], catalog, own, folded) {
+                Ok(Some(edge)) => {
+                    let paths = routes.paths(found.place, &edge.parent, found.used.as_ref());
+                    uses.extend(found.used.zip(Some(edge.clone())));
+                    edges.push((Some(found.place), Edge { paths, ..edge }));
                 }
-            };
-            let source = reference.source_name.as_deref().unwrap_or_default();
-            match value.map_or(Some(Kind::Rows), |kind| reach.kind(place, &edge.parent, kind, catalog)) {
-                Some(Kind::Rows) if own.is_some_and(|own| own.reported_as(source)) => {}
-                Some(kind) => {
-                    uses.extend(held.zip(Some(edge.clone())));
-                    let used = used.as_ref().map(|(path, at)| (path.as_str(), *at));
-                    let paths = reach.paths(place, &edge.parent, used, catalog);
-                    edges.push((Some(place), Edge { kind, paths, ..edge }));
-                }
-                None => {
-                    let detail = "the engine's lineage does not say how its values reach it";
-                    gaps.push(Gap::of(GapReason::UnattributedUse, Some(child.column.to_string()), detail));
-                }
+                Ok(None) => {}
+                Err(gap) => gaps.push(gap),
             }
         }
-        (Edge::ordered(edges), gaps)
+        (Edge::ordered(edges), gaps, uses)
     }
 
     /// A write's `edges`, placed by their child's place among the write's output columns,

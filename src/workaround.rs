@@ -10,7 +10,7 @@ use std::ops::Range;
 use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Join, Literal, Select, TableRef, ViewColumn};
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use polyglot_sql::schema::MappingSchema;
-use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
+use polyglot_sql::scope::{SourceKind, walk_in_scope};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{
     ColumnUseContext, DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token,
@@ -22,8 +22,8 @@ use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName};
 use crate::write::{
-    Holder, Key, Piece, SETS, Sql, Step, Words, added_columns, ctes_in_scope, expressed, filters, known_by,
-    merges_keys, name, named, natural, nesting, query_of, relations_of, scope_steps, scopes, source_columns, sources,
+    Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Sql, Step, Words, added_columns, ctes_in_scope, expressed,
+    filters, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of, source_columns, sources,
 };
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -143,7 +143,7 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     }
     let root = sql.dialect.scope(query);
     let mut gaps = Vec::new();
-    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
         let Expression::Cte(cte) = &scope.expression else { continue };
         for item in query.dfs() {
             let Expression::Table(table) = item else { continue };
@@ -213,13 +213,13 @@ pub fn unswapped_by_derived_tables(
 pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, dialect: Dialect) -> Option<Vec<usize>> {
     let root = dialect.scope(query);
     let keyed = dialect.keys_first() && holds_merged_star(query);
-    let renamed = |(_, scope, _): &(String, &Scope, Option<Name>)| {
-        let Expression::Cte(cte) = &scope.expression else { return false };
+    let renamed = |scoped: &Scoped| {
+        let Expression::Cte(cte) = &scoped.scope.expression else { return false };
         let mut selects = cte.this.dfs().filter_map(Expression::as_select);
         let starred = cte.this.as_select().is_some_and(star_listed) || keyed && selects.any(star_listed);
         !cte.columns.is_empty() && starred
     };
-    order.filter(|_| !scopes(&root, &[], dialect).iter().any(renamed))
+    order.filter(|_| !Scoped::all(&root, &[], dialect).iter().any(renamed))
 }
 
 /// The functions of `*` alone in the select lists of the CTEs of `query`'s `WITH` that
@@ -258,7 +258,7 @@ fn star_alone(item: &Expression) -> Option<&Function> {
 /// scope and in each that holds it, outwards, as a correlated reference reads an enclosing
 /// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing
 /// query's relations too, which they cannot read: a gap in place of such an edge, never a
-/// wrong edge. Each end comes with the column's name; `Edge::of_reference` gives no edge
+/// wrong edge. Each end comes with the column's name; `End::of_reference` gives no edge
 /// from these ends.
 pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let starts: Vec<Option<usize>> = errors.iter().map(|error| error.start).collect();
@@ -266,8 +266,8 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
         return Vec::new();
     }
     let root = sql.dialect.scope(query);
-    let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
-    for (path, scope, _) in &all {
+    let (all, mut ends) = (Scoped::all(&root, &[], sql.dialect), Vec::new());
+    for Scoped { path, scope, .. } in &all {
         for expression in walk_in_scope(query_of(scope), false) {
             let Expression::Column(column) = expression else { continue };
             let (Some(span), Some(name)) = (column.name.span, Name::of(&column.name, &sql.chars, sql.dialect)) else {
@@ -276,9 +276,8 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
             if !starts.contains(&Some(span.start)) {
                 continue;
             }
-            // A scope holds another whose path its own begins.
-            let held = all.iter().filter(|(other, ..)| path.starts_with(other.as_str()));
-            let read = held.flat_map(|(_, scope, _)| relations_of(scope, sql));
+            let held = all.iter().filter(|other| other.path.holds(path));
+            let read = held.flat_map(|other| relations_of(other.scope, sql));
             // A qualifier as the engine folds it.
             let qualified =
                 read.filter(|(known, _)| column.table.as_ref().is_none_or(|table| known.reported_as(&table.name)));
@@ -295,7 +294,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
 /// reads before the join and the one that it joins; each with the key's name.
 pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
-    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
         for (at, source) in sources(select) {
@@ -318,7 +317,7 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 /// another of them, each with that one's name.
 pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
-    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !select.joins.iter().any(natural) {
             continue;
@@ -431,9 +430,9 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// `columns_apart_by_case_through_a_pivot`): the ends of `query`, read from `sql`, of the
 /// columns of the relations that a `SELECT` with a pivot or an unpivot among its sources reads,
 /// in its scope or in one that it holds, as the query under a pivot, apart by case alone from a
-/// column that the `SELECT` names, each with that column's name; `Edge::of_reference` gives no
+/// column that the `SELECT` names, each with that column's name; `End::of_reference` gives no
 /// edge from them. A `SELECT` around it, through a CTE or a derived table, needs none: the
-/// analysis does not fold a name there, and `Edge::of_reference` gives a gap. Nor does a
+/// analysis does not fold a name there, and `End::of_reference` gives a gap. Nor does a
 /// subquery that the `SELECT` holds, for a relation's column (the probe of plan 033, item 34):
 /// in its select list the analysis resolves no column through the pivot, folded or exact, which
 /// gets a gap; in a filter it folds the name to a column that the pivot groups by, which
@@ -444,14 +443,14 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// of an edge, never a wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let root = sql.dialect.scope(query);
-    let (all, mut ends) = (scopes(&root, &[], sql.dialect), Vec::new());
-    for (path, scope, _) in &all {
+    let (all, mut ends) = (Scoped::all(&root, &[], sql.dialect), Vec::new());
+    for Scoped { path, scope, .. } in &all {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !sources(select).any(|(_, source)| matches!(source, Expression::Pivot(_) | Expression::Unpivot(_))) {
             continue;
         }
-        let held = all.iter().filter(|(other, ..)| other.starts_with(path.as_str()));
-        let read: Vec<_> = held.flat_map(|(_, scope, _)| relations_of(scope, sql)).collect();
+        let held = all.iter().filter(|other| path.holds(&other.path));
+        let read: Vec<_> = held.flat_map(|other| relations_of(other.scope, sql)).collect();
         for expression in walk_in_scope(query_of(scope), false) {
             let Expression::Column(column) = expression else { continue };
             let Some(name) = Name::of(&column.name, &sql.chars, sql.dialect) else { continue };
@@ -509,7 +508,7 @@ pub fn dropped_through_pivots(
 /// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
 pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let (root, mut gaps) = (sql.dialect.scope(query), Vec::new());
-    for (_, scope, _) in scopes(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
             (ctes_in_scope(scope).collect(), Ok(Vec::new()));
@@ -621,9 +620,9 @@ pub fn listed_tables(query: &Expression) -> Vec<Gap> {
 /// name that its rows read lies inside the `SELECT` around it: the offset of the last `VALUES`
 /// of `tokens` before the alias of the derived table at `path` among `scopes`, where its query
 /// is a `Values`, which opens it; none for another step, or one without an alias.
-pub fn unplaced_values(scopes: &[(String, &Scope, Option<Name>)], path: &str, tokens: &[Token]) -> Option<usize> {
-    let (parent, "derived", at) = scope_steps(path).last()? else { return None };
-    let (_, parent, _) = scopes.iter().find(|(other, ..)| other == parent)?;
+pub fn unplaced_values(scopes: &[Scoped], path: &ScopePath, tokens: &[Token]) -> Option<usize> {
+    let (parent, ScopeKind::DerivedTable, at) = path.steps().next_back()? else { return None };
+    let parent = scopes.iter().find(|other| other.path == parent)?.scope;
     let Expression::Values(_) = &parent.derived_table_scopes.get(at)?.expression else { return None };
     let alias = Step::alias_identifier(parent, at)?.span?.start;
     let before = &tokens[..tokens.partition_point(|token| token.span.start < alias)];
@@ -837,7 +836,7 @@ fn bare_read(expression: &Expression, sql: &Sql) -> Option<Name> {
 /// go with it.
 pub fn merged_keys(
     select: &Select,
-    path: &str,
+    path: &ScopePath,
     owner: Option<&Name>,
     columns: &[(Name, Vec<usize>)],
     listed: Vec<(Name, Name, bool)>,
@@ -847,7 +846,8 @@ pub fn merged_keys(
         Expression::Table(table) => RelationName::of(table, &sql.chars, sql.dialect, sql.defaults),
         _ => None,
     };
-    let placed = !scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs", "branches"].contains(&kind));
+    let unplaced = [ScopeKind::Subquery, ScopeKind::TableFunction, ScopeKind::Branch];
+    let placed = !path.steps().any(|(_, kind, _)| unplaced.contains(&kind));
     let mut keys = Vec::new();
     for (named, read, computed) in listed {
         let merged = columns.iter().filter(|(column, _)| *column == read).flat_map(|(_, joins)| joins);
@@ -962,9 +962,9 @@ pub fn lineage_kind(step: &LineageNode, keys: &[Key], kind: Kind, leaf: impl Fn(
 /// columns that the use reaches (row `holding_clause`): whether the scope at `path` among
 /// `all` is, or is in, the branch that filters an `INTERSECT` or an `EXCEPT`, whose select
 /// list decides rows.
-pub fn in_filtering_branch(all: &[(String, &Scope, Option<Name>)], path: &str) -> bool {
-    let set = |prefix: &str, at| all.iter().any(|(parent, scope, _)| parent == prefix && filters(scope, at));
-    scope_steps(path).any(|(prefix, kind, at)| kind == "branches" && set(prefix, at))
+pub fn in_filtering_branch(all: &[Scoped], path: &ScopePath) -> bool {
+    let set = |parent: ScopePath, at| all.iter().any(|other| other.path == parent && filters(other.scope, at));
+    path.steps().any(|(parent, kind, at)| kind == ScopeKind::Branch && set(parent, at))
 }
 
 /// The same fault (row `holding_clause`): each item of `select`'s list with its holder: the
@@ -1039,14 +1039,15 @@ pub fn subqueries_held(holder: Option<Holder>, clause: &Expression) -> Vec<(Opti
 /// polyglot-sql's order, as [`subqueries_held`] gives them; none for one that the engine
 /// numbers otherwise.
 pub fn holders_at(
-    all: &[(String, &Scope, Option<Name>)],
-    path: &str,
+    all: &[Scoped],
+    path: &ScopePath,
     held: &[(Option<Holder>, &Expression)],
-) -> Vec<(String, Option<Holder>)> {
-    let found = all.iter().filter_map(|(subquery, Scope { expression, .. }, _)| {
-        let (parent, kind, at) = scope_steps(subquery).last()?;
-        let holder = held.get(at).and_then(|(holder, query)| holder.clone().filter(|_| *query == expression));
-        ((parent, kind) == (path, "subqueries")).then(|| (subquery.clone(), holder))
+) -> Vec<(ScopePath, Option<Holder>)> {
+    let found = all.iter().filter_map(|subquery| {
+        let (_, _, at) = subquery.path.steps().next_back().filter(|_| subquery.path.holder().as_ref() == Some(path))?;
+        let query = &subquery.scope.expression;
+        let holder = held.get(at).and_then(|(holder, held)| holder.clone().filter(|_| *held == query));
+        Some((subquery.path.clone(), holder))
     });
     found.collect()
 }

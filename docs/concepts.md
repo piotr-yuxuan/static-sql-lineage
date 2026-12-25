@@ -141,7 +141,7 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Mode`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `Sql`.
+- home: `Write`, `Mode`, `Outputs`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `Used`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
@@ -177,13 +177,44 @@ have. A reject scenario names an answer that must not be given.
   - `Write::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
   - `Write::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
   - `Write::taken_by_star`: the listed columns of a write's target that a `*` takes from the one relation that its query reads.
+  - `Sql::using`: the names of the keys that a join's `USING` lists.
+  - `Sql::merge`: the columns that a join gives a `*`, its merged keys once, in the dialect's order.
+  - `Sql::of_table`: the columns of a table that a query names, a CTE's or a relation's.
+  - `Sql::of_star`: the columns that a `*` reads, of the source that its qualifier names or of all.
+  - `Sql::less_and_renamed`: the columns of a `*` less those that it excludes, as it renames them.
+  - `ScopeKind::held`: the scopes of one kind that a scope of the engine's holds.
+  - `ScopePath::read`: the way to a scope, from the text in which the engine writes it.
+  - `ScopePath::child`: the way to a scope that another holds.
+  - `ScopePath::steps`: the scopes on the way to one, each with its kind and its index.
+  - `ScopePath::subquery`: the outermost subquery on the way to a scope.
+  - `ScopePath::holder`: the scope whose clause holds a subquery.
+  - `ScopePath::holds`: whether a scope is another or holds it.
+  - `Scoped::all`: every scope of a query, with its path and the name of the CTE or derived table that it is or is a branch of.
+  - `Scoped::step_kind`: the kind of the step that a scope is, none for one that is no step.
+  - `Scoped::first_name`: the offset of the first name that a scope's query writes.
   - `Reach::of`: where the clauses of one write's query reach.
+  - `Reach::limited`: whether a query keeps some of its rows alone, by a limit, an offset, `FETCH` or `TOP`.
+  - `Reach::ctes_read`: which CTEs of its outermost `WITH` a query reads, directly or through others.
+  - `Reach::gated`: whether the rules take the engine's lineage of a query.
+  - `Reach::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
+  - `Reach::unwrapped`: a set operation without the parentheses of its branches.
+  - `Reach::references`: each reference of the engine's analysis with the output column that it reaches, and the gap of each use that cannot be placed.
+  - `Reach::reads_all`: whether the rows of a scope are those of every output column.
   - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
-  - `Reach::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
+  - `Routes::of`: the routes through the steps of a query, from its reach.
+  - `Routes::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
+  - `Routes::sides`: what the routes of a reference start from, and how they go on to its output column.
+  - `Routes::down`: the hops of each route from some columns down to a relation's column.
+  - `Routes::used`: the columns that the clause of a use reads.
+  - `Routes::onwards`: the routes on from the rows of a scope whose clause holds a use to an output column.
+  - `Routes::search`: each route from a column down to those of a kind, a column visited once.
+  - `Routes::reads`: the columns that a column of a scope reads, each with its kind.
+  - `Routes::resolve`: the column that a column written in a scope reads, through the source that qualifies it.
+  - `Read::column_of`: the position of a column read, where it is one of a scope.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
   - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
@@ -266,7 +297,8 @@ have. A reject scenario names an answer that must not be given.
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
   - `End::of`: the end that the engine's names of a relation and of its column resolve to.
   - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.
-  - `Edge::of_reference`: the edge from what a reference of the engine reads.
+  - `End::of_reference`: the end that a reference of the engine reads.
+  - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
   - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.

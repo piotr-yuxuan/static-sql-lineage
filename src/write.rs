@@ -3,34 +3,34 @@
 //! query of each, the relations it reads, and the names of its output columns.
 
 use std::cell::LazyCell;
-use std::collections::BTreeSet;
 
-use polyglot_sql::expressions::{Column, Cte, Expression, Identifier, Join, JoinKind, Null, Select, TableRef};
-use polyglot_sql::lineage::expand_cte_stars;
-use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
-use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
-use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
-use polyglot_sql::{ColumnUseContext, LineageNode, TokenType, generate, parse_one};
+use polyglot_sql::expressions::{Cte, Expression, Identifier, JoinKind};
+use polyglot_sql::scope::{Scope, walk_in_scope};
+use polyglot_sql::traversal::ExpressionWalk;
+use polyglot_sql::{ColumnUseContext, TokenType, generate, parse_one};
 use serde::Serialize;
 
 use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::edge::{End, Hop, Kind, Paths};
-use crate::relation::{Name, RelationName, names_cte, repeated, unrepeated};
+use crate::edge::Kind;
+use crate::relation::{Name, RelationName, repeated, unrepeated};
 use crate::workaround;
 
 mod location;
 mod naming;
 mod reach;
 mod reading;
+mod routes;
+mod scoped;
 mod words;
 
 pub use location::{Clause, Location, SETS};
 pub(crate) use naming::*;
-pub use reach::Reach;
+pub use reach::{Reach, Reaching};
 pub use reading::{Columns, Reading};
+pub use routes::{Routes, Used};
+pub use scoped::{ScopeKind, ScopePath, Scoped};
 pub use words::{Place, Words, nesting, word};
 
 /// The first word of a statement that makes it a write, though it does not parse, with the
@@ -147,15 +147,15 @@ impl Piece {
 /// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
 /// the write spells it; its place in the write's SQL, none where its own scope writes no
 /// name, but a derived table of `VALUES` with an alias, placed at its `VALUES`; the path of its
-/// scope, as [`scopes`] writes it; and the names of its columns, as [`named`] gives them, none
+/// scope; and the names of its columns, as [`named`] gives them, none
 /// where a `*` leaves them unknown. A step that several pieces hold is equal in each.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Step {
-    pub kind: &'static str,
+    pub kind: ScopeKind,
     pub name: Option<Name>,
     pub place: Option<Place>,
     #[serde(skip)]
-    scope: String,
+    scope: ScopePath,
     #[serde(skip)]
     columns: Vec<Option<Name>>,
 }
@@ -183,7 +183,7 @@ impl Step {
         named.get(twins.count()).copied()
     }
 
-    /// The steps of the query whose scopes are `all`, as [`scopes`] gives them from `sql`, in the
+    /// The steps of the query whose scopes are `all`, parsed from `sql`, in the
     /// order of their places: each scope but the root, a table function's and a branch that is
     /// itself a set operation, a CTE placed at its name, a derived table of `VALUES` with an alias
     /// as [`workaround::unplaced_values`] places it, any other step at the `SELECT` that opens it,
@@ -191,31 +191,21 @@ impl Step {
     /// relation name that its own scope, or its first branch's, writes, not inside parentheses that
     /// close before that name; each with its columns, as [`named`] gives them under the CTEs that
     /// its scope sees.
-    pub fn of_scopes(all: &[(String, &Scope, Option<Name>)], sql: &Sql) -> Vec<Step> {
-        let kinds = [("ctes", "cte"), ("derived", "derived_table"), ("subqueries", "subquery"), ("branches", "branch")];
+    pub fn of_scopes(all: &[Scoped], sql: &Sql) -> Vec<Step> {
         let words = LazyCell::new(|| Words::read(&String::from_iter(&sql.chars), sql.dialect));
         let starts = Place::starts(&sql.chars);
-        let step = |(path, scope, owner): &(String, &Scope, Option<Name>)| {
-            // A branch that is itself a set operation, as `a union b union c` holds `a union b`,
-            // is no step: its own branches are.
-            let (_, kind) = (kinds.into_iter())
-                .find(|(scoped, _)| Some(*scoped) == scope_steps(path).last().map(|step| step.1))
-                .filter(|(_, kind)| *kind != "branch" || scope.union_scopes.is_empty())?;
-            let first = std::iter::successors(Some(*scope), |scope| scope.union_scopes.first()).last()?;
-            let written = match query_of(first) {
-                Expression::Subquery(subquery) => &subquery.this,
-                query => query,
-            };
-            let at = if kind == "cte" {
+        let step = |scoped: &Scoped| {
+            let (kind, scope) = (scoped.step_kind()?, scoped.scope);
+            let at = if kind == ScopeKind::Cte {
                 first_name(&scope.expression)
             } else {
-                workaround::unplaced_values(all, path, &words.tokens)
-                    .or(first_name(written).and_then(|at| workaround::unplaced_selects(&words.tokens, at)))
+                workaround::unplaced_values(all, &scoped.path, &words.tokens)
+                    .or(scoped.first_name().and_then(|at| workaround::unplaced_selects(&words.tokens, at)))
             };
-            let name = owner.clone().filter(|_| ["cte", "derived_table"].contains(&kind));
+            let name = scoped.owner.clone().filter(|_| [ScopeKind::Cte, ScopeKind::DerivedTable].contains(&kind));
             let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), sql);
             let (place, columns) = (at.map(|at| Place::at(&starts, at)), columns.unwrap_or_default());
-            Some(Step { kind, name, place, scope: path.clone(), columns })
+            Some(Step { kind, name, place, scope: scoped.path.clone(), columns })
         };
         Step::merged(all.iter().filter_map(step).collect())
     }
@@ -223,7 +213,7 @@ impl Step {
     /// `steps`, those of one or more pieces of a write, in the order of their places, those
     /// without one last; each step that several pieces hold, as a `MERGE`'s source, once.
     pub fn merged(mut steps: Vec<Step>) -> Vec<Step> {
-        steps.sort_by_cached_key(|step| (step.place.is_none(), step.place, step.scope.clone()));
+        steps.sort_by_cached_key(|step| (step.place.is_none(), step.place, step.scope.to_string()));
         steps.dedup();
         steps
     }
@@ -267,7 +257,7 @@ impl Write {
             let piece = Write::text(tree.as_ref(), sql, dialect).ok()?;
             let (query, catalog) = (Write::query(&piece, dialect).ok()?, Catalog::default());
             let (sql, root) = (Sql::of(&piece, &catalog, dialect, &defaults), dialect.scope(&query));
-            Some(Write::relations(&scopes(&root, &sql.chars, dialect), &sql, &query))
+            Some(Write::relations(&Scoped::all(&root, &sql.chars, dialect), &sql, &query))
         });
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();
@@ -400,9 +390,9 @@ impl Write {
     /// dialect compares names, and those that Snowflake's `IDENTIFIER` names by its one
     /// string literal in a `FROM` or a join, as [`workaround::identifier_literals`] reads them,
     /// ordered by their spelling.
-    pub fn relations(all: &[(String, &Scope, Option<Name>)], sql: &Sql, query: &Expression) -> Vec<RelationName> {
+    pub fn relations(all: &[Scoped], sql: &Sql, query: &Expression) -> Vec<RelationName> {
         let mut relations: Vec<RelationName> =
-            all.iter().flat_map(|(_, scope, _)| relations_of(scope, sql).map(|(_, relation)| relation)).collect();
+            all.iter().flat_map(|scoped| relations_of(scoped.scope, sql).map(|(_, relation)| relation)).collect();
         relations.extend(workaround::identifier_literals(query, sql));
         relations.sort_by_key(ToString::to_string);
         relations
@@ -465,11 +455,11 @@ impl Write {
     /// quantifier's and as a `Subquery`; [`workaround::listed_holders`],
     /// [`workaround::clause_holders`], [`workaround::later_clause_holders`],
     /// [`workaround::subqueries_held`] and [`workaround::holders_at`] copy that numbering.
-    pub fn holders(all: &[(String, &Scope, Option<Name>)], sql: &Sql) -> Vec<(String, Option<Holder>)> {
+    pub fn holders(all: &[Scoped], sql: &Sql) -> Vec<(ScopePath, Option<Holder>)> {
         let mut found = Vec::new();
-        for (path, scope, owner) in all {
+        for Scoped { path, scope, owner } in all {
             let Expression::Select(select) = query_of(scope) else { continue };
-            if scope_steps(path).any(|(_, kind, _)| ["subqueries", "udtfs"].contains(&kind)) {
+            if path.steps().any(|(_, kind, _)| [ScopeKind::Subquery, ScopeKind::TableFunction].contains(&kind)) {
                 continue;
             }
             let filtering = workaround::in_filtering_branch(all, path);
@@ -489,9 +479,9 @@ impl Write {
     /// select list, as [`workaround::listed_reads`] and [`workaround::merged_keys`] find
     /// them; none when a join merges a key among sources whose columns are unknown, where
     /// its keys are not told.
-    pub fn keys(all: &[(String, &Scope, Option<Name>)], ctes: &[&Cte], sql: &Sql) -> Option<Vec<Key>> {
+    pub fn keys(all: &[Scoped], ctes: &[&Cte], sql: &Sql) -> Option<Vec<Key>> {
         let mut keys = Vec::new();
-        for (path, scope, owner) in all {
+        for Scoped { path, scope, owner } in all {
             let Expression::Select(select) = query_of(scope) else { continue };
             if !select.joins.iter().any(merges_keys) {
                 continue;

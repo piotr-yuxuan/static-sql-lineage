@@ -1,79 +1,114 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The columns that a query names through the engine's scopes.
 
-use super::*;
+use polyglot_sql::expressions::{Cte, Expression, Identifier, Join, JoinKind, Select, Star, TableRef};
+use polyglot_sql::scope::{Scope, SourceKind};
+use polyglot_sql::traversal::ExpressionWalk;
 
-/// Every scope of `root`, the engine's scopes of a query, with its path as the engine
-/// writes it without its steps `expressions[<n>]`, such as `root.ctes[0].subqueries[1]`,
-/// and the name of the CTE or derived table that it is, or is a branch of.
-pub fn scopes<'a>(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<(String, &'a Scope, Option<Name>)> {
-    let (mut pending, mut found) = (vec![("root".to_string(), root, None)], Vec::new());
-    while let Some((path, scope, owner)) = pending.pop() {
-        let kinds = [
-            ("subqueries", &scope.subquery_scopes),
-            ("derived", &scope.derived_table_scopes),
-            ("ctes", &scope.cte_scopes),
-            ("branches", &scope.union_scopes),
-            ("udtfs", &scope.udtf_scopes),
-        ];
-        for (kind, children) in kinds {
-            pending.extend(children.iter().enumerate().map(|(at, child)| {
-                let owner = match (kind, &child.expression) {
-                    ("ctes", Expression::Cte(cte)) => Name::of(&cte.alias, sql, dialect),
-                    ("derived", _) => Step::alias(scope, at, sql, dialect),
-                    ("branches", _) => owner.clone(),
-                    _ => None,
-                };
-                (format!("{path}.{kind}[{at}]"), child, owner)
-            }));
-        }
-        found.push((path, scope, owner));
-    }
-    found
-}
-
-/// The steps of `path`, a scope's path as [`scopes`] writes it, each its kind and its
-/// index, after the path up to it.
-pub fn scope_steps(path: &str) -> impl Iterator<Item = (&str, &str, usize)> {
-    let steps = path.match_indices('.').map(move |(at, _)| (&path[..at], path[at + 1..].split(['[', ']'])));
-    steps.filter_map(|(prefix, mut step)| Some((prefix, step.next()?, step.next()?.parse().ok()?)))
-}
+use super::Sql;
+use crate::dialect::Dialect;
+use crate::relation::{Name, RelationName, names_cte};
 
 /// The columns of the sources of `select`, as [`named`] gives them, each with the places
-/// of the joins that merge it: a key that a join's `USING` names, or that its `NATURAL`
-/// finds on both its sides, once. A dialect whose `*` lists the merged keys first, as
-/// Snowflake's, puts a join's keys first, in the order of its `USING` or, for `NATURAL`, of
-/// its left side, then its left side's other columns, then its right side's; DuckDB keeps
-/// each key at its first place, and T-SQL merges none.
+/// of the joins that merge it, as [`Sql::merge`] merges them.
 pub fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<(Name, Vec<usize>)>, Option<String>> {
-    let columns_of = |source| {
-        let columns = source_columns(source, ctes, sql)?;
-        columns.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)
-    };
     let mut columns = Vec::new();
     for (at, source) in starred(select) {
-        let right = columns_of(source)?;
-        let Some(at) = at else {
-            columns.extend(right.into_iter().map(|column| (column, Vec::new())));
-            continue;
-        };
-        let join = &select.joins[at];
-        let using: Vec<Name> = join.using.iter().filter_map(|key| Name::of(key, &sql.chars, sql.dialect)).collect();
-        let merges = |column: &Name| using.contains(column) || natural(join) && right.contains(column);
-        for (column, joins) in &mut columns {
-            if merges(column) {
-                joins.push(at);
-            }
-        }
-        let merged: Vec<&Name> =
-            columns.iter().filter(|(_, joins)| joins.contains(&at)).map(|(column, _)| column).collect();
-        let rest: Vec<Name> = right.iter().filter(|column| !merged.contains(column)).cloned().collect();
-        columns.extend(rest.into_iter().map(|column| (column, Vec::new())));
-        if sql.dialect.keys_first() {
-            columns.sort_by_key(|(column, joins)| (!joins.contains(&at), using.iter().position(|key| key == column)));
+        let named = source_columns(source, ctes, sql)?;
+        let right = named.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)?;
+        match at {
+            None => columns.extend(right.into_iter().map(|column| (column, Vec::new()))),
+            Some(at) => sql.merge(&mut columns, right, at, &select.joins[at]),
         }
     }
     Ok(columns)
+}
+
+impl Sql<'_> {
+    /// The names of the keys that the `USING` of `join` lists, in its order.
+    pub fn using(&self, join: &Join) -> Vec<Name> {
+        join.using.iter().filter_map(|key| Name::of(key, &self.chars, self.dialect)).collect()
+    }
+
+    /// Adds to `columns`, those of the sources before `join`, the one at `at` of its `SELECT`, each
+    /// with the places of the joins that merge it, those of `right`, what the join reads: a key
+    /// that the join's `USING` names, or that its `NATURAL` finds on both its sides, once. A dialect
+    /// whose `*` lists the merged keys first, as Snowflake's, puts a join's keys first, in the
+    /// order of its `USING` or, for `NATURAL`, of its left side, then its left side's other
+    /// columns, then its right side's; DuckDB keeps each key at its first place, and T-SQL merges
+    /// none.
+    pub fn merge(&self, columns: &mut Vec<(Name, Vec<usize>)>, right: Vec<Name>, at: usize, join: &Join) {
+        let using = self.using(join);
+        let keys = if natural(join) { &right } else { &using };
+        let mut merged = Vec::new();
+        for (column, joins) in columns.iter_mut() {
+            if keys.contains(column) {
+                joins.push(at);
+                merged.push(column.clone());
+            }
+        }
+        let rest = right.into_iter().filter(|column| !merged.contains(column));
+        columns.extend(rest.map(|column| (column, Vec::new())));
+        if self.dialect.keys_first() {
+            columns.sort_by_key(|(column, joins)| (!joins.contains(&at), using.iter().position(|key| key == column)));
+        }
+    }
+
+    /// The columns of `table`, as [`named`] gives them: those of the query of the CTE that it
+    /// names, the innermost of `ctes`, those in scope, or its relation's, as the catalog spells them.
+    pub fn of_table<'a>(&self, table: &'a TableRef, ctes: &[&'a Cte]) -> Result<Vec<Option<Name>>, Option<String>> {
+        let Some(at) = ctes.iter().rposition(|cte| names_cte(table, &cte.alias, &self.chars, self.dialect)) else {
+            let relation = RelationName::of(table, &self.chars, self.dialect, self.defaults).ok_or(None)?;
+            let (_, columns) = self.catalog.get(&relation).ok_or_else(|| Some(relation.to_string()))?;
+            return Ok(columns.iter().cloned().map(Some).collect());
+        };
+        if ctes[at].columns.is_empty() { named(&ctes[at].this, &ctes[..at], self) } else { Err(None) }
+    }
+
+    /// The columns of what `star`, an item of the list of `select`, reads, under `ctes`: those of
+    /// the one source that its qualifier names, as [`named`] gives them, or, unqualified, those of
+    /// all its sources, as [`joined`] joins them. Unknown when it reaches an unnamed column.
+    pub fn of_star<'a>(&self, star: &Star, select: &'a Select, ctes: &[&'a Cte]) -> Result<Vec<Name>, Option<String>> {
+        let Some(qualifier) = &star.table else {
+            return Ok(joined(select, ctes, self)?.into_iter().map(|(column, _)| column).collect());
+        };
+        let called = |(_, source): &(Option<usize>, &Expression)| {
+            let alias = match source {
+                Expression::Table(table) => Some(known_by(table)),
+                Expression::Subquery(subquery) => subquery.alias.as_ref(),
+                _ => None,
+            };
+            alias.is_some_and(|alias| Name::same(alias, qualifier, &self.chars, self.dialect))
+        };
+        let (_, source) = starred(select).find(called).ok_or(None)?;
+        named(source, ctes, self)?.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)
+    }
+
+    /// `columns`, those that `star` reads, less those that it excludes, as it renames them.
+    pub fn less_and_renamed(&self, star: &Star, mut columns: Vec<Name>) -> Vec<Option<Name>> {
+        let name = |identifier| Name::of(identifier, &self.chars, self.dialect);
+        let excluded: Vec<Option<Name>> = star.except.iter().flatten().map(name).collect();
+        columns.retain(|column| !excluded.iter().flatten().any(|other| other == column));
+        columns.retain(|column| star.ilike.as_ref().is_none_or(|pattern| column.ilike(pattern)));
+        let mut columns: Vec<Option<Name>> = columns.into_iter().map(Some).collect();
+        for (old, new) in star.rename.iter().flatten() {
+            let old = name(old);
+            columns.iter_mut().filter(|column| **column == old).for_each(|column| *column = name(new));
+        }
+        columns
+    }
+}
+
+/// The CTEs of the `WITH` of `query`, its own, and its left branch, where it is a set operation.
+pub fn ctes_and_left(query: &Expression) -> (&[Cte], Option<&Expression>) {
+    let (with, left) = match query {
+        Expression::Select(select) => (&select.with, None),
+        Expression::Union(set) => (&set.with, Some(&set.left)),
+        Expression::Intersect(set) => (&set.with, Some(&set.left)),
+        Expression::Except(set) => (&set.with, Some(&set.left)),
+        _ => (&None, None),
+    };
+    (with.as_ref().map_or(&[], |with| &with.ctes), left)
 }
 
 /// The names of the columns that `query` gives, `None` for one that it leaves unnamed;
@@ -85,30 +120,16 @@ pub fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec
 pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let (mut query, mut ctes) = (query, ctes.to_vec());
     loop {
-        let (with, inner) = match query {
-            Expression::Select(select) => {
-                ctes.extend(select.with.iter().flat_map(|with| &with.ctes));
-                return listed(select, &ctes, sql);
-            }
-            Expression::Union(set) => (&set.with, &set.left),
-            Expression::Intersect(set) => (&set.with, &set.left),
-            Expression::Except(set) => (&set.with, &set.left),
-            Expression::Subquery(subquery) if subquery.column_aliases.is_empty() => (&None, &subquery.this),
-            Expression::Table(table) if table.column_aliases.is_empty() => {
-                let Some(at) = ctes.iter().rposition(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect))
-                else {
-                    let relation = RelationName::of(table, &sql.chars, sql.dialect, sql.defaults).ok_or(None)?;
-                    let (_, columns) = sql.catalog.get(&relation).ok_or_else(|| Some(relation.to_string()))?;
-                    return Ok(columns.iter().cloned().map(Some).collect());
-                };
-                let cte: &Cte = Some(ctes[at]).filter(|cte| cte.columns.is_empty()).ok_or(None)?;
-                ctes.truncate(at);
-                (&None, &cte.this)
-            }
-            _ => return Err(None),
-        };
-        ctes.extend(with.iter().flat_map(|with| &with.ctes));
-        query = inner;
+        let (own, left) = ctes_and_left(query);
+        ctes.extend(own);
+        let Some(left) = left else { break };
+        query = left;
+    }
+    match query {
+        Expression::Select(select) => listed(select, &ctes, sql),
+        Expression::Subquery(subquery) if subquery.column_aliases.is_empty() => named(&subquery.this, &ctes, sql),
+        Expression::Table(table) if table.column_aliases.is_empty() => sql.of_table(table, &ctes),
+        _ => Err(None),
     }
 }
 
@@ -179,49 +200,15 @@ fn under_pivot(expression: &Expression) -> &Expression {
 }
 
 /// The names of the columns of `select`'s list: an alias names its column, so does a
-/// column, and a `*` gives those of the one source that its qualifier names, as [`named`]
-/// gives them, or, unqualified, those of all its sources, as [`joined`] joins them, less
-/// those that it excludes, as it renames them. Unknown when a `*` reaches an unnamed
-/// column.
+/// column, and a `*` gives those that [`Sql::of_star`] finds, less those that it excludes, as it
+/// renames them.
 fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let mut names = Vec::new();
     for expression in &select.expressions {
-        let Expression::Star(star) = expression else {
-            names.push(name(expression, &sql.chars, sql.dialect));
-            continue;
-        };
-        let mut columns = match &star.table {
-            None => joined(select, ctes, sql)?.into_iter().map(|(column, _)| Some(column)).collect(),
-            Some(qualifier) => {
-                let called = |(_, source): &(Option<usize>, &Expression)| match source {
-                    Expression::Table(table) => Name::same(known_by(table), qualifier, &sql.chars, sql.dialect),
-                    Expression::Subquery(subquery) => subquery
-                        .alias
-                        .as_ref()
-                        .is_some_and(|alias| Name::same(alias, qualifier, &sql.chars, sql.dialect)),
-                    _ => false,
-                };
-                let (_, source) = starred(select).find(called).ok_or(None)?;
-                named(source, ctes, sql)?
-            }
-        };
-        if columns.iter().any(Option::is_none) {
-            return Err(None);
+        match expression {
+            Expression::Star(star) => names.extend(sql.less_and_renamed(star, sql.of_star(star, select, ctes)?)),
+            expression => names.push(name(expression, &sql.chars, sql.dialect)),
         }
-        let excluded: Vec<Option<Name>> =
-            star.except.iter().flatten().map(|identifier| Name::of(identifier, &sql.chars, sql.dialect)).collect();
-        columns.retain(|column| {
-            !excluded.contains(column)
-                && star.ilike.as_ref().is_none_or(|pattern| column.as_ref().is_some_and(|column| column.ilike(pattern)))
-        });
-        for (old, new) in star.rename.iter().flatten() {
-            let old = Name::of(old, &sql.chars, sql.dialect);
-            columns
-                .iter_mut()
-                .filter(|column| **column == old)
-                .for_each(|column| *column = Name::of(new, &sql.chars, sql.dialect));
-        }
-        names.extend(columns);
     }
     Ok(names)
 }
