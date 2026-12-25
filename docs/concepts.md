@@ -165,6 +165,7 @@ a step and a place are, and in which order writes are told.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Unread::of`: why a statement is not read, by its reason and its detail.
+  - `Unread::no_query`: the same, where a query is needed and the statement is of another kind.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
   - `Reading::of_view`: a view's statement read into its one piece, its query.
@@ -182,8 +183,10 @@ a step and a place are, and in which order writes are told.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::mode_by_words`: the mode of a statement that does not parse, by its words outside parentheses; none where it is no write.
   - `Write::target_by_words`: the target of a replace statement that does not parse, where its name reads.
-  - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
+  - `Write::text`: the text of a piece of a statement, its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
+  - `Piece::of`: a piece of a statement, its text generated from its tree or the statement's own.
+  - `Piece::query`: the query that a piece's text holds, or its refusal.
   - `Piece::written`: the text and the tree by which a piece stands in its statement.
   - `Piece::steps`: the steps of a piece, each with its place in the statement.
   - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
@@ -526,6 +529,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
   - `Grammar::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
   - `unwrapped`: a set operation without the parentheses of its branches.
+  - `held`: the query that a statement is, the outermost one where it is parenthesized.
   - `Grammar::query`: the query that a text holds, the outermost one where it is parenthesized.
   - `Grammar::checked`: what the engine's check of a query against its relations' columns says of it.
   - `Grammar::analyzed`: the engine's analysis of a query against its relations' columns.

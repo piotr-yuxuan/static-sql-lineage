@@ -92,17 +92,9 @@ pub trait Grammar: Sync {
         build_scope_for_dialect(query, &HashMap::new(), Some(self.polyglot()))
     }
 
-    /// The query that `text` holds, the outermost one where it is parenthesized; none for a
-    /// statement that is not one.
+    /// The query that `text` holds, as [`held`] finds it.
     fn query(&self, text: &str) -> Result<Option<Expression>, Error> {
-        Ok(match tracing::trace_span!("parse_one").in_scope(|| self.parse(text))? {
-            Expression::Subquery(subquery) if subquery.alias.is_none() => Some(subquery.this),
-            query @ (Expression::Select(_)
-            | Expression::Union(_)
-            | Expression::Intersect(_)
-            | Expression::Except(_)) => Some(query),
-            _ => None,
-        })
+        tracing::trace_span!("parse_one").in_scope(|| self.parse(text)).map(held)
     }
 
     /// What polyglot-sql's check of `text`, a query, against `schema`, that of its relations, says.
@@ -149,6 +141,18 @@ pub trait Grammar: Sync {
         let dot = tokens.iter().rfind(|token| token.token_type == TokenType::Dot)?.span;
         let chars: Vec<char> = named.chars().collect();
         Some((chars[..dot.start].iter().collect(), chars[dot.end..].iter().collect()))
+    }
+}
+
+/// The query that `statement` is, the outermost one where it is parenthesized; none for a statement
+/// that is not one.
+pub fn held(statement: Expression) -> Option<Expression> {
+    match statement {
+        Expression::Subquery(subquery) if subquery.alias.is_none() => Some(subquery.this),
+        query @ (Expression::Select(_) | Expression::Union(_) | Expression::Intersect(_) | Expression::Except(_)) => {
+            Some(query)
+        }
+        _ => None,
     }
 }
 

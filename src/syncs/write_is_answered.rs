@@ -161,12 +161,12 @@ impl Answered {
         dialect: &dyn Grammar,
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
-        let tree = Write::query(&piece.text, dialect)?;
+        let tree = piece.query(dialect)?;
         let sql = Sql::of(&piece.text, dialect, &write.defaults, Some(catalog));
         let root = dialect.scope(&tree);
         let scopes = Scoped::all(&root, Some(&sql));
         let steps = location.map_or_else(Vec::new, |_| piece.steps(&scopes, &sql, &write.sql));
-        let written = piece.written(&write.sql, &tree);
+        let written = piece.written(&write.sql);
         let query = Query {
             sql: &sql,
             tree: &tree,

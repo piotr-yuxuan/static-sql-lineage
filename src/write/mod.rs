@@ -2,6 +2,7 @@
 //! A write as the request gives it: the pieces that its statement is read into, and the
 //! query of each, the relations it reads, and the names of its output columns.
 
+use std::borrow::Cow;
 use std::cell::LazyCell;
 
 use polyglot_sql::TokenType;
@@ -9,7 +10,7 @@ use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use crate::engine::grammar::Grammar;
+use crate::engine::grammar::{Grammar, held};
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_in_scope, named, query_of, relations_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
@@ -77,6 +78,11 @@ impl Unread {
     pub fn of(reason: UnreadReason, detail: impl Into<String>) -> Unread {
         Unread { reason, detail: detail.into() }
     }
+
+    /// What is not read where a query is needed: a statement of another kind.
+    pub fn no_query() -> Unread {
+        Unread::of(UnreadReason::NotAQuery, "a statement, not a query")
+    }
 }
 
 /// The reasons for which a statement is not read.
@@ -112,18 +118,37 @@ pub struct Write {
 
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
 /// output columns map by position, or none where its query names them; whether it reads
-/// the target's own row, whose conditions then give no edge; and its tree in the
-/// statement, before generation, none where its text is the statement's; and its index among
+/// the target's own row, whose conditions then give no edge; its tree in the statement, before
+/// generation; whether it is the whole statement, whose text is then its own; and its index among
 /// the pieces that [`Write::read`] reads its statement into.
 pub struct Piece {
     pub text: String,
     pub columns: Option<Vec<Name>>,
     pub own: bool,
-    pub tree: Option<Expression>,
+    pub tree: Expression,
+    pub whole: bool,
     pub index: usize,
 }
 
 impl Piece {
+    /// The piece of `statement`, parsed from `sql`, whose tree is `tree`, none for the whole
+    /// statement: the first one, whose query names its columns. Refused when its text does not
+    /// generate, or when the whole statement is not a query.
+    pub fn of(tree: Option<Expression>, statement: &Expression, sql: &Sql) -> Result<Piece, Unread> {
+        let whole = tree.is_none();
+        let (text, tree) = match tree {
+            Some(tree) => (Write::text(&tree, sql.dialect)?, tree),
+            None => (sql.text.to_string(), held(statement.clone()).ok_or_else(Unread::no_query)?),
+        };
+        Ok(Piece { text, columns: None, own: false, tree, whole, index: 0 })
+    }
+
+    /// The query that this piece's text holds: its tree, where it is the whole statement. Refused
+    /// as [`Write::query`] refuses it.
+    pub fn query(&self, dialect: &dyn Grammar) -> Result<Cow<'_, Expression>, Unread> {
+        if self.whole { Ok(Cow::Borrowed(&self.tree)) } else { Write::query(&self.text, dialect).map(Cow::Owned) }
+    }
+
     /// The target's columns, `known`, onto which `pieces`, a contribute write's, map, in its
     /// order; or, for an unknown target, those that the pieces name.
     pub fn target_columns(pieces: &[Piece], known: Option<&[Name]>) -> Vec<Name> {
@@ -136,24 +161,22 @@ impl Piece {
         }
     }
 
-    /// The text and the tree by which its statement, `statement`, gives this piece, whose query is
-    /// `query`: the piece's own where the statement is that query.
-    pub fn written<'a>(&'a self, statement: &'a str, query: &'a Expression) -> (&'a str, &'a Expression) {
-        self.tree.as_ref().map_or((&self.text, query), |tree| (statement, tree))
+    /// The text and the tree by which its statement, `statement`, gives this piece: the piece's own
+    /// where it is the whole statement.
+    pub fn written<'a>(&'a self, statement: &'a str) -> (&'a str, &'a Expression) {
+        (if self.whole { &self.text } else { statement }, &self.tree)
     }
 
     /// The steps of this piece, whose query, parsed from `sql`, has the scopes `all`: read from its
     /// tree in `statement`, the text of its statement, whose scopes are the query's path for path,
     /// else from its own scopes, as [`Step::of_scopes`] gives them.
     pub fn steps(&self, all: &[Scoped], sql: &Sql, statement: &str) -> Vec<Step> {
-        match &self.tree {
-            // A piece without a step has no scope but its root: its statement is not scoped.
-            Some(tree) if all.len() > 1 => {
-                let statement = Sql::of(statement, sql.dialect, sql.defaults, sql.catalog);
-                Step::of_scopes(&Scoped::all(&sql.dialect.scope(tree), Some(&statement)), &statement)
-            }
-            _ => Step::of_scopes(all, sql),
+        // A piece without a step has no scope but its root: its statement is not scoped.
+        if self.whole || all.len() < 2 {
+            return Step::of_scopes(all, sql);
         }
+        let statement = Sql::of(statement, sql.dialect, sql.defaults, sql.catalog);
+        Step::of_scopes(&Scoped::all(&sql.dialect.scope(&self.tree), Some(&statement)), &statement)
     }
 }
 
@@ -220,13 +243,16 @@ impl Write {
         let read = Write::read(tree, sql, 0)?;
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
-        // Each piece's text, as answers read it: polyglot's scopes take no table from the
+        let related = |query: &Expression, sql: &Sql| {
+            Write::relations(&Scoped::all(&sql.dialect.scope(query), Some(sql)), sql, query)
+        };
+        // Each piece in the text that answers read: polyglot's scopes take no table from the
         // `Alias` that a `MERGE`'s tree holds for its target and its source.
-        let related = read.pieces.iter().filter_map(|(tree, _)| {
-            let piece = Write::text(tree.as_ref(), sql).ok()?;
-            let query = Write::query(&piece, sql.dialect).ok()?;
-            let piece = Sql::of(&piece, sql.dialect, sql.defaults, None);
-            Some(Write::relations(&Scoped::all(&sql.dialect.scope(&query), Some(&piece)), &piece, &query))
+        let related = read.pieces.iter().filter_map(|(piece, _)| {
+            let Some(piece) = piece else { return Some(related(&held(tree.clone())?, sql)) };
+            let text = Write::text(piece, sql.dialect).ok()?;
+            let query = Write::query(&text, sql.dialect).ok()?;
+            Some(related(&query, &Sql::of(&text, sql.dialect, sql.defaults, None)))
         });
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();
@@ -263,8 +289,7 @@ impl Write {
                 continue;
             }
             let tree = workaround::strings_aliased(tree, &statement, dialect);
-            let text = Write::text(tree.as_ref(), &sql)?;
-            pieces.push(Piece { text, columns, own: reading.own, tree, index });
+            pieces.push(Piece { index, columns, own: reading.own, ..Piece::of(tree, &statement, &sql)? });
         }
         Ok((found, pieces))
     }
@@ -317,19 +342,17 @@ impl Write {
         sql.dialect.relation_spelled(&name, sql.defaults).ok()
     }
 
-    /// The text of a piece of the statement `sql`, whose tree [`Write::read`] gives: the
-    /// statement's own text for none, else the tree generated under the dialect; refused
+    /// The text of a piece of a statement whose tree is `tree`, generated under `dialect`; refused
     /// when it does not generate.
-    pub fn text(tree: Option<&Expression>, sql: &Sql) -> Result<String, Unread> {
-        let text = tree.map_or_else(|| Ok(sql.text.to_string()), |tree| sql.dialect.generated(tree));
-        text.map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
+    pub fn text(tree: &Expression, dialect: &dyn Grammar) -> Result<String, Unread> {
+        dialect.generated(tree).map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
     }
 
     /// The query that `sql` holds, as [`Grammar::query`] reads it; refused when it is not one
     /// statement, or not a query.
     pub fn query(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Unread> {
         let query = dialect.query(sql).map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))?;
-        query.ok_or_else(|| Unread::of(UnreadReason::NotAQuery, "a statement, not a query"))
+        query.ok_or_else(Unread::no_query)
     }
 
     /// The relations that `query`, parsed from `sql`, whose scopes `all` lists, reads: its
