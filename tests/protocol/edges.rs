@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{answer_in, outline, request, respond, trace, trace_in, traces, traces_in};
+use super::{answer_in, answered, outline, request, respond, trace, trace_in, traces, traces_in};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -62,6 +62,17 @@ cases! {
         let sql = format!("select a from s order by b {limit}");
         traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
     };
+    order_by_under_a_limit_of_a_set_operation_decides_rows: for operation in ["union", "intersect", "except"] {
+        for limit in ["limit 3", "offset 3"] {
+            let sql = format!("select a, b from s {operation} select a, b from u order by b {limit}");
+            let found = trace(&[("s", &["a", "b"]), ("u", &["a", "b"])], &sql);
+            assert!(found.contains(&"s.b -> t.a rows".to_string()), "{sql}: {found:?}");
+        }
+    };
+    // In a CTE its reach cannot be placed, and that is told: unknown is not none.
+    order_by_under_a_limit_in_a_cte_is_a_gap: traces(&[("s", &["a", "b"])],
+        "with c as (select a from s order by b limit 3) select a from c",
+        &["s.a -> t.a copy", "gap unattributed_use - -"]);
     a_lateral_table_functions_input_decides_rows: traces(&[("s", &["k", "items"])],
         "select s.k, f.value as v from s, lateral flatten(input => s.items) f",
         &["s.items -> t.k rows", "s.k -> t.k copy", "s.items -> t.v derive"]);
@@ -72,6 +83,21 @@ cases! {
     // The Write entry: a derived table's column list renames its columns by position.
     a_derived_tables_column_list_renames_by_position:
         traces(&[("s", &["k", "a"])], "select d.y from (select k, a from s) as d (x, y)", &["s.a -> t.y copy"]);
+    // The `WHERE` of a subquery in one branch of a CTE bears on the column that the list names there,
+    // `m`, and on no other.
+    a_subquery_in_a_branch_bears_on_its_own_column: traces(
+        &[("s", &["a"]), ("u", &["k", "b"]), ("w", &["a", "k"])],
+        "with c as (select s.a, (select max(u.k) from u where u.b > 0) as m from s union all select w.a, w.k from w) \
+         select m, a from c",
+        &["u.b -> t.m rows", "u.k -> t.m derive", "w.k -> t.m copy", "s.a -> t.a copy", "w.a -> t.a copy"]);
+    a_qualified_star_reads_its_derived_table_alone: answered(&[("s", &["a", "b"]), ("u", &["k"])],
+        "select d.* from (select a, b from s) d join u on u.k = d.a", json!(["a", "b"]), &[
+        "s.a -> t.a copy",
+        "u.k -> t.a rows",
+        "s.a -> t.b rows",
+        "s.b -> t.b copy",
+        "u.k -> t.b rows",
+    ]);
     // An unaliased derived table is read as an aliased one: its `c` groups the rows of `n`.
     a_group_through_an_unaliased_derived_table_decides_rows: traces(&[("s", &["id"])],
         "select c, count(*) as n from (select id as c from s) group by c", &["s.id -> t.c copy", "s.id -> t.n rows"]);
@@ -183,6 +209,54 @@ fn paths_too_many_to_follow_are_unknown() {
     let paths = |n| stepped(&[("s", &["a", "b"])], &chain(n)).pop().expect("the paths");
     assert_eq!(paths(12), ["-", "-"]);
     assert!(paths(3).iter().all(|paths| paths.split("; ").count() == 4), "{:?}", paths(3));
+}
+
+#[test]
+fn paths_of_a_use_go_down_and_on() {
+    // Beside the columns `a` and `b` of the chain above, `k` and `j`, read by the `WHERE` of one CTE
+    // alone: 2^(at - 2) routes down from there to `s.k`, each with the 2^(n - at) on to `t.a`. One
+    // reference gives 1,000 paths at most, and each side alone stays far below.
+    let paths = |n: usize, at: usize| {
+        let ctes = (1..=n).map(|to| {
+            let (from, kept) = (to - 1, if to == at { format!(" where k{} > 0", to - 1) } else { String::new() });
+            let sums = ["a", "k"].iter().zip(["b", "j"]).map(|(one, other)| {
+                format!("{one}{from} + {other}{from} as {one}{to}, {one}{from} - {other}{from} as {other}{to}")
+            });
+            format!(", c{to} as (select {} from c{from}{kept})", sums.collect::<Vec<_>>().join(", "))
+        });
+        let sql = format!(
+            "with c0 as (select a as a0, b as b0, k as k0, j as j0 from s){} select a{n} as a from c{n}",
+            ctes.collect::<String>()
+        );
+        let found = stepped(&[("s", &["a", "b", "k", "j"])], &sql);
+        let at = found[1].iter().position(|edge| edge == "s.k -> t.a rows").expect("the edge of the `WHERE`");
+        found[2][at].clone()
+    };
+    assert_eq!(paths(8, 2).split("; ").count(), 64);
+    assert_eq!(paths(12, 6), "-");
+}
+
+#[test]
+fn paths_go_through_a_branch_in_parentheses() {
+    // As through the same branch without them.
+    for operation in ["union all", "intersect", "except"] {
+        let sql = format!("with c as (select a from s) (select a from c) {operation} select a from u");
+        assert_eq!(stepped(&[("s", &["a"]), ("u", &["a"])], &sql)[2][0], "c.a copy, 1.a copy", "{sql}");
+    }
+}
+
+#[test]
+fn a_column_in_parentheses_is_copied_along_its_path() {
+    assert_eq!(stepped(&[("s", &["a"])], "with c as (select (a) as b from s) select b from c")[2], ["c.b copy"]);
+}
+
+#[test]
+fn a_route_visits_a_column_once() {
+    // `r` reads itself: the route through its first branch is the one that ends.
+    let sql = "with recursive r as (select a, k from s union all select r.a, u.k from r join u on u.k = r.k) \
+               select a from r";
+    let found = stepped(&[("s", &["a", "k"]), ("u", &["k"])], sql);
+    assert_eq!((&*found[1][0], &*found[2][0]), ("s.a -> t.a copy", "1.a copy, r.a copy"));
 }
 
 #[test]

@@ -157,6 +157,11 @@ cases! {
         expect("snowflake", &format!("insert into t (k, a) {cte} select k, x from c"), &expected);
         expect("snowflake", "insert into t (k, a) (select k, x from s)", &["s.k -> t.k copy", "s.x -> t.a copy"]);
     };
+    // T-SQL's `WITH` before an `INSERT` holds for every branch of its query.
+    a_with_before_an_insert_of_a_set_operation_is_read: for (operation, kind) in [("union", "copy"), ("intersect", "rows"), ("except", "rows")] {
+        let sql = format!("with c as (select k from s) insert into t (k) select k from c {operation} select k from u");
+        expect("tsql", &sql, &["s.k -> t.k copy", &format!("u.k -> t.k {kind}")]);
+    };
     update_copies_the_columns_it_sets: answered(CATALOG, "update t set b = s.x, a = s.y from s", json!(["a", "b"]),
         &["s.y -> t.a copy", "s.x -> t.b copy"]);
     update_from_decides_rows_of_the_columns_it_sets:
@@ -188,6 +193,9 @@ cases! {
     tsql_with_before_an_update_is_read:
         expect("tsql", "with c as (select k, x from s where flag = 1) update t set a = c.x from c where t.k = c.k",
         &["s.flag -> t.a rows", "s.k -> t.a rows", "s.x -> t.a copy"]);
+    tsql_with_before_a_merge_is_read:
+        expect("tsql", "with c as (select k, x from s where flag = 1) merge into t using c on t.k = c.k when matched then update set a = c.x;",
+        &["s.flag -> t.k rows", "s.k -> t.k rows", "s.flag -> t.a rows", "s.k -> t.a rows", "s.x -> t.a copy", "s.flag -> t.b rows", "s.k -> t.b rows"]);
     delete_using_decides_rows_of_every_column:
         answered(CATALOG, "delete from t using s where t.k = s.k and s.flag = 0", json!(["k", "a", "b"]), &[
         "s.flag -> t.k rows",

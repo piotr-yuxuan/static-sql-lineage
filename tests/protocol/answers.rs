@@ -366,8 +366,15 @@ cases! {
         let sql = "insert into t (a) select x from s where y > 0 and z > 0";
         clauses_and_expressions("snowflake", catalog, sql, &["WHERE 1:35 1:55 s.y, s.z", "-"]);
     };
+    // DuckDB reads `end` after a dot as a name, which closes no `CASE`.
+    a_column_named_end_closes_no_case: {
+        let sql = "select s.end, case when a > 0 then b end as c from s where b > 0";
+        clauses_and_expressions("duckdb", &[("s", &["a", "b", "end"])], sql, &["WHERE 1:54 1:64 s.b", "1:8 1:12", "1:15 1:40"]);
+    };
     clauses_of_selects: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "c"])];
+        // `ALL` begins no item of the list.
+        clauses_and_expressions("snowflake", catalog, "select all a from s", &["1:12 1:12"]);
         clauses_and_expressions("snowflake", catalog, "select distinct a, b from s", &["SELECT 1:1 1:20 s.a, s.b", "1:17 1:17", "1:20 1:20"]);
         clauses_and_expressions("snowflake", catalog, "select a, count(*) as n from s group by all", &["SELECT 1:1 1:23 s.a", "1:8 1:8", "1:11 1:18"]);
         let grouped = "select a, count(*) as n from s group by a having max(b) > 0 qualify row_number() over (order by c) = 1";
