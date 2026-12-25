@@ -283,12 +283,12 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   columns through the list, and its validation does not flag a column that the list does
   not name (row `table_column_list_hides_names`). Class: a defect of the code.
 - A table function in a `FROM` or a join, but one after `LATERAL` and Snowflake's
-  `TABLE(...)`, which the engine reads, gives an `unknown_relation` gap that names it as the
-  write spells it, and each output column that reads it an `unresolved_reference` gap,
-  where the Answer entry's `unknown_relation` speaks of a relation: the kernel models no
-  table function yet, and the tool reads neither its parameters, nor its body, nor the
-  columns that it returns; its arguments are read as the query's other expressions (row
-  `table_function_sources`). Class: an aspiration.
+  `TABLE(...)`, which the engine reads, gives an `unattributed_use` gap that names it as the
+  write spells it, as the Answer entry says, and each output column that reads it an
+  `unresolved_reference` gap: the kernel models no table function yet, and the tool reads
+  neither its parameters, nor its body, nor the columns that it returns; its arguments are
+  read as the query's other expressions (row `table_function_sources`). Class: an
+  aspiration.
 - A column that a table function's alias qualifies in a derived table beside the function
   among the sources of its query that no `APPLY` or `LATERAL` joins after it, as `f.k` in
   `select d.k from (select f.k as k from s) as d cross apply dbo.udf(d.k) as f`, is taken

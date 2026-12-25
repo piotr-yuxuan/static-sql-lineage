@@ -250,7 +250,7 @@ response to the request above:
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
   `unattributed_use` or `analysis_failed`; the `relation` it concerns, or the table
-  function that an `unknown_relation` gap names, as the write's SQL spells it, a table
+  function that an `unattributed_use` gap names, as the write's SQL spells it, a table
   function by the engine's name where `docs/differences.md` says so, or `null`; the
   output `column` it concerns, or a column that a contribute statement names and its
   target lacks, or `null`; and a `detail`, text for a person, which this contract does

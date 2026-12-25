@@ -50,7 +50,9 @@ unknown is not none.
 - path: the columns of steps through which an edge's parent reaches its child.
 - gap: a place where an edge may be missing, with its reason: a `*` whose columns are unknown; a relation that the
   catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
-  which the engine cannot tell apart; a clause whose reach the analysis cannot place; an analysis that failed.
+  which the engine cannot tell apart; a clause whose reach the analysis cannot place, or a function that the query takes
+  its rows from; an analysis that failed. A gap names an unknown relation only where a list or a write could tell its
+  columns.
 - refusal: the write is not one query or statement that the tool reads, is a statement whose target is not the write's,
   has an output column that nothing names, or two named alike, or is not valid against the catalog, such as a
   contribute write with more or fewer output columns than the target's columns that it names, or than all of them where

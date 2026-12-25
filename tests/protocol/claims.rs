@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::commands::scratch;
 use super::{
     all_of, answer_in, assert_usage_error, command, lines, outline, printed_json, refused, request, request_in,
-    respond, trace, traced,
+    respond, text, trace, traced,
 };
 
 /// `items` in every order.
@@ -313,6 +313,22 @@ fn each_relation_that_nobody_describes_has_its_gap() {
             all_of(&answer["gaps"]).filter(|gap| told(gap)).filter_map(|gap| gap["relation"].as_str()).collect();
         assert_eq!(gaps, described(false).iter().map(|(name, _)| *name).collect::<Vec<_>>(), "{answer}");
         assert_eq!(all_of(&answer["edges"]).count() == known.len(), unknown == 0, "{answer}");
+    }
+}
+
+#[test]
+fn a_list_cures_each_unknown_relation_and_no_function() {
+    // Claim: answer.AListCures
+    for (dialect, function) in [("postgresql", "generate_series"), ("duckdb", "range"), ("tsql", "dbo.udf")] {
+        let sql = format!("select r.a, q.b from r join q on r.a = q.a join {function}(3) as f on r.a = q.b");
+        let named = |catalog: &[(&str, &[&str])]| {
+            let answer = answer_in(dialect, catalog, &sql);
+            let gaps = all_of(&answer["gaps"]).filter(|gap| gap["relation"].is_string());
+            gaps.map(|gap| format!("{} {}", text(&gap["reason"]), text(&gap["relation"]))).collect::<Vec<_>>()
+        };
+        let unfollowed = format!("unattributed_use {function}");
+        assert_eq!(named(&[]), [&unfollowed, "unknown_relation q", "unknown_relation r"], "{dialect}");
+        assert_eq!(named(&[("q", &["a", "b"]), ("r", &["a"])]), [unfollowed], "{dialect}");
     }
 }
 

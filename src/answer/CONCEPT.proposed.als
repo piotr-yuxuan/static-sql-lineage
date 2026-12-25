@@ -108,6 +108,23 @@ assert FromItsNamesake {
 }
 check FromItsNamesake for 4
 
+-- What a query takes its rows from: relations, whose columns a list or a write may tell, and functions, whose columns
+-- none tells. What the gaps name: the relations that are unknown, and the functions, of which nobody can say more.
+sig Function {}
+sig Reading { takes: set Relation + Function, known: set Relation, unfound, unfollowed: set Relation + Function }
+pred named[r: Reading] {
+  r.unfound = (r.takes & Relation) - r.known
+  r.unfollowed = r.takes & Function
+}
+
+-- "A gap names an unknown relation only where a list or a write could tell its columns."
+assert AListCures {
+  all pre, post: Reading |
+    named[pre] and named[post] and post.takes = pre.takes and post.known = pre.known + (pre.unfound & Relation)
+      implies no post.unfound and post.unfollowed = pre.unfollowed
+}
+check AListCures for 4
+
 -- "Every write has exactly one answer"
 assert OneAnswer {
   all pre, post: State, w: pre.told | step[pre, post] implies

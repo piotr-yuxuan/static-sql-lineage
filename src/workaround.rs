@@ -544,7 +544,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
 
 /// polyglot-sql resolves nothing for a function called as an item of a `FROM` or a join, but
 /// Snowflake's `TABLE` and `IDENTIFIER`, which it reads (row `table_function_sources`): a gap,
-/// `unknown_relation`, for each such function of `tree`, a piece's tree in `text`, the text of
+/// `unattributed_use`, for each such function of `tree`, a piece's tree in `text`, the text of
 /// its statement, named as `text` spells it by its tokens under `dialect`, whatever their kind,
 /// whose texts are the engine's name's parts, ignoring case, joined by `.`, then the call's `(`:
 /// the last such run before the function's alias, else the first; by the engine's name where
@@ -565,7 +565,7 @@ pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> 
         String::from_iter(&chars[window[0].span.start..window[width - 2].span.end])
     };
     let gap = |call| {
-        let mut gap = Gap::of(GapReason::UnknownRelation, None, "a table function, which the tool does not read");
+        let mut gap = Gap::of(GapReason::UnattributedUse, None, "a table function, which the tool does not read");
         gap.relation = Some(spelled(call));
         gap
     };
