@@ -17,12 +17,10 @@ mod script;
 mod workaround;
 mod write;
 
-use std::io::IsTerminal;
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 
-use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser};
+use clap::CommandFactory;
 use command::{Cli, Command, Verb};
 use describe::Description;
 use request::Request;
@@ -63,13 +61,8 @@ pub fn in_parallel<T: Sync, U: Send>(items: &[T], make: impl Fn(&T) -> U + Sync)
 }
 
 fn main() -> ExitCode {
-    // A usage error, help and the version are clap's to print, and end the process.
-    let cli = Cli::parse();
-    // The log asked for: by -v when given, else by the first variable set, else none.
-    let level = [None, Some("info"), Some("debug"), Some("trace")][usize::from(cli.verbose.min(3))].map(String::from);
-    let variable = |name| std::env::var(name).ok();
-    let filter = level.or_else(|| variable("STATIC_SQL_LINEAGE_LOG")).or_else(|| variable("RUST_LOG"));
-    let filter = EnvFilter::new(filter.as_deref().unwrap_or("off"));
+    let cli = Cli::given();
+    let filter = EnvFilter::new(cli.log());
     let subscriber = tracing_subscriber::fmt().with_writer(std::io::stderr).with_timer(()).with_env_filter(filter);
     subscriber.with_span_events(FmtSpan::CLOSE).init();
     let output = match cli {
@@ -78,10 +71,6 @@ fn main() -> ExitCode {
                 .expect("a description serializes"),
             ExitCode::SUCCESS,
         )),
-        Cli { verb: None, .. } if std::io::stdin().is_terminal() => {
-            let reason = "standard input is a terminal: give a request on it, `-` to read one from it, or a command";
-            Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
-        }
         Cli { verb: None | Some(Verb::Request), .. } => Request::read(std::io::stdin().lock(), LIMIT)
             .and_then(Request::respond)
             .map(|response| (serde_json::to_string(&response).expect("a response serializes"), ExitCode::SUCCESS)),

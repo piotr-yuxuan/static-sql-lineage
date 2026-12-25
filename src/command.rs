@@ -2,11 +2,13 @@
 //! The commands, as the command line names them, and what they print.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
-use clap::{ArgAction, Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
@@ -35,6 +37,27 @@ pub struct Cli {
     pub verbose: u8,
     #[command(subcommand)]
     pub verb: Option<Verb>,
+}
+
+impl Cli {
+    /// The command line that the program is given. A usage error, a request read from a terminal
+    /// unasked among them, help and the version are clap's to print, and end the process.
+    pub fn given() -> Cli {
+        let cli = Cli::parse();
+        if !cli.describe && cli.verb.is_none() && std::io::stdin().is_terminal() {
+            let reason = "standard input is a terminal: give a request on it, `-` to read one from it, or a command";
+            Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
+        }
+        cli
+    }
+
+    /// The log asked for: by `-v` when given, else by the first variable set, else none.
+    pub fn log(&self) -> String {
+        let level = [None, Some("info"), Some("debug"), Some("trace")][usize::from(self.verbose.min(3))];
+        let variable = |name| std::env::var(name).ok();
+        let asked = level.map(String::from).or_else(|| variable("STATIC_SQL_LINEAGE_LOG"));
+        asked.or_else(|| variable("RUST_LOG")).unwrap_or_else(|| "off".to_string())
+    }
 }
 
 /// The options that the commands share, and their paths.
@@ -180,9 +203,8 @@ impl Command {
     }
 
     /// What the command prints and its status, or why it cannot run: a path that does not
-    /// read, or an argument that names no column or write of the scripts. Each path is read
-    /// in the order given, a directory's files ending `.sql`, in any case, sorted by path,
-    /// each file alone and in parallel, up to the first whose bytes do not read, into the
+    /// read, or an argument that names no column or write of the scripts. The scripts that
+    /// [`Command::scripts`] reads give the
     /// graph of their writes and the catalog of their declarations; then `graph` prints the
     /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its status 1 where
     /// `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk from the
@@ -190,43 +212,8 @@ impl Command {
     /// `outline` the argument's write in brief.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
     pub fn run(&self) -> Result<(String, ExitCode), String> {
-        let (argument, options) = self.verb.parts();
-        let unread = |path: &PathBuf, error: std::io::Error| format!("{} does not read: {error}", path.display());
-        let mut scripts = Vec::new();
-        for given in &options.paths {
-            // Each path to read, with whether it is a directory: a link to one found under a
-            // directory is not, so that a cyclic link ends.
-            let (mut pending, mut files) = (vec![(given.clone(), given.is_dir())], Vec::new());
-            while let Some((path, directory)) = pending.pop() {
-                if directory {
-                    let entries = std::fs::read_dir(&path).map_err(|error| unread(&path, error))?;
-                    let entries =
-                        entries.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?.is_dir()))));
-                    pending.extend(entries.collect::<std::io::Result<Vec<_>>>().map_err(|error| unread(&path, error))?);
-                } else if path == *given
-                    || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
-                {
-                    files.push(path);
-                }
-            }
-            files.sort();
-            // The bytes of each file, on this thread, up to the first that does not read, which
-            // is reported once those before it are read, as they would panic first.
-            let mut read = Vec::new();
-            let failed = files.into_iter().find_map(|file| match std::fs::read(&file) {
-                Ok(bytes) => {
-                    read.push((file.display().to_string(), bytes));
-                    None
-                }
-                Err(error) => Some(unread(&file, error)),
-            });
-            let dialect = self.dialect;
-            scripts
-                .extend(in_parallel(&read, |(path, bytes)| Script::read(path, bytes, dialect, self.defaults.clone())));
-            if let Some(reason) = failed {
-                return Err(reason);
-            }
-        }
+        let (argument, _) = self.verb.parts();
+        let scripts = self.scripts()?;
         tracing::Span::current().record("files", scripts.len());
         let (graph, catalog) = Graph::of(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
@@ -241,6 +228,64 @@ impl Command {
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
             Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
         }
+    }
+
+    /// The scripts of the command's paths, read in the order given, the files of each in the order
+    /// of [`Command::files`], each file alone and in parallel; or why the first whose bytes do not
+    /// read does not.
+    pub fn scripts(&self) -> Result<Vec<Script>, String> {
+        let mut scripts = Vec::new();
+        for given in &self.verb.parts().1.paths {
+            // The bytes of each file, on this thread, up to the first that does not read, which
+            // is reported once those before it are read, as they would panic first.
+            let mut read = Vec::new();
+            let failed = Command::files(given)?.into_iter().find_map(|file| match std::fs::read(&file) {
+                Ok(bytes) => {
+                    read.push((file.display().to_string(), bytes));
+                    None
+                }
+                Err(error) => Some(Command::unread(&file, &error)),
+            });
+            let script = |path: &str, bytes: &[u8]| Script::read(path, bytes, self.dialect, self.defaults.clone());
+            scripts.extend(in_parallel(&read, |(path, bytes)| script(path, bytes)));
+            if let Some(reason) = failed {
+                return Err(reason);
+            }
+        }
+        Ok(scripts)
+    }
+
+    /// The files that the path `given` names: itself, or, for a directory, those ending `.sql`, in
+    /// any case, that it holds at any level, sorted by path. Why not: a directory that does not
+    /// read.
+    pub fn files(given: &Path) -> Result<Vec<PathBuf>, String> {
+        let (mut pending, mut files) = (vec![(given.to_path_buf(), given.is_dir())], Vec::new());
+        while let Some((path, directory)) = pending.pop() {
+            if directory {
+                pending.extend(Command::entries(&path).map_err(|error| Command::unread(&path, &error))?);
+            } else if path == *given || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+            {
+                files.push(path);
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
+    /// The paths that the directory at `path` holds, each with whether it is a directory: a link to
+    /// one is not, so that a cyclic link ends.
+    pub fn entries(path: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            entries.push((entry.path(), entry.file_type()?.is_dir()));
+        }
+        Ok(entries)
+    }
+
+    /// Why the command cannot run where `path` does not read.
+    fn unread(path: &Path, error: &std::io::Error) -> String {
+        format!("{} does not read: {error}", path.display())
     }
 
     /// What `graph` prints: `graph` in the command's format, each relation that a write reads
