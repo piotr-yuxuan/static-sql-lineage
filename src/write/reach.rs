@@ -8,17 +8,18 @@ use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
-use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis};
+use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis, ReferenceConfidence};
 
 use crate::answer::{Gap, GapReason};
-use crate::edge::{End, Kind};
+use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_and_left, of_one_part, query_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
-use crate::shared::name::RelationName;
+use crate::shared::end::End;
+use crate::shared::name::{Name, RelationName};
 use crate::write::{Clause, ClauseUse, Holder, Key, Location, SETS, Step, Write};
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
@@ -318,6 +319,47 @@ impl Reach {
         }
     }
 
+    /// The column, reported as `column`, of the one known relation that the query reads and that
+    /// the engine reports as `source`: none for a relation unknown to the catalog, whose
+    /// gap says it; the engine's text when it names no such column, or several.
+    pub fn end(&self, source: &str, column: &str, catalog: &dyn Known) -> Result<Option<End>, String> {
+        let unresolved = || format!("{source}.{column}");
+        let mut read = self.relations.iter().filter(|relation| relation.reported_as(source));
+        let relation = read.next().ok_or_else(unresolved)?;
+        if read.any(|other| other != relation) {
+            return Err(unresolved());
+        }
+        let Some((known, columns)) = catalog.get(relation) else { return Ok(None) };
+        let mut columns = columns.iter().filter(|known| known.reported_as(column));
+        match (columns.next(), columns.next()) {
+            (Some(column), None) => Ok(Some(End { relation: known.clone(), column: column.clone() })),
+            _ => Err(unresolved()),
+        }
+    }
+
+    /// The end that `reference` reads: the column, reported as the reference's, of the one known
+    /// relation that the query reads and that is reported as its source. None for a relation
+    /// unknown to the catalog, whose gap says it; the engine's text for a reference that resolves
+    /// to no such column, or several; and, for one of `folded`, the columns that the engine reaches
+    /// by folding case, each with the name that reaches it, never an end but a text that names both
+    /// (row `columns_apart_by_case`).
+    pub fn end_of(
+        &self,
+        reference: &ColumnReferenceFact,
+        catalog: &dyn Known,
+        folded: &[(End, Name)],
+    ) -> Result<Option<End>, String> {
+        let source = reference.source_name.as_deref().unwrap_or_default();
+        if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
+            return Err(format!("{source}.{}", reference.column));
+        }
+        let parent = self.end(source, &reference.column, catalog)?;
+        match parent.as_ref().and_then(|parent| folded.iter().find(|(end, _)| end == parent)) {
+            Some((parent, name)) => Err(format!("{name}, which names {parent} only by folding case")),
+            None => Ok(parent),
+        }
+    }
+
     /// The kind with which a projection's reference of `kind`, from `parent`, reaches the
     /// output column at `index`, by the engine's lineage of that column where the write
     /// needs it, as [`workaround::lineage_kind`] walks it: the weaker of its own and that
@@ -336,7 +378,7 @@ impl Reach {
         let step = step.as_ref()?;
         let leaf = |node: &LineageNode| match (&node.source_kind, &node.expression) {
             (SourceKind::Table, Expression::Column(column)) => {
-                End::of(&node.source_name, &column.name.name, &self.relations, catalog).ok().flatten()
+                self.end(&node.source_name, &column.name.name, catalog).ok().flatten()
             }
             _ => None,
         };

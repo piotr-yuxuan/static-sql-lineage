@@ -17,7 +17,7 @@ use polyglot_sql::{
 };
 
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
-use crate::edge::{End, Kind};
+use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
 use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, of_one_part, query_of, relations_of,
@@ -26,6 +26,7 @@ use crate::engine::naming::{
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of};
 use crate::engine::sql::Sql;
 use crate::engine::words::{Words, first_at, nesting};
+use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::write::{Holder, Key, Piece, SETS, expressed, filters};
 
@@ -273,7 +274,7 @@ fn star_alone(item: &Expression) -> Option<&Function> {
 /// scope and in each that holds it, outwards, as a correlated reference reads an enclosing
 /// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing
 /// query's relations too, which they cannot read: a gap in place of such an edge, never a
-/// wrong edge. Each end comes with the column's name; `End::of_reference` gives no edge
+/// wrong edge. Each end comes with the column's name; `Reach::end_of` gives no edge
 /// from these ends.
 pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let starts: Vec<Option<usize>> = errors.iter().map(|error| error.start).collect();
@@ -445,9 +446,9 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// `columns_apart_by_case_through_a_pivot`): the ends of `query`, read from `sql`, of the
 /// columns of the relations that a `SELECT` with a pivot or an unpivot among its sources reads,
 /// in its scope or in one that it holds, as the query under a pivot, apart by case alone from a
-/// column that the `SELECT` names, each with that column's name; `End::of_reference` gives no
+/// column that the `SELECT` names, each with that column's name; `Reach::end_of` gives no
 /// edge from them. A `SELECT` around it, through a CTE or a derived table, needs none: the
-/// analysis does not fold a name there, and `End::of_reference` gives a gap. Nor does a
+/// analysis does not fold a name there, and `Reach::end_of` gives a gap. Nor does a
 /// subquery that the `SELECT` holds, for a relation's column (the probe of plan 033, item 34):
 /// in its select list the analysis resolves no column through the pivot, folded or exact, which
 /// gets a gap; in a filter it folds the name to a column that the pivot groups by, which

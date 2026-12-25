@@ -4,12 +4,12 @@
 use std::fmt;
 
 use polyglot_sql::expressions::JoinKind;
-use polyglot_sql::scope::SourceKind;
-use polyglot_sql::{ColumnReferenceFact, QueryAnalysis, ReferenceConfidence, TransformKind};
+use polyglot_sql::{QueryAnalysis, TransformKind};
 use serde::Serialize;
 
 use crate::answer::{Gap, GapReason};
 use crate::engine::known::Known;
+use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::spelled;
 use crate::write::{ClauseUse, Reach, Reaching, Routes};
@@ -44,78 +44,6 @@ impl Kind {
             JoinKind::Full | JoinKind::NaturalFull => Some((Kind::Derive, Kind::Derive)),
             _ => None,
         }
-    }
-}
-
-/// One end of an edge: a relation and one of its columns, compared as names, spelled as
-/// the catalog or the write that made them known spells them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
-pub struct End {
-    pub relation: RelationName,
-    pub column: Name,
-}
-
-impl fmt::Display for End {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{}.{}", self.relation, self.column)
-    }
-}
-
-impl End {
-    /// The column, reported as `column`, of the one known relation among `relations` that
-    /// the engine reports as `source`: none for a relation unknown to the catalog, whose
-    /// gap says it; the engine's text when it names no such column, or several.
-    pub fn of(
-        source: &str,
-        column: &str,
-        relations: &[RelationName],
-        catalog: &dyn Known,
-    ) -> Result<Option<End>, String> {
-        let unresolved = || format!("{source}.{column}");
-        let mut read = relations.iter().filter(|relation| relation.reported_as(source));
-        let relation = read.next().ok_or_else(unresolved)?;
-        if read.any(|other| other != relation) {
-            return Err(unresolved());
-        }
-        let Some((known, columns)) = catalog.get(relation) else { return Ok(None) };
-        let mut columns = columns.iter().filter(|known| known.reported_as(column));
-        match (columns.next(), columns.next()) {
-            (Some(column), None) => Ok(Some(End { relation: known.clone(), column: column.clone() })),
-            _ => Err(unresolved()),
-        }
-    }
-
-    /// The end that `reference` reads: the column, reported as the reference's, of the one known
-    /// relation among `relations` reported as its source. None for a relation unknown to the
-    /// catalog, whose gap says it; the engine's text for a reference that resolves to no such
-    /// column, or several; and, for one of `folded`, the columns that the engine reaches by
-    /// folding case, each with the name that reaches it, never an end but a text that names both
-    /// (row `columns_apart_by_case`).
-    pub fn of_reference(
-        reference: &ColumnReferenceFact,
-        relations: &[RelationName],
-        catalog: &dyn Known,
-        folded: &[(End, Name)],
-    ) -> Result<Option<End>, String> {
-        let source = reference.source_name.as_deref().unwrap_or_default();
-        if reference.confidence != ReferenceConfidence::Resolved || reference.source_kind != SourceKind::Table {
-            return Err(format!("{source}.{}", reference.column));
-        }
-        let parent = End::of(source, &reference.column, relations, catalog)?;
-        match parent.as_ref().and_then(|parent| folded.iter().find(|(end, _)| end == parent)) {
-            Some((parent, name)) => Err(format!("{name}, which names {parent} only by folding case")),
-            None => Ok(parent),
-        }
-    }
-
-    /// The ends of `columns`, columns of `relation`, in their order.
-    pub fn of_columns(relation: &RelationName, columns: &[Name]) -> Vec<End> {
-        columns.iter().map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
-    }
-
-    /// The spellings of its relation and of its column, by which ends are ordered.
-    pub fn key(&self) -> (String, String) {
-        (self.relation.to_string(), self.column.to_string())
     }
 }
 
@@ -156,7 +84,7 @@ impl Edge {
     }
 
     /// The edge that `found`, a reference that `reach` gives, makes to `child`, the end of the
-    /// output column that it reaches, from the end that [`End::of_reference`] gives, of the kind
+    /// output column that it reaches, from the end that [`Reach::end_of`] gives, of the kind
     /// with which `reach` says that it does, its paths not known yet. None where it makes none, as
     /// where `own`, a target whose own row the query reads (Q4), decides rows; or the gap that it
     /// leaves.
@@ -169,7 +97,7 @@ impl Edge {
         folded: &[(End, Name)],
     ) -> Result<Option<Edge>, Gap> {
         let gap = |reason, detail| Gap::of(reason, Some(child.column.to_string()), detail);
-        let read = End::of_reference(found.reference, &reach.relations, catalog, folded);
+        let read = reach.end_of(found.reference, catalog, folded);
         let Some(parent) = read.map_err(|detail| gap(GapReason::UnresolvedReference, detail))? else { return Ok(None) };
         let kind = found.value.map_or(Some(Kind::Rows), |kind| reach.kind(found.index, &parent, kind, catalog));
         let unsaid = "the engine's lineage does not say how its values reach it";

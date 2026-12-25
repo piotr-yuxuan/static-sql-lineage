@@ -307,9 +307,9 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Kind::of`: the kind of a projection's upstream reference.
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
-  - `End::of`: the end that the engine's names of a relation and of its column resolve to.
+  - `Reach::end`: the end that the engine's names of a relation and of its column resolve to.
   - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.
-  - `End::of_reference`: the end that a reference of the engine reads.
+  - `Reach::end_of`: the end that a reference of the engine reads.
   - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ends`: an edge's ends, the one that a walk comes from first.

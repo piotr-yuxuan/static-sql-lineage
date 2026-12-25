@@ -9,12 +9,13 @@ use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal};
 use crate::catalog::Catalog;
-use crate::edge::{Edge, End, Hop};
+use crate::edge::{Edge, Hop};
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::format::{Drawing, Printed};
 use crate::graph::Graph;
 use crate::script::{Finding, Scripted, Skipped};
+use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::search::Search;
 use crate::shared::text::{listing, spelled, unrepeated};

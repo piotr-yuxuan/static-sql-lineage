@@ -10,11 +10,12 @@ use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationError, Validati
 use serde::Serialize;
 
 use crate::catalog::Catalog;
-use crate::edge::{Edge, End, Hop};
+use crate::edge::{Edge, Hop};
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
+use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{listing, one_line, spelled};
 use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Step, Write};
