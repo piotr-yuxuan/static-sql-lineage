@@ -15,11 +15,28 @@ use crate::engine::words::{SETS, Words};
 use crate::write::{Place, QUERIES, Step};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
-const CLAUSES: &str =
-    "SELECT INTO FROM WHERE HAVING QUALIFY WINDOW LIMIT UNION EXCEPT INTERSECT SET VALUES OUTPUT WHEN ON USING";
+const CLAUSES: [&str; 17] = [
+    "SELECT",
+    "INTO",
+    "FROM",
+    "WHERE",
+    "HAVING",
+    "QUALIFY",
+    "WINDOW",
+    "LIMIT",
+    "UNION",
+    "EXCEPT",
+    "INTERSECT",
+    "SET",
+    "VALUES",
+    "OUTPUT",
+    "WHEN",
+    "ON",
+    "USING",
+];
 
 /// The words of a join before its last, one of [`JOINED`].
-const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
+const JOINS: [&str; 7] = ["INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "NATURAL"];
 
 /// The words that end those of a join's clause.
 const JOINED: [&str; 2] = ["JOIN", "APPLY"];
@@ -34,8 +51,22 @@ const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], ["*", "EXCEPT"]];
 /// `BROWSE`, PostgreSQL's locking `FOR`, and the `WITH` of a view's `CHECK OPTION` or
 /// `CASCADED CHECK OPTION`, of PostgreSQL's `[NO] DATA` and of Redshift's `NO SCHEMA BINDING`;
 /// not `WITH LOCAL`, which Snowflake's `TIMESTAMP WITH LOCAL TIME ZONE` also writes.
-const CLOSING: &str = "FETCH FIRST,FETCH NEXT,OPTION (,FOR UPDATE,FOR NO,FOR SHARE,FOR KEY,FOR XML,FOR JSON,FOR BROWSE,\
-                       WITH CHECK,WITH CASCADED,WITH NO,WITH DATA";
+const CLOSING: [[&str; 2]; 14] = [
+    ["FETCH", "FIRST"],
+    ["FETCH", "NEXT"],
+    ["OPTION", "("],
+    ["FOR", "UPDATE"],
+    ["FOR", "NO"],
+    ["FOR", "SHARE"],
+    ["FOR", "KEY"],
+    ["FOR", "XML"],
+    ["FOR", "JSON"],
+    ["FOR", "BROWSE"],
+    ["WITH", "CHECK"],
+    ["WITH", "CASCADED"],
+    ["WITH", "NO"],
+    ["WITH", "DATA"],
+];
 
 /// The head of a use's expression path, polyglot-sql's, and the words of the clause that it
 /// names, `:` between them, for each head but a join's.
@@ -142,14 +173,14 @@ impl Location {
             "BY" => ["GROUP", "ORDER"].contains(&before).then(|| at - 1),
             word if JOINED.contains(&word) => Some(self.join(start, at)),
             word if NO_CLAUSE.contains(&[before, word]) => None,
-            word => CLAUSES.split(' ').chain(dialect.minus()).any(|known| known == word).then_some(at),
+            word => (CLAUSES.contains(&word) || dialect.minus() == Some(word)).then_some(at),
         }
     }
 
     /// The first word of the join whose last is the token at `at`, of a text that starts at
     /// `start`, as [`JOINS`] gives them.
     pub fn join(&self, start: usize, at: usize) -> usize {
-        let joins = |at: &usize| JOINS.split(' ').any(|join| join == self.words.word(*at));
+        let joins = |at: &usize| JOINS.contains(&self.words.word(*at));
         (start..at).rev().take_while(joins).last().unwrap_or(at)
     }
 
@@ -160,11 +191,10 @@ impl Location {
     pub fn closer(&self, keyword: &str, clause: Range<usize>) -> Option<usize> {
         let (words, outside) = (&self.words, self.words.depth(clause.start));
         (clause.start + 1..clause.end).filter(|&at| words.depth(at) == outside).find(|&at| {
-            let pair = format!("{} {}", words.word(at), words.word(at + 1));
             let number = words.tokens.get(at + 1).is_some_and(|next| next.token_type == TokenType::Number);
             let counted = ["OFFSET", "FETCH"].contains(&words.word(at)) && number;
             let queried = keyword == "WITH" && words.follow(at - 1, &[")", "("]);
-            CLOSING.split(',').any(|words| words == pair) || counted || queried
+            CLOSING.contains(&[words.word(at), words.word(at + 1)]) || counted || queried
         })
     }
 
