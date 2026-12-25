@@ -139,20 +139,19 @@ pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect
     rewritten.ok().filter(|rewritten| *rewritten != original).or(tree)
 }
 
-/// Each table of one part in `query`, read from `sql`, that the dialect keeps apart from a
-/// CTE of the query but whose name's text is the CTE's, as `"C"` beside `with c as (...)` in
-/// PostgreSQL, which polyglot-sql's scopes, built under the dialect, take for the CTE,
+/// Each table of one part in `query`, read from `sql`, whose scopes are `all`, that the dialect
+/// keeps apart from a CTE of the query but whose name's text is the CTE's, as `"C"` beside `with c
+/// as (...)` in PostgreSQL, which polyglot-sql's scopes, built under the dialect, take for the CTE,
 /// comparing names ignoring ASCII case in every dialect but Snowflake, where tobilg/polyglot#576
 /// made them exact (row `postgresql_quoted_name_beside_a_cte_in_a_scope`): a gap,
-/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores more
-/// than ASCII case: at most more gaps.
-pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
+/// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores more than
+/// ASCII case: at most more gaps.
+pub fn taken_for_ctes(query: &Expression, all: &[Scoped], sql: &Sql) -> Vec<Gap> {
     if sql.dialect.polyglot() == DialectType::Snowflake {
         return Vec::new();
     }
-    let (root, tables) = (sql.dialect.scope(query), tables_of_one_part(query));
-    let mut gaps = Vec::new();
-    for Scoped { scope, .. } in Scoped::all(&root, None) {
+    let (tables, mut gaps) = (tables_of_one_part(query), Vec::new());
+    for Scoped { scope, .. } in all {
         let Expression::Cte(cte) = &scope.expression else { continue };
         for table in &tables {
             let (name, alias) = (sql.name(&table.name), sql.name(&cte.alias));
@@ -215,14 +214,14 @@ pub fn unswapped_by_derived_tables(
 /// `cte_column_list_over_a_star`); and, where the dialect lists the keys first and `query`
 /// holds a `*` over merged keys, one over any `SELECT` of a `*`, as a set operation's
 /// branches, which polyglot-sql maps in its own order (row `star_order_over_using`):
-/// `order`, but none where such a list renames such a `*` at any level of `query`, in the
-/// `WITH` of a set operation too.
+/// `order`, but none where such a list renames such a `*` in one of `all`, the scopes of
+/// `query`, in the `WITH` of a set operation too.
 pub fn order_without_cte_lists(
     order: Option<Vec<usize>>,
     query: &Expression,
+    all: &[Scoped],
     dialect: &dyn Grammar,
 ) -> Option<Vec<usize>> {
-    let root = dialect.scope(query);
     let keyed = dialect.keys_first() && holds_merged_star(query);
     let renamed = |scoped: &Scoped| {
         let Expression::Cte(cte) = &scoped.scope.expression else { return false };
@@ -230,7 +229,7 @@ pub fn order_without_cte_lists(
         let starred = cte.this.as_select().is_some_and(star_listed) || keyed && selects.any(star_listed);
         !cte.columns.is_empty() && starred
     };
-    order.filter(|_| !Scoped::all(&root, None).iter().any(renamed))
+    order.filter(|_| !all.iter().any(renamed))
 }
 
 /// The functions of `*` alone in the select lists of the CTEs of `query`'s `WITH` that
@@ -263,22 +262,20 @@ fn star_alone(item: &Expression) -> Option<&Function> {
 
 /// polyglot-sql's analysis resolves a column by folding case, where the dialect tells two
 /// names apart by it, to a column that its relation has only so (row
-/// `columns_apart_by_case`): the ends of `query`, read from `sql`, onto which it may fold a
-/// column at an error of the validation, one of `errors`: the columns, apart from it by
-/// case alone, of each relation that it may read, its qualifier's, else any, in its own
+/// `columns_apart_by_case`): the ends of a query whose scopes are `all`, read from `sql`, onto
+/// which it may fold a column at an error of the validation, one of `errors`: the columns, apart
+/// from it by case alone, of each relation that it may read, its qualifier's, else any, in its own
 /// scope and in each that holds it, outwards, as a correlated reference reads an enclosing
-/// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing
-/// query's relations too, which they cannot read: a gap in place of such an edge, never a
-/// wrong edge. Each end comes with the column's name; `Reach::end_of` gives no edge
-/// from these ends.
-pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
+/// `SELECT`'s. A CTE's body and a plain derived table are so matched against the enclosing query's
+/// relations too, which they cannot read: a gap in place of such an edge, never a wrong edge. Each
+/// end comes with the column's name; `Reach::end_of` gives no edge from these ends.
+pub fn folded(errors: &[ValidationError], all: &[Scoped], sql: &Sql) -> Vec<(End, Name)> {
     let starts: Vec<Option<usize>> = errors.iter().map(|error| error.start).collect();
     if starts.is_empty() {
         return Vec::new();
     }
-    let root = sql.dialect.scope(query);
-    let (all, mut ends) = (Scoped::all(&root, None), Vec::new());
-    for Scoped { path, scope, .. } in &all {
+    let mut ends = Vec::new();
+    for Scoped { path, scope, .. } in all {
         for expression in in_scope(query_of(scope)) {
             let Expression::Column(column) = expression else { continue };
             let (Some(span), Some(name)) = (column.name.span, sql.name(&column.name)) else {
@@ -299,13 +296,13 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
 }
 
 /// The same fault for a key of a join's `USING`, a name and not a column, which `folded`
-/// does not walk (row `columns_apart_by_case`): the ends of `query`, read from `sql`,
-/// that the engine resolves a key to by folding case: those of the columns, apart from the
-/// key by case alone, of the relations on either side of its join, those that the `SELECT`
+/// does not walk (row `columns_apart_by_case`): the ends of a query whose scopes are `all`, read
+/// from `sql`, that the engine resolves a key to by folding case: those of the columns, apart from
+/// the key by case alone, of the relations on either side of its join, those that the `SELECT`
 /// reads before the join and the one that it joins; each with the key's name.
-pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
-    for Scoped { scope, .. } in Scoped::all(&root, None) {
+pub fn folded_keys(all: &[Scoped], sql: &Sql) -> Vec<(End, Name)> {
+    let mut ends = Vec::new();
+    for Scoped { scope, .. } in all {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
         for (at, source) in sources(select) {
@@ -322,12 +319,12 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 
 /// The same fault for a `NATURAL` join, which merges the columns of one name on its two
 /// sides, and which the engine takes to merge two columns apart by case alone (row
-/// `columns_apart_by_case`): the ends of `query`, read from `sql`, of the columns of the
-/// relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone from
-/// another of them, each with that one's name.
-pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
-    for Scoped { scope, .. } in Scoped::all(&root, None) {
+/// `columns_apart_by_case`): the ends of a query whose scopes are `all`, read from `sql`, of the
+/// columns of the relations that a `SELECT` with a `NATURAL` join reads, each apart by case alone
+/// from another of them, each with that one's name.
+pub fn folded_natural(all: &[Scoped], sql: &Sql) -> Vec<(End, Name)> {
+    let mut ends = Vec::new();
+    for Scoped { scope, .. } in all {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !select.joins.iter().any(natural) {
             continue;
@@ -437,24 +434,22 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
 
 /// polyglot-sql's validation does not check a column that a pivot or an unpivot gives, which
 /// its analysis then resolves by folding case, as elsewhere (row
-/// `columns_apart_by_case_through_a_pivot`): the ends of `query`, read from `sql`, of the
-/// columns of the relations that a `SELECT` with a pivot or an unpivot among its sources reads,
-/// in its scope or in one that it holds, as the query under a pivot, apart by case alone from a
-/// column that the `SELECT` names, each with that column's name; `Reach::end_of` gives no
-/// edge from them. A `SELECT` around it, through a CTE or a derived table, needs none: the
-/// analysis does not fold a name there, and `Reach::end_of` gives a gap. Nor does a
-/// subquery that the `SELECT` holds, for a relation's column (the probe of plan 033, item 34):
-/// in its select list the analysis resolves no column through the pivot, folded or exact, which
-/// gets a gap; in a filter it folds the name to a column that the pivot groups by, which
-/// decides every row already, so that the edge is right and the gap alone is missing. A name
-/// apart by case from a pivot's own column is [`folded_pivot_columns`]'s. Every relation of
-/// those scopes is matched, not only what the pivot reads, so that a column named exactly loses
-/// its edges too where another of them has a column apart from it by case alone: a gap in place
-/// of an edge, never a wrong edge.
-pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
-    let root = sql.dialect.scope(query);
-    let (all, mut ends) = (Scoped::all(&root, None), Vec::new());
-    for Scoped { path, scope, .. } in &all {
+/// `columns_apart_by_case_through_a_pivot`): the ends of a query whose scopes are `all`, read from
+/// `sql`, of the columns of the relations that a `SELECT` with a pivot or an unpivot among its
+/// sources reads, in its scope or in one that it holds, as the query under a pivot, apart by case
+/// alone from a column that the `SELECT` names, each with that column's name; `Reach::end_of` gives
+/// no edge from them. A `SELECT` around it, through a CTE or a derived table, needs none: the
+/// analysis does not fold a name there, and `Reach::end_of` gives a gap. Nor does a subquery that
+/// the `SELECT` holds, for a relation's column (the probe of plan 033, item 34): in its select list
+/// the analysis resolves no column through the pivot, folded or exact, which gets a gap; in a
+/// filter it folds the name to a column that the pivot groups by, which decides every row already,
+/// so that the edge is right and the gap alone is missing. A name apart by case from a pivot's own
+/// column is [`folded_pivot_columns`]'s. Every relation of those scopes is matched, not only what
+/// the pivot reads, so that a column named exactly loses its edges too where another of them has a
+/// column apart from it by case alone: a gap in place of an edge, never a wrong edge.
+pub fn folded_through_pivots(all: &[Scoped], sql: &Sql) -> Vec<(End, Name)> {
+    let mut ends = Vec::new();
+    for Scoped { path, scope, .. } in all {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !sources(select).any(|(_, source)| matches!(source, Expression::Pivot(_) | Expression::Unpivot(_))) {
             continue;
@@ -513,12 +508,13 @@ pub fn dropped_through_pivots(
 /// polyglot-sql gives the join's use of a key of `USING` no reference on the side that lacks
 /// it, only the side that has it, or none, having fixed tobilg/polyglot#569 in its
 /// validation alone (row `using_key_that_a_side_lacks`): a gap,
-/// `unresolved_reference`, for each key of a join of `query`, read from `sql`, that what the
-/// `SELECT` reads before the join, or what the join reads, lacks, or whose columns are
-/// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
-pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    let (root, mut gaps) = (sql.dialect.scope(query), Vec::new());
-    for Scoped { scope, .. } in Scoped::all(&root, None) {
+/// `unresolved_reference`, for each key of a join of a query whose scopes are `all`, read from
+/// `sql`, that what the `SELECT` reads before the join, or what the join reads, lacks, or whose
+/// columns are unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap
+/// says so.
+pub fn keys_a_side_lacks(all: &[Scoped], sql: &Sql) -> Vec<Gap> {
+    let mut gaps = Vec::new();
+    for Scoped { scope, .. } in all {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
             (ctes_in_scope(scope).collect(), Ok(Vec::new()));

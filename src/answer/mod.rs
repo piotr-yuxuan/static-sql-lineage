@@ -170,15 +170,16 @@ impl Answer {
     /// their paths and its clauses where it gives what they need; or why its write is refused.
     pub fn of(query: &Query, catalog: &dyn Known) -> Result<Answer, Refusal> {
         let (sql, tree, dialect) = (query.sql, query.tree, query.sql.dialect);
-        let lacked = workaround::keys_a_side_lacks(tree, sql);
+        let lacked = workaround::keys_a_side_lacks(query.scopes, sql);
         let mut gaps: Vec<Gap> = Gap::unknown(&query.relations, catalog).chain(lacked).collect();
         let schema = catalog.schema(&query.relations);
         // But for the columns of a table function, which the engine does not know.
         let checked = workaround::without_function_columns(dialect.checked(sql.text, &schema), tree, sql);
         gaps.extend(workaround::unread_functions(query.written, dialect));
-        let (keys, natural) = (workaround::folded_keys(tree, sql), workaround::folded_natural(tree, sql));
-        let through = workaround::folded_through_pivots(tree, sql);
-        let folded = [workaround::folded(&checked, tree, sql), keys, natural, through].concat();
+        let (keys, natural) =
+            (workaround::folded_keys(query.scopes, sql), workaround::folded_natural(query.scopes, sql));
+        let through = workaround::folded_through_pivots(query.scopes, sql);
+        let folded = [workaround::folded(&checked, query.scopes, sql), keys, natural, through].concat();
         if let Some(refusal) = Refusal::invalid(&checked, tree) {
             return Err(refusal);
         }
@@ -290,7 +291,7 @@ impl Answer {
         let (sql, tree, dialect) = (query.sql, query.tree, query.sql.dialect);
         let known: Vec<_> = query.relations.iter().filter(|relation| sql.columns(relation).is_some()).collect();
         let misread: Vec<Gap> = workaround::ambiguous_relations(&known)
-            .chain(workaround::taken_for_ctes(tree, sql))
+            .chain(workaround::taken_for_ctes(tree, query.scopes, sql))
             .chain(workaround::unread_pivots(tree))
             .chain(workaround::misnamed_pivots(tree))
             .chain(workaround::listed_tables(tree))
@@ -304,7 +305,7 @@ impl Answer {
         let order = Answer::order(outputs, query.mapped, &analysis);
         let order = workaround::unswapped(order, query.mapped, sql, tree, &analysis);
         let order = workaround::unswapped_by_derived_tables(order, tree, dialect);
-        let order = workaround::order_without_cte_lists(order, tree, dialect);
+        let order = workaround::order_without_cte_lists(order, tree, query.scopes, dialect);
         Ok((analysis, order.ok_or_else(|| failed("the analysis names other output columns".to_string()))?))
     }
 
