@@ -32,9 +32,9 @@ impl Sql<'_> {
 
     /// Adds to `columns`, those of the sources before `join`, the one at `at` of its `SELECT`, each
     /// with the places of the joins that merge it, those of `right`, what the join reads: a key
-    /// that the join's `USING` names, or that its `NATURAL` finds on both its sides, once. A dialect
-    /// whose `*` lists the merged keys first, as Snowflake's, puts a join's keys first, in the
-    /// order of its `USING` or, for `NATURAL`, of its left side, then its left side's other
+    /// that the join's `USING` names, or that its `NATURAL` finds on both its sides, once. A
+    /// dialect whose `*` lists the merged keys first, as Snowflake's, puts a join's keys first, in
+    /// the order of its `USING` or, for `NATURAL`, of its left side, then its left side's other
     /// columns, then its right side's; DuckDB keeps each key at its first place, and T-SQL merges
     /// none.
     pub fn merge(&self, columns: &mut Vec<(Name, Vec<usize>)>, right: Vec<Name>, at: usize, join: &Join) {
@@ -55,7 +55,8 @@ impl Sql<'_> {
     }
 
     /// The columns of `table`, as [`named`] gives them: those of the query of the CTE that it
-    /// names, the innermost of `ctes`, those in scope, or its relation's, as the catalog spells them.
+    /// names, the innermost of `ctes`, those in scope, or its relation's, as the catalog spells
+    /// them.
     pub fn of_table<'a>(&self, table: &'a TableRef, ctes: &[&'a Cte]) -> Result<Vec<Option<Name>>, Option<String>> {
         let Some(at) = ctes.iter().rposition(|cte| self.names_cte(table, &cte.alias)) else {
             let relation = self.relation(table).ok_or(None)?;

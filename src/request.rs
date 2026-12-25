@@ -45,8 +45,8 @@ pub struct Asked {
 
 impl Asked {
     /// This write as it is read before it is answered, whose target is `target`, under
-    /// `defaults`, its rank left to the request; or its refusal, and whether it hides the columns of
-    /// its target: it does not parse, and its first words do not make it a contribute write.
+    /// `defaults`, its rank left to the request; or its refusal, and whether it hides the columns
+    /// of its target: it does not parse, and its first words do not make it a contribute write.
     pub fn read(&self, target: &RelationName, dialect: Dialect, defaults: &[Name]) -> Result<Write, (Refusal, bool)> {
         let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
             Write::of(self.id.clone(), &tree, &Sql::of(&text, dialect, defaults, None), Some(target))

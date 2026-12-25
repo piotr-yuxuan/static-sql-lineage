@@ -64,8 +64,8 @@ impl Graph {
         (Graph { writes, findings, skipped }, catalog)
     }
 
-    /// The cycles of `sequence`, the migration order of `writes`, as [`Graph::order`] gives it, each
-    /// with its writes and their targets.
+    /// The cycles of `sequence`, the migration order of `writes`, as [`Graph::order`] gives it,
+    /// each with its writes and their targets.
     pub fn cycles(writes: &[&Write], sequence: &[Vec<usize>]) -> Vec<Finding> {
         let cycle = |members: &Vec<usize>| {
             let targets = unrepeated(members.iter().map(|&at| &writes[at].target));

@@ -45,7 +45,8 @@ impl Read {
 }
 
 /// A use of columns in a clause: the path of the clause's scope; the offset of the reference to a
-/// column that it writes, none where the engine gives none; and its expression path, polyglot-sql's.
+/// column that it writes, none where the engine gives none; and its expression path,
+/// polyglot-sql's.
 #[derive(Clone)]
 pub struct ClauseUse<'a> {
     pub path: ScopePath,
@@ -105,7 +106,8 @@ impl<'r> Routes<'r> {
         }
     }
 
-    /// The hops of each route down from one of `starts` to `parent`; none where a search gives none.
+    /// The hops of each route down from one of `starts` to `parent`; none where a search gives
+    /// none.
     pub fn down(&self, starts: Vec<Read>, parent: &End) -> Option<Vec<Vec<Hop>>> {
         let read_of_parent = Read::Relation(Some(parent.clone()));
         let mut found = Vec::new();
@@ -170,9 +172,10 @@ impl<'r> Routes<'r> {
 
     /// Each route down from `from` to a read of which `reached` says so: its hops from the side of
     /// that read, one for each column of a step that it goes through, of the kind with which the
-    /// column is reached, and what `reached` gives. A scope that is no step, a branch that is itself
-    /// a set operation, gives its kind to the hop of the step that holds it. A route visits a column
-    /// once. None past [`ROUTES`] reads, each from a column to one that [`Routes::reads`] gives.
+    /// column is reached, and what `reached` gives. A scope that is no step, a branch that is
+    /// itself a set operation, gives its kind to the hop of the step that holds it. A route visits
+    /// a column once. None past [`ROUTES`] reads, each from a column to one that [`Routes::reads`]
+    /// gives.
     pub fn search(
         &self,
         from: Read,

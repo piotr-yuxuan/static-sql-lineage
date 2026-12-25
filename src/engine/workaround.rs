@@ -62,8 +62,8 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     blank(chars, from..if tokens.is_empty() { 0 } else { chars.len() });
 }
 
-/// The words of `text`, a statement, under `dialect`, and its characters as polyglot-sql is given them:
-/// without what [`unparenthesized`] and [`without_grants_and_tags`] read as spaces.
+/// The words of `text`, a statement, under `dialect`, and its characters as polyglot-sql is given
+/// them: without what [`unparenthesized`] and [`without_grants_and_tags`] read as spaces.
 pub fn given(text: &str, dialect: Dialect) -> (Words, Vec<char>) {
     let (words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
     unparenthesized(&mut chars, &words);
@@ -75,9 +75,9 @@ pub fn given(text: &str, dialect: Dialect) -> (Words, Vec<char>) {
 /// after the view's `AS` or after a `(` that follows it, as dbt writes
 /// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
 /// in every dialect, taking that branch for the view's whole query (row
-/// `parenthesized_first_branch`): `chars`, whose words are `words`, with that branch's `(` and `)` as spaces, where a
-/// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
-/// parentheses; else as it is, and the view stays refused.
+/// `parenthesized_first_branch`): `chars`, whose words are `words`, with that branch's `(` and `)`
+/// as spaces, where a set operation's word follows its `)` and it holds none of [`HELD`] outside
+/// its own parentheses; else as it is, and the view stays refused.
 fn unparenthesized(chars: &mut [char], words: &Words) {
     let Some(r#as) = words.outside(&["AS"]) else { return };
     let open = r#as + 1 + usize::from(words.follow(r#as + 1, &["(", "("]));
@@ -93,9 +93,9 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
 
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which
 /// polyglot-sql refuses in a `CREATE` (row `snowflake_grants_and_tags`): `chars`, whose
-/// words are `words`, with each before the statement's first `AS` outside parentheses as spaces, a tag's list with it; neither
-/// bears on lineage. A CTE named `tag` after that `AS`, and every other dialect's text, are
-/// left as they are.
+/// words are `words`, with each before the statement's first `AS` outside parentheses as spaces, a
+/// tag's list with it; neither bears on lineage. A CTE named `tag` after that `AS`, and every other
+/// dialect's text, are left as they are.
 fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) {
     if dialect != Dialect::Snowflake || words.word(0) != "CREATE" {
         return;
@@ -1054,17 +1054,17 @@ pub fn holders_at(
 
 /// polyglot-sql refuses a T-SQL declaration, a `CREATE TABLE` with no `AS` outside
 /// parentheses, that holds a storage clause, though none bears on lineage (row
-/// `tsql_storage_clauses`): in T-SQL, where `words` are such a declaration's, the place of the `)` of its column list, its first parentheses;
-/// none otherwise.
+/// `tsql_storage_clauses`): in T-SQL, where `words` are such a declaration's, the place of the `)`
+/// of its column list, its first parentheses; none otherwise.
 pub fn declared_list(words: &Words, dialect: Dialect) -> Option<usize> {
     let first: Vec<TokenType> = words.tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect == Dialect::Tsql && first == [TokenType::Create, TokenType::Table];
     words.outside(&[")"]).filter(|_| declaration && words.outside(&["AS"]).is_none())
 }
 
-/// The same fault (row `tsql_storage_clauses`): `chars`, whose words are `words`, with `SPARSE` and `FILESTREAM` after a column's
-/// first token, in the column list that ends at `list`, as [`declared_list`] places it, as
-/// spaces.
+/// The same fault (row `tsql_storage_clauses`): `chars`, whose words are `words`, with `SPARSE` and
+/// `FILESTREAM` after a column's first token, in the column list that ends at `list`, as
+/// [`declared_list`] places it, as spaces.
 pub fn without_sparse_or_filestream(chars: &mut [char], words: &Words, list: usize) {
     for at in 0..list {
         let attribute = words.depth(at) > 0 && ["SPARSE", "FILESTREAM"].contains(&words.word(at));
@@ -1074,12 +1074,12 @@ pub fn without_sparse_or_filestream(chars: &mut [char], words: &Words, list: usi
     }
 }
 
-/// The same fault (row `tsql_storage_clauses`): `chars`, whose words are `words`, with every token after the column list that ends
-/// at `list`, as [`declared_list`] places it, from its first storage clause outside
-/// parentheses on, as spaces: `FILESTREAM_ON` with its filegroup, `WITH` with its options,
-/// and `ON` before a bare word that polyglot-sql takes for a keyword, as `PRIMARY` or
-/// `Date`, but not `ON` before a quoted name, an identifier or a partition scheme, which
-/// polyglot-sql reads.
+/// The same fault (row `tsql_storage_clauses`): `chars`, whose words are `words`, with every token
+/// after the column list that ends at `list`, as [`declared_list`] places it, from its first
+/// storage clause outside parentheses on, as spaces: `FILESTREAM_ON` with its filegroup, `WITH`
+/// with its options, and `ON` before a bare word that polyglot-sql takes for a keyword, as
+/// `PRIMARY` or `Date`, but not `ON` before a quoted name, an identifier or a partition scheme,
+/// which polyglot-sql reads.
 pub fn without_storage_clauses(chars: &mut [char], words: &Words, list: usize) {
     let mut blanked = false;
     for at in list + 1..words.tokens.len() {

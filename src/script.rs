@@ -378,9 +378,9 @@ impl Script {
     }
 
     /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write; a
-    /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does; dynamic
-    /// SQL, `EXEC` of a string, a variable or `sp_executesql`, not read but for the statement that
-    /// [`Script::run`] finds; any other statement, skipped.
+    /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does;
+    /// dynamic SQL, `EXEC` of a string, a variable or `sp_executesql`, not read but for the
+    /// statement that [`Script::run`] finds; any other statement, skipped.
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
         let dialect = self.dialect;
         let id = self.id(&position);
@@ -479,8 +479,8 @@ impl Script {
         create.clone_source.is_none() && !create.constraints.iter().any(like)
     }
 
-    /// The relation that `create`, the `CREATE TABLE` that `sql` is, declares, and its columns; none
-    /// where one of their names does not read.
+    /// The relation that `create`, the `CREATE TABLE` that `sql` is, declares, and its columns;
+    /// none where one of their names does not read.
     pub fn declared(create: &CreateTable, sql: &Sql) -> Option<(RelationName, Vec<Name>)> {
         sql.relation(&create.name).zip(create.columns.iter().map(|column| sql.name(&column.name)).collect())
     }

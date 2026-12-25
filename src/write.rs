@@ -200,10 +200,10 @@ impl Step {
 }
 
 impl Write {
-    /// The write `id` that `tree`, a statement parsed from `sql`, is, with the relations that each of its pieces reads; its rank left to whoever gives it. Its target is
-    /// the one that the statement names, which must be `given` where a request gives one, or, for a
-    /// query, `given`. Refused when the statement is not a write that the tool reads, or names
-    /// another target.
+    /// The write `id` that `tree`, a statement parsed from `sql`, is, with the relations that each
+    /// of its pieces reads; its rank left to whoever gives it. Its target is the one that the
+    /// statement names, which must be `given` where a request gives one, or, for a query, `given`.
+    /// Refused when the statement is not a write that the tool reads, or names another target.
     pub fn of(id: String, tree: &Expression, sql: &Sql, given: Option<&RelationName>) -> Result<Write, Refusal> {
         let read = Write::read(tree, sql, 0)?;
         let found = read.target(given, sql)?;

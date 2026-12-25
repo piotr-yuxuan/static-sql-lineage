@@ -222,8 +222,8 @@ impl Answer {
     /// target `found`; or, where a `*` leaves its output columns unknown, that with the edges that
     /// the list of its target's columns in `catalog` tells. They are told of a query that reads
     /// one relation alone, which nobody describes, and that gives the list, neither more nor less,
-    /// when that relation has the columns that [`Write::taken_by_star`] finds. The gaps stay, and the
-    /// output columns are still unknown.
+    /// when that relation has the columns that [`Write::taken_by_star`] finds. The gaps stay, and
+    /// the output columns are still unknown.
     pub fn by_list(
         self,
         write: &Write,
@@ -333,8 +333,9 @@ impl Answer {
         Answer { edges, ..answer }.with_location(location, piece, &query, &reach, uses).ended(gaps)
     }
 
-    /// What the engine's check of `text`, a piece's, whose query is `query`, against `schema`, that of
-    /// its relations, says of it, but for the columns of a table function, which it does not know.
+    /// What the engine's check of `text`, a piece's, whose query is `query`, against `schema`, that
+    /// of its relations, says of it, but for the columns of a table function, which it does not
+    /// know.
     pub fn checked(text: &str, schema: &ValidationSchema, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
         let (text, options) = (sql.dialect.polyglot_text(text), SchemaValidationOptions::default());
         let checked = tracing::trace_span!("validate_with_schema")
@@ -379,9 +380,9 @@ impl Answer {
     }
 
     /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location
-    /// part, tells where it is given: where its output columns' expressions start and end, where they are as many as
-    /// its columns; and, for each of `uses`, a use and an edge that it gives, the clause that
-    /// [`Reach::clause`] finds, `reach` being the piece's, with that edge.
+    /// part, tells where it is given: where its output columns' expressions start and end, where
+    /// they are as many as its columns; and, for each of `uses`, a use and an edge that it gives,
+    /// the clause that [`Reach::clause`] finds, `reach` being the piece's, with that edge.
     pub fn with_location(
         self,
         location: Option<&Location>,

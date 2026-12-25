@@ -12,8 +12,8 @@ use crate::engine::naming::query_of;
 use crate::engine::sql::Sql;
 use crate::relation::Name;
 
-/// What a scope is to the scope that holds it. A step's kind is one of them, but a table function's,
-/// as protocol 1 spells it.
+/// What a scope is to the scope that holds it. A step's kind is one of them, but a table
+/// function's, as protocol 1 spells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScopeKind {
@@ -138,8 +138,8 @@ impl<'a> Scoped<'a> {
         }
     }
 
-    /// Every scope of `root`, the engine's scopes of a query parsed from `sql`; without a text, none
-    /// with the name of its CTE or derived table.
+    /// Every scope of `root`, the engine's scopes of a query parsed from `sql`; without a text,
+    /// none with the name of its CTE or derived table.
     pub fn all(root: &'a Scope, sql: Option<&Sql>) -> Vec<Scoped<'a>> {
         let (mut pending, mut found) =
             (vec![Scoped { path: ScopePath::default(), scope: root, owner: None }], Vec::new());

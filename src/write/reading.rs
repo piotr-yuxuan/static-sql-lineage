@@ -59,8 +59,9 @@ pub struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    /// The target as the statement, parsed from `sql`, names it, or, for a query, `given`, a request's; refused when there is neither, or when
-    /// the statement names another relation than `given`.
+    /// The target as the statement, parsed from `sql`, names it, or, for a query, `given`, a
+    /// request's; refused when there is neither, or when the statement names another relation than
+    /// `given`.
     pub fn target(&self, given: Option<&RelationName>, sql: &Sql) -> Result<RelationName, Refusal> {
         let found = match self.table {
             None => given.cloned(),
@@ -78,15 +79,15 @@ impl<'a> Reading<'a> {
         })
     }
 
-    /// The reading of a `CREATE VIEW` or an `ALTER VIEW` of the table `name`, parsed from `sql`: one
-    /// piece, its `query`, onto its list, `columns`, if any.
+    /// The reading of a `CREATE VIEW` or an `ALTER VIEW` of the table `name`, parsed from `sql`:
+    /// one piece, its `query`, onto its list, `columns`, if any.
     pub fn of_view(name: &'a TableRef, columns: &[ViewColumn], query: &Expression, sql: &Sql) -> Reading<'a> {
         let columns = Columns::Named(workaround::view_columns(columns, name, sql));
         Reading { table: Some(name), mode: Mode::Replace, own: false, pieces: vec![(Some(query.clone()), columns)] }
     }
 
-    /// The reading of `create`, a `CREATE TABLE ... AS` parsed from `sql`: one piece, its query, onto
-    /// its column list, if any; none for a `CREATE TABLE` without a query.
+    /// The reading of `create`, a `CREATE TABLE ... AS` parsed from `sql`: one piece, its query,
+    /// onto its column list, if any; none for a `CREATE TABLE` without a query.
     pub fn of_table(create: &'a CreateTable, sql: &Sql) -> Option<Reading<'a>> {
         let query = with(create.as_select.clone()?, create.with_cte.clone());
         let columns = create.columns.iter().map(|column| sql.name(&column.name));
@@ -130,8 +131,8 @@ impl<'a> Reading<'a> {
         Some(Reading { table: Some(named.unwrap_or(&update.table)), mode: Mode::Contribute, own: true, pieces })
     }
 
-    /// The reading of `delete`: one piece, the `SELECT` over its sources of a `NULL` for each of the
-    /// target's `width` columns, whose rows it decides.
+    /// The reading of `delete`: one piece, the `SELECT` over its sources of a `NULL` for each of
+    /// the target's `width` columns, whose rows it decides.
     pub fn of_delete(delete: &'a Delete, width: usize) -> Reading<'a> {
         let alias = delete.alias.clone().or_else(|| delete.table.alias.clone());
         let sources = std::iter::once(TableRef { alias, ..delete.table.clone() }).chain(delete.using.iter().cloned());
@@ -142,10 +143,10 @@ impl<'a> Reading<'a> {
         Reading { table: Some(&delete.table), mode: Mode::Contribute, own: true, pieces }
     }
 
-    /// The reading of `merge`, the `MERGE` that `statement` is: a piece for its `ON`, as a `DELETE`'s
-    /// over the target's `width` columns, then one for each `WHEN` clause, the `SELECT` of its
-    /// values over the target and the source, where its condition holds, as [`Reading::action`]
-    /// reads it; none where a clause names a target that is not a column.
+    /// The reading of `merge`, the `MERGE` that `statement` is: a piece for its `ON`, as a
+    /// `DELETE`'s over the target's `width` columns, then one for each `WHEN` clause, the `SELECT`
+    /// of its values over the target and the source, where its condition holds, as
+    /// [`Reading::action`] reads it; none where a clause names a target that is not a column.
     pub fn of_merge(statement: &'a Expression, merge: &Merge, width: usize) -> Option<Reading<'a>> {
         let Some(Expression::Table(table)) = get_merge_target(statement) else { return None };
         let with = match merge.with_.as_deref() {

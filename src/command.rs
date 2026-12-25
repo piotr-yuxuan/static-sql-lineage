@@ -150,7 +150,8 @@ pub enum Verb {
         "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
     ))]
     Lineage {
-        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused statement.
+        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused
+        /// statement.
         #[arg(long)]
         fail_on_refusal: bool,
         #[command(flatten)]
@@ -207,9 +208,9 @@ impl Command {
     /// read, or an argument that names no column or write of the scripts. The scripts that
     /// [`Command::scripts`] reads give the
     /// graph of their writes and the catalog of their declarations; then `graph` prints the
-    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its status 1 where
-    /// `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk from the
-    /// argument's column, upstream or downstream, over the lineage of the writes, and
+    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its
+    /// status 1 where `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk
+    /// from the argument's column, upstream or downstream, over the lineage of the writes, and
     /// `outline` the argument's write in brief.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
     pub fn run(&self) -> Result<(String, ExitCode), String> {

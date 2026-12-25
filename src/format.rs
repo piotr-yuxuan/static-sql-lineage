@@ -116,7 +116,8 @@ impl Format {
 
 /// What a command finds, which prints in every format.
 pub trait Printed {
-    /// The headings of its CSV after `item`, as the JSON pointers that they read in an item's value.
+    /// The headings of its CSV after `item`, as the JSON pointers that they read in an item's
+    /// value.
     const HEADINGS: &'static [&'static str];
 
     /// The lines of its text.
@@ -128,8 +129,8 @@ pub trait Printed {
     /// Its JSON object.
     fn json(&self) -> Value;
 
-    /// What it prints in `format`: its drawing, by the format's marks; its lines; or its JSON object, as
-    /// [`Format::rendered`] gives it under its headings.
+    /// What it prints in `format`: its drawing, by the format's marks; its lines; or its JSON
+    /// object, as [`Format::rendered`] gives it under its headings.
     fn printed(&self, format: Format) -> String {
         match format.marks() {
             Some(marks) => self.drawing().printed(&marks),

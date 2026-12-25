@@ -31,7 +31,8 @@ pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY"
 const QUERIES: [&str; 3] = ["SELECT", "WITH", "("];
 
 /// Words of [`CLAUSES`] that open no clause after the word before them: `FROM` in `IS [NOT]
-/// DISTINCT FROM`, and `EXCEPT` in Databricks's `* EXCEPT (...)`, the columns that a `*` leaves out.
+/// DISTINCT FROM`, and `EXCEPT` in Databricks's `* EXCEPT (...)`, the columns that a `*` leaves
+/// out.
 const NO_CLAUSE: [[&str; 2]; 2] = [["DISTINCT", "FROM"], ["*", "EXCEPT"]];
 
 /// Words that close the clause before them, at its depth, and open none of [`CLAUSES`], each with
@@ -116,8 +117,8 @@ impl Location {
         Place::at(&self.starts, offset)
     }
 
-    /// The clauses that the text whose tokens are at `text` opens under `dialect`, each its words and
-    /// its first token: outside parentheses and `CASE`, those that [`Location::opens`] finds.
+    /// The clauses that the text whose tokens are at `text` opens under `dialect`, each its words
+    /// and its first token: outside parentheses and `CASE`, those that [`Location::opens`] finds.
     pub fn opened(&self, text: Range<usize>, dialect: Dialect) -> Vec<(String, usize)> {
         let words = &self.words;
         let outside = text.clone().next().map(|at| words.depth(at));
@@ -151,8 +152,8 @@ impl Location {
         }
     }
 
-    /// The first word of the join whose last is the token at `at`, of a text that starts at `start`,
-    /// as [`JOINS`] gives them.
+    /// The first word of the join whose last is the token at `at`, of a text that starts at
+    /// `start`, as [`JOINS`] gives them.
     pub fn join(&self, start: usize, at: usize) -> usize {
         let joins = |at: &usize| JOINS.split(' ').any(|join| join == self.words.word(*at));
         (start..at).rev().take_while(joins).last().unwrap_or(at)
@@ -229,11 +230,11 @@ impl Location {
         items.map(|item| self.expression(item, &aliases)).collect()
     }
 
-    /// The places of the first and the last character of the expression of an item of a select list,
-    /// whose tokens at the list's depth are `item`: from its first to its last, but an alias at its
-    /// end, one of those that start at `aliases`, with the `AS` before it, or, in T-SQL, an alias
-    /// and the `=` after it at its start. None where the item is a `*` or ends with one, or is
-    /// empty.
+    /// The places of the first and the last character of the expression of an item of a select
+    /// list, whose tokens at the list's depth are `item`: from its first to its last, but an alias
+    /// at its end, one of those that start at `aliases`, with the `AS` before it, or, in T-SQL, an
+    /// alias and the `=` after it at its start. None where the item is a `*` or ends with one, or
+    /// is empty.
     pub fn expression(&self, item: &[usize], aliases: &[usize]) -> Option<(Place, Place)> {
         let words = &self.words;
         let (mut from, mut to) = (0, item.len().checked_sub(1)?);

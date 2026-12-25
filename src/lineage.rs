@@ -164,7 +164,8 @@ impl<'w> Lineage<'w> {
     }
 
     /// The edges of `write` whose paths have a hop at `column` of a step named `step`, of each
-    /// where several have that name, in its answer's order, each at depth 1; or why there is none, as [`Lineage::no_hop`] says.
+    /// where several have that name, in its answer's order, each at depth 1; or why there is none,
+    /// as [`Lineage::no_hop`] says.
     pub fn through<'l>(&'l self, write: &Write, step: &Name, column: &Name) -> Result<Vec<Followed<'l>>, String> {
         let at = self.writes.iter().position(|known| known.id == write.id).expect("a write's id");
         let (answer, ids) = (&self.answers[at], std::slice::from_ref(&self.writes[at].id));
@@ -340,8 +341,9 @@ impl Printed for Walk<'_> {
         "/value",
     ];
 
-    /// The column or step that the walk is from, its edges, its gaps, its refusals, its findings, each kind
-    /// under its name, and its cycles, with the fields of [`Skipped::told_in`](crate::script::Skipped::told_in).
+    /// The column or step that the walk is from, its edges, its gaps, its refusals, its findings,
+    /// each kind under its name, and its cycles, with the fields of
+    /// [`Skipped::told_in`](crate::script::Skipped::told_in).
     fn json(&self) -> Value {
         let edges = self.edges.iter().map(|(edge, writes, depth)| {
             let (parent, child, kind) = (&edge.parent, &edge.child, edge.kind);

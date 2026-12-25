@@ -68,8 +68,8 @@ impl Words {
         (open + 1..self.tokens.len()).find(|&at| self.depths[at] == self.depths[open])
     }
 
-    /// The offsets of the characters of the tokens at `tokens`, from the first's first to the last's
-    /// last.
+    /// The offsets of the characters of the tokens at `tokens`, from the first's first to the
+    /// last's last.
     pub fn span(&self, tokens: Range<usize>) -> Range<usize> {
         self.tokens[tokens.start].span.start..self.tokens[tokens.end - 1].span.end
     }

@@ -139,9 +139,9 @@ impl Reach {
     /// This reach with the indices of the output columns, whose projections `order` gives,
     /// and the engine's lineage of each against `schema`, as [`workaround::lineages`] reads
     /// it from the text that the engine reads for `sql`, the piece's; none where the engine
-    /// gives none; where [`Reach::gated`] says so, and for no other. Where its steps are read, and it has one: the scopes of the query
-    /// that the engine reads, `query`, the piece's, where that text is `sql`, prepared once, as
-    /// [`Reach::prepared`] does.
+    /// gives none; where [`Reach::gated`] says so, and for no other. Where its steps are read, and
+    /// it has one: the scopes of the query that the engine reads, `query`, the piece's, where that
+    /// text is `sql`, prepared once, as [`Reach::prepared`] does.
     pub fn with_outputs(
         mut self,
         sql: &str,
@@ -210,9 +210,9 @@ impl Reach {
     }
 
     /// Each reference of the engine's `analysis` of the query to an output column that it reaches:
-    /// those upstream of each projection, whose indices `order` gives, but a constant's; and those of
-    /// each use, to each column whose rows [`Reach::rows`] says that it decides. Then the gap of each
-    /// use whose reach cannot be placed.
+    /// those upstream of each projection, whose indices `order` gives, but a constant's; and those
+    /// of each use, to each column whose rows [`Reach::rows`] says that it decides. Then the gap of
+    /// each use whose reach cannot be placed.
     pub fn references<'a>(&self, analysis: &'a QueryAnalysis) -> (Vec<Reaching<'a>>, Vec<Gap>) {
         let (mut found, mut gaps) = (Vec::new(), Vec::new());
         for (index, &at) in self.order.iter().enumerate() {
@@ -265,7 +265,8 @@ impl Reach {
     /// the outermost query's, its derived tables' and its branches', and those of a CTE of its
     /// outermost `WITH` that it reads; not a table function's or another CTE's.
     pub fn reads_all(&self, path: &ScopePath) -> bool {
-        // A step of a CTE that the outermost query reads first, then of derived tables and branches.
+        // A step of a CTE that the outermost query reads first, then of derived tables and
+        // branches.
         path.steps().enumerate().all(|(at, (_, kind, index))| match kind {
             ScopeKind::Cte => at == 0 && self.read.contains(&index),
             kind => [ScopeKind::DerivedTable, ScopeKind::Branch].contains(&kind),
