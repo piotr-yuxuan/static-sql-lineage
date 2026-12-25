@@ -30,7 +30,6 @@ pub struct Lineage<'w> {
     pub answers: Vec<Answered>,
     edges: Vec<(Edge, Vec<String>)>,
     declared: Catalog,
-    dialect: &'w dyn Grammar,
 }
 
 /// An edge that a walk follows, with the ids of its writes and the depth of its first reaching.
@@ -79,14 +78,12 @@ impl<'l> Way<'l> {
             || self.step.is_some_and(|step| step.id == write.id)
     }
 
-    /// Whether `gap`, one of `write`, which the walk meets under `dialect`, may hide an edge of
-    /// it: any gap downstream, since the column that it leaves out may be read there; upstream,
-    /// a gap on the whole write or on a column that the walk meets.
-    pub fn hides(&self, write: &Write, gap: &Gap, dialect: &dyn Grammar) -> bool {
-        let met = |column: &String| {
-            let column = dialect.name_spelled(column);
-            column.is_ok_and(|column| self.columns.contains(&End { relation: write.target.clone(), column }))
-        };
+    /// Whether `gap`, one of `write`, which the walk meets, may hide an edge of it: any gap
+    /// downstream, since the column that it leaves out may be read there; upstream, a gap on the
+    /// whole write or on a column that the walk meets.
+    pub fn hides(&self, write: &Write, gap: &Gap) -> bool {
+        let met =
+            |column: &Name| self.columns.contains(&End { relation: write.target.clone(), column: column.clone() });
         !self.upstream || gap.column.as_ref().is_none_or(met)
     }
 }
@@ -101,7 +98,7 @@ impl<'w> Lineage<'w> {
         graph: &'w Graph,
         from: impl IntoIterator<Item = usize>,
         mut catalog: Catalog,
-        dialect: &'w dyn Grammar,
+        dialect: &dyn Grammar,
         full: bool,
     ) -> Lineage<'w> {
         let needed = Graph::transitive(&graph.writes, from, true);
@@ -126,7 +123,7 @@ impl<'w> Lineage<'w> {
                 ids.push(write.id.clone());
             }
         }
-        Lineage { writes, findings, skipped: &graph.skipped, answers, edges, declared, dialect }
+        Lineage { writes, findings, skipped: &graph.skipped, answers, edges, declared }
     }
 
     /// The walk from `from`, upstream, from children to parents, or downstream: each column
@@ -254,7 +251,7 @@ impl<'w> Lineage<'w> {
     /// relation on the way that is replaced twice, as one of its definitions alone holds.
     pub fn told<'l>(&'l self, mut walk: Walk<'l>, way: &Way) -> Walk<'l> {
         for (write, answer) in self.writes.iter().zip(&self.answers).filter(|(write, _)| way.meets(write)) {
-            let hiding = answer.answer.gaps.iter().filter(|gap| way.hides(write, gap, self.dialect));
+            let hiding = answer.answer.gaps.iter().filter(|gap| way.hides(write, gap));
             walk.gaps.extend(hiding.map(|gap| (write.id.as_str(), gap)));
             walk.refusals.extend(answer.answer.refusal.iter().map(|refusal| (write.id.as_str(), refusal)));
         }

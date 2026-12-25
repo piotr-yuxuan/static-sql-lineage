@@ -107,7 +107,7 @@ impl Edge {
         catalog: &dyn Known,
         folded: &[(End, Name)],
     ) -> Result<Option<Edge>, Gap> {
-        let gap = |reason, detail| Gap::of(reason, Some(child.column.to_string()), detail);
+        let gap = |reason, detail| Gap::of(reason, Some(child.column.clone()), detail);
         let read = reach.end_of(found.reference, catalog, folded);
         let Some(parent) = read.map_err(|detail| gap(GapReason::UnresolvedReference, detail))? else { return Ok(None) };
         let kind = found.value.map_or(Some(Kind::Rows), |kind| reach.kind(found.index, &parent, kind, catalog));

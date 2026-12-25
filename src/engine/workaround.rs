@@ -503,7 +503,7 @@ pub fn dropped_through_pivots(
         let columns = named.iter().filter_map(|at| {
             let upstream = &analysis.projections[order[*at]].upstream;
             let resolved = upstream.iter().all(|reference| reference.confidence == ReferenceConfidence::Resolved);
-            resolved.then_some(Some(outputs[*at].to_string()))
+            resolved.then_some(Some(outputs[*at].clone()))
         });
         let none = named.is_empty().then_some(None);
         let detail = format!("{lacked}, which what the PIVOT reads lacks, of its aggregate");

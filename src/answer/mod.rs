@@ -75,21 +75,27 @@ pub struct Query<'q> {
 }
 
 /// A place where an edge may be missing, and why.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Gap {
     pub reason: GapReason,
     /// The relation it concerns, or the table function that an `unattributed_use` gap names, as
     /// the write's SQL spells it.
     pub relation: Option<String>,
-    /// The output column it concerns, as the write's SQL spells it.
-    pub column: Option<String>,
-    detail: String,
+    /// The output column it concerns.
+    pub column: Option<Name>,
+    detail: Box<str>,
 }
 
 impl Gap {
     /// A gap of `reason` that concerns no relation, and the output column `column`, if any.
-    pub fn of(reason: GapReason, column: Option<String>, detail: impl Into<String>) -> Gap {
+    pub fn of(reason: GapReason, column: Option<Name>, detail: impl Into<Box<str>>) -> Gap {
         Gap { reason, relation: None, column, detail: detail.into() }
+    }
+
+    /// Its reason, its relation, its column as it is spelled, and its detail, by which gaps are
+    /// ordered and one is told once.
+    fn key(&self) -> (GapReason, Option<String>, Option<String>, Box<str>) {
+        (self.reason, self.relation.clone(), self.column.as_ref().map(Name::to_string), self.detail.clone())
     }
 
     /// The gap of each of `relations` whose columns `catalog` does not know, as nothing gives
@@ -254,7 +260,7 @@ impl Answer {
         catalog: &dyn Known,
     ) -> Answer {
         let lacked = named.iter().filter(|column| !columns.contains(column)).map(|column| {
-            Gap::of(GapReason::UnresolvedReference, Some(column.to_string()), format!("{found} has no column {column}"))
+            Gap::of(GapReason::UnresolvedReference, Some(column.clone()), format!("{found} has no column {column}"))
         });
         let mut gaps: Vec<Gap> = Gap::unknown([found], catalog).chain(lacked).collect();
         let traced = answers.iter().all(|(answer, _)| answer.traced);
@@ -319,8 +325,8 @@ impl Answer {
     /// edges, and their parents as what it reads, ordered as edges' parents are, each once, a
     /// clause that reads none left out.
     fn ended(mut self, mut gaps: Vec<Gap>) -> Answer {
-        gaps.sort();
-        gaps.dedup();
+        gaps.sort_by_cached_key(Gap::key);
+        gaps.dedup_by_key(|gap| gap.key());
         self.gaps = gaps;
         self.clauses.sort_by_key(|listed| listed.clause);
         let ends: HashSet<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
