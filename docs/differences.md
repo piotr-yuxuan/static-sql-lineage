@@ -232,15 +232,6 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   hold its own `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH`, `TOP` or `WITH` is refused
   `unparsed`, where the Write entry reads it: polyglot-sql takes the parenthesized first
   branch after a view's `AS` for its whole query. Class: a defect of the code.
-- A walk from `<write id>/<step>.<column>` where two steps of the write share that name
-  takes the first of them alone: over
-  `select d.id + e.id as id from (with a as (select id from s) select id from a) d, (with a as (select id from u) select id from a) e`,
-  `trace` of its `a.id` gives `s.id -> t.id` and not `u.id -> t.id`. `docs/protocol.md`
-  reads that address as the column of a CTE or a derived table of the write that has a
-  name, one column, while the Write entry's step part knows a step by its kind, its name
-  and its place: the address names a step by a name that two steps may share, and says
-  not which of them it means. Whether such a start takes both steps, is refused, or names
-  a step by its place is the owner's to rule. Class: a defect of the definition.
 - A `Gathered`, which `outline`, `trace` and `uses` build, holds the answers of the writes
   that the command needs, and its `Lineage` their edges, where the lineage is the edges of
   all the answers; every edge of the lineage that the command reads, or that its walk can reach,
