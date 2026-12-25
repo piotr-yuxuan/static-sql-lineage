@@ -12,7 +12,7 @@ BASE ?= main
 PYTHON := scripts/commands.py scripts/release.py scripts/bench.py tests/tools tests/bin/fake-gh
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: check fmt clippy licence python workflows four-loops test-python test kernel-unchanged size bench bench-corpora
+.PHONY: check fmt clippy licence python workflows four-loops test-python test size bench bench-corpora
 
 check: fmt clippy licence python workflows four-loops test-python test
 
@@ -53,15 +53,6 @@ test-python:
 
 test:
 	@cargo test --locked -j $(CARGO_JOBS) -- --test-threads=$(TEST_THREADS)
-
-# docs/concepts.md changed only by fillings of homes and operations since the
-# branch left BASE, as a plan built while the owner is away may change it.
-kernel-unchanged:
-	@mkdir -p target
-	@base=$$(git merge-base $(BASE) HEAD) && git show "$$base":docs/concepts.md > target/concepts-at-base.md
-	@git show HEAD:docs/concepts.md > target/concepts-at-head.md
-	@SQL_LINEAGE_CONCEPTS_BASE=target/concepts-at-base.md SQL_LINEAGE_CONCEPTS_HEAD=target/concepts-at-head.md \
-		cargo test --locked -j $(CARGO_JOBS) --test concepts -- --test-threads=$(TEST_THREADS) --ignored --exact kernel_unchanged
 
 # tokei's count of code, as formatted, which AGENTS.md's budgets read: the Rust
 # of src/ without src/engine/workaround.rs, of src/engine/workaround.rs (R26) and of tests/, and

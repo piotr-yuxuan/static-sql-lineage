@@ -196,6 +196,12 @@ Ruled by the owner on 2026-12-24:
   Over two relations or more nobody can tell which, and only the gaps say so. An `INSERT`
   maps its columns by their places, not by their names, so its `*` tells none.
 
+Ruled by the owner on 2026-12-25:
+
+- R33. A plan says which concepts it extends. One that needs another meaning proposes the
+  text of the entry, stops, and waits for the owner. This supersedes what R6 asks a plan to
+  declare; the concept check stays.
+
 ## Widening, in order
 
 Each step reuses what the steps before it built, so that the cheapest concepts come
