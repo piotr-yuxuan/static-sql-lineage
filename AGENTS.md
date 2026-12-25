@@ -180,8 +180,9 @@ src/shared/          names, ends, texts and lists, which decide nothing that a c
 src/command.rs       the command line; format.rs beside it, the formats and the drawings;
                      walk.rs, how a walk prints
 src/request.rs       protocol 1: a request read and answered; describe.rs beside it, --describe
-src/engine/          polyglot-sql: every call of it, the words of a text of SQL, and the
-                     columns that a query names through the engine's scopes
+src/engine/          polyglot-sql: every text that it is given to read, whose trees the other
+                     folders read too; the words of a text of SQL, and the columns that a query
+                     names through the engine's scopes
 src/engine/workaround.rs
                      every workaround of polyglot-sql's faults (R26), a function each,
                      naming its faults, their issues if any and their rows of
