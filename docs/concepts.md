@@ -607,6 +607,7 @@ have. A reject scenario names an answer that must not be given.
 The derived term *migration order*:
 
 - operations:
+  - `graph_and_catalog`: the graph of scripts, and the catalog that their declarations give.
   - `Graph::dependencies`: the writes on which each write depends.
   - `Graph::readers`: the writes that read what each write fills, itself among them where it reads its target.
   - `Graph::order`: the migration order by those dependencies, each cycle's writes together.
@@ -736,7 +737,8 @@ why. Only the owner adds a line, through a plan.
   reading of `src/`, and a command's reading of scripts with its rule for links.
 - `Gap`'s column and `Way::hides`'s reading of it: the gap keeps the spelling, by
   which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
-- The two `Catalog::get(...).map(...)` of `src/write.rs` and `src/answer/mod.rs`: one call
+- The two `Catalog::get(...).map(...)` of `src/write.rs` and
+  `src/syncs/write_is_answered.rs`: one call
   each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
   field they test.

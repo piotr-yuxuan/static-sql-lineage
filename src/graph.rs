@@ -8,7 +8,6 @@ use std::collections::{BinaryHeap, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::catalog::Catalog;
 use crate::format::{Drawing, Marks, Printed};
 use crate::script::{Finding, Script, Scripted, Skipped};
 use crate::shared::name::RelationName;
@@ -27,30 +26,14 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// The graph of `scripts`, their writes in migration order, as [`Graph::order`] gives it, and
-    /// the catalog that their declarations give, each declared in reading order by
-    /// [`Catalog::declare`], its finding among its script's at its place: a relation declared
-    /// again, or one refused by the catalog's rule; and the targets of replace writes that do not
-    /// parse recorded by [`Catalog::untold`]. A cycle is reported with its writes and their
-    /// targets; so is a relation with more than one replace write, with those writes.
-    pub fn of(scripts: Vec<Script>) -> (Graph, Catalog) {
-        let (mut writes, mut findings, mut skipped, mut catalog) =
-            (Vec::new(), Vec::new(), Skipped::default(), Catalog::default());
+    /// The graph of `scripts`: their writes in migration order, as [`Graph::order`] gives it, and
+    /// their findings. A cycle is reported with its writes and their targets; so is a relation with
+    /// more than one replace write, with those writes.
+    pub fn of(scripts: Vec<Script>) -> Graph {
+        let (mut writes, mut findings, mut skipped) = (Vec::new(), Vec::new(), Skipped::default());
         for script in scripts {
-            let (start, mut found) = (findings.len(), 0);
-            findings.extend(script.findings);
-            for (place, relation, columns, before) in script.declarations {
-                let finding = match catalog.declare(&relation, columns) {
-                    Ok(again) => again.then_some(Finding::DeclaredTwice { place, relation }),
-                    Err(detail) => Some(Finding::Refused { place, detail }),
-                };
-                if let Some(finding) = finding {
-                    findings.insert(start + before + found, finding);
-                    found += 1;
-                }
-            }
-            catalog.untold(script.untold);
             writes.extend(script.writes);
+            findings.extend(script.findings);
             skipped.add(script.skipped);
         }
         writes.iter_mut().enumerate().for_each(|(rank, scripted): (_, &mut Scripted)| scripted.write.rank = rank);
@@ -61,7 +44,7 @@ impl Graph {
         let mut slots: Vec<Option<Scripted>> = writes.into_iter().map(Some).collect();
         let order = sequence.into_iter().flatten();
         let writes = order.map(|at| slots[at].take().expect("each write in one component")).collect();
-        (Graph { writes, findings, skipped }, catalog)
+        Graph { writes, findings, skipped }
     }
 
     /// The cycles of `sequence`, the migration order of `writes`, as [`Graph::order`] gives it,

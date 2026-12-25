@@ -267,7 +267,7 @@ impl<'g> FileText<'g> {
 }
 
 /// A file read as a script: its writes, in reading order, its findings, but for those of
-/// the catalog's rule, which [`Graph::of`](crate::graph::Graph::of) adds at their place,
+/// the catalog's rule, which are added at their place,
 /// and its statements skipped; its declarations whose names read, in order,
 /// each with its place, its relation, its columns and the number of findings before it; the
 /// targets of its replace writes that do not parse, where their names read; its path, its

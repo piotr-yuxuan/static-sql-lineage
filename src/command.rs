@@ -23,6 +23,7 @@ use crate::script::{Finding, Position, Script, Scripted};
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
+use crate::syncs::script_is_read::graph_and_catalog;
 use crate::syncs::write_is_answered::Answered;
 use crate::write::{Clause, Location, Mode, Write};
 
@@ -217,7 +218,7 @@ impl Command {
         let (argument, _) = self.verb.parts();
         let scripts = self.scripts()?;
         tracing::Span::current().record("files", scripts.len());
-        let (graph, catalog) = Graph::of(scripts);
+        let (graph, catalog) = graph_and_catalog(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
             Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
