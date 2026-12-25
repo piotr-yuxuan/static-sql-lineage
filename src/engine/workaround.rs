@@ -851,20 +851,14 @@ pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item
 /// `subquery_place`, `branch_place`). It is the first of the two in the text that holds the name, as
 /// [`Words::start`] says where it begins, else in the one that holds that text, and so on: a `FROM`
 /// alone opens a query where the text begins with it, with a `WITH`, or with the `INSERT` or the
-/// `CREATE` that the query is for, but for `TRIM (FROM ...)`, which holds none, and for the end of
-/// [`COMPARED`], as in Databricks's `INSERT INTO ... REPLACE WHERE`, unless the text begins with it, as
-/// the branch after a `UNION DISTINCT` may.
+/// `CREATE` that the query is for, but for `TRIM (FROM ...)`, which holds none.
 pub fn unplaced_queries(words: &Words, offset: usize) -> Option<usize> {
     let mut end = words.at(offset);
     loop {
         let start = words.start(end);
         let begins = ["FROM", "WITH", "ALL", "DISTINCT", "BY", "INSERT", "CREATE"].contains(&words.word(start));
         let begins = begins && !words.follow(start.saturating_sub(2), &["TRIM", "("]);
-        let opens = |at: &usize| {
-            let compared = *at > start + 1 && words.follow(at - 1, &COMPARED);
-            words.depth(*at) == words.depth(start) && ["SELECT", "FROM"].contains(&words.word(*at)) && !compared
-        };
-        match (start..end).find(opens) {
+        match words.among(start..end, &["SELECT", "FROM"]) {
             Some(first) if begins || words.word(first) == "SELECT" => return Some(words.tokens[first].span.start),
             _ if start == 0 => return None,
             _ => end = start - 1,

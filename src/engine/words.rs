@@ -92,9 +92,12 @@ impl Words {
     }
 
     /// The first of the tokens at `text`, at the depth of the first of them, whose word is one of
-    /// `words`.
+    /// `words`: no `FROM` of a comparison, [`COMPARED`], as `INSERT INTO ... REPLACE WHERE` may have
+    /// before its query, but that of a branch after `UNION DISTINCT`, where `text` begins so.
     pub fn among(&self, text: Range<usize>, words: &[&str]) -> Option<usize> {
-        text.clone().find(|&at| self.depths[at] == self.depths[text.start] && words.contains(&self.word(at)))
+        let compared = |at: usize| at > text.start + 1 && self.follow(at - 1, &COMPARED);
+        let found = |at: usize| self.depths[at] == self.depths[text.start] && words.contains(&self.word(at));
+        text.clone().find(|&at| found(at) && !compared(at))
     }
 
     /// The kinds of the tokens outside parentheses.
