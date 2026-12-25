@@ -81,11 +81,11 @@ impl<'l> Way<'l> {
     /// The way of a walk from `origin` that meets `columns`, `upstream` or not. The children of
     /// the edges that a step gives are met with its write, without their relation, that write's
     /// target, being on the way upstream.
-    pub fn of<K>(columns: Vec<&'l End>, origin: Option<&'l Origin<K>>, upstream: bool) -> Way<'l> {
+    pub fn of<K>(columns: Vec<&'l End>, origin: &'l Origin<K>, upstream: bool) -> Way<'l> {
         let relations = columns.iter().map(|column| &column.relation).collect();
         let (step, first) = match origin {
-            Some(Origin::Step(write, first)) => (Some(*write), first.as_slice()),
-            _ => (None, [].as_slice()),
+            Origin::Step(write, first) => (Some(*write), first.as_slice()),
+            Origin::Column(_) => (None, [].as_slice()),
         };
         let columns = columns.into_iter().chain(first.iter().map(|edge| edge.child));
         Way { columns: columns.map(|end| (&end.relation, &end.column)).collect(), relations, step, upstream }
@@ -155,7 +155,7 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
             }
         };
         let (mut walk, columns) = self.search(start, upstream);
-        let way = Way::of(columns, Some(origin), upstream);
+        let way = Way::of(columns, origin, upstream);
         walk.edges.splice(0..0, first.iter().map(|edge| (edge, 1)));
         let writes = self.writes.iter().enumerate();
         let met: Vec<_> = writes.map(|(at, write)| way.meets(at, write).then_some(write.target)).collect();
