@@ -937,6 +937,13 @@ cases! {
         let references = named(found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference));
         assert!(references.contains(&"s.u.z".to_string()), "{references:?}");
     };
+    // A window that names another takes its PARTITION BY and its ORDER BY (PostgreSQL's *SELECT*,
+    // *WINDOW Clause*): a sum over `w` is computed over `v`'s partitions too. Not filed.
+    #[ignore = "nowhere yet: no edge from the columns of the window named (docs/differences.md)"]
+    window_that_names_another: {
+        let sql = "select sum(k) over w as n from s.t window v as (partition by a), w as (v)";
+        assert_eq!(upstream(&analysis(PostgreSQL, TU, sql), 0), ["s.t.a", "s.t.k"]);
+    };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.

@@ -405,6 +405,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   `order_of_a_parenthesized_query` of `tests/engine.rs`). A subquery in that limit, as in
   `(select a from s) limit (select max(b) from u)`, is no step, and gives nothing. Class: a
   defect of the code.
+- A function over a window that names another, as `sum(b) over w ... window v as (partition by a),
+  w as (v)`, gives no edge from the columns of the window named, here `a`, where the Answer entry
+  gives a `derive` edge from each column that a value is computed from: polyglot-sql's analysis
+  reads the first window alone (row `window_that_names_another` of `tests/engine.rs`). Class: a
+  defect of the code.
 - An `ORDER BY` without a limit in a step whose rows another query numbers or takes in that order
   by another function than `ROW_NUMBER`, as `ntile(4) over ()`, `first_value(a) over ()` or
   `array_agg(a)`, gives nothing, where the Answer entry gives a gap for a clause whose reach the
