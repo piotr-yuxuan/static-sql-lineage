@@ -302,7 +302,7 @@ cases! {
     // `IS DISTINCT FROM` write too, where no query opens; and Databricks's `EXCEPT` after a `*` opens
     // no branch.
     a_step_stands_at_the_word_that_opens_it: {
-        let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"]), ("u", &["k", "z"])];
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"]), ("u", &["k", "z"]), ("t", &["k"])];
         for (dialect, marked) in [
             ("duckdb", "select k from s where k = (^from u select max(z))"),
             ("duckdb", "^from s select k union all ^from u select k"),
@@ -314,6 +314,9 @@ cases! {
             ("duckdb", "select k from (with ^c as (select k from s) ^from c select k) d"),
             ("duckdb", "with ^c as (from s select k) ^from c select k union all ^from u select k"),
             ("duckdb", "select k from s semi join (^from u select k) e using (k)"),
+            ("duckdb", "insert into t ^from s select k union ^from u select k"),
+            ("duckdb", "insert into t (k) ^from (^from s select k) d select k union ^select k from u"),
+            ("duckdb", "create view t as ^from s select k union ^from u select k"),
             ("duckdb", "select k from (^from s select trim(from k) as k) d"),
             ("duckdb", "select k from (^select trim(from k) as k from s) d"),
             ("duckdb", "select k from (^select extract(year from k) as k from s) d"),

@@ -848,13 +848,13 @@ pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item
 /// begin, where polyglot-sql's scope of such a step has no place (rows `step_place`,
 /// `subquery_place`, `branch_place`). It is the first of the two in the text that holds the name, as
 /// [`Words::start`] says where it begins, else in the one that holds that text, and so on: a `FROM`
-/// alone opens a query where the text begins with it or with a `WITH`, but for `TRIM (FROM ...)`,
-/// which holds none.
+/// alone opens a query where the text begins with it, with a `WITH`, or with the `INSERT` or the
+/// `CREATE` that the query is for, but for `TRIM (FROM ...)`, which holds none.
 pub fn unplaced_queries(words: &Words, offset: usize) -> Option<usize> {
     let mut end = words.at(offset);
     loop {
         let start = words.start(end);
-        let begins = ["FROM", "WITH", "ALL", "DISTINCT", "BY"].contains(&words.word(start));
+        let begins = ["FROM", "WITH", "ALL", "DISTINCT", "BY", "INSERT", "CREATE"].contains(&words.word(start));
         let begins = begins && !words.follow(start.saturating_sub(2), &["TRIM", "("]);
         match words.among(start..end, &["SELECT", "FROM"]) {
             Some(first) if begins || words.word(first) == "SELECT" => return Some(words.tokens[first].span.start),
