@@ -290,18 +290,20 @@ cases! {
         traces_in("postgresql", catalog, "select k from s where x = array(select z from u where k > 0)",
             &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k rows", "u.z -> t.k rows"]);
     };
-    // `array` may name a table too, whose `INSERT` has its query in parentheses.
-    a_query_after_a_table_named_array_is_the_one_inserted: for (dialect, insert) in [
+    // `array` may name a table too, which a query in parentheses writes.
+    a_query_after_a_table_named_array_is_the_one_written: for (dialect, write) in [
         ("snowflake", "insert into array"),
         ("snowflake", "insert overwrite into array"),
         ("databricks", "insert overwrite table array"),
         ("tsql", "insert array"),
         ("tsql", "insert into dbo.array"),
+        ("snowflake", "create table array"),
+        ("duckdb", "create table if not exists array"),
     ] {
-        let target = insert.rsplit(' ').next().expect("a table");
+        let target = write.rsplit(' ').next().expect("a table");
         let catalog: &[(&str, &[&str])] = &[(target, &["k"]), ("u", &["k"])];
-        let writes = request_in(dialect, catalog, &[(target, &format!("{insert} (select k from u)"))]);
-        assert_eq!(outlines(&writes), [[format!("u.k -> {target}.k copy")]], "{dialect}: {insert}");
+        let writes = request_in(dialect, catalog, &[(target, &format!("{write} (select k from u)"))]);
+        assert_eq!(outlines(&writes), [[format!("u.k -> {target}.k copy")]], "{dialect}: {write}");
     };
     // A step stands at the word that opens it (`docs/protocol.md`, `steps`), here after each `^`, in
     // the order of the places: DuckDB's may be its `FROM`, which `TRIM`, `EXTRACT`, `SUBSTRING` and
