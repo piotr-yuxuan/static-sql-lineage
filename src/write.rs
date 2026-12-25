@@ -308,7 +308,7 @@ impl Write {
         let dots = name.iter().skip(1).step_by(2).take_while(|token| token.token_type == TokenType::Dot).count();
         let (first, last) = (name.first()?, name.get(2 * dots)?);
         let name: String = sql.chars[first.span.start..last.span.end].iter().collect();
-        RelationName::read(&name, sql.dialect, sql.defaults).ok()
+        sql.dialect.relation_spelled(&name, sql.defaults).ok()
     }
 
     /// The text of a piece of the statement `sql`, whose tree [`Write::read`] gives: the

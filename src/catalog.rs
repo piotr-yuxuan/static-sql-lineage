@@ -59,9 +59,9 @@ impl Catalog {
     pub fn declared(declared: &[Declared], dialect: Dialect, defaults: &[Name]) -> Result<Catalog, String> {
         let mut catalog = Catalog::default();
         for entry in declared {
-            let relation = RelationName::read(&entry.relation, dialect, defaults)?;
+            let relation = dialect.relation_spelled(&entry.relation, defaults)?;
             let columns =
-                (entry.columns.iter()).map(|column| Name::read(column, dialect)).collect::<Result<Vec<_>, _>>()?;
+                (entry.columns.iter()).map(|column| dialect.name_spelled(column)).collect::<Result<Vec<_>, _>>()?;
             if catalog.declare(&relation, columns)? {
                 return Err(format!("the catalog declares {relation} twice"));
             }

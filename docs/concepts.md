@@ -64,27 +64,23 @@ have. A reject scenario names an answer that must not be given.
   rules.
 - avoid: object, dataset, node, model, source; view, for relations in general; field
   and attribute, for a column.
-- home: `Name`, `RelationName`, `Defaults`.
+- home: `Name`, `RelationName`.
 - operations:
-  - `Name::read`: reads one identifier, alone, as SQL text under the dialect.
-  - `Name::of`: the name of an identifier parsed from a write's SQL, as it spells it.
-  - `Name::of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it.
+  - `Name::of`: a name of its spelling, its text unquoted, and its form normalized by the dialect.
   - `Name::reported_as`: whether the engine's text for a name is this one's.
   - `Name::apart_by_case`: whether two names differ under the dialect although the engine, folding case, takes them for one.
   - `Name::ilike`: whether this name matches a `*`'s `ILIKE` pattern, as the engine matches it.
-  - `RelationName::read`: reads a bare name of one to three parts, completed by the defaults.
-  - `RelationName::of`: the name of a table reference parsed from a write's SQL.
+  - `RelationName::of`: a relation's name of its parts, as written, and those that complete them.
+  - `RelationName::parts`: the parts of a relation's name, completed.
   - `RelationName::reported_as`: whether the engine's text for a relation is this one's.
   - `RelationName::apart_by_case`: whether two relations differ under the dialect although the engine, folding case, takes them for one.
   - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
-  - `Defaults::read`: reads the request's defaults into the names that complete a name.
-  - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Sql::name`: the name of an identifier parsed from a text, under the dialect that the text is read under.
   - `Sql::relation`: the relation that a table reference parsed from a text names, under its dialect and its defaults.
   - `Sql::one_name`: whether two identifiers parsed from a text are one name.
   - `Sql::names_cte`: whether a table reference names a CTE, a step, rather than a relation.
   - `of_one_part`: whether a table reference is a name of one part, as a CTE's is.
-  - `RelationName::reported`: the text by which the engine reports a table reference.
+  - `reported`: the text by which the engine reports a table reference.
   - `listing`: names, or ends of names, as text separated by `, `.
   - `one_line`: a text, such as polyglot-sql's message in a refusal or a finding, on one line.
 - accept `relation.cte-is-a-step`: query
@@ -532,11 +528,18 @@ have. A reject scenario names an answer that must not be given.
 - not: the engine that parses it, polyglot-sql, which can be replaced behind the
   protocol. Not the warehouse product.
 - avoid: flavour, engine, adapter, database.
-- home: `Dialect`, `Rules`.
+- home: `Dialect`, `Rules`, `Defaults`.
 - operations:
   - `Dialect::built`: the dialects that the build includes.
   - `Dialect::name`: the dialect's name, as `--describe` spells it.
   - `Dialect::named`: a dialect of the build by its name.
+  - `Dialect::name_spelled`: reads one identifier, alone, as SQL text under the dialect.
+  - `Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells it.
+  - `Dialect::name_of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it.
+  - `Dialect::relation_spelled`: reads a bare name of one to three parts, completed by the defaults.
+  - `Dialect::relation_of`: the name of a table reference parsed from a write's SQL.
+  - `Defaults::read`: reads the request's defaults into the names that complete a name.
+  - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Dialect::polyglot`: the dialect as polyglot-sql names it.
   - `Dialect::tokens`: polyglot-sql's tokens of a text under the dialect.
   - `Dialect::scope`: polyglot-sql's root scope of a query, built under the dialect.

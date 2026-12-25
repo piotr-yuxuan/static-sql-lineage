@@ -85,7 +85,7 @@ impl<'l> Way<'l> {
     /// a gap on the whole write or on a column that the walk meets.
     pub fn hides(&self, write: &Write, gap: &Gap, dialect: Dialect) -> bool {
         let met = |column: &String| {
-            let column = Name::read(column, dialect);
+            let column = dialect.name_spelled(column);
             column.is_ok_and(|column| self.columns.contains(&End { relation: write.target.clone(), column }))
         };
         !self.upstream || gap.column.as_ref().is_none_or(met)
@@ -282,11 +282,11 @@ impl<'w> Start<'w> {
         // The relation or the step is read before the column, so that it is refused first.
         if let Some((write, named)) = Start::write(argument, writes) {
             let (step, column) = Start::parts(named, dialect).ok_or_else(unnamed)?;
-            return Ok(Start::Step(write, Name::read(&step, dialect)?, Name::read(&column, dialect)?));
+            return Ok(Start::Step(write, dialect.name_spelled(&step)?, dialect.name_spelled(&column)?));
         }
         let (relation, column) = Start::parts(argument, dialect).ok_or_else(unnamed)?;
-        let relation = RelationName::read(&relation, dialect, defaults)?;
-        Ok(Start::Column(End { relation, column: Name::read(&column, dialect)? }))
+        let relation = dialect.relation_spelled(&relation, defaults)?;
+        Ok(Start::Column(End { relation, column: dialect.name_spelled(&column)? }))
     }
 
     /// The write of `writes` whose id `argument` gives before its last `/`, and what follows it.

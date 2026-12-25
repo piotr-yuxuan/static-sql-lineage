@@ -446,8 +446,7 @@ impl Script {
             Expression::Paren(_) => true,
             Expression::Table(table) => {
                 let called = Sql::of(text, dialect, &[], None).relation(table);
-                let executesql =
-                    ["sp_executesql", "dbo.sp_executesql"].map(|name| RelationName::read(name, dialect, &[]));
+                let executesql = ["sp_executesql", "dbo.sp_executesql"].map(|name| dialect.relation_spelled(name, &[]));
                 executesql.into_iter().any(|name| name.ok() == called)
             }
             _ => false,

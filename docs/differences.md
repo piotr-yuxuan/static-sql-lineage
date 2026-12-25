@@ -327,19 +327,19 @@ as a defect of the code, a defect of the definition, an aspiration or an intende
   not open it, where the Write entry gives each step its own place: the tool looks for the
   `VALUES` back from the alias, and without one for a `SELECT` back from the first name
   that the rows read (row `values_step_place`). Class: a defect of the code.
-- The item of `Name::of_pivot_value` among the Relation entry's operations says that it
-  names a pivot's column as Snowflake does, where it also names a T-SQL pivot's column by
-  its identifier, as SQL Server does. Proposed for the owner: "`Name::of_pivot_value`: the
+- The item of `Dialect::name_of_pivot_value` among the Dialect entry's operations says that it
+  names a pivot's column as Snowflake does, where it also names a T-SQL pivot's column by its
+  identifier, as SQL Server does. Proposed for the owner: "`Dialect::name_of_pivot_value`: the
   name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
   by its identifier in T-SQL." Class: a defect of the definition.
 - In T-SQL, the column that a string names in a select list, before `=` as `'Total' = a`
   or after its expression as `a as 'Total'` or `a 'Total'`, is spelled as the dialect quotes
   an identifier, `[Total]`, a `]` in the string doubled, where the Relation entry names a
-  column that a write defines as its query writes it, its item `Name::of` names an
-  identifier as the write's SQL spells it, and `docs/protocol.md` spells an edge's column
+  column that a write defines as its query writes it, the Dialect entry's item
+  `Dialect::name_of` names an identifier as the write's SQL spells it, and `docs/protocol.md` spells an edge's column
   as the write that made it known spells it: a string is no name, and SQL Server names the
   column by the string's text. Elsewhere a string keeps its spelling. Proposed for the
-  owner: "`Name::of`: the name of an identifier parsed from a write's SQL, as it spells
+  owner: "`Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells
   it, or, in T-SQL, of a string read as a name, as the dialect quotes an identifier."
   Class: an intended gap.
 - The item of `Answer::fmt` among the Answer entry's operations lists a line for each path

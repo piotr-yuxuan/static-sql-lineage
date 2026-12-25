@@ -9,10 +9,10 @@ use serde_json::Value;
 
 use crate::answer::{Answer, Refusal, RefusalReason};
 use crate::catalog::{Catalog, Declared};
-use crate::dialect::Dialect;
+use crate::dialect::{Defaults, Dialect};
 use crate::engine::sql::Sql;
 use crate::engine::words::Words;
-use crate::relation::{Defaults, Name, RelationName};
+use crate::relation::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
 use crate::write::{Mode, Write};
@@ -126,7 +126,7 @@ impl Request {
         let defaults = self.defaults.read(dialect)?;
         let catalog = Catalog::declared(&self.catalog, dialect, &defaults)?;
         let targets: Vec<RelationName> = (self.writes.iter())
-            .map(|write| RelationName::read(&write.target, dialect, &defaults))
+            .map(|write| dialect.relation_spelled(&write.target, &defaults))
             .collect::<Result<_, _>>()?;
         if let Some(id) = repeated(self.writes.iter().map(|write| &write.id)) {
             return Err(format!("two writes have the id {id:?}"));

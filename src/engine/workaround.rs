@@ -21,13 +21,13 @@ use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
 use crate::engine::naming::{
-    added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, query_of, relations_of, source_columns,
-    sources,
+    added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, of_one_part, query_of, relations_of,
+    source_columns, sources,
 };
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of};
 use crate::engine::sql::Sql;
 use crate::engine::words::{Words, first_at, nesting};
-use crate::relation::{Name, RelationName, of_one_part};
+use crate::relation::{Name, RelationName};
 use crate::write::{Holder, Key, Piece, SETS, expressed, filters};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -415,7 +415,7 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
 }
 
 /// polyglot-sql's analysis takes a column's name apart by case alone from the column of a
-/// pivot's value, as [`Name::of_pivot_value`] names it, or from an unpivot's name or value
+/// pivot's value, as [`Dialect::name_of_pivot_value`] names it, or from an unpivot's name or value
 /// column, for that column, which its validation does not check (row
 /// `pivot_columns_apart_by_case`), as `"q1"` for the column `Q1` of `'Q1' as q1` in Snowflake;
 /// so too under PostgreSQL's dialect, which has no `PIVOT` or `UNPIVOT` but under which
@@ -692,7 +692,7 @@ pub fn identifier_literals<'a>(query: &'a Expression, sql: &'a Sql) -> impl Iter
         function
             .name
             .eq_ignore_ascii_case("identifier")
-            .then(|| RelationName::read(text, sql.dialect, sql.defaults).ok())?
+            .then(|| sql.dialect.relation_spelled(text, sql.defaults).ok())?
     })
 }
 

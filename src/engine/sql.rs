@@ -5,7 +5,8 @@ use polyglot_sql::expressions::{Identifier, TableRef};
 
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
-use crate::relation::{Name, RelationName, of_one_part};
+use crate::engine::naming::of_one_part;
+use crate::relation::{Name, RelationName};
 
 /// A text of SQL, a piece's or a statement's, and its characters; the dialect and the defaults
 /// that its names are read under; and the catalog that it is read against, none where nobody asks
@@ -24,14 +25,15 @@ impl<'a> Sql<'a> {
         Sql { text, chars: text.chars().collect(), dialect, defaults, catalog }
     }
 
-    /// The name of `identifier`, parsed from this text, as [`Name::of`] reads it.
+    /// The name of `identifier`, parsed from this text, as [`Dialect::name_of`] reads it.
     pub fn name(&self, identifier: &Identifier) -> Option<Name> {
-        Name::of(identifier, &self.chars, self.dialect)
+        self.dialect.name_of(identifier, &self.chars)
     }
 
-    /// The relation that `table`, parsed from this text, names, as [`RelationName::of`] reads it.
+    /// The relation that `table`, parsed from this text, names, as [`Dialect::relation_of`] reads
+    /// it.
     pub fn relation(&self, table: &TableRef) -> Option<RelationName> {
-        RelationName::of(table, &self.chars, self.dialect, self.defaults)
+        self.dialect.relation_of(table, &self.chars, self.defaults)
     }
 
     /// Whether `one` and `other`, two identifiers parsed from this text, are one name under the

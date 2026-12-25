@@ -15,11 +15,11 @@ use tracing::field::Empty;
 
 use crate::answer::Answer;
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
+use crate::dialect::{Defaults, Dialect};
 use crate::format::{Format, Printed};
 use crate::graph::Graph;
 use crate::lineage::{Lineage, Start};
-use crate::relation::{Defaults, Name, RelationName};
+use crate::relation::{Name, RelationName};
 use crate::script::{Finding, Position, Script, Scripted};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};

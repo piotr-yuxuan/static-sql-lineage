@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The names of relations and of their columns: SQL text under the dialect.
+//! The names of relations and of their columns, as a dialect reads them.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef};
-use polyglot_sql::optimizer::normalize_identifiers::normalize_identifier;
-use polyglot_sql::{generate, parse_one};
-use serde::{Deserialize, Serialize, Serializer};
-
-use crate::dialect::Dialect;
+use serde::{Serialize, Serializer};
 
 /// One identifier as SQL text under the dialect: its spelling, its text unquoted, and
 /// its form normalized by the dialect's rules, on which equality is.
@@ -21,60 +16,9 @@ pub struct Name {
 }
 
 impl Name {
-    /// The name that `text` spells, read alone as one identifier.
-    pub fn read(text: &str, dialect: Dialect) -> Result<Name, String> {
-        let parts = RelationName::read(text, dialect, &[]).map(|relation| relation.parts);
-        match parts.as_deref() {
-            Ok([name]) => Ok(name.clone()),
-            _ => Err(format!("{text:?} is not one identifier")),
-        }
-    }
-
-    /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it, but a string
-    /// read as a name in T-SQL, as `'x'` in `a as 'x'`, spelled as T-SQL quotes the string's
-    /// text, `[x]`, as SQL Server names such a column by that text; none for an identifier
-    /// that the parser made rather than read.
-    pub fn of(identifier: &Identifier, sql: &[char], dialect: Dialect) -> Option<Name> {
-        let span = identifier.span?;
-        let spelling: String = sql.get(span.start..span.end)?.iter().collect();
-        if dialect == Dialect::Tsql && spelling.starts_with('\'') {
-            let named = Expression::Identifier(Identifier::quoted(identifier.name.clone()));
-            return Name::read(&generate(&named, dialect.polyglot()).ok()?, dialect).ok();
-        }
-        Some(Name {
-            spelling,
-            text: identifier.name.clone(),
-            normalized: normalize_identifier(identifier.clone(), dialect.strategy()).name,
-        })
-    }
-
-    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
-    /// column, `aggregate` its aggregate, as Snowflake names it: the value's alias, else a
-    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`; and in T-SQL as SQL Server
-    /// names it, by its identifier, as `[2020]`. None for an aggregate with an alias, which
-    /// Snowflake adds to each value's text inside its quotes in a case that it does not state,
-    /// for a string holding a single quote, whose name no document states, and for any other
-    /// value.
-    pub fn of_pivot_value(value: &Expression, aggregate: &Expression, sql: &[char], dialect: Dialect) -> Option<Name> {
-        if matches!(aggregate, Expression::Alias(_)) {
-            return None;
-        }
-        match value {
-            Expression::Column(column) if dialect == Dialect::Tsql => Name::of(&column.name, sql, dialect),
-            Expression::PivotAlias(alias) => {
-                let Expression::Column(column) = &alias.alias else { return None };
-                Name::of(&column.name, sql, dialect)
-            }
-            Expression::Literal(literal) => {
-                let Literal::String(text) = literal.as_ref() else { return None };
-                if text.contains("'") {
-                    return None;
-                }
-                let quoted = format!("\"'{}'\"", text.replace("\"", "\"\""));
-                Name::read(&quoted, dialect).ok()
-            }
-            _ => None,
-        }
+    /// The name of these parts, `normalized` by the dialect that reads it.
+    pub fn of(spelling: String, text: String, normalized: String) -> Name {
+        Name { spelling, text, normalized }
     }
 
     /// Whether the engine's text for a name, which drops quotes, is this name's: the one
@@ -166,40 +110,18 @@ pub struct RelationName {
 }
 
 impl RelationName {
-    /// The relation that `text` names, a bare name read as the table of
-    /// `SELECT * FROM <text>`, with no text outside its parts.
-    pub fn read(text: &str, dialect: Dialect, defaults: &[Name]) -> Result<RelationName, String> {
-        let sql = format!("SELECT * FROM {text}");
-        let refused = || format!("{text:?} is not a bare name");
-        let Ok(Expression::Select(select)) = parse_one(&sql, dialect.polyglot()) else { return Err(refused()) };
-        let Some(Expression::Table(table)) = select.from.as_ref().and_then(|from| from.expressions.first()) else {
-            return Err(refused());
-        };
-        let chars: Vec<char> = sql.chars().collect();
-        RelationName::of(table, &chars, dialect, defaults)
-            .filter(|relation| relation.spelling == text)
-            .ok_or_else(refused)
+    /// The relation of the parts `written`, outermost first, completed by the names before them,
+    /// `completing`, those that the dialect takes from the defaults.
+    pub fn of(completing: &[Name], written: Vec<Name>) -> RelationName {
+        let joined =
+            |part: fn(&Name) -> &String| written.iter().map(|name| part(name).as_str()).collect::<Vec<_>>().join(".");
+        let (spelling, text) = (joined(|name| &name.spelling), joined(|name| &name.text));
+        RelationName { spelling, text, parts: [completing, &written].concat() }
     }
 
-    /// The relation that `table`, parsed from `sql`, names, its missing schema then its
-    /// missing database taken from `defaults`, the names that complete a name of one
-    /// part, outermost first.
-    pub fn of(table: &TableRef, sql: &[char], dialect: Dialect, defaults: &[Name]) -> Option<RelationName> {
-        let written: Vec<Name> = [table.catalog.as_ref(), table.schema.as_ref(), Some(&table.name)]
-            .into_iter()
-            .flatten()
-            .map(|part| Name::of(part, sql, dialect))
-            .collect::<Option<_>>()?;
-        let spelling = written.iter().map(|name| name.spelling.as_str()).collect::<Vec<_>>().join(".");
-        let text = RelationName::reported(table);
-        let missing = defaults.len().saturating_sub(written.len() - 1);
-        Some(RelationName { spelling, text, parts: defaults[..missing].iter().cloned().chain(written).collect() })
-    }
-
-    /// The text by which the engine reports `table`: its parts, unquoted, joined by dots.
-    pub fn reported(table: &TableRef) -> String {
-        let parts = [&table.catalog, &table.schema].into_iter().flatten().chain([&table.name]);
-        parts.map(|part| part.name.as_str()).collect::<Vec<_>>().join(".")
+    /// Its parts, completed, outermost first.
+    pub fn parts(&self) -> &[Name] {
+        &self.parts
     }
 
     /// Whether the engine's text for a relation is this name's parts as written, by the
@@ -222,40 +144,10 @@ impl RelationName {
 
 spelled!(RelationName, parts);
 
-/// The request's default database and schema, as it gives them.
-#[derive(Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Defaults {
-    database: Option<String>,
-    schema: Option<String>,
-}
-
-impl Defaults {
-    /// The defaults that a command gives, `database` and `schema`, spelled as SQL text: a
-    /// database without a schema takes the dialect's usual schema.
-    pub fn given(database: Option<String>, schema: Option<String>, dialect: Dialect) -> Defaults {
-        let schema = schema.or_else(|| database.as_ref().map(|_| dialect.default_schema().to_string()));
-        Defaults { database, schema }
-    }
-
-    /// The names that complete a name of one part, outermost first.
-    pub fn read(&self, dialect: Dialect) -> Result<Vec<Name>, String> {
-        if self.database.is_some() && self.schema.is_none() {
-            return Err("the default database has no default schema".to_string());
-        }
-        [&self.database, &self.schema].into_iter().flatten().map(|text| Name::read(text, dialect)).collect()
-    }
-}
-
 /// Whether `one` and `other`, two names of one type, differ under the dialect although
 /// `reported_as`, the engine's rule for that type, takes `text`, `other`'s text, for `one`.
 fn apart_by_case<T: PartialEq>(one: &T, other: &T, reported_as: fn(&T, &str) -> bool, text: &str) -> bool {
     one != other && reported_as(one, text)
-}
-
-/// Whether `table` is a name of one part, as a CTE's is.
-pub fn of_one_part(table: &TableRef) -> bool {
-    table.schema.is_none() && table.catalog.is_none()
 }
 
 #[cfg(test)]
@@ -264,12 +156,13 @@ mod tests {
 
     #[test]
     fn ilike_matches_as_the_engine_does() {
-        let name = Name::read("name", Dialect::Snowflake).expect("one identifier");
+        let named = |text: &str| Name::of(text.to_string(), text.to_string(), text.to_uppercase());
+        let name = named("name");
         let patterns = [("N_ME", true), ("%a%e", true), ("n%", true), ("N_E", false), ("I%", false), ("n\\_me", false)];
         for (pattern, matches) in patterns {
             assert_eq!(name.ilike(pattern), matches, "{pattern}");
         }
         // An escaped `_` is the character itself, which `n_me` has and `name` has not.
-        assert!(Name::read("n_me", Dialect::Snowflake).expect("one identifier").ilike("n\\_me"));
+        assert!(named("n_me").ilike("n\\_me"));
     }
 }

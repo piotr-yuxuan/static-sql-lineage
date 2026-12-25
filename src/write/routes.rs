@@ -8,9 +8,8 @@ use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::catalog::Catalog;
 use crate::edge::{End, Hop, Kind, Paths};
-use crate::engine::naming::query_of;
+use crate::engine::naming::{query_of, reported};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name, same};
-use crate::relation::RelationName;
 use crate::write::{Reach, Step, expressed, filters};
 
 /// The most reads that one search of routes follows, and the most paths that one reference
@@ -247,7 +246,7 @@ impl<'r> Routes<'r> {
         let name = &column.name.name;
         let read = self.source(path, column).and_then(|source| match &source.expression {
             Expression::Table(table) if source.kind == SourceKind::Table => {
-                let end = End::of(&RelationName::reported(table), name, &self.reach.relations, self.catalog);
+                let end = End::of(&reported(table), name, &self.reach.relations, self.catalog);
                 Some(Read::Relation(end.ok().flatten()))
             }
             Expression::Subquery(subquery) => self.column(&subquery.this, name),

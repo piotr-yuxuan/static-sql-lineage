@@ -3,14 +3,16 @@
 
 use std::collections::HashMap;
 
-use polyglot_sql::expressions::{Expression, UseKind};
-use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, get_normalization_strategy};
+use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
+use polyglot_sql::optimizer::normalize_identifiers::{
+    NormalizationStrategy, get_normalization_strategy, normalize_identifier,
+};
 use polyglot_sql::scope::{Scope, build_scope_for_dialect};
-use polyglot_sql::{DialectType, Token};
-use serde::Serialize;
+use polyglot_sql::{DialectType, Token, generate, parse_one};
+use serde::{Deserialize, Serialize};
 
 use crate::engine::workaround;
-use crate::relation::Name;
+use crate::relation::{Name, RelationName};
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.
@@ -106,18 +108,93 @@ impl Dialect {
         self.rules().schema
     }
 
+    /// The name that `text` spells, read alone as one identifier.
+    pub fn name_spelled(self, text: &str) -> Result<Name, String> {
+        match self.relation_spelled(text, &[]).as_ref().map(RelationName::parts) {
+            Ok([name]) => Ok(name.clone()),
+            _ => Err(format!("{text:?} is not one identifier")),
+        }
+    }
+
+    /// The name of `identifier`, parsed from `sql`, spelled as `sql` spells it, but a string
+    /// read as a name in T-SQL, as `'x'` in `a as 'x'`, spelled as T-SQL quotes the string's
+    /// text, `[x]`, as SQL Server names such a column by that text; none for an identifier
+    /// that the parser made rather than read.
+    pub fn name_of(self, identifier: &Identifier, sql: &[char]) -> Option<Name> {
+        let span = identifier.span?;
+        let spelling: String = sql.get(span.start..span.end)?.iter().collect();
+        if self == Dialect::Tsql && spelling.starts_with('\'') {
+            let named = Expression::Identifier(Identifier::quoted(identifier.name.clone()));
+            return self.name_spelled(&generate(&named, self.polyglot()).ok()?).ok();
+        }
+        let normalized = normalize_identifier(identifier.clone(), self.strategy()).name;
+        Some(Name::of(spelling, identifier.name.clone(), normalized))
+    }
+
+    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
+    /// column, `aggregate` its aggregate, as Snowflake names it: the value's alias, else a
+    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`; and in T-SQL as SQL Server
+    /// names it, by its identifier, as `[2020]`. None for an aggregate with an alias, which
+    /// Snowflake adds to each value's text inside its quotes in a case that it does not state,
+    /// for a string holding a single quote, whose name no document states, and for any other
+    /// value.
+    pub fn name_of_pivot_value(self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name> {
+        if matches!(aggregate, Expression::Alias(_)) {
+            return None;
+        }
+        match value {
+            Expression::Column(column) if self == Dialect::Tsql => self.name_of(&column.name, sql),
+            Expression::PivotAlias(alias) => {
+                let Expression::Column(column) = &alias.alias else { return None };
+                self.name_of(&column.name, sql)
+            }
+            Expression::Literal(literal) => {
+                let Literal::String(text) = literal.as_ref() else { return None };
+                if text.contains("'") {
+                    return None;
+                }
+                self.name_spelled(&format!("\"'{}'\"", text.replace("\"", "\"\""))).ok()
+            }
+            _ => None,
+        }
+    }
+
+    /// The relation that `text` names, a bare name read as the table of
+    /// `SELECT * FROM <text>`, with no text outside its parts.
+    pub fn relation_spelled(self, text: &str, defaults: &[Name]) -> Result<RelationName, String> {
+        let sql = format!("SELECT * FROM {text}");
+        let refused = || format!("{text:?} is not a bare name");
+        let Ok(Expression::Select(select)) = parse_one(&sql, self.polyglot()) else { return Err(refused()) };
+        let Some(Expression::Table(table)) = select.from.as_ref().and_then(|from| from.expressions.first()) else {
+            return Err(refused());
+        };
+        let chars: Vec<char> = sql.chars().collect();
+        self.relation_of(table, &chars, defaults).filter(|relation| relation.to_string() == text).ok_or_else(refused)
+    }
+
+    /// The relation that `table`, parsed from `sql`, names, its missing schema then its
+    /// missing database taken from `defaults`, the names that complete a name of one
+    /// part, outermost first.
+    pub fn relation_of(self, table: &TableRef, sql: &[char], defaults: &[Name]) -> Option<RelationName> {
+        let parts = [table.catalog.as_ref(), table.schema.as_ref(), Some(&table.name)].into_iter().flatten();
+        let written: Vec<Name> = parts.map(|part| self.name_of(part, sql)).collect::<Option<_>>()?;
+        let missing = defaults.len().saturating_sub(written.len() - 1);
+        Some(RelationName::of(&defaults[..missing], written))
+    }
+
     /// The defaults, the names that complete a name of one part, outermost first, after a `USE` of
     /// `kind` that names `parts`, each spelled as SQL text, `defaults` before it: a schema alone
-    /// keeps the database; a database takes its schema, or the dialect's usual one. In Databricks, a
-    /// `USE` of no kind or of a database is one of a schema, and one of a catalog is one of a
-    /// database. None for a `USE` of anything else, such as a role, or of a name that does not read.
+    /// keeps the database; a database takes its schema, or the dialect's usual one. In Databricks,
+    /// a `USE` of no kind or of a database is one of a schema, and one of a catalog is one of a
+    /// database. None for a `USE` of anything else, such as a role, or of a name that does not
+    /// read.
     pub fn after_use(self, defaults: &[Name], kind: Option<UseKind>, parts: &[String]) -> Option<Vec<Name>> {
         let kind = match (self, kind) {
             (Dialect::Databricks, None | Some(UseKind::Database)) => Some(UseKind::Schema),
             (Dialect::Databricks, Some(UseKind::Catalog)) => Some(UseKind::Database),
             (_, kind) => kind,
         };
-        let name = |text: &str| Name::read(text, self).ok();
+        let name = |text: &str| self.name_spelled(text).ok();
         match (kind, parts) {
             (Some(UseKind::Schema), [schema]) => {
                 let database = &defaults[..defaults.len().saturating_sub(1)];
@@ -168,5 +245,30 @@ impl Dialect {
     /// PostgreSQL's or T-SQL's, whose set operators are `UNION`, `INTERSECT` and `EXCEPT` alone.
     pub fn minus(self) -> Option<&'static str> {
         matches!(self, Dialect::Snowflake | Dialect::Redshift | Dialect::Databricks).then_some("MINUS")
+    }
+}
+
+/// The request's default database and schema, as it gives them.
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Defaults {
+    database: Option<String>,
+    schema: Option<String>,
+}
+
+impl Defaults {
+    /// The defaults that a command gives, `database` and `schema`, spelled as SQL text: a
+    /// database without a schema takes the dialect's usual schema.
+    pub fn given(database: Option<String>, schema: Option<String>, dialect: Dialect) -> Defaults {
+        let schema = schema.or_else(|| database.as_ref().map(|_| dialect.default_schema().to_string()));
+        Defaults { database, schema }
+    }
+
+    /// The names that complete a name of one part, outermost first.
+    pub fn read(&self, dialect: Dialect) -> Result<Vec<Name>, String> {
+        if self.database.is_some() && self.schema.is_none() {
+            return Err("the default database has no default schema".to_string());
+        }
+        [&self.database, &self.schema].into_iter().flatten().map(|text| dialect.name_spelled(text)).collect()
     }
 }
