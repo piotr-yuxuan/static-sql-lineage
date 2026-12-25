@@ -315,7 +315,6 @@ have. A reject scenario names an answer that must not be given.
   - `Reach::end_of`: the end that a reference of the engine reads.
   - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
-  - `Edge::ends`: an edge's ends, the one that a walk comes from first.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
   - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
@@ -427,6 +426,7 @@ have. A reject scenario names an answer that must not be given.
   - `Refusal::invalid`: the refusal of a query that the engine's check finds invalid.
   - `Answer::starred`: the relation that nobody describes from which a `*` takes the output columns that an answer leaves unknown.
   - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
+  - `Answer::through`: the edges whose paths go through a column of a step.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's edges, clauses and gaps from the answers to its queries.
   - `Answered::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
@@ -596,7 +596,7 @@ have. A reject scenario names an answer that must not be given.
 | Term | Defined as | Home |
 |---|---|---|
 | base relation | a relation that no write of the request has as its target; its columns come from the catalog. Avoid: source | |
-| lineage | the edges of all the answers to one request; where several writes give one pair of columns, the first of `copy`, `derive`, `rows` (`decisions.md`, R12) | `Lineage`, `Walk`, `Followed`, `Way`, `Start` |
+| lineage | the edges of all the answers to one request; where several writes give one pair of columns, the first of `copy`, `derive`, `rows` (`decisions.md`, R12) | `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Way`, `Gathered`, `Hiding`, `Start`, `Followed` |
 | path | the columns of steps through which an edge's parent reaches its child, in order, each with the kind of that hop; an edge may have several | `Hop` |
 | graph | the relations and the writes between them: a write links its target to each relation its query reads | `Graph`, `Search` |
 | trace | a column's edges upstream, followed through earlier writes to base relations | |
@@ -621,17 +621,25 @@ The derived term *migration order*:
 The derived term *lineage*:
 
 - operations:
-  - `Lineage::knows`: whether a declaration, an edge or an answer's output names a column.
-  - `Lineage::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
-  - `Lineage::told`: a walk with what may hide an edge of it: gaps, refusals, what was not read, and the relations on its way that are replaced twice.
+  - `Lineage::join`: an edge of a write joined to the lineage, one kept for each pair of columns, of the first kind, with every write that gives it.
+  - `Lineage::hide`: what may hide an edge, kept with the walks that it bears on.
+  - `Lineage::joins`: whether a column is an end of an edge.
+  - `Lineage::walk`: the walk from a column, or from a column of a step, with what may hide an edge of it.
+  - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with all that may hide an edge.
   - `Way::of`: the columns that a walk meets, their relations, and the write of the step that it is from.
   - `Way::meets`: whether a walk meets a write.
-  - `Way::hides`: whether a gap of a write that a walk meets may hide an edge of the walk.
-  - `Walk::found`: the findings of one kind that a walk's JSON gives.
-  - `Walk::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
-  - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
+  - `Way::hidden_by`: whether a thing may hide an edge of a walk.
+  - `Joined::ends`: an edge's ends, the one that a walk comes from first.
+  - `Gathered::lineage`: the lineage of the answers to writes, with their gaps, their refusals and what the scripts leave out.
+  - `Hiding::of_findings`: what the scripts' findings may hide.
+  - `Gathered::origin`: where a walk begins, or why it does not.
+  - `Gathered::knows`: whether a declaration or an answer's output names a column.
+  - `Gathered::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
+  - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
   - `Start::write`: the write that an argument names before its last `/`.
-  - `Lineage::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
+  - `Followed::refused`: whether a walk lists a refusal, a write's or a script's.
+  - `Followed::found`: the findings of one kind that a walk's JSON gives.
+  - `Followed::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
 
 ## Context
 
@@ -708,19 +716,19 @@ Look-alike types or functions that stay apart, because they belong to different
 concepts or change for independent reasons, one line each: `<one>` and `<other>`:
 why. Only the owner adds a line, through a plan.
 
-- `Lineage::of` and `Edge::ordered`: both keep one edge per pair of ends, of the first
+- `Lineage::join` and `Edge::ordered`: both keep one edge per pair of ends, of the first
   kind, but the lineage's rule (R12) spans writes and keeps each edge's write ids, where
   a write's edges are ordered by their child's place.
 - `filters` and `workaround::filtering_kind`: both know that the second branch of an
   `INTERSECT` or `EXCEPT` decides rows, but read two structures of the engine, the scope
   path and the lineage's `set_branch`.
-- `Walk::json` and the serialization of `Gap` and `Finding`: a walk lists a gap with
+- `Followed::json` and the serialization of `Gap` and `Finding`: a walk lists a gap with
   its write and without its detail, and a refusal or a finding not read by its place and
   detail, as `docs/protocol.md` gives.
-- The `refused:` lines of `Walk::lines`, `Answered::fmt` and `Finding::fmt`: a met
+- The `refused:` lines of `Followed::lines`, `Answered::fmt` and `Finding::fmt`: a met
   write's refusal, one write's refusal with its detail, and a refused statement by its
   place; three facts, one word.
-- The `cycle:` lines of `Walk::lines` and `Finding::fmt`: columns that reach each
+- The `cycle:` lines of `Followed::lines` and `Finding::fmt`: columns that reach each
   other, and writes that depend on each other.
 - `CUTS` in `src/write/script.rs`, `WRITES` in `src/write/mod.rs`, `CLAUSES` in
   `src/write/location.rs`, and `HELD` in `src/engine/workaround.rs`: where a T-SQL window may
@@ -735,14 +743,14 @@ why. Only the owner adds a line, through a plan.
   the binary.
 - `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.
-- `Gap`'s column and `Way::hides`'s reading of it: the gap keeps the spelling, by
+- `Gap`'s column and `Way::hidden_by`'s reading of it: the gap keeps the spelling, by
   which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
 - The two `Catalog::get(...).map(...)` of `src/write/mod.rs` and
   `src/syncs/write_is_answered.rs`: one call
   each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
   field they test.
-- The edges of `Walk::json` and the serialization of `Edge`: the walk names an
+- The edges of `Followed::json` and the serialization of `Edge`: the walk names an
   edge's three fields beside its writes and depth, a line shorter than the edge
   serialized with two fields set.
 - The matches of `ctes_and_left`, `with` and `Reach::limited` on a query's kinds: polyglot-sql's
@@ -761,8 +769,8 @@ why. Only the owner adds a line, through a plan.
   `IDENTIFIER` and `TABLE` out, takes `OPENJSON` and keeps the alias; the first goes
   once polyglot-sql places `IDENTIFIER`'s parts, the second once it resolves a table
   function (R26).
-- `Lineage::whole` and `Lineage::told`: both pair each gap and refusal with its
-  write's id, by two rules of selection: `whole` takes every answer's, `told` those
+- `Lineage::whole` and `Lineage::walk`: both pair each gap and refusal with its
+  write's id, by two rules of selection: `whole` takes every answer's, `walk` those
   of the writes that a walk meets, on the columns that it follows.
 - `tests/protocol/commands.rs`'s `items` and `Format::rendered`: the tests take a
   command's items from the protocol, and cannot link the binary.

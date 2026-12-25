@@ -13,6 +13,7 @@ mod lineage;
 mod request;
 mod shared;
 mod syncs;
+mod walk;
 mod write;
 
 use std::process::ExitCode;

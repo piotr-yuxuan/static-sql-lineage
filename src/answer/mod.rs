@@ -307,6 +307,12 @@ impl Answer {
         Ok((analysis, order.ok_or_else(|| failed("the analysis names other output columns".to_string()))?))
     }
 
+    /// The edges whose paths have a hop at `column` of one of `steps`, by their indices.
+    pub fn through(&self, steps: &[usize], column: &Name) -> impl Iterator<Item = &Edge> {
+        let hopped = move |hop: &Hop| steps.contains(&hop.step) && hop.column.as_ref() == Some(column);
+        self.edges.iter().filter(move |edge| edge.paths.iter().flatten().flatten().any(hopped))
+    }
+
     /// The index of the projection of `analysis` that names each of `outputs`, a query's
     /// output columns: the one at its index, else as `workaround::reordered` finds it; for
     /// outputs that are `mapped` by position, the one at its index. None where the analysis

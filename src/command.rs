@@ -10,19 +10,20 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
-use serde_json::json;
+use serde_json::{Value, json};
 use tracing::field::Empty;
 
 use crate::catalog::Catalog;
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::known::Known;
 use crate::format::{Format, Printed};
-use crate::lineage::{Lineage, Start};
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::{listing, spelled};
+use crate::syncs::column_is_followed::{Gathered, Start};
 use crate::syncs::script_is_read::graph_and_catalog;
 use crate::syncs::write_is_answered::Answered;
+use crate::walk::Followed;
 use crate::write::{Clause, Finding, Graph, Location, Mode, Position, Script, Scripted, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
@@ -221,9 +222,11 @@ impl Command {
         match self.verb {
             Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
             Verb::Lineage { fail_on_refusal, .. } => {
-                let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
-                let (walk, refused) = lineage.whole(fail_on_refusal);
-                Ok((walk.printed(self.format), ExitCode::from(u8::from(refused))))
+                let gathered = Gathered::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
+                let lineage = gathered.lineage();
+                let whole = Followed { from: Value::Null, walk: lineage.whole(), skipped: &graph.skipped };
+                let refused = fail_on_refusal && whole.refused();
+                Ok((whole.printed(self.format), ExitCode::from(u8::from(refused))))
             }
             Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
@@ -320,15 +323,19 @@ impl Command {
         let upstream = matches!(self.verb, Verb::Trace(_));
         let relation = match &from {
             Start::Column(end) => &end.relation,
-            Start::Step(write, ..) => &write.target,
+            Start::Step { target, .. } => target,
         };
         let started = (0..graph.writes.len()).filter(|&at| {
             let write = &graph.writes[at].write;
             write.target == *relation || !upstream && write.reads.contains(relation)
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
-        let lineage = Lineage::of(graph, from_writes, catalog, &self.dialect, matches!(from, Start::Step(..)));
-        Ok((lineage.walk(&from, upstream)?.printed(self.format), ExitCode::SUCCESS))
+        let gathered = Gathered::of(graph, from_writes, catalog, &self.dialect, matches!(from, Start::Step { .. }));
+        let lineage = gathered.lineage();
+        let origin = gathered.origin(&from, &lineage)?;
+        let walk = lineage.walk(&origin, upstream);
+        let followed = Followed { from: json!(from), walk, skipped: &graph.skipped };
+        Ok((followed.printed(self.format), ExitCode::SUCCESS))
     }
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
@@ -341,9 +348,9 @@ impl Command {
         let Some(at) = graph.writes.iter().position(|scripted| scripted.write.id == argument) else {
             return Err(Command::no_write(graph, argument));
         };
-        let lineage = Lineage::of(graph, [at], catalog, &self.dialect, true);
+        let gathered = Gathered::of(graph, [at], catalog, &self.dialect, true);
         let Scripted { write, position } = &graph.writes[at];
-        let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
+        let answer = gathered.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
         let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, &self.dialect));
         let place = position.start();
         let mode = spelled(&write.mode);
