@@ -12,9 +12,10 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::format::{Drawing, Printed};
-use crate::graph::{Graph, Search};
+use crate::graph::Graph;
 use crate::relation::{Defaults, Name, RelationName};
 use crate::script::{Finding, Scripted, Skipped};
+use crate::shared::search::Search;
 use crate::shared::text::{listing, spelled, unrepeated};
 use crate::write::Write;
 
