@@ -66,7 +66,7 @@ impl<'r> Routes<'r> {
     /// The routes of the query whose reach is `reach`, against `catalog`.
     pub fn of(reach: &'r Reach, catalog: &'r Catalog) -> Routes<'r> {
         // The prepared query's text is not kept: its scopes are known by their paths alone.
-        let scopes = reach.scoped.as_ref().map_or_else(Vec::new, |root| Scoped::all(root, &[], reach.dialect));
+        let scopes = reach.scoped.as_ref().map_or_else(Vec::new, |root| Scoped::all(root, None));
         let steps = reach.steps.as_deref().unwrap_or_default();
         let step_of = scopes.iter().map(|scoped| steps.iter().position(|step| step.scope == scoped.path)).collect();
         Routes { reach, catalog, scopes, steps, step_of }

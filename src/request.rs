@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::answer::{Answer, Refusal, RefusalReason};
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
+use crate::engine::sql::Sql;
 use crate::relation::{Defaults, Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
@@ -47,7 +48,7 @@ impl Asked {
     /// its target: it does not parse, and its first words do not make it a contribute write.
     pub fn read(&self, target: &RelationName, dialect: Dialect, defaults: &[Name]) -> Result<Write, (Refusal, bool)> {
         let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
-            Write::of(self.id.clone(), (&tree, &text), Some(target), dialect, defaults.to_vec())
+            Write::of(self.id.clone(), &tree, &Sql::of(&text, dialect, defaults, None), Some(target))
         });
         read.map(|write| Write { sql: self.sql.clone(), ..write }).map_err(|refusal| {
             let mode = Write::mode_by_words(&Words::read(&self.sql, dialect));

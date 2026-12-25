@@ -80,7 +80,10 @@ have. A reject scenario names an answer that must not be given.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Defaults::after_use`: the defaults after a `USE`.
-  - `names_cte`: whether a table reference names a CTE, a step, rather than a relation.
+  - `Sql::name`: the name of an identifier parsed from a text, under the dialect that the text is read under.
+  - `Sql::relation`: the relation that a table reference parsed from a text names, under its dialect and its defaults.
+  - `Sql::one_name`: whether two identifiers parsed from a text are one name.
+  - `Sql::names_cte`: whether a table reference names a CTE, a step, rather than a relation.
   - `of_one_part`: whether a table reference is a name of one part, as a CTE's is.
   - `RelationName::reported`: the text by which the engine reports a table reference.
   - `listing`: names, or ends of names, as text separated by `, `.

@@ -14,6 +14,7 @@ use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::Kind;
+use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
@@ -174,7 +175,7 @@ impl Step {
     /// close before that name; each with its columns, as [`named`] gives them under the CTEs that
     /// its scope sees.
     pub fn of_scopes(all: &[Scoped], sql: &Sql) -> Vec<Step> {
-        let words = LazyCell::new(|| Words::read(&String::from_iter(&sql.chars), sql.dialect));
+        let words = LazyCell::new(|| Words::read(sql.text, sql.dialect));
         let starts = Place::starts(&sql.chars);
         let step = |scoped: &Scoped| {
             let (kind, scope) = (scoped.step_kind()?, scoped.scope);
@@ -201,49 +202,27 @@ impl Step {
     }
 }
 
-/// A piece's or a statement's SQL as characters, with the catalog, the dialect and the
-/// defaults that it is read against.
-pub struct Sql<'a> {
-    pub chars: Vec<char>,
-    pub catalog: &'a Catalog,
-    pub dialect: Dialect,
-    pub(crate) defaults: &'a [Name],
-}
-
-impl<'a> Sql<'a> {
-    /// The characters of `text`, read against `catalog`, `dialect` and `defaults`.
-    pub fn of(text: &str, catalog: &'a Catalog, dialect: Dialect, defaults: &'a [Name]) -> Sql<'a> {
-        Sql { chars: text.chars().collect(), catalog, dialect, defaults }
-    }
-}
-
 impl Write {
-    /// The write `id` that `tree`, a statement parsed from `sql`, is, under `defaults`, with the
-    /// relations that each of its pieces reads; its rank left to whoever gives it. Its target is
+    /// The write `id` that `tree`, a statement parsed from `sql`, is, with the relations that each of its pieces reads; its rank left to whoever gives it. Its target is
     /// the one that the statement names, which must be `given` where a request gives one, or, for a
     /// query, `given`. Refused when the statement is not a write that the tool reads, or names
     /// another target.
-    pub fn of(
-        id: String,
-        (tree, sql): (&Expression, &str),
-        given: Option<&RelationName>,
-        dialect: Dialect,
-        defaults: Vec<Name>,
-    ) -> Result<Write, Refusal> {
-        let read = Write::read(tree, sql, dialect, 0)?;
-        let found = read.target(given, &sql.chars().collect::<Vec<_>>(), dialect, &defaults)?;
+    pub fn of(id: String, tree: &Expression, sql: &Sql, given: Option<&RelationName>) -> Result<Write, Refusal> {
+        let read = Write::read(tree, sql, 0)?;
+        let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
         // Each piece's text, as answers read it: polyglot's scopes take no table from the
         // `Alias` that a `MERGE`'s tree holds for its target and its source.
         let related = read.pieces.iter().filter_map(|(tree, _)| {
-            let piece = Write::text(tree.as_ref(), sql, dialect).ok()?;
-            let (query, catalog) = (Write::query(&piece, dialect).ok()?, Catalog::default());
-            let (sql, root) = (Sql::of(&piece, &catalog, dialect, &defaults), dialect.scope(&query));
-            Some(Write::relations(&Scoped::all(&root, &sql.chars, dialect), &sql, &query))
+            let piece = Write::text(tree.as_ref(), sql).ok()?;
+            let query = Write::query(&piece, sql.dialect).ok()?;
+            let piece = Sql::of(&piece, sql.dialect, sql.defaults, None);
+            Some(Write::relations(&Scoped::all(&sql.dialect.scope(&query), Some(&piece)), &piece, &query))
         });
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();
-        Ok(Write { id, target, mode: read.mode, reads, sql: sql.to_string(), defaults, rank: 0 })
+        let (text, defaults) = (sql.text.to_string(), sql.defaults.to_vec());
+        Ok(Write { id, target, mode: read.mode, reads, sql: text, defaults, rank: 0 })
     }
 
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
@@ -269,18 +248,18 @@ impl Write {
     /// [`Write::of`] refuses it, or when it names a column that the target lacks.
     pub fn pieces(&self, catalog: &Catalog, dialect: Dialect) -> Result<(RelationName, Vec<Piece>), Refusal> {
         let (statement, text) = Write::parsed(&self.sql, dialect)?;
-        let sql: Vec<char> = text.chars().collect();
-        let known = catalog.get(&self.target).map(|(_, columns)| columns);
-        let reading = Write::read(&statement, &text, dialect, known.map_or(0, <[Name]>::len))?;
-        let found = reading.target(Some(&self.target), &sql, dialect, &self.defaults)?;
+        let sql = Sql::of(&text, dialect, &self.defaults, Some(catalog));
+        let known = sql.columns(&self.target).map(|(_, columns)| columns);
+        let reading = Write::read(&statement, &sql, known.map_or(0, <[Name]>::len))?;
+        let found = reading.target(Some(&self.target), &sql)?;
         let mut pieces = Vec::new();
         for (index, (tree, named)) in reading.pieces.into_iter().enumerate() {
-            let columns = named.of_target(known, &sql, dialect)?;
+            let columns = named.of_target(known, &sql)?;
             if reading.mode == Mode::Contribute && columns.is_none() {
                 continue;
             }
             let tree = workaround::strings_aliased(tree, &statement, dialect);
-            let text = Write::text(tree.as_ref(), &text, dialect)?;
+            let text = Write::text(tree.as_ref(), &sql)?;
             pieces.push(Piece { text, columns, own: reading.own, tree, index });
         }
         Ok((found, pieces))
@@ -289,21 +268,15 @@ impl Write {
     /// The target, the mode and the pieces of `statement`, parsed from `sql`, before their
     /// columns are mapped onto the target's, a target of `width` columns, as [`Reading`] reads
     /// each kind of statement. Refused when it is not a write that the tool reads.
-    pub fn read<'a>(
-        statement: &'a Expression,
-        sql: &str,
-        dialect: Dialect,
-        width: usize,
-    ) -> Result<Reading<'a>, Refusal> {
+    pub fn read<'a>(statement: &'a Expression, sql: &Sql, width: usize) -> Result<Reading<'a>, Refusal> {
         let read = match statement {
-            Expression::CreateView(view) => {
-                Some(Reading::of_view(&view.name, &view.columns, &view.query, sql, dialect))
+            Expression::CreateView(view) => Some(Reading::of_view(&view.name, &view.columns, &view.query, sql)),
+            Expression::AlterView(view) => {
+                Reading::altered(&view.actions).map(|query| Reading::of_view(&view.name, &view.columns, query, sql))
             }
-            Expression::AlterView(view) => Reading::altered(&view.actions)
-                .map(|query| Reading::of_view(&view.name, &view.columns, query, sql, dialect)),
-            Expression::CreateTable(create) => Reading::of_table(create, sql, dialect),
+            Expression::CreateTable(create) => Reading::of_table(create, sql),
             Expression::Insert(insert) => Reading::of_insert(insert),
-            Expression::Update(update) => Reading::of_update(update, sql, dialect),
+            Expression::Update(update) => Reading::of_update(update, sql),
             Expression::Delete(delete) => Some(Reading::of_delete(delete, width)),
             Expression::Merge(merge) => Reading::of_merge(statement, merge, width),
             query => Reading::of_query(query),
@@ -324,11 +297,11 @@ impl Write {
         row.and_then(|(.., mode)| *mode)
     }
 
-    /// The target of `text`, a statement that does not parse, whose words are `words`, where they
-    /// make it a replace write: the name, completed by `defaults`, after its first `VIEW` or
+    /// The target of `sql`, a statement that does not parse, whose words are `words`, where they
+    /// make it a replace write: the name after its first `VIEW` or
     /// `TABLE` outside parentheses, past `IF NOT EXISTS`, or after a query's `INTO`; none where no
     /// name reads there.
-    pub fn target_by_words(text: &str, words: &Words, dialect: Dialect, defaults: &[Name]) -> Option<RelationName> {
+    pub fn target_by_words(sql: &Sql, words: &Words) -> Option<RelationName> {
         (Write::mode_by_words(words) == Some(Mode::Replace)).then_some(())?;
         let opening: &[&str] = if ["SELECT", "WITH"].contains(&words.word(0)) { &["INTO"] } else { &["VIEW", "TABLE"] };
         let opened = words.outside(opening)?;
@@ -337,15 +310,15 @@ impl Write {
         // A part, then a dot and a part, as often as there are.
         let dots = name.iter().skip(1).step_by(2).take_while(|token| token.token_type == TokenType::Dot).count();
         let (first, last) = (name.first()?, name.get(2 * dots)?);
-        let name: String = text.chars().skip(first.span.start).take(last.span.end - first.span.start).collect();
-        RelationName::read(&name, dialect, defaults).ok()
+        let name: String = sql.chars[first.span.start..last.span.end].iter().collect();
+        RelationName::read(&name, sql.dialect, sql.defaults).ok()
     }
 
     /// The text of a piece of the statement `sql`, whose tree [`Write::read`] gives: the
     /// statement's own text for none, else the tree generated under the dialect; refused
     /// when it does not generate.
-    pub fn text(tree: Option<&Expression>, sql: &str, dialect: Dialect) -> Result<String, Refusal> {
-        let text = tree.map_or_else(|| Ok(sql.to_string()), |tree| generate(tree, dialect.polyglot()));
+    pub fn text(tree: Option<&Expression>, sql: &Sql) -> Result<String, Refusal> {
+        let text = tree.map_or_else(|| Ok(sql.text.to_string()), |tree| generate(tree, sql.dialect.polyglot()));
         text.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
@@ -416,7 +389,7 @@ impl Write {
     ) -> Option<Vec<Name>> {
         let query = Write::query(text, dialect).ok()?;
         let all = Catalog::alone(relation, listed.to_vec())?;
-        let names = named(&query, &[], &Sql::of(text, &all, dialect, &self.defaults)).ok()?;
+        let names = named(&query, &[], &Sql::of(text, dialect, &self.defaults, Some(&all))).ok()?;
         let once = |column: &&Name| names.iter().flatten().filter(|name| name == column).count() == 1;
         let renames = |node: &Expression| matches!(node, Expression::Star(star) if star.rename.is_some());
         (!query.dfs().any(renames)).then(|| listed.iter().filter(once).cloned().collect())

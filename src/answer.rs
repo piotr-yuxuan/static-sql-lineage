@@ -12,10 +12,11 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
+use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::{listing, one_line, spelled};
-use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Write};
+use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -291,7 +292,7 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
-        let sql = Sql::of(&piece.text, catalog, dialect, &write.defaults);
+        let sql = Sql::of(&piece.text, dialect, &write.defaults, Some(catalog));
         let reach = Reach::of(&sql, &query, tree, location.is_some());
         let answer = Answer { steps: reach.steps.clone().unwrap_or_default(), ..answer };
         let relations = &reach.relations;
@@ -354,7 +355,7 @@ impl Answer {
         schema: &ValidationSchema,
         outputs: &[Name],
     ) -> Result<(QueryAnalysis, Vec<usize>), Vec<Gap>> {
-        let known: Vec<_> = relations.iter().filter(|relation| sql.catalog.get(relation).is_some()).collect();
+        let known: Vec<_> = relations.iter().filter(|relation| sql.columns(relation).is_some()).collect();
         let misread: Vec<Gap> = workaround::ambiguous_relations(&known)
             .chain(workaround::taken_for_ctes(query, sql))
             .chain(workaround::unread_pivots(query))

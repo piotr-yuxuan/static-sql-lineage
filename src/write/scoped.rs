@@ -9,7 +9,7 @@ use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
 use super::query_of;
-use crate::dialect::Dialect;
+use crate::engine::sql::Sql;
 use crate::relation::Name;
 
 /// What a scope is to the scope that holds it. A step's kind is one of them, but a table function's,
@@ -138,18 +138,18 @@ impl<'a> Scoped<'a> {
         }
     }
 
-    /// Every scope of `root`, the engine's scopes of a query parsed from `sql`.
-    pub fn all(root: &'a Scope, sql: &[char], dialect: Dialect) -> Vec<Scoped<'a>> {
+    /// Every scope of `root`, the engine's scopes of a query parsed from `sql`; without a text, none
+    /// with the name of its CTE or derived table.
+    pub fn all(root: &'a Scope, sql: Option<&Sql>) -> Vec<Scoped<'a>> {
         let (mut pending, mut found) =
             (vec![Scoped { path: ScopePath::default(), scope: root, owner: None }], Vec::new());
         while let Some(scoped) = pending.pop() {
             for (kind, _) in ScopeKind::WORDS {
                 pending.extend(kind.held(scoped.scope).iter().enumerate().map(|(at, scope)| {
+                    let name = |identifier: &Identifier| sql?.name(identifier);
                     let owner = match (kind, &scope.expression) {
-                        (ScopeKind::Cte, Expression::Cte(cte)) => Name::of(&cte.alias, sql, dialect),
-                        (ScopeKind::DerivedTable, _) => {
-                            alias_of(scoped.scope, at).and_then(|alias| Name::of(alias, sql, dialect))
-                        }
+                        (ScopeKind::Cte, Expression::Cte(cte)) => name(&cte.alias),
+                        (ScopeKind::DerivedTable, _) => alias_of(scoped.scope, at).and_then(name),
                         (ScopeKind::Branch, _) => scoped.owner.clone(),
                         _ => None,
                     };

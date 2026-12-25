@@ -9,7 +9,7 @@ use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
 use super::{Mode, known_by};
 use crate::answer::{Refusal, RefusalReason};
-use crate::dialect::Dialect;
+use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::repeated;
@@ -28,18 +28,13 @@ impl Columns {
     /// spells them, or as `sql` does when the target is unknown or lacks one; or, for no
     /// identifier, every column of the target, unknown with it. Refused when one does not read as a
     /// name, or is named twice.
-    pub fn of_target(
-        self,
-        known: Option<&[Name]>,
-        sql: &[char],
-        dialect: Dialect,
-    ) -> Result<Option<Vec<Name>>, Refusal> {
+    pub fn of_target(self, known: Option<&[Name]>, sql: &Sql) -> Result<Option<Vec<Name>>, Refusal> {
         let identifiers = match self {
             Columns::Named(columns) => return columns,
             Columns::Listed(identifiers) => identifiers,
         };
         let unread = || Refusal::of(RefusalReason::Invalid, "a column of its list does not read as a name");
-        let named: Option<Vec<Name>> = identifiers.iter().map(|named| Name::of(named, sql, dialect)).collect();
+        let named: Option<Vec<Name>> = identifiers.iter().map(|named| sql.name(named)).collect();
         let named = named.ok_or_else(unread)?;
         if let Some(name) = repeated(&named) {
             return Err(Refusal::of(RefusalReason::Invalid, format!("the statement names {name} twice")));
@@ -63,21 +58,12 @@ pub struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    /// The target as the statement, whose characters are `sql`, names it, completed by
-    /// `defaults`, or, for a query, `given`, a request's; refused when there is neither, or when
+    /// The target as the statement, parsed from `sql`, names it, or, for a query, `given`, a request's; refused when there is neither, or when
     /// the statement names another relation than `given`.
-    pub fn target(
-        &self,
-        given: Option<&RelationName>,
-        sql: &[char],
-        dialect: Dialect,
-        defaults: &[Name],
-    ) -> Result<RelationName, Refusal> {
+    pub fn target(&self, given: Option<&RelationName>, sql: &Sql) -> Result<RelationName, Refusal> {
         let found = match self.table {
             None => given.cloned(),
-            Some(table) => {
-                RelationName::of(table, sql, dialect, defaults).filter(|found| given.is_none_or(|given| given == found))
-            }
+            Some(table) => sql.relation(table).filter(|found| given.is_none_or(|given| given == found)),
         };
         let other = || given.map_or("a relation that reads".to_string(), ToString::to_string);
         let detail = || format!("the statement does not write {}", other());
@@ -93,23 +79,16 @@ impl<'a> Reading<'a> {
 
     /// The reading of a `CREATE VIEW` or an `ALTER VIEW` of the table `name`, parsed from `sql`: one
     /// piece, its `query`, onto its list, `columns`, if any.
-    pub fn of_view(
-        name: &'a TableRef,
-        columns: &[ViewColumn],
-        query: &Expression,
-        sql: &str,
-        dialect: Dialect,
-    ) -> Reading<'a> {
-        let columns = Columns::Named(workaround::view_columns(columns, name, sql, dialect));
+    pub fn of_view(name: &'a TableRef, columns: &[ViewColumn], query: &Expression, sql: &Sql) -> Reading<'a> {
+        let columns = Columns::Named(workaround::view_columns(columns, name, sql));
         Reading { table: Some(name), mode: Mode::Replace, own: false, pieces: vec![(Some(query.clone()), columns)] }
     }
 
     /// The reading of `create`, a `CREATE TABLE ... AS` parsed from `sql`: one piece, its query, onto
     /// its column list, if any; none for a `CREATE TABLE` without a query.
-    pub fn of_table(create: &'a CreateTable, sql: &str, dialect: Dialect) -> Option<Reading<'a>> {
-        let chars: Vec<char> = sql.chars().collect();
+    pub fn of_table(create: &'a CreateTable, sql: &Sql) -> Option<Reading<'a>> {
         let query = with(create.as_select.clone()?, create.with_cte.clone());
-        let columns = create.columns.iter().map(|column| Name::of(&column.name, &chars, dialect));
+        let columns = create.columns.iter().map(|column| sql.name(&column.name));
         let columns = columns.collect::<Option<Vec<Name>>>().filter(|columns| !columns.is_empty());
         let pieces = vec![(Some(query), Columns::Named(Ok(columns)))];
         Some(Reading { table: Some(&create.name), mode: Mode::Replace, own: false, pieces })
@@ -126,11 +105,10 @@ impl<'a> Reading<'a> {
     /// The reading of `update`, parsed from `sql`: one piece, the `SELECT` of its values over its
     /// sources, its target among them, onto the columns that it sets; none where one of these is
     /// not a column.
-    pub fn of_update(update: &'a Update, sql: &str, dialect: Dialect) -> Option<Reading<'a>> {
+    pub fn of_update(update: &'a Update, sql: &Sql) -> Option<Reading<'a>> {
         // T-SQL's `UPDATE a ... FROM t AS a` names as its target the source that `a`
         // names; any other target is added to the sources.
-        let chars: Vec<char> = sql.chars().collect();
-        let known_as = |table: &TableRef| Name::of(known_by(table), &chars, dialect);
+        let known_as = |table: &TableRef| sql.name(known_by(table));
         let froms = update.from_clause.iter().flat_map(|from| &from.expressions);
         let named = froms.clone().find_map(|source| match source {
             Expression::Table(table) if known_as(table) == known_as(&update.table) => Some(&**table),

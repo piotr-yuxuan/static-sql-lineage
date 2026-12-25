@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::dialect::Dialect;
+use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::relation::{Defaults, Name, RelationName};
 use crate::shared::text::{listing, one_line};
@@ -346,7 +347,7 @@ impl Script {
             let place = self.id(&position);
             self.findings.push(Finding::Refused { place, detail });
             let defaults = self.defaults.read(self.dialect).expect("the defaults read, as they did when given");
-            self.untold.extend(Write::target_by_words(text, &words, self.dialect, &defaults));
+            self.untold.extend(Write::target_by_words(&Sql::of(text, self.dialect, &defaults, None), &words));
         } else {
             self.skip(text);
         }
@@ -383,7 +384,8 @@ impl Script {
         let dialect = self.dialect;
         let id = self.id(&position);
         let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
-        if let Ok(write) = Write::of(id.clone(), (&tree, text), None, dialect, defaults.clone()) {
+        let sql = Sql::of(text, dialect, &defaults, None);
+        if let Ok(write) = Write::of(id.clone(), &tree, &sql, None) {
             self.writes.push(Scripted { write, position });
             return;
         }
@@ -398,7 +400,7 @@ impl Script {
             Expression::Execute(execute) if Script::dynamic(execute, text, dialect) => {
                 self.execute(execute, text, position, id);
             }
-            Expression::CreateTable(create) if Script::declares(create) => self.declare(create, text, id, &defaults),
+            Expression::CreateTable(create) if Script::declares(create) => self.declare(create, &sql, id),
             _ => self.skip(text),
         }
     }
@@ -413,10 +415,10 @@ impl Script {
         }
     }
 
-    /// Keeps what `create`, the `CREATE TABLE` that `text` is, whose place is `id`, declares under
-    /// `defaults`, as [`Script::declared`] reads it; or reports it as refused.
-    pub fn declare(&mut self, create: &CreateTable, text: &str, id: String, defaults: &[Name]) {
-        match Script::declared(create, text, self.dialect, defaults) {
+    /// Keeps what `create`, the `CREATE TABLE` that `sql` is, whose place is `id`, declares, as
+    /// [`Script::declared`] reads it; or reports it as refused.
+    pub fn declare(&mut self, create: &CreateTable, sql: &Sql, id: String) {
+        match Script::declared(create, sql) {
             Some((relation, columns)) => self.declarations.push((id, relation, columns, self.findings.len())),
             None => {
                 let detail = "a name that it declares does not read".to_string();
@@ -439,12 +441,11 @@ impl Script {
     /// `sp_executesql`, bare or under `dbo`, which SSMS's existence check calls.
     pub fn dynamic(execute: &ExecuteStatement, text: &str, dialect: Dialect) -> bool {
         let dbo: Vec<Name> = Name::read("dbo", dialect).into_iter().collect();
-        let sql: Vec<char> = text.chars().collect();
         match &execute.this {
             Expression::Paren(_) => true,
             Expression::Table(table) => {
                 let executesql = RelationName::read("dbo.sp_executesql", dialect, &dbo).ok();
-                RelationName::of(table, &sql, dialect, &dbo) == executesql
+                Sql::of(text, dialect, &dbo, None).relation(table) == executesql
             }
             _ => false,
         }
@@ -477,17 +478,10 @@ impl Script {
         create.clone_source.is_none() && !create.constraints.iter().any(like)
     }
 
-    /// The relation that `create`, the `CREATE TABLE` that `text` is, declares under `defaults`, and
-    /// its columns; none where one of their names does not read.
-    pub fn declared(
-        create: &CreateTable,
-        text: &str,
-        dialect: Dialect,
-        defaults: &[Name],
-    ) -> Option<(RelationName, Vec<Name>)> {
-        let sql: Vec<char> = text.chars().collect();
-        let columns = create.columns.iter().map(|column| Name::of(&column.name, &sql, dialect)).collect();
-        RelationName::of(&create.name, &sql, dialect, defaults).zip(columns)
+    /// The relation that `create`, the `CREATE TABLE` that `sql` is, declares, and its columns; none
+    /// where one of their names does not read.
+    pub fn declared(create: &CreateTable, sql: &Sql) -> Option<(RelationName, Vec<Name>)> {
+        sql.relation(&create.name).zip(create.columns.iter().map(|column| sql.name(&column.name)).collect())
     }
 }
 

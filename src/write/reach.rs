@@ -11,15 +11,15 @@ use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_
 use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis};
 
 use super::{
-    Clause, ClauseUse, Holder, Key, Location, SETS, ScopeKind, ScopePath, Scoped, Sql, Step, Write, ctes_and_left,
-    query_of,
+    Clause, ClauseUse, Holder, Key, Location, SETS, ScopeKind, ScopePath, Scoped, Step, Write, ctes_and_left, query_of,
 };
 use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
+use crate::engine::sql::Sql;
 use crate::engine::workaround;
-use crate::relation::{Name, RelationName, names_cte, of_one_part};
+use crate::relation::{RelationName, of_one_part};
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
 /// the relations that it reads; whether a `SELECT` of it is under a limit; the paths of the
@@ -27,7 +27,7 @@ use crate::relation::{Name, RelationName, names_cte, of_one_part};
 /// gives them; whether it holds an `INTERSECT` or an `EXCEPT`;
 /// which CTEs of its outermost `WITH` that query reads, directly or through others of that
 /// `WITH`; the holders of its subqueries; the keys that its joins merge, if their sides are
-/// told; its steps, in the order of their places; its dialect; and, once
+/// told; its steps, in the order of their places; and, once
 /// [`Reach::with_outputs`] gives them, the indices of its output columns, the engine's
 /// lineage of each, where the write needs it, and the scopes of the query prepared for
 /// paths, where its answer gives them.
@@ -41,7 +41,6 @@ pub struct Reach {
     holders: Vec<(ScopePath, Option<Holder>)>,
     keys: Option<Vec<Key>>,
     pub steps: Option<Vec<Step>>,
-    pub(super) dialect: Dialect,
     engine_lineage: Vec<Option<LineageNode>>,
     pub(super) scoped: Option<Scope>,
 }
@@ -66,13 +65,13 @@ impl Reach {
     /// path for path, else from its own scopes, as [`Step::of_scopes`] gives them; none where the
     /// answer is not `full`.
     pub fn of(sql: &Sql, query: &Expression, tree: Option<(&str, &Expression)>, full: bool) -> Reach {
-        let (chars, dialect, root) = (&sql.chars[..], sql.dialect, sql.dialect.scope(query));
-        let all = Scoped::all(&root, chars, dialect);
+        let root = sql.dialect.scope(query);
+        let all = Scoped::all(&root, Some(sql));
         let steps = full.then(|| match tree {
             // A piece without a step has no scope but its root: its statement is not scoped.
             Some((text, tree)) if all.len() > 1 => {
-                let (statement, root) = (Sql::of(text, sql.catalog, dialect, sql.defaults), dialect.scope(tree));
-                Step::of_scopes(&Scoped::all(&root, &statement.chars, dialect), &statement)
+                let statement = Sql::of(text, sql.dialect, sql.defaults, sql.catalog);
+                Step::of_scopes(&Scoped::all(&sql.dialect.scope(tree), Some(&statement)), &statement)
             }
             _ => Step::of_scopes(&all, sql),
         });
@@ -87,20 +86,7 @@ impl Reach {
         let limited = Reach::limited(query) || query.dfs().filter(selects).any(Reach::limited);
         let ordered = Reach::by_order(&all, Reach::limited(query));
         let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
-        Reach {
-            relations,
-            limited,
-            ordered,
-            filtering,
-            read,
-            order,
-            holders,
-            keys,
-            steps,
-            dialect,
-            engine_lineage,
-            scoped,
-        }
+        Reach { relations, limited, ordered, filtering, read, order, holders, keys, steps, engine_lineage, scoped }
     }
 
     /// Whether `query` keeps some of its rows alone, by its own limit, offset, `FETCH` or `TOP`.
@@ -123,14 +109,14 @@ impl Reach {
         // that it reads reads.
         let mut pending = tables_of_one_part(query);
         for name in ctes.iter().flat_map(|cte| tables_of_one_part(&cte.this)) {
-            let read = |other: &&TableRef| Name::same(&other.name, &name.name, &sql.chars, sql.dialect);
+            let read = |other: &&TableRef| sql.one_name(&other.name, &name.name);
             if let Some(at) = pending.iter().position(read) {
                 pending.swap_remove(at);
             }
         }
         let mut read = Vec::new();
         while let Some(name) = pending.pop() {
-            let cte = ctes.iter().position(|cte| names_cte(name, &cte.alias, &sql.chars, sql.dialect));
+            let cte = ctes.iter().position(|cte| sql.names_cte(name, &cte.alias));
             if let Some(at) = cte.filter(|at| !read.contains(at)) {
                 read.push(at);
                 pending.extend(tables_of_one_part(&ctes[at].this));

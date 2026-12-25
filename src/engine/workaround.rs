@@ -20,11 +20,12 @@ use polyglot_sql::{
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
+use crate::engine::sql::Sql;
 use crate::relation::{Name, RelationName, of_one_part};
 use crate::write::{
-    Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Sql, Words, added_columns, alias_of, ctes_in_scope,
-    expressed, filters, first_at, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of,
-    source_columns, sources,
+    Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Words, added_columns, alias_of, ctes_in_scope, expressed,
+    filters, first_at, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of, source_columns,
+    sources,
 };
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -153,12 +154,11 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     }
     let root = sql.dialect.scope(query);
     let mut gaps = Vec::new();
-    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, None) {
         let Expression::Cte(cte) = &scope.expression else { continue };
         for item in query.dfs() {
             let Expression::Table(table) = item else { continue };
-            let (name, alias) =
-                (Name::of(&table.name, &sql.chars, sql.dialect), Name::of(&cte.alias, &sql.chars, sql.dialect));
+            let (name, alias) = (sql.name(&table.name), sql.name(&cte.alias));
             let taken = name.zip(alias).is_some_and(|(name, alias)| name.apart_by_case(&alias));
             if of_one_part(table) && taken {
                 let detail = format!("{} and the CTE {}", table.name.name, cte.alias.name);
@@ -229,7 +229,7 @@ pub fn order_without_cte_lists(order: Option<Vec<usize>>, query: &Expression, di
         let starred = cte.this.as_select().is_some_and(star_listed) || keyed && selects.any(star_listed);
         !cte.columns.is_empty() && starred
     };
-    order.filter(|_| !Scoped::all(&root, &[], dialect).iter().any(renamed))
+    order.filter(|_| !Scoped::all(&root, None).iter().any(renamed))
 }
 
 /// The functions of `*` alone in the select lists of the CTEs of `query`'s `WITH` that
@@ -276,11 +276,11 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
         return Vec::new();
     }
     let root = sql.dialect.scope(query);
-    let (all, mut ends) = (Scoped::all(&root, &[], sql.dialect), Vec::new());
+    let (all, mut ends) = (Scoped::all(&root, None), Vec::new());
     for Scoped { path, scope, .. } in &all {
         for expression in walk_in_scope(query_of(scope), false) {
             let Expression::Column(column) = expression else { continue };
-            let (Some(span), Some(name)) = (column.name.span, Name::of(&column.name, &sql.chars, sql.dialect)) else {
+            let (Some(span), Some(name)) = (column.name.span, sql.name(&column.name)) else {
                 continue;
             };
             if !starts.contains(&Some(span.start)) {
@@ -304,7 +304,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
 /// reads before the join and the one that it joins; each with the key's name.
 pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
-    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, None) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (read, mut sides): (Vec<_>, Vec<_>) = (relations_of(scope, sql).collect(), Vec::new());
         for (at, source) in sources(select) {
@@ -312,7 +312,7 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
                 sides.extend(read.iter().filter(|(known, _)| known.reported_as(&known_by(table).name)).cloned());
             }
             let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
-            for name in keys.iter().filter_map(|key| Name::of(key, &sql.chars, sql.dialect)) {
+            for name in keys.iter().filter_map(|key| sql.name(key)) {
                 ends.extend(ends_apart_by_case(sides.iter().cloned(), &name, sql));
             }
         }
@@ -327,14 +327,14 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
 /// another of them, each with that one's name.
 pub fn folded_natural(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let (root, mut ends) = (sql.dialect.scope(query), Vec::new());
-    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, None) {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !select.joins.iter().any(natural) {
             continue;
         }
         let read: Vec<_> = relations_of(scope, sql).collect();
         for (_, relation) in &read {
-            let Some((_, columns)) = sql.catalog.get(relation) else { continue };
+            let Some((_, columns)) = sql.columns(relation) else { continue };
             for name in columns {
                 ends.extend(ends_apart_by_case(read.iter().cloned(), name, sql));
             }
@@ -368,7 +368,7 @@ fn ends_apart_by_case(
 ) -> Vec<(End, Name)> {
     let mut ends = Vec::new();
     for (_, relation) in relations {
-        let Some((known, columns)) = sql.catalog.get(&relation) else { continue };
+        let Some((known, columns)) = sql.columns(&relation) else { continue };
         let apart: Vec<Name> = columns.iter().filter(|other| other.apart_by_case(name)).cloned().collect();
         ends.extend(End::of_columns(known, &apart).into_iter().map(|end| (end, name.clone())));
     }
@@ -424,7 +424,7 @@ pub fn misnamed_pivots(query: &Expression) -> Vec<Gap> {
 pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let column = |node: &Expression| {
         let Expression::Column(column) = node else { return None };
-        Name::of(&column.name, &sql.chars, sql.dialect)
+        sql.name(&column.name)
     };
     let named: Vec<Name> = query.dfs().filter_map(column).collect();
     let folded = |node: &Expression| {
@@ -453,7 +453,7 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// of an edge, never a wrong edge.
 pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
     let root = sql.dialect.scope(query);
-    let (all, mut ends) = (Scoped::all(&root, &[], sql.dialect), Vec::new());
+    let (all, mut ends) = (Scoped::all(&root, None), Vec::new());
     for Scoped { path, scope, .. } in &all {
         let Expression::Select(select) = query_of(scope) else { continue };
         if !sources(select).any(|(_, source)| matches!(source, Expression::Pivot(_) | Expression::Unpivot(_))) {
@@ -463,7 +463,7 @@ pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> 
         let read: Vec<_> = held.flat_map(|other| relations_of(other.scope, sql)).collect();
         for expression in walk_in_scope(query_of(scope), false) {
             let Expression::Column(column) = expression else { continue };
-            let Some(name) = Name::of(&column.name, &sql.chars, sql.dialect) else { continue };
+            let Some(name) = sql.name(&column.name) else { continue };
             ends.extend(ends_apart_by_case(read.iter().cloned(), &name, sql));
         }
     }
@@ -518,7 +518,7 @@ pub fn dropped_through_pivots(
 /// unknown to [`source_columns`], but for a relation unknown to the catalog, whose gap says so.
 pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
     let (root, mut gaps) = (sql.dialect.scope(query), Vec::new());
-    for Scoped { scope, .. } in Scoped::all(&root, &[], sql.dialect) {
+    for Scoped { scope, .. } in Scoped::all(&root, None) {
         let Expression::Select(select) = query_of(scope) else { continue };
         let (ctes, mut left): (Vec<_>, Result<Vec<Option<Name>>, Option<String>>) =
             (ctes_in_scope(scope).collect(), Ok(Vec::new()));
@@ -526,7 +526,7 @@ pub fn keys_a_side_lacks(query: &Expression, sql: &Sql) -> Vec<Gap> {
             let right = source_columns(source, &ctes, sql);
             // A side lacks a key, or its columns are unknown, its relation known.
             let lacks = |key: &&Identifier| {
-                let name = Name::of(key, &sql.chars, sql.dialect);
+                let name = sql.name(key);
                 [&left, &right]
                     .into_iter()
                     .any(|side| side.as_ref().map_or_else(Option::is_none, |columns| !columns.contains(&name)))
@@ -578,7 +578,7 @@ pub fn unread_functions((text, tree): (&str, &Expression), dialect: Dialect) -> 
 /// `table_function_sources`).
 pub fn without_function_columns(errors: Vec<ValidationError>, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
     // Each alias that reads as a name, so that a qualifier that does not matches none.
-    let named = |(_, alias): (String, Option<&Identifier>)| Name::of(alias?, &sql.chars, sql.dialect);
+    let named = |(_, alias): (String, Option<&Identifier>)| sql.name(alias?);
     let mut qualified = Vec::new();
     for holder in query.dfs() {
         let Some(select) = holder.as_select() else { continue };
@@ -592,7 +592,7 @@ pub fn without_function_columns(errors: Vec<ValidationError>, query: &Expression
         for expression in seeing.dfs() {
             let Expression::Column(column) = expression else { continue };
             let Some(qualifier) = &column.table else { continue };
-            if aliases.contains(&Name::of(qualifier, &sql.chars, sql.dialect)) {
+            if aliases.contains(&sql.name(qualifier)) {
                 qualified.push(qualifier.span.map(|span| span.start));
             }
         }
@@ -739,16 +739,11 @@ pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, toke
 /// `sql` that follow its name, since the parser keeps neither their spans nor their
 /// quotes: the token that opens each item of the list; none for no list (row
 /// `view_column_list`).
-pub fn view_columns(
-    columns: &[ViewColumn],
-    view: &TableRef,
-    sql: &str,
-    dialect: Dialect,
-) -> Result<Option<Vec<Name>>, Refusal> {
+pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Result<Option<Vec<Name>>, Refusal> {
     if columns.is_empty() {
         return Ok(None);
     }
-    let (words, chars) = (Words::read(sql, dialect), sql.chars().collect::<Vec<char>>());
+    let words = Words::read(sql.text, sql.dialect);
     let named = view.name.span.map_or(0, |span| words.at(span.end));
     let Some(open) = (named..words.tokens.len()).find(|&at| words.word(at) == "(") else { return Ok(Some(Vec::new())) };
     let closed = words.closing(open).unwrap_or(words.tokens.len());
@@ -758,7 +753,7 @@ pub fn view_columns(
         let Token { text, span, token_type, .. } = &words.tokens[at];
         let (name, quoted, span) = (text.clone(), *token_type == TokenType::QuotedIdentifier, Some(*span));
         let identifier = Identifier { name, quoted, trailing_comments: Vec::new(), span };
-        Name::of(&identifier, &chars, dialect).ok_or_else(|| Refusal::of(RefusalReason::Invalid, text.clone()))
+        sql.name(&identifier).ok_or_else(|| Refusal::of(RefusalReason::Invalid, text.clone()))
     });
     names.collect::<Result<_, _>>().map(Some)
 }
@@ -812,13 +807,13 @@ pub fn listed_reads(item: &Expression, columns: &[(Name, Vec<usize>)], sql: &Sql
             columns.iter().map(|(column, _)| (column.clone(), column.clone(), false)).collect()
         }
         Expression::Alias(alias) => {
-            let named = name(item, &sql.chars, sql.dialect);
+            let named = name(item, sql);
             let computed = bare_read(&alias.this, sql).is_none();
             let read = walk_in_scope(&alias.this, false).filter_map(|node| bare_read(node, sql));
             read.filter_map(|read| Some((named.clone()?, read, computed))).collect()
         }
         column => {
-            let named = name(column, &sql.chars, sql.dialect);
+            let named = name(column, sql);
             named.zip(bare_read(column, sql)).map(|(named, read)| (named, read, false)).into_iter().collect()
         }
     }
@@ -827,7 +822,7 @@ pub fn listed_reads(item: &Expression, columns: &[(Name, Vec<usize>)], sql: &Sql
 /// The column that `expression` reads unqualified; none for any other expression.
 fn bare_read(expression: &Expression, sql: &Sql) -> Option<Name> {
     match expression {
-        Expression::Column(column) if column.table.is_none() => Name::of(&column.name, &sql.chars, sql.dialect),
+        Expression::Column(column) if column.table.is_none() => sql.name(&column.name),
         _ => None,
     }
 }
@@ -847,7 +842,7 @@ pub fn merged_keys(
     sql: &Sql,
 ) -> Vec<Key> {
     let right = |join: &Join| match &join.this {
-        Expression::Table(table) => RelationName::of(table, &sql.chars, sql.dialect, sql.defaults),
+        Expression::Table(table) => sql.relation(table),
         _ => None,
     };
     let unplaced = [ScopeKind::Subquery, ScopeKind::TableFunction, ScopeKind::Branch];
@@ -987,9 +982,8 @@ pub fn listed_holders<'a>(
         if filtering {
             return (Some(Holder::Clause(ColumnUseContext::SetOperationFilter)), expression);
         }
-        let holder = owner.map_or(Some(Holder::Output(at)), |owner| {
-            Some(Holder::Column(owner.clone(), name(expression, &sql.chars, sql.dialect)?))
-        });
+        let holder =
+            owner.map_or(Some(Holder::Output(at)), |owner| Some(Holder::Column(owner.clone(), name(expression, sql)?)));
         (holder.filter(|_| star.is_none_or(|star| at < star)), expression)
     })
 }

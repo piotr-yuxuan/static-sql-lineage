@@ -116,12 +116,6 @@ impl Name {
         matches[text.len()]
     }
 
-    /// Whether `one` and `other`, two identifiers parsed from `sql`, are one name under the
-    /// dialect; never when either is one that the parser made rather than read.
-    pub fn same(one: &Identifier, other: &Identifier, sql: &[char], dialect: Dialect) -> bool {
-        Name::of(one, sql, dialect).is_some_and(|one| Name::of(other, sql, dialect) == Some(one))
-    }
-
     /// The normalized form, quoted, so that the engine keeps it as it is.
     pub fn quoted(&self) -> String {
         format!("\"{}\"", self.normalized.replace('"', "\"\""))
@@ -280,12 +274,6 @@ impl Defaults {
 /// `reported_as`, the engine's rule for that type, takes `text`, `other`'s text, for `one`.
 fn apart_by_case<T: PartialEq>(one: &T, other: &T, reported_as: fn(&T, &str) -> bool, text: &str) -> bool {
     one != other && reported_as(one, text)
-}
-
-/// Whether `table`, parsed from `sql`, names the CTE `alias` rather than a relation: a
-/// name of one part, the CTE's under the dialect.
-pub fn names_cte(table: &TableRef, alias: &Identifier, sql: &[char], dialect: Dialect) -> bool {
-    of_one_part(table) && Name::same(alias, &table.name, sql, dialect)
 }
 
 /// Whether `table` is a name of one part, as a CTE's is.

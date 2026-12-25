@@ -5,9 +5,9 @@ use polyglot_sql::expressions::{Cte, Expression, Identifier, Join, JoinKind, Sel
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 
-use super::Sql;
 use crate::dialect::Dialect;
-use crate::relation::{Name, RelationName, names_cte};
+use crate::engine::sql::Sql;
+use crate::relation::{Name, RelationName};
 
 /// The columns of the sources of `select`, as [`named`] gives them, each with the places
 /// of the joins that merge it, as [`Sql::merge`] merges them.
@@ -27,7 +27,7 @@ pub fn joined<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec
 impl Sql<'_> {
     /// The names of the keys that the `USING` of `join` lists, in its order.
     pub fn using(&self, join: &Join) -> Vec<Name> {
-        join.using.iter().filter_map(|key| Name::of(key, &self.chars, self.dialect)).collect()
+        join.using.iter().filter_map(|key| self.name(key)).collect()
     }
 
     /// Adds to `columns`, those of the sources before `join`, the one at `at` of its `SELECT`, each
@@ -57,9 +57,9 @@ impl Sql<'_> {
     /// The columns of `table`, as [`named`] gives them: those of the query of the CTE that it
     /// names, the innermost of `ctes`, those in scope, or its relation's, as the catalog spells them.
     pub fn of_table<'a>(&self, table: &'a TableRef, ctes: &[&'a Cte]) -> Result<Vec<Option<Name>>, Option<String>> {
-        let Some(at) = ctes.iter().rposition(|cte| names_cte(table, &cte.alias, &self.chars, self.dialect)) else {
-            let relation = RelationName::of(table, &self.chars, self.dialect, self.defaults).ok_or(None)?;
-            let (_, columns) = self.catalog.get(&relation).ok_or_else(|| Some(relation.to_string()))?;
+        let Some(at) = ctes.iter().rposition(|cte| self.names_cte(table, &cte.alias)) else {
+            let relation = self.relation(table).ok_or(None)?;
+            let (_, columns) = self.columns(&relation).ok_or_else(|| Some(relation.to_string()))?;
             return Ok(columns.iter().cloned().map(Some).collect());
         };
         if ctes[at].columns.is_empty() { named(&ctes[at].this, &ctes[..at], self) } else { Err(None) }
@@ -78,7 +78,7 @@ impl Sql<'_> {
                 Expression::Subquery(subquery) => subquery.alias.as_ref(),
                 _ => None,
             };
-            alias.is_some_and(|alias| Name::same(alias, qualifier, &self.chars, self.dialect))
+            alias.is_some_and(|alias| self.one_name(alias, qualifier))
         };
         let (_, source) = starred(select).find(called).ok_or(None)?;
         named(source, ctes, self)?.into_iter().collect::<Option<Vec<Name>>>().ok_or(None)
@@ -86,7 +86,7 @@ impl Sql<'_> {
 
     /// `columns`, those that `star` reads, less those that it excludes, as it renames them.
     pub fn less_and_renamed(&self, star: &Star, mut columns: Vec<Name>) -> Vec<Option<Name>> {
-        let name = |identifier| Name::of(identifier, &self.chars, self.dialect);
+        let name = |identifier| self.name(identifier);
         let excluded: Vec<Option<Name>> = star.except.iter().flatten().map(name).collect();
         columns.retain(|column| !excluded.iter().flatten().any(|other| other == column));
         columns.retain(|column| star.ilike.as_ref().is_none_or(|pattern| column.ilike(pattern)));
@@ -143,7 +143,7 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
 /// [`named`] gives them; `listed` names a qualified `*`'s by `named`, which a pivot's alias
 /// never reaches.
 pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
-    let column = |node: &Expression| name(node, &sql.chars, sql.dialect);
+    let column = |node: &Expression| name(node, sql);
     let removed: Vec<Option<Name>> = match (source, sql.dialect) {
         (Expression::Pivot(pivot), Dialect::Snowflake) => {
             let read = (&pivot.expressions[..], &pivot.fields[..], &pivot.alias_columns[..], &pivot.group, &pivot.this);
@@ -181,10 +181,7 @@ pub fn added_columns(source: &Expression, sql: &Sql) -> Option<Vec<Option<Name>>
             let of_value = |value| Name::of_pivot_value(value, aggregate, &sql.chars, sql.dialect);
             Some(for_in.expressions.iter().map(of_value).collect())
         }
-        Expression::Unpivot(unpivot) => Some(vec![
-            Name::of(&unpivot.name_column, &sql.chars, sql.dialect),
-            Name::of(&unpivot.value_column, &sql.chars, sql.dialect),
-        ]),
+        Expression::Unpivot(unpivot) => Some(vec![sql.name(&unpivot.name_column), sql.name(&unpivot.value_column)]),
         _ => None,
     }
 }
@@ -207,7 +204,7 @@ fn listed<'a>(select: &'a Select, ctes: &[&'a Cte], sql: &Sql) -> Result<Vec<Opt
     for expression in &select.expressions {
         match expression {
             Expression::Star(star) => names.extend(sql.less_and_renamed(star, sql.of_star(star, select, ctes)?)),
-            expression => names.push(name(expression, &sql.chars, sql.dialect)),
+            expression => names.push(name(expression, sql)),
         }
     }
     Ok(names)
@@ -237,12 +234,11 @@ fn starred(select: &Select) -> impl Iterator<Item = (Option<usize>, &Expression)
 pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = (Name, RelationName)> {
     // polyglot-sql's scopes match a CTE's name ignoring ASCII case alone, in every dialect but
     // Snowflake.
-    let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| names_cte(table, &cte.alias, &sql.chars, sql.dialect));
+    let cte = |table: &TableRef| ctes_in_scope(scope).any(|cte| sql.names_cte(table, &cte.alias));
     scope.sources.values().filter_map(move |source| match (&source.kind, under_pivot(&source.expression)) {
-        (SourceKind::Table | SourceKind::DerivedTable, Expression::Table(table)) if !cte(table) => Some((
-            Name::of(known_by(table), &sql.chars, sql.dialect)?,
-            RelationName::of(table, &sql.chars, sql.dialect, sql.defaults)?,
-        )),
+        (SourceKind::Table | SourceKind::DerivedTable, Expression::Table(table)) if !cte(table) => {
+            Some((sql.name(known_by(table))?, sql.relation(table)?))
+        }
         _ => None,
     })
 }
@@ -280,10 +276,10 @@ pub fn natural(join: &Join) -> bool {
 
 /// The name of a select list's `expression`, parsed from `sql`: its alias, or a column's
 /// own name; none for any other expression, which the engine would name.
-pub fn name(expression: &Expression, sql: &[char], dialect: Dialect) -> Option<Name> {
+pub fn name(expression: &Expression, sql: &Sql) -> Option<Name> {
     match expression {
-        Expression::Alias(alias) => Name::of(&alias.alias, sql, dialect),
-        Expression::Column(column) => Name::of(&column.name, sql, dialect),
+        Expression::Alias(alias) => sql.name(&alias.alias),
+        Expression::Column(column) => sql.name(&column.name),
         _ => None,
     }
 }

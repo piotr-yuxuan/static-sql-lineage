@@ -2,4 +2,5 @@
 //! polyglot-sql: every call of it, and what reads its trees and its answers without deciding what a
 //! concept decides.
 
+pub mod sql;
 pub mod workaround;
