@@ -81,6 +81,8 @@ have. A reject scenario names an answer that must not be given.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Defaults::after_use`: the defaults after a `USE`.
   - `names_cte`: whether a table reference names a CTE, a step, rather than a relation.
+  - `of_one_part`: whether a table reference is a name of one part, as a CTE's is.
+  - `RelationName::reported`: the text by which the engine reports a table reference.
   - `listing`: names, or ends of names, as text separated by `, `.
   - `one_line`: a text, such as polyglot-sql's message in a refusal or a finding, on one line.
 - accept `relation.cte-is-a-step`: query
@@ -145,6 +147,7 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
+  - `Write::tree`: the tree that the engine reads in a text, or its refusal.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
   - `Reading::of_view`: a view's statement read into its one piece, its query.
   - `Reading::of_table`: a `CREATE TABLE ... AS` read into its one piece, its query.
@@ -171,6 +174,7 @@ have. A reject scenario names an answer that must not be given.
   - `Words::closing`: the token that closes a parenthesis.
   - `Words::span`: the offsets of the characters of some tokens.
   - `Words::at`: the first token at an offset or after it.
+  - `first_at`: the same, among tokens that stand without their words.
   - `Write::text`: the text of a piece of a statement, its own or its tree generated under the dialect.
   - `Write::query`: the query that a piece's text holds, or its refusal.
   - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
@@ -401,6 +405,7 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::unread`: the answer to a write that is refused as it is read.
+  - `Answer::logged`: the answer to a write as it is made, its numbers and its time told in the log.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::checked`: what the engine's check of a piece against its relations' columns says of it.
   - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
@@ -655,12 +660,12 @@ The context term *command*:
   - `Command::entries`: the paths that a directory holds, a link to a directory being none.
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
   - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
+  - `Printed::printed`: what a command finds in a format: its drawing, its lines, or its JSON as the format renders it.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
   - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
   - `Drawing::printed`: a drawing spelled with a format's marks, in the order and the numbering of `docs/protocol.md`.
   - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
-  - `Printed::printed`: what a command finds in a format: its drawing, its lines, or its JSON as the format renders it.
   - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
   - `Command::in_file`: a write's answer and its location part's clauses, with each place in the script's file, the steps', the clauses' and the expressions'.

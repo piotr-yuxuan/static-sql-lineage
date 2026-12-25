@@ -359,13 +359,18 @@ impl Script {
         let (kinds, write) = (words.kinds_outside(), Write::mode_by_words(&words).is_some());
         let head = kinds.split(|kind| *kind == TokenType::As).next().unwrap_or_default();
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
-            let place = format!("{}:{}", self.path, position.start());
+            let place = self.id(&position);
             self.findings.push(Finding::Refused { place, detail, write });
             let defaults = self.defaults.read(self.dialect).expect("the defaults read, as they did when given");
             self.untold.extend(Write::target_by_words(text, &words, self.dialect, &defaults));
         } else {
             self.skip(text);
         }
+    }
+
+    /// The id of the statement at `position`: its place, after the path of the script.
+    fn id(&self, position: &Position) -> String {
+        format!("{}:{}", self.path, position.start())
     }
 
     /// Counts `text`, a statement skipped, under its keyword: its first word
@@ -392,7 +397,7 @@ impl Script {
     /// [`Script::run`] finds; any other statement, skipped.
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
         let dialect = self.dialect;
-        let id = format!("{}:{}", self.path, position.start());
+        let id = self.id(&position);
         let defaults = self.defaults.read(dialect).expect("the defaults read, as they did when given");
         if let Ok(write) = Write::of(id.clone(), (&tree, text), None, dialect, defaults.clone()) {
             self.writes.push(Scripted { write, position });
@@ -502,15 +507,13 @@ impl Script {
     }
 }
 
-/// The parse of `text`, a statement, under `dialect`, read as [`workaround::unparenthesized`]
-/// and [`workaround::without_grants_and_tags`] read it, and, in a T-SQL declaration that
+/// The parse of `text`, a statement, under `dialect`, read as [`workaround::given`] reads it, and,
+/// in a T-SQL declaration that
 /// [`workaround::declared_list`] finds, as [`workaround::without_sparse_or_filestream`] and
 /// [`workaround::without_storage_clauses`] read it. Words in strings and quoted names are no
 /// clauses' words; comments, newlines and every place are kept.
 fn parse(text: &str, dialect: Dialect) -> Result<Expression, polyglot_sql::Error> {
-    let (words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
-    workaround::unparenthesized(&mut chars, &words);
-    workaround::without_grants_and_tags(&mut chars, &words, dialect);
+    let (words, mut chars) = workaround::given(text, dialect);
     if let Some(list) = workaround::declared_list(&words, dialect) {
         workaround::without_sparse_or_filestream(&mut chars, &words, list);
         workaround::without_storage_clauses(&mut chars, &words, list);

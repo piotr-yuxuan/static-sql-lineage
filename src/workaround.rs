@@ -20,10 +20,11 @@ use polyglot_sql::{
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
-use crate::relation::{Name, RelationName};
+use crate::relation::{Name, RelationName, of_one_part};
 use crate::write::{
     Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Sql, Step, Words, added_columns, ctes_in_scope, expressed,
-    filters, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of, source_columns, sources,
+    filters, first_at, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of, source_columns,
+    sources,
 };
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -58,6 +59,15 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     blank(chars, from..if tokens.is_empty() { 0 } else { chars.len() });
 }
 
+/// The words of `text`, a statement, under `dialect`, and its characters as polyglot-sql is given them:
+/// without what [`unparenthesized`] and [`without_grants_and_tags`] read as spaces.
+pub fn given(text: &str, dialect: Dialect) -> (Words, Vec<char>) {
+    let (words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
+    unparenthesized(&mut chars, &words);
+    without_grants_and_tags(&mut chars, &words, dialect);
+    (words, chars)
+}
+
 /// A `CREATE VIEW` whose query's first branch of a set operation is in parentheses, right
 /// after the view's `AS` or after a `(` that follows it, as dbt writes
 /// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
@@ -65,7 +75,7 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// `parenthesized_first_branch`): `chars`, whose words are `words`, with that branch's `(` and `)` as spaces, where a
 /// set operation's word follows its `)` and it holds none of [`HELD`] outside its own
 /// parentheses; else as it is, and the view stays refused.
-pub fn unparenthesized(chars: &mut [char], words: &Words) {
+fn unparenthesized(chars: &mut [char], words: &Words) {
     let Some(r#as) = words.outside(&["AS"]) else { return };
     let open = r#as + 1 + usize::from(words.follow(r#as + 1, &["(", "("]));
     let view = words.word(0) == "CREATE" && (0..r#as).any(|at| words.word(at) == "VIEW");
@@ -83,7 +93,7 @@ pub fn unparenthesized(chars: &mut [char], words: &Words) {
 /// words are `words`, with each before the statement's first `AS` outside parentheses as spaces, a tag's list with it; neither
 /// bears on lineage. A CTE named `tag` after that `AS`, and every other dialect's text, are
 /// left as they are.
-pub fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) {
+fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) {
     if dialect != Dialect::Snowflake || words.word(0) != "CREATE" {
         return;
     }
@@ -150,7 +160,7 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
             let (name, alias) =
                 (Name::of(&table.name, &sql.chars, sql.dialect), Name::of(&cte.alias, &sql.chars, sql.dialect));
             let taken = name.zip(alias).is_some_and(|(name, alias)| name.apart_by_case(&alias));
-            if table.schema.is_none() && table.catalog.is_none() && taken {
+            if of_one_part(table) && taken {
                 let detail = format!("{} and the CTE {}", table.name.name, cte.alias.name);
                 gaps.push(Gap::of(GapReason::AmbiguousRelation, None, detail));
             }
@@ -625,7 +635,7 @@ pub fn unplaced_values(scopes: &[Scoped], path: &ScopePath, tokens: &[Token]) ->
     let parent = scopes.iter().find(|other| other.path == parent)?.scope;
     let Expression::Values(_) = &parent.derived_table_scopes.get(at)?.expression else { return None };
     let alias = Step::alias_identifier(parent, at)?.span?.start;
-    let before = &tokens[..tokens.partition_point(|token| token.span.start < alias)];
+    let before = &tokens[..first_at(tokens, alias)];
     before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
 }
 
@@ -703,7 +713,7 @@ pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item
 /// (rows `step_place`, `subquery_place`, `branch_place`).
 pub fn unplaced_selects(tokens: &[Token], offset: usize) -> Option<usize> {
     let mut depth = 0;
-    let before = tokens[..tokens.partition_point(|token| token.span.start < offset)].iter().rev();
+    let before = tokens[..first_at(tokens, offset)].iter().rev();
     let mut found = before.filter(|token| {
         depth += nesting(token);
         depth >= 0 && token.token_type == TokenType::Select
@@ -722,7 +732,7 @@ const BOUNDARY: &str = "Invalid expression / Unexpected token";
 /// wording of that message.
 pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, tokens: &[Token]) -> Option<usize> {
     let Err(polyglot_sql::Error::Parse { message, start: at, .. }) = parsed else { return None };
-    (message == BOUNDARY).then(|| tokens.partition_point(|token| token.span.start < start + at))
+    (message == BOUNDARY).then(|| first_at(tokens, start + at))
 }
 
 /// The names of `columns`, the column list of the view `view`, read from the tokens of

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What is said of one write: its output columns, its edges, its gaps and its refusal.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use polyglot_sql::expressions::Expression;
@@ -371,9 +370,8 @@ impl Answer {
 
     /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location
     /// part, tells where it is given: where its output columns' expressions start and end, where they are as many as
-    /// its columns; and its clauses, each with the edges that `uses` give it, each a use and an
-    /// edge that it gives, in the clause that [`Reach::clause`] finds, `reach` being the
-    /// piece's.
+    /// its columns; and, for each of `uses`, a use and an edge that it gives, the clause that
+    /// [`Reach::clause`] finds, `reach` being the piece's, with that edge.
     pub fn with_location(
         self,
         location: Option<&Location>,
@@ -383,18 +381,14 @@ impl Answer {
         uses: Vec<(ClauseUse, Edge)>,
     ) -> Answer {
         let Some(location) = location else { return self };
-        let mut given: BTreeMap<usize, Vec<Edge>> = BTreeMap::new();
-        for (used, edge) in uses {
-            if let Some(at) = reach.clause(&used, location, piece.index) {
-                given.entry(at).or_default().push(edge);
-            }
-        }
-        let clause =
-            |(at, edges): (usize, _)| ClauseReads { clause: location.clauses[at].clone(), reads: Vec::new(), edges };
+        let clause = |(used, edge)| {
+            let clause = location.clauses[reach.clause(&used, location, piece.index)?].clone();
+            Some(ClauseReads { clause, reads: Vec::new(), edges: vec![edge] })
+        };
         let count = self.columns.as_ref().map(Vec::len);
         let expressions = location.expressions(piece.tree.as_ref().unwrap_or(query));
         let expressions = expressions.filter(|expressions| Some(expressions.len()) == count);
-        Answer { clauses: given.into_iter().map(clause).collect(), expressions, ..self }
+        Answer { clauses: uses.into_iter().filter_map(clause).collect(), expressions, ..self }
     }
 
     /// The index of the projection of `analysis` that names each of `outputs`, a piece's
@@ -410,11 +404,21 @@ impl Answer {
         (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
     }
 
-    /// The answer to the write `id`, which is refused as it is read.
+    /// The answer that `answered` makes to the write `id`, logged: its mode, `mode`, unless it is
+    /// refused, its numbers of edges and of gaps, and whether it is refused.
     #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %id))]
+    pub fn logged(id: &str, mode: Option<Mode>, answered: impl FnOnce() -> Answer) -> Answer {
+        let answer = answered();
+        let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
+        let replaces = mode.filter(|_| !refused).map(|mode| mode == Mode::Replace);
+        tracing::debug!(replaces, edges, gaps, refused, "answered");
+        answer
+    }
+
+    /// The answer to the write `id`, which is refused as it is read.
     pub fn unread(id: String, refusal: Refusal) -> Answer {
-        tracing::debug!(edges = 0, gaps = 0, refused = true, "answered");
-        Answer { write: id, ..Answer::default() }.refused(refusal)
+        let answer = Answer { write: id.clone(), ..Answer::default() };
+        Answer::logged(&id, None, || answer.refused(refusal))
     }
 
     /// This answer refused, with nothing traced.

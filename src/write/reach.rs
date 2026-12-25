@@ -18,7 +18,7 @@ use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
-use crate::relation::{Name, RelationName, names_cte};
+use crate::relation::{Name, RelationName, names_cte, of_one_part};
 use crate::workaround;
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
@@ -363,5 +363,5 @@ fn tables_of_one_part(query: &Expression) -> Vec<&TableRef> {
         Expression::Table(table) => Some(&**table),
         _ => None,
     });
-    tables.filter(|table| table.schema.is_none() && table.catalog.is_none()).collect()
+    tables.filter(|table| of_one_part(table)).collect()
 }

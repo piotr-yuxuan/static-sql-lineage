@@ -78,8 +78,13 @@ impl Words {
 
     /// The first token that starts at `offset` or after it, the number of tokens where none does.
     pub fn at(&self, offset: usize) -> usize {
-        self.tokens.partition_point(|token| token.span.start < offset)
+        first_at(&self.tokens, offset)
     }
+}
+
+/// The first of `tokens` that starts at `offset` or after it, their number where none does.
+pub fn first_at(tokens: &[Token], offset: usize) -> usize {
+    tokens.partition_point(|token| token.span.start < offset)
 }
 
 /// How far `token` moves the depth of parentheses: in at `(`, out at `)`.

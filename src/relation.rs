@@ -197,10 +197,16 @@ impl RelationName {
             .flatten()
             .map(|part| Name::of(part, sql, dialect))
             .collect::<Option<_>>()?;
-        let joined = |part: fn(&Name) -> &str| written.iter().map(part).collect::<Vec<_>>().join(".");
-        let (spelling, text) = (joined(|name| name.spelling.as_str()), joined(|name| name.text.as_str()));
+        let spelling = written.iter().map(|name| name.spelling.as_str()).collect::<Vec<_>>().join(".");
+        let text = RelationName::reported(table);
         let missing = defaults.len().saturating_sub(written.len() - 1);
         Some(RelationName { spelling, text, parts: defaults[..missing].iter().cloned().chain(written).collect() })
+    }
+
+    /// The text by which the engine reports `table`: its parts, unquoted, joined by dots.
+    pub fn reported(table: &TableRef) -> String {
+        let parts = [&table.catalog, &table.schema].into_iter().flatten().chain([&table.name]);
+        parts.map(|part| part.name.as_str()).collect::<Vec<_>>().join(".")
     }
 
     /// Whether the engine's text for a relation is this name's parts as written, by the
@@ -302,7 +308,12 @@ pub fn one_line(text: &str) -> String {
 /// Whether `table`, parsed from `sql`, names the CTE `alias` rather than a relation: a
 /// name of one part, the CTE's under the dialect.
 pub fn names_cte(table: &TableRef, alias: &Identifier, sql: &[char], dialect: Dialect) -> bool {
-    table.schema.is_none() && table.catalog.is_none() && Name::same(alias, &table.name, sql, dialect)
+    of_one_part(table) && Name::same(alias, &table.name, sql, dialect)
+}
+
+/// Whether `table` is a name of one part, as a CTE's is.
+pub fn of_one_part(table: &TableRef) -> bool {
+    table.schema.is_none() && table.catalog.is_none()
 }
 
 #[cfg(test)]

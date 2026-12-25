@@ -31,7 +31,7 @@ pub use reach::{Reach, Reaching};
 pub use reading::Reading;
 pub use routes::{ClauseUse, Routes};
 pub use scoped::{ScopeKind, ScopePath, Scoped};
-pub use words::{Place, Words, nesting, word};
+pub use words::{Place, Words, first_at, nesting, word};
 
 /// The first word of a statement that makes it a write, though it does not parse, with the
 /// words that it needs outside parentheses, before its first `AS` and anywhere, and its
@@ -268,16 +268,16 @@ impl Write {
     /// its comments, a view's first branch without its parentheses, and what bears on no
     /// lineage; refused when it does not parse.
     pub fn parsed(sql: &str, dialect: Dialect) -> Result<(Expression, String), Refusal> {
-        let (words, mut chars) = (Words::read(sql, dialect), sql.chars().collect::<Vec<char>>());
+        let (words, mut chars) = workaround::given(sql, dialect);
         workaround::uncommented(&mut chars, &words.tokens);
-        workaround::unparenthesized(&mut chars, &words);
-        workaround::without_grants_and_tags(&mut chars, &words, dialect);
         let read = String::from_iter(chars);
-        let tree = tracing::trace_span!("parse_one").in_scope(|| parse_one(&read, dialect.polyglot()));
-        match tree {
-            Ok(tree) => Ok((tree, read)),
-            Err(error) => Err(Refusal::of(RefusalReason::Unparsed, error.to_string())),
-        }
+        Write::tree(&read, dialect).map(|tree| (tree, read))
+    }
+
+    /// The tree that the engine reads in `sql`; refused when it does not parse.
+    pub fn tree(sql: &str, dialect: Dialect) -> Result<Expression, Refusal> {
+        let tree = tracing::trace_span!("parse_one").in_scope(|| parse_one(sql, dialect.polyglot()));
+        tree.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
     /// The pieces that the write's statement is read into, and its target as the statement
@@ -370,9 +370,7 @@ impl Write {
     /// The query that `sql` holds, the outermost one when it is parenthesized, as the
     /// engine reads it; refused when it is not one statement, or not a query.
     pub fn query(sql: &str, dialect: Dialect) -> Result<Expression, Refusal> {
-        let parsed = (tracing::trace_span!("parse_one").in_scope(|| parse_one(sql, dialect.polyglot())))
-            .map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))?;
-        match parsed {
+        match Write::tree(sql, dialect)? {
             Expression::Subquery(subquery) if subquery.alias.is_none() => Ok(subquery.this),
             query @ (Expression::Select(_)
             | Expression::Union(_)

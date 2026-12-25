@@ -149,22 +149,15 @@ impl Catalog {
         let mut answers: Vec<Option<Answer>> = Vec::new();
         answers.resize_with(writes.len(), Default::default);
         for wave in Graph::waves(&Graph::dependencies(writes)) {
-            let answered = in_parallel(&wave, |&at| self.unrecorded_answer(writes[at], dialect, full));
+            let answered = in_parallel(&wave, |&at| {
+                let write = writes[at];
+                Answer::logged(&write.id, Some(write.mode), || Answer::of(write, self, dialect, full))
+            });
             wave.iter().zip(answered).for_each(|(&at, answer)| answers[at] = Some(answer));
             for &at in wave.iter().filter(|&&at| writes[at].mode == Mode::Replace) {
                 self.define(&replacing[&writes[at].target], writes, &answers);
             }
         }
         answers.into_iter().map(|answer| answer.expect("each write is in a wave")).collect()
-    }
-
-    /// The answer to `write` against the catalog as it stands just before it, the catalog
-    /// unchanged.
-    #[tracing::instrument(level = "debug", name = "answer", skip_all, fields(id = %write.id))]
-    fn unrecorded_answer(&self, write: &Write, dialect: Dialect, full: bool) -> Answer {
-        let answer = Answer::of(write, self, dialect, full);
-        let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
-        tracing::debug!(replaces = (!refused).then_some(write.mode == Mode::Replace), edges, gaps, refused, "answered");
-        answer
     }
 }
