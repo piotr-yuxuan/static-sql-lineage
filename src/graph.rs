@@ -25,19 +25,19 @@ pub struct Graph {
     pub skipped: Skipped,
 }
 
-/// Tarjan's search for the strongly connected components of nodes, such as writes, by
+/// Tarjan's search for the strongly connected components of nodes, such as writes or columns, by
 /// `depends`, the nodes that each depends on.
 pub struct Search<'a> {
     depends: &'a [Vec<usize>],
-    /// Each write's index in the search, none before it is searched, `usize::MAX` once it
+    /// Each node's index in the search, none before it is searched, `usize::MAX` once it
     /// is in a component.
     indices: Vec<Option<usize>>,
     searched: usize,
-    /// The writes searched and in no component yet.
+    /// The nodes searched and in no component yet.
     stack: Vec<usize>,
-    /// Each write's component.
+    /// Each node's component.
     component: Vec<usize>,
-    /// The components, each after those that it depends on, its writes in reading order.
+    /// The components, each after those that it depends on, its nodes in order.
     components: Vec<Vec<usize>>,
 }
 
@@ -49,9 +49,9 @@ impl Search<'_> {
         let count = depends.len();
         let (indices, component) = (vec![None; count], vec![0; count]);
         let mut search = Search { depends, indices, searched: 0, stack: Vec::new(), component, components: Vec::new() };
-        for write in 0..count {
-            if search.indices[write].is_none() {
-                search.connect(write);
+        for node in 0..count {
+            if search.indices[node].is_none() {
+                search.connect(node);
             }
         }
         (search.component, search.components)
@@ -65,15 +65,15 @@ impl Search<'_> {
         cycles
     }
 
-    /// Searches from `write`, closing each component that it finds; the lowest index that
+    /// Searches from `node`, closing each component that it finds; the lowest index that
     /// it reaches.
-    fn connect(&mut self, write: usize) -> usize {
+    fn connect(&mut self, node: usize) -> usize {
         let (index, depends) = (self.searched, self.depends);
         self.searched += 1;
-        self.indices[write] = Some(index);
-        self.stack.push(write);
+        self.indices[node] = Some(index);
+        self.stack.push(node);
         let mut low = index;
-        for &depended in &depends[write] {
+        for &depended in &depends[node] {
             let reached = match self.indices[depended] {
                 Some(reached) => reached,
                 None => self.connect(depended),
@@ -81,7 +81,7 @@ impl Search<'_> {
             low = low.min(reached);
         }
         if low == index {
-            let at = self.stack.iter().rposition(|&other| other == write).expect("a write searched is stacked");
+            let at = self.stack.iter().rposition(|&other| other == node).expect("a node searched is stacked");
             let mut members = self.stack.split_off(at);
             members.sort_unstable();
             for &member in &members {
