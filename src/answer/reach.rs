@@ -86,7 +86,7 @@ impl<'q> Reach<'q> {
         let keys = Reach::keys(all, &ctes, sql);
         let filtering = tree.dfs().any(|node| matches!(node, Expression::Intersect(_) | Expression::Except(_)));
         let read = Reach::ctes_read(tree, &ctes, sql);
-        let ordered = Reach::by_order(all);
+        let ordered = Reach::by_order(all, tree);
         let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
         Reach { query, ordered, filtering, read, order, holders, keys, engine_lineage, scoped }
     }
@@ -186,14 +186,21 @@ impl<'q> Reach<'q> {
         })
     }
 
-    /// The paths of the scopes among `all`, a query's, whose `ORDER BY` decides which rows they
-    /// keep: each whose own query is [`Reach::kept`], or the parentheses that hold it, unless these
-    /// order its rows anew.
-    pub fn by_order(all: &[Scoped]) -> Vec<ScopePath> {
-        let anew = |query: &Expression| matches!(query, Expression::Subquery(_)) && tail(query).0;
-        let ordered =
-            |scoped: &&Scoped| parenthesized(query_of(scoped.scope)).any(|query| Reach::kept(query) && !anew(query));
-        all.iter().filter(ordered).map(|scoped| scoped.path.clone()).collect()
+    /// The scope among `all`, a query's, whose query `query` is, or holds in parentheses; none for a
+    /// query to which the engine gives no scope, as one in `VALUES`.
+    pub fn scope_of<'a>(all: &'a [Scoped<'q>], query: &Expression) -> Option<&'a Scoped<'q>> {
+        let own = |scoped: &Scoped, query| parenthesized(query_of(scoped.scope)).any(|other| same(other, query));
+        all.iter().find(|scoped| parenthesized(query).any(|query| own(scoped, query)))
+    }
+
+    /// The paths of the scopes among `all`, those of the query `tree`, whose `ORDER BY` decides which
+    /// rows they keep: each whose own query is [`Reach::kept`], or parentheses around it, unless these
+    /// order its rows anew. The engine leaves those of a derived table out of its scope.
+    pub fn by_order(all: &[Scoped<'q>], tree: &Expression) -> Vec<ScopePath> {
+        let held = |query: &&Expression| matches!(query, Expression::Subquery(_)) && tail(query) == (false, true);
+        let own = |scoped: &&Scoped| Reach::kept(parenthesized(query_of(scoped.scope)).last().expect("a query"));
+        let around = tree.dfs().filter(held).filter_map(|query| Reach::scope_of(all, query));
+        all.iter().filter(own).chain(around).map(|scoped| scoped.path.clone()).collect()
     }
 
     /// Whether `reader` reads the rows of `given` in the order in which it gives them: it holds that
@@ -225,16 +232,18 @@ impl<'q> Reach<'q> {
         found.split_off(1.min(found.len()))
     }
 
-    /// Whether the order in which the scope at `path` gives its rows may decide which others keep: one
-    /// of its [`Reach::readers`], or a query to which the engine gives no scope, as in `VALUES`, so
-    /// that what it reads is not known, is [`Reach::kept`], or [`Reach::numbered`], by whose numbers
-    /// rows may be kept.
+    /// Whether the order in which the scope at `path`, not one of [`Reach::by_order`], gives its rows
+    /// may decide which are kept: by a query that is [`Reach::kept`], or [`Reach::numbered`], by whose
+    /// numbers rows may be kept, and that is one of its [`Reach::readers`], or has no scope, so that
+    /// what it reads is not known; or by parentheses around its own query, which order them anew.
     pub fn kept_onwards(&self, path: &ScopePath) -> bool {
-        let keeps = |query: &&Expression| Reach::kept(query) || Reach::numbered(query);
-        let queries = |scoped: &Scoped<'q>| parenthesized(query_of(scoped.scope));
-        let scoped = |query: &&Expression| self.query.scopes.iter().flat_map(queries).any(|other| same(other, query));
-        self.readers(path).into_iter().flat_map(queries).any(|query| keeps(&query))
-            || !self.query.tree.dfs().filter(keeps).all(|query| scoped(&query))
+        let readers = self.readers(path);
+        let keeping = self.query.tree.dfs().filter(|query| Reach::kept(query) || Reach::numbered(query));
+        keeping.into_iter().any(|query| match Reach::scope_of(self.query.scopes, query) {
+            Some(scoped) if scoped.path == *path => Reach::kept(query),
+            Some(scoped) => readers.iter().any(|reader| reader.path == scoped.path),
+            None => true,
+        })
     }
 
     /// This reach with the indices of the output columns, whose projections `order` gives,

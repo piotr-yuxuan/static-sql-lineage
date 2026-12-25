@@ -102,7 +102,7 @@ cases! {
         "select d.a from ((select a from s order by b) union select a from s limit 3) as d",
         "with c as (select a from s order by b) select distinct on (a) a from c",
         "with c as (select a from s order by b) select d.a from ((select a from c) limit 3) as d",
-        "select d.a from ((select a from s order by b) limit 3) as d",
+        "select d.a from ((select a from s order by b) order by a limit 3) as d",
         "(select d.a from (select a from s order by b) as d) limit 3",
         "(select d.a from (select a from s order by b) as d) order by a offset 3",
         "((select a from s order by b) union all (select a from s)) limit 3",
@@ -114,10 +114,16 @@ cases! {
     ] {
         traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
     };
-    // A limit on the parentheses of the whole query is its own.
+    // A limit on the parentheses of a query is its own.
     order_by_under_the_limit_of_its_parentheses_decides_rows: for tail in ["limit 3", "offset 3", "limit 3 offset 1"] {
-        let sql = format!("(select a from s order by b) {tail}");
-        traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
+        let limited = format!("(select a from s order by b) {tail}");
+        for sql in [
+            limited.clone(),
+            format!("select d.a from ({limited}) as d"),
+            format!("with c as ({limited}) select a from c"),
+        ] {
+            traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
+        }
     };
     // In a branch in parentheses the column is not resolved, and that is told (docs/differences.md).
     order_by_under_a_limit_in_a_parenthesized_branch_is_a_gap: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
@@ -135,6 +141,7 @@ cases! {
             "with c as (select a, b from s limit 3), d as (select a from c order by b) select a from d",
             "select d.a from (select a, b from s limit 3) as d order by d.b",
             "with c as (select a, b from s order by b) select a from c qualify row_number() over (order by a) = 1",
+            "select d.a from ((select a, b from s) limit 3) as d order by d.b",
         ] {
             traces(catalog, sql, &["s.a -> t.a copy"]);
         }
