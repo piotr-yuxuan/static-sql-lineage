@@ -162,11 +162,12 @@ fn operands(words: &Words) -> impl Iterator<Item = [usize; 2]> {
 /// a value, and its analysis as no query, in every dialect (row `query_of_an_array`), or refuses
 /// where it begins with its `WITH` or its `FROM`, unless more pairs of parentheses hold it. It reads
 /// one that is in parentheses under a limit of its own, as in `array((select ...) limit 1)`, and
-/// refuses it in more pairs.
+/// refuses it in more pairs, as it does the query of an `INSERT` into a table named `array`.
 fn arrays(words: &Words) -> impl Iterator<Item = [usize; 2]> {
     let array = |open: &usize| words.word(*open) == "(" && words.before(0, *open) == "ARRAY";
+    let value = |open: &usize| !["INSERT", "INTO", "OVERWRITE", "TABLE", "."].contains(&words.before(0, open - 1));
     let query = |open: &usize| ["SELECT", "WITH", "FROM"].contains(&words.inside(*open));
-    (0..words.tokens.len()).filter(array).filter(query).filter_map(|open| {
+    (0..words.tokens.len()).filter(array).filter(value).filter(query).filter_map(|open| {
         let limited = words.word(open + 1) == "(" && HELD[4..].contains(&words.word(words.closing(open + 1)? + 1));
         (!limited).then_some([open, words.closing(open)?])
     })

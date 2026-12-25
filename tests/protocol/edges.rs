@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{answer_in, answered, outline, request, respond, trace, trace_in, traces, traces_in};
+use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace, trace_in, traces, traces_in};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -283,6 +283,19 @@ cases! {
         }
         traces_in("postgresql", catalog, "select k from s where x = array(select z from u where k > 0)",
             &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k rows", "u.z -> t.k rows"]);
+    };
+    // `array` may name a table too, whose `INSERT` has its query in parentheses.
+    a_query_after_a_table_named_array_is_the_one_inserted: for (dialect, insert) in [
+        ("snowflake", "insert into array"),
+        ("snowflake", "insert overwrite into array"),
+        ("databricks", "insert overwrite table array"),
+        ("tsql", "insert array"),
+        ("tsql", "insert into dbo.array"),
+    ] {
+        let target = insert.rsplit(' ').next().expect("a table");
+        let catalog: &[(&str, &[&str])] = &[(target, &["k"]), ("u", &["k"])];
+        let writes = request_in(dialect, catalog, &[(target, &format!("{insert} (select k from u)"))]);
+        assert_eq!(outlines(&writes), [[format!("u.k -> {target}.k copy")]], "{dialect}: {insert}");
     };
     // A step stands at the word that opens it (`docs/protocol.md`, `steps`), here after each `^`, in
     // the order of the places: DuckDB's may be its `FROM`, which `TRIM`, `EXTRACT`, `SUBSTRING` and
