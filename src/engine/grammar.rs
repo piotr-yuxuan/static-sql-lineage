@@ -154,15 +154,16 @@ pub trait Grammar: Sync {
     }
 }
 
-/// The query that `statement` is, the outermost one where it is parenthesized: under a limit of its
-/// own, whose count tells nothing, where the parentheses keep some of its rows alone, as
-/// `(select ...) limit 3` means `select ... limit 3`, but where both order the rows: its own order
-/// then keeps none of them. None for a statement that is not a query.
+/// The query that `statement` is, the outermost one where it is parenthesized: where the parentheses
+/// alone keep some of its rows, under a limit whose count tells nothing, as `(select ...) limit 3`
+/// means `select ... limit 3`, but where both order the rows: its own order then keeps none of them.
+/// None for a statement that is not a query.
 pub fn held(statement: Expression) -> Option<Expression> {
     let (ordered, limited) = tail(&statement);
     match statement {
         Expression::Subquery(held) if held.alias.is_none() => {
-            let kept = limited && !(ordered && tail(&held.this).0);
+            let (own_order, own_limit) = tail(&held.this);
+            let kept = limited && !own_limit && !(ordered && own_order);
             Some(if kept { set_limit(held.this, 1) } else { held.this })
         }
         query @ (Expression::Select(_) | Expression::Union(_) | Expression::Intersect(_) | Expression::Except(_)) => {

@@ -125,6 +125,14 @@ cases! {
             traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
         }
     };
+    // It leaves the limit of the query in them, whose subquery is a step and may read what is unknown.
+    a_limit_on_parentheses_leaves_that_of_the_query_in_them: for tail in ["limit 3", "offset 3"] {
+        let limited = |from| format!("(select a from s limit (select max(b) from {from})) {tail}");
+        let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("u", &["b"])];
+        let steps = &answer_in("snowflake", catalog, &limited("u"))["steps"];
+        assert_eq!(steps, &json!([{"kind": "subquery", "name": null, "place": "1:25"}]), "{tail}");
+        traces(catalog, &limited("w"), &["s.a -> t.a copy", "gap unknown_relation w -"]);
+    };
     // In a branch in parentheses the column is not resolved, and that is told (docs/differences.md).
     order_by_under_a_limit_in_a_parenthesized_branch_is_a_gap: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
         let limited = format!("(select a from s order by b {limit})");
