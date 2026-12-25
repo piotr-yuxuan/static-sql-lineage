@@ -158,7 +158,7 @@ docs/decisions.md    what the tool is for: users, rulings, promises, scope, open
 docs/concepts.md     a guide to the concepts: the types and functions of each, and scenarios with
                      their verdicts; its entry alone defines a concept
 docs/differences.md  where the code differs from a definition, each difference classed
-docs/diagrams/       views of the two documents above: the kernel, the use cases
+docs/diagrams/       drawings of the concepts and of the use cases
 docs/protocol.md     how a caller runs the binary, and what it answers
 docs/release-pipeline.md
                      CI and CD: what each runs, and what a release writes and decides
