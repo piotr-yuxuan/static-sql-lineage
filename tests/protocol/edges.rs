@@ -251,6 +251,14 @@ fn a_column_in_parentheses_is_copied_along_its_path() {
 }
 
 #[test]
+fn a_step_that_names_only_an_alias_has_a_place() {
+    // The protocol's `place`: null only where the step's own scope writes no name.
+    let steps = |list: &str| stepped(&[("s", &["a"])], &format!("select s.a from s, (select {list}) d")).swap_remove(0);
+    assert_eq!(steps("1 as x"), ["derived_table d 1:38"]);
+    assert_eq!(steps("1"), ["derived_table d -"]);
+}
+
+#[test]
 fn a_route_visits_a_column_once() {
     // `r` reads itself: the route through its first branch is the one that ends.
     let sql = "with recursive r as (select a, k from s union all select r.a, u.k from r join u on u.k = r.k) \
