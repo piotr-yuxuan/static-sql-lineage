@@ -141,14 +141,24 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `Sql`.
+- home: `Write`, `Mode`, `Outputs`, `Holder`, `Key`, `Reach`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `Sql`.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
+  - `Reading::of_view`: a view's statement read into its one piece, its query.
+  - `Reading::of_table`: a `CREATE TABLE ... AS` read into its one piece, its query.
+  - `Reading::of_insert`: an `INSERT` read into its one piece, its query.
+  - `Reading::of_update`: an `UPDATE` read into its one piece, the values that it sets over its sources.
+  - `Reading::of_delete`: a `DELETE` read into its one piece, which decides the rows of every column.
+  - `Reading::of_merge`: a `MERGE` read into a piece for its `ON`, then one for each `WHEN` clause.
+  - `Reading::of_query`: a query read into its one piece, with the table of its `INTO`.
+  - `Reading::altered`: the query that an `ALTER VIEW` gives its view.
+  - `Reading::set`: the columns that the assignments of a `SET` set, and their values.
+  - `Reading::action`: the values and the columns of a `MERGE`'s `WHEN` clause.
   - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, and its target as the statement names it.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
-  - `Write::mode_by_words`: whether a statement that does not parse is a write that replaces its target or one that contributes to it, by its words outside parentheses; none where it is no write.
+  - `Write::mode_by_words`: the mode of a statement that does not parse, by its words outside parentheses; none where it is no write.
   - `Write::target_by_words`: the target of a replace statement that does not parse, where its name reads.
   - `Words::read`: the tokens of a text of SQL, each with its word in upper case and its depth of parentheses.
   - `Words::word`: the word of a token, none for a quoted name, a string or a place past the last.

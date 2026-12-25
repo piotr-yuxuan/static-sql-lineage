@@ -5,14 +5,11 @@
 use std::cell::LazyCell;
 use std::collections::BTreeSet;
 
-use polyglot_sql::expressions::{
-    AlterViewAction, Column, Cte, Expression, From, Identifier, Join, JoinKind, Merge, Null, Select, TableRef, Where,
-    With,
-};
+use polyglot_sql::expressions::{Column, Cte, Expression, Identifier, Join, JoinKind, Null, Select, TableRef};
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
 use polyglot_sql::scope::{Scope, SourceKind, walk_in_scope};
-use polyglot_sql::traversal::{ExpressionWalk, get_merge_target, transform_all};
+use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
 use polyglot_sql::{ColumnUseContext, LineageNode, TokenType, generate, parse_one};
 use serde::Serialize;
@@ -27,36 +24,47 @@ use crate::workaround;
 mod location;
 mod naming;
 mod reach;
+mod reading;
 mod words;
 
 pub use location::{Clause, Location, SETS};
 pub(crate) use naming::*;
 pub use reach::Reach;
+pub use reading::{Columns, Reading};
 pub use words::{Place, Words, nesting, word};
 
 /// The first word of a statement that makes it a write, though it does not parse, with the
-/// words that it needs outside parentheses, before its first `AS` and anywhere, and whether it
-/// replaces its target; the first row that fits says so, since after a `WITH` an `INSERT` holds
+/// words that it needs outside parentheses, before its first `AS` and anywhere, and its
+/// mode; the first row that fits says so, since after a `WITH` an `INSERT` holds
 /// a `SELECT`, which may end in `FOR UPDATE`.
-const WRITES: [(TokenType, &[TokenType], &[TokenType], bool); 14] = [
-    (TokenType::Create, &[TokenType::View], &[], true),
-    (TokenType::Create, &[TokenType::Table], &[TokenType::As], true),
-    (TokenType::Alter, &[TokenType::View], &[TokenType::As], true),
-    (TokenType::Insert, &[], &[], false),
-    (TokenType::Update, &[], &[], false),
-    (TokenType::Delete, &[], &[], false),
-    (TokenType::Merge, &[], &[], false),
-    (TokenType::With, &[], &[TokenType::Insert], false),
-    (TokenType::With, &[], &[TokenType::Merge], false),
-    (TokenType::With, &[], &[TokenType::Select], true),
-    (TokenType::With, &[], &[TokenType::Update], false),
-    (TokenType::With, &[], &[TokenType::Delete], false),
-    (TokenType::With, &[], &[], true),
-    (TokenType::Select, &[], &[TokenType::Into], true),
+const WRITES: [(TokenType, &[TokenType], &[TokenType], Mode); 14] = [
+    (TokenType::Create, &[TokenType::View], &[], Mode::Replace),
+    (TokenType::Create, &[TokenType::Table], &[TokenType::As], Mode::Replace),
+    (TokenType::Alter, &[TokenType::View], &[TokenType::As], Mode::Replace),
+    (TokenType::Insert, &[], &[], Mode::Contribute),
+    (TokenType::Update, &[], &[], Mode::Contribute),
+    (TokenType::Delete, &[], &[], Mode::Contribute),
+    (TokenType::Merge, &[], &[], Mode::Contribute),
+    (TokenType::With, &[], &[TokenType::Insert], Mode::Contribute),
+    (TokenType::With, &[], &[TokenType::Merge], Mode::Contribute),
+    (TokenType::With, &[], &[TokenType::Select], Mode::Replace),
+    (TokenType::With, &[], &[TokenType::Update], Mode::Contribute),
+    (TokenType::With, &[], &[TokenType::Delete], Mode::Contribute),
+    (TokenType::With, &[], &[], Mode::Replace),
+    (TokenType::Select, &[], &[TokenType::Into], Mode::Replace),
 ];
 
+/// Whether a write replaces its target, whose rows are then exactly its query's, or contributes to
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Replace,
+    Contribute,
+}
+
 /// A write, from a request or a script: its id; its target, as the request or its statement
-/// names it; whether it replaces its target; the relations that its pieces read, as they name
+/// names it; its mode; the relations that its pieces read, as they name
 /// them, without repeats; its SQL, a query or a statement; the defaults in force there; and
 /// its rank in the order in which the writes are given, a request's or the scripts'.
 #[derive(Serialize)]
@@ -64,7 +72,7 @@ pub struct Write {
     pub id: String,
     pub target: RelationName,
     #[serde(skip)]
-    pub replaces: bool,
+    pub mode: Mode,
     pub reads: Vec<RelationName>,
     #[serde(skip)]
     pub sql: String,
@@ -221,14 +229,6 @@ impl Step {
     }
 }
 
-/// The columns of a piece as its statement names them: a replace write's column list,
-/// none where its query names them, or why the list is refused; or the identifiers of a
-/// contribute write's list, which name columns of the target, every column for none.
-pub enum Columns {
-    Named(Result<Option<Vec<Name>>, Refusal>),
-    Listed(Vec<Identifier>),
-}
-
 /// A piece's or a statement's SQL as characters, with the catalog, the dialect and the
 /// defaults that it is read against.
 pub struct Sql<'a> {
@@ -242,39 +242,6 @@ impl<'a> Sql<'a> {
     /// The characters of `text`, read against `catalog`, `dialect` and `defaults`.
     pub fn of(text: &str, catalog: &'a Catalog, dialect: Dialect, defaults: &'a [Name]) -> Sql<'a> {
         Sql { chars: text.chars().collect(), catalog, dialect, defaults }
-    }
-}
-
-/// A write's statement read without the catalog: the table that it names as its target,
-/// none for a query's; whether it replaces its target; whether its pieces read its own
-/// row; and each piece, its tree or none for the statement's own text, with its columns.
-pub struct Reading<'a> {
-    pub table: Option<&'a TableRef>,
-    pub replaces: bool,
-    pub own: bool,
-    pub pieces: Vec<(Option<Expression>, Columns)>,
-}
-
-impl Reading<'_> {
-    /// The target as the statement, whose characters are `sql`, names it, completed by
-    /// `defaults`, or, for a query, `given`, a request's; refused when there is neither, or when
-    /// the statement names another relation than `given`.
-    pub fn target(
-        &self,
-        given: Option<&RelationName>,
-        sql: &[char],
-        dialect: Dialect,
-        defaults: &[Name],
-    ) -> Result<RelationName, Refusal> {
-        let found = match self.table {
-            None => given.cloned(),
-            Some(table) => {
-                RelationName::of(table, sql, dialect, defaults).filter(|found| given.is_none_or(|given| given == found))
-            }
-        };
-        let other = || given.map_or("a relation that reads".to_string(), ToString::to_string);
-        let detail = || format!("the statement does not write {}", other());
-        found.ok_or_else(|| Refusal { reason: RefusalReason::OtherTarget, detail: detail() })
     }
 }
 
@@ -304,7 +271,7 @@ impl Write {
         });
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();
-        Ok(Write { id, target, replaces: read.replaces, reads, sql: sql.to_string(), defaults, rank: 0 })
+        Ok(Write { id, target, mode: read.mode, reads, sql: sql.to_string(), defaults, rank: 0 })
     }
 
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
@@ -340,7 +307,7 @@ impl Write {
                 Columns::Named(columns) => columns?,
                 Columns::Listed(identifiers) => columns(&identifiers, known, &sql, dialect)?,
             };
-            if !reading.replaces && columns.is_none() {
+            if reading.mode == Mode::Contribute && columns.is_none() {
                 continue;
             }
             let tree = workaround::strings_aliased(tree, &statement, dialect);
@@ -351,124 +318,41 @@ impl Write {
     }
 
     /// The target, the mode and the pieces of `statement`, parsed from `sql`, before their
-    /// columns are mapped onto the target's: a query is one piece, its own text, and
-    /// writes the table of its `INTO`, if any; a view, or a table made by
-    /// `CREATE TABLE ... AS`, is its query, onto its column list, if any. An `INSERT` is
-    /// its query; an `UPDATE`, the `SELECT` of its values over its sources, its target among
-    /// them; a `DELETE`, of a `NULL` for each of the target's `width` columns; a `MERGE`,
-    /// one for its `ON` as a `DELETE`, then one for each `WHEN` clause. Refused when the
-    /// statement is not a write that the tool reads.
+    /// columns are mapped onto the target's, a target of `width` columns, as [`Reading`] reads
+    /// each kind of statement. Refused when it is not a write that the tool reads.
     pub fn read<'a>(
         statement: &'a Expression,
         sql: &str,
         dialect: Dialect,
         width: usize,
     ) -> Result<Reading<'a>, Refusal> {
-        let chars: Vec<char> = sql.chars().collect();
-        // The values of a piece that decides the rows of every column of the target.
-        let nulls = vec![Expression::Null(Null); width];
-        let not_a_write =
-            || Refusal { reason: RefusalReason::NotAQuery, detail: "not a write that the tool reads".to_string() };
-        let (table, replaces, own, pieces) = match statement {
+        let read = match statement {
             Expression::CreateView(view) => {
-                let columns = workaround::view_columns(&view.columns, &view.name, sql, dialect);
-                (Some(&view.name), true, false, vec![(Some(view.query.clone()), Columns::Named(columns))])
+                Some(Reading::of_view(&view.name, &view.columns, &view.query, sql, dialect))
             }
-            Expression::AlterView(view) => {
-                let query = (view.actions.iter())
-                    .find_map(|action| match action {
-                        AlterViewAction::AsSelect(query) => Some(query),
-                        _ => None,
-                    })
-                    .ok_or_else(not_a_write)?;
-                let columns = workaround::view_columns(&view.columns, &view.name, sql, dialect);
-                (Some(&view.name), true, false, vec![(Some((**query).clone()), Columns::Named(columns))])
-            }
-            Expression::CreateTable(create) => {
-                let query = with(create.as_select.clone().ok_or_else(not_a_write)?, create.with_cte.clone());
-                let columns = create.columns.iter().map(|column| Name::of(&column.name, &chars, dialect));
-                let columns = columns.collect::<Option<Vec<Name>>>().filter(|columns| !columns.is_empty());
-                (Some(&create.name), true, false, vec![(Some(query), Columns::Named(Ok(columns)))])
-            }
-            Expression::Insert(insert) => {
-                let query = insert.query.clone().filter(|_| !insert.by_name).ok_or_else(not_a_write)?;
-                let columns = Columns::Listed(insert.columns.clone());
-                (Some(&insert.table), false, false, vec![(Some(with(query, insert.with.clone())), columns)])
-            }
-            Expression::Update(update) => {
-                // T-SQL's `UPDATE a ... FROM t AS a` names as its target the source that `a`
-                // names; any other target is added to the sources.
-                let known_as = |table: &TableRef| Name::of(known_by(table), &chars, dialect);
-                let froms = update.from_clause.iter().flat_map(|from| &from.expressions);
-                let named = froms.clone().find_map(|source| match source {
-                    Expression::Table(table) if known_as(table) == known_as(&update.table) => Some(&**table),
-                    _ => None,
-                });
-                let added = named.is_none().then(|| Expression::Table(Box::new(update.table.clone())));
-                // polyglot gives every target as an expression, in `assignments`, once any is
-                // qualified.
-                let assignments =
-                    update.assignments.iter().map(|pair| Some((assigned(&pair.left)?, pair.right.clone())));
-                let pairs = update.set.iter().map(|(column, value)| Some((column, value.clone()))).chain(assignments);
-                let pairs = pairs.collect::<Option<Vec<_>>>().ok_or_else(not_a_write)?;
-                let (set, values): (Vec<&Identifier>, Vec<Expression>) = pairs.into_iter().unzip();
-                let condition = update.where_clause.as_ref().map(|filter| filter.this.clone());
-                let sources = added.into_iter().chain(froms.cloned()).collect();
-                let piece = synthetic(values, sources, update.from_joins.clone(), condition, update.with.clone());
-                let columns = Columns::Listed(set.into_iter().cloned().collect());
-                (Some(named.unwrap_or(&update.table)), false, true, vec![(Some(piece), columns)])
-            }
-            Expression::Delete(delete) => {
-                let alias = delete.alias.clone().or_else(|| delete.table.alias.clone());
-                let sources =
-                    std::iter::once(TableRef { alias, ..delete.table.clone() }).chain(delete.using.iter().cloned());
-                let sources = sources.map(|source| Expression::Table(Box::new(source))).collect();
-                let condition = delete.where_clause.as_ref().map(|filter| filter.this.clone());
-                let piece = synthetic(nulls, sources, delete.joins.clone(), condition, delete.with.clone());
-                (Some(&delete.table), false, true, vec![(Some(piece), Columns::Listed(Vec::new()))])
-            }
-            Expression::Merge(merge) => {
-                let Some(Expression::Table(table)) = get_merge_target(statement) else { return Err(not_a_write()) };
-                let with = merge.with_.as_deref().and_then(|with| match with {
-                    Expression::With(with) => Some((**with).clone()),
-                    _ => None,
-                });
-                let sources = vec![(*merge.this).clone(), (*merge.using).clone()];
-                let whens = whens(merge, &sources, with.as_ref(), &nulls).ok_or_else(not_a_write)?.into_iter();
-                let whens = whens.map(|(piece, columns)| (Some(piece), columns));
-                let on = synthetic(nulls, sources, Vec::new(), merge.on.as_deref().cloned(), with);
-                let pieces = std::iter::once((Some(on), Columns::Listed(Vec::new()))).chain(whens);
-                (Some(&**table), false, true, pieces.collect())
-            }
-            // `SELECT ... INTO` names its target in the `SELECT`, or in the left branch of a
-            // set operation, and is traced as the query that it is.
-            query @ (Expression::Select(_)
-            | Expression::Union(_)
-            | Expression::Intersect(_)
-            | Expression::Except(_)
-            | Expression::Subquery(_)) => {
-                let into = query.dfs().filter_map(Expression::as_select).find_map(|select| select.into.as_ref());
-                let into = into.map(|into| match &into.this {
-                    Expression::Table(table) => Ok(&**table),
-                    _ => Err(not_a_write()),
-                });
-                (into.transpose()?, true, false, vec![(None, Columns::Named(Ok(None)))])
-            }
-            _ => return Err(not_a_write()),
+            Expression::AlterView(view) => Reading::altered(&view.actions)
+                .map(|query| Reading::of_view(&view.name, &view.columns, query, sql, dialect)),
+            Expression::CreateTable(create) => Reading::of_table(create, sql, dialect),
+            Expression::Insert(insert) => Reading::of_insert(insert),
+            Expression::Update(update) => Reading::of_update(update, sql, dialect),
+            Expression::Delete(delete) => Some(Reading::of_delete(delete, width)),
+            Expression::Merge(merge) => Reading::of_merge(statement, merge, width),
+            query => Reading::of_query(query),
         };
-        Ok(Reading { table, replaces, own, pieces })
+        let detail = "not a write that the tool reads".to_string();
+        read.ok_or(Refusal { reason: RefusalReason::NotAQuery, detail })
     }
 
-    /// Whether a statement that does not parse, whose words are `words`, replaces its target, by
-    /// its words outside parentheses, as [`WRITES`] gives them; none where they make it no write.
-    pub fn mode_by_words(words: &Words) -> Option<bool> {
+    /// The mode of a statement that does not parse, whose words are `words`, by its words
+    /// outside parentheses, as [`WRITES`] gives them; none where they make it no write.
+    pub fn mode_by_words(words: &Words) -> Option<Mode> {
         let words = words.kinds_outside();
         let head = words.split(|word| *word == TokenType::As).next()?;
         let needs = |needed: &[TokenType], among: &[TokenType]| needed.iter().all(|word| among.contains(word));
         let write = WRITES.iter().find(|(first, before, anywhere, _)| {
             words.first() == Some(first) && needs(before, head) && needs(anywhere, &words)
         });
-        write.map(|(.., replaces)| *replaces)
+        write.map(|(.., mode)| *mode)
     }
 
     /// The target of `text`, a statement that does not parse, whose words are `words`, where they
@@ -476,7 +360,7 @@ impl Write {
     /// `TABLE` outside parentheses, past `IF NOT EXISTS`, or after a query's `INTO`; none where no
     /// name reads there.
     pub fn target_by_words(text: &str, words: &Words, dialect: Dialect, defaults: &[Name]) -> Option<RelationName> {
-        (Write::mode_by_words(words) == Some(true)).then_some(())?;
+        (Write::mode_by_words(words) == Some(Mode::Replace)).then_some(())?;
         let opening: &[&str] = if ["SELECT", "WITH"].contains(&words.word(0)) { &["INTO"] } else { &["VIEW", "TABLE"] };
         let opened = words.outside(opening)?;
         let past = 3 * usize::from(words.follow(opened + 1, &["IF", "NOT", "EXISTS"]));
@@ -683,93 +567,4 @@ fn columns<'a>(
     let Some(known) = known else { return Ok(Some(named)) };
     let found = named.into_iter().map(|name| known.iter().find(|column| **column == name).cloned().unwrap_or(name));
     Ok(Some(found.collect()))
-}
-
-/// The `SELECT` of each `WHEN` clause of `merge`, its values over `sources`, under `with`,
-/// where its condition holds, with the columns that its `UPDATE SET` or its `INSERT` lists;
-/// none for an `INSERT` without a list, whose values follow the target's columns, or for a
-/// `DELETE`, whose values are `nulls`, one for each column of the target. An action of
-/// another form, such as `UPDATE SET *` or `INSERT *`, whose columns would be the target's
-/// by name, is `nulls` over its sources, its columns refused. None when a clause names a
-/// target that is not a column.
-fn whens(
-    merge: &Merge,
-    sources: &[Expression],
-    with: Option<&With>,
-    nulls: &[Expression],
-) -> Option<Vec<(Expression, Columns)>> {
-    let clauses = merge.whens.iter().flat_map(|whens| match whens.as_ref() {
-        Expression::Whens(whens) => whens.expressions.as_slice(),
-        _ => &[],
-    });
-    let mut pieces = Vec::new();
-    for clause in clauses {
-        let Expression::When(when) = clause else { continue };
-        // polyglot gives an action as a tuple of its keyword and its lists, a `DELETE` as its
-        // keyword alone.
-        let (values, columns) = match when.then.as_ref() {
-            Expression::Tuple(action) => match action.expressions.as_slice() {
-                [Expression::Var(keyword), Expression::Tuple(set)] if keyword.this.eq_ignore_ascii_case("update") => {
-                    let pairs = set.expressions.iter().map(|pair| match pair {
-                        Expression::Eq(pair) => Some((pair.right.clone(), assigned(&pair.left)?.clone())),
-                        _ => None,
-                    });
-                    let (values, named) = pairs.collect::<Option<Vec<_>>>()?.into_iter().unzip();
-                    (values, Columns::Listed(named))
-                }
-                [_, Expression::Tuple(named), Expression::Tuple(values)] => {
-                    let named = named.expressions.iter().map(|item| assigned(item).cloned());
-                    (values.expressions.clone(), Columns::Listed(named.collect::<Option<_>>()?))
-                }
-                [_, Expression::Tuple(values)] => (values.expressions.clone(), Columns::Listed(Vec::new())),
-                _ => {
-                    let detail = "a MERGE action of a form that the tool does not read".to_string();
-                    (nulls.to_vec(), Columns::Named(Err(Refusal { reason: RefusalReason::NotAQuery, detail })))
-                }
-            },
-            _ => (nulls.to_vec(), Columns::Listed(Vec::new())),
-        };
-        let piece = synthetic(values, sources.to_vec(), Vec::new(), when.condition.as_deref().cloned(), with.cloned());
-        pieces.push((piece, columns));
-    }
-    Some(pieces)
-}
-
-/// The column that `expression`, the target of an assignment or an item of a column list,
-/// names, by its last part; none for any other expression, such as a tuple.
-fn assigned(expression: &Expression) -> Option<&Identifier> {
-    match expression {
-        Expression::Identifier(identifier) => Some(identifier),
-        Expression::Column(column) => Some(&column.name),
-        _ => None,
-    }
-}
-
-/// The synthetic `SELECT` of a piece of an `UPDATE`, a `DELETE` or a `MERGE`: `values`
-/// over `sources` and `joins`, where `condition` holds, under the statement's `with`.
-fn synthetic(
-    values: Vec<Expression>,
-    sources: Vec<Expression>,
-    joins: Vec<Join>,
-    condition: Option<Expression>,
-    with: Option<With>,
-) -> Expression {
-    let mut select = Select::new();
-    (select.expressions, select.joins, select.with) = (values, joins, with);
-    select.from = Some(From { expressions: sources });
-    select.where_clause = condition.map(|this| Where { this });
-    Expression::Select(Box::new(select))
-}
-
-/// `query` under `with`, the `WITH` that its statement writes before it, unless it has
-/// its own.
-fn with(mut query: Expression, with: Option<With>) -> Expression {
-    match &mut query {
-        Expression::Select(select) => select.with = select.with.take().or(with),
-        Expression::Union(set) => set.with = set.with.take().or(with),
-        Expression::Intersect(set) => set.with = set.with.take().or(with),
-        Expression::Except(set) => set.with = set.with.take().or(with),
-        _ => {}
-    }
-    query
 }

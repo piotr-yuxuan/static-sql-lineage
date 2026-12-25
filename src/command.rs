@@ -11,7 +11,7 @@ use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, spelled};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::format::Format;
@@ -20,7 +20,7 @@ use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::{Defaults, RelationName, listing};
 use crate::script::{Finding, Position, Script, Scripted};
-use crate::write::{Clause, Location, Write};
+use crate::write::{Clause, Location, Mode, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -255,7 +255,7 @@ impl Command {
         let defined: HashMap<_, _> = Graph::replacing(&writes).into_iter().map(last).collect();
         for Scripted { write, .. } in &mut graph.writes {
             for read in &mut write.reads {
-                let defined = defined.get(read).filter(|_| !write.replaces || *read != write.target);
+                let defined = defined.get(read).filter(|_| write.mode == Mode::Contribute || *read != write.target);
                 if let Some(known) = defined.or(catalog.named(read).map(|(known, _)| known)) {
                     *read = known.clone();
                 }
@@ -300,7 +300,7 @@ impl Command {
         let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
         let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, self.dialect));
         let place = position.start();
-        let mode = if write.replaces { "replace" } else { "contribute" };
+        let mode = spelled(&write.mode);
         if self.format == Format::Json {
             let clauses = clauses.iter().map(|clause| json!({"keyword": clause.keyword, "place": clause.place}));
             let clauses: Vec<_> = clauses.collect();

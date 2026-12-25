@@ -169,9 +169,9 @@ src/                 one module per home of `docs/concepts.md`: relation, write,
                      and its walks), command (the command line), format (how the commands
                      print what they find);
                      a module that grows large holds its parts in a folder of its
-                     name, as write's: the words of its SQL, the places of its clauses,
-                     where these reach, and the columns that a query names through the
-                     engine's scopes
+                     name, as write's: the words of its SQL, how each kind of statement is
+                     read, the places of its clauses, where these reach, and the columns
+                     that a query names through the engine's scopes
 src/workaround.rs    every workaround of polyglot-sql's faults (R26), a function each,
                      naming its faults, their issues if any and their rows of
                      tests/engine.rs; no other module holds one

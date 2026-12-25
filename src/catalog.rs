@@ -12,7 +12,7 @@ use crate::dialect::Dialect;
 use crate::graph::Graph;
 use crate::in_parallel;
 use crate::relation::{Name, RelationName, repeated, unrepeated};
-use crate::write::Write;
+use crate::write::{Mode, Write};
 
 /// The request's form of a relation of its catalog: its name and its columns.
 #[derive(Deserialize)]
@@ -151,7 +151,7 @@ impl Catalog {
         for wave in Graph::waves(&Graph::dependencies(writes)) {
             let answered = in_parallel(&wave, |&at| self.unrecorded_answer(writes[at], dialect, full));
             wave.iter().zip(answered).for_each(|(&at, answer)| answers[at] = Some(answer));
-            for &at in wave.iter().filter(|&&at| writes[at].replaces) {
+            for &at in wave.iter().filter(|&&at| writes[at].mode == Mode::Replace) {
                 self.define(&replacing[&writes[at].target], writes, &answers);
             }
         }
@@ -164,7 +164,7 @@ impl Catalog {
     fn unrecorded_answer(&self, write: &Write, dialect: Dialect, full: bool) -> Answer {
         let answer = Answer::of(write, self, dialect, full);
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
-        tracing::debug!(replaces = (!refused).then_some(write.replaces), edges, gaps, refused, "answered");
+        tracing::debug!(replaces = (!refused).then_some(write.mode == Mode::Replace), edges, gaps, refused, "answered");
         answer
     }
 }

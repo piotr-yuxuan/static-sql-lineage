@@ -11,7 +11,7 @@ use crate::catalog::Catalog;
 use crate::format::{Drawing, Format, Marks};
 use crate::relation::{RelationName, listing, unrepeated};
 use crate::script::{Finding, Script, Scripted, Skipped};
-use crate::write::Write;
+use crate::write::{Mode, Write};
 
 /// The writes of scripts in migration order; what their reading and their order find; and
 /// the statements skipped.
@@ -201,7 +201,7 @@ impl Graph {
     /// The replace writes of each relation, each by its index among `writes`, in the order in
     /// which they are given.
     pub fn replacing<'a>(writes: &[&'a Write]) -> HashMap<&'a RelationName, Vec<usize>> {
-        let mut replacing: Vec<usize> = (0..writes.len()).filter(|&at| writes[at].replaces).collect();
+        let mut replacing: Vec<usize> = (0..writes.len()).filter(|&at| writes[at].mode == Mode::Replace).collect();
         replacing.sort_by_key(|&at| writes[at].rank);
         let mut by_target: HashMap<_, Vec<usize>> = HashMap::new();
         replacing.into_iter().for_each(|at| by_target.entry(&writes[at].target).or_default().push(at));
@@ -217,7 +217,10 @@ impl Graph {
         let writing = |relation: &RelationName| by_target.get(relation).into_iter().flatten().copied();
         let depends = writes.iter().map(|write| {
             let read = write.reads.iter().filter(|relation| **relation != write.target).flat_map(writing);
-            read.chain(writing(&write.target).filter(|&at| !write.replaces && writes[at].replaces)).collect()
+            read.chain(
+                writing(&write.target).filter(|&at| write.mode == Mode::Contribute && writes[at].mode == Mode::Replace),
+            )
+            .collect()
         });
         depends.collect()
     }

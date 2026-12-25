@@ -14,7 +14,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::relation::{Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Clause, Location, Outputs, Piece, Place, Reach, Sql, Step, Write};
+use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -168,7 +168,7 @@ impl Answer {
         let (target, location) = (&write.target, full.then(|| Location::of(&write.sql, dialect)));
         let location = location.as_ref();
         let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, location));
-        if write.replaces {
+        if write.mode == Mode::Replace {
             let answer = answers.next().expect("a replace write is one piece");
             return answer.by_list(write, &found, &pieces[0], catalog, dialect, location);
         }

@@ -12,7 +12,7 @@ use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
 use crate::in_parallel;
 use crate::relation::{Defaults, Name, RelationName, repeated};
-use crate::write::{Words, Write};
+use crate::write::{Mode, Words, Write};
 
 /// The number of the request's and the response's format.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ impl Asked {
         });
         read.map(|write| Write { sql: self.sql.clone(), ..write }).map_err(|refusal| {
             let mode = Write::mode_by_words(&Words::read(&self.sql, dialect));
-            let hides = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(false);
+            let hides = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(Mode::Contribute);
             (refusal, hides)
         })
     }
