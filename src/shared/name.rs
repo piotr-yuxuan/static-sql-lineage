@@ -113,8 +113,7 @@ impl RelationName {
     /// The relation of the parts `written`, outermost first, completed by the names before them,
     /// `completing`, those that the dialect takes from the defaults.
     pub fn of(completing: &[Name], written: Vec<Name>) -> RelationName {
-        let joined =
-            |part: fn(&Name) -> &String| written.iter().map(|name| part(name).as_str()).collect::<Vec<_>>().join(".");
+        let joined = |part: fn(&Name) -> &String| dotted(written.iter().map(|name| part(name).as_str()));
         let (spelling, text) = (joined(|name| &name.spelling), joined(|name| &name.text));
         RelationName { spelling, text, parts: [completing, &written].concat() }
     }
@@ -143,6 +142,11 @@ impl RelationName {
 }
 
 spelled!(RelationName, parts);
+
+/// `parts`, those of a relation's name, outermost first, joined by dots.
+pub fn dotted<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    parts.collect::<Vec<_>>().join(".")
+}
 
 /// Whether `one` and `other`, two names of one type, differ under the dialect although
 /// `reported_as`, the engine's rule for that type, takes `text`, `other`'s text, for `one`.

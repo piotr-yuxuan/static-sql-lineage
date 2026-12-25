@@ -310,6 +310,7 @@ tests, which are its home (`decisions.md`, R7).
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
   - `Reach::end`: the end that the engine's names of a relation and of its column resolve to.
   - `Reach::end_of`: the end that a reference of the engine reads.
+  - `Edge::text`: an edge as text, from its ends and its kind.
   - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
@@ -482,6 +483,8 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Sql::relation`: the relation that a table reference parsed from a text names, under its dialect and its defaults.
   - `Sql::one_name`: whether two identifiers parsed from a text are one name.
   - `Sql::names_cte`: whether a table reference names a CTE, a step, rather than a relation.
+  - `tables_of_one_part`: the tables of one part that a query names at any level.
+  - `projected_as`: whether a projection of the engine's analysis gives an output column.
   - `of_one_part`: whether a table reference is a name of one part, as a CTE's is.
   - `reported`: the text by which the engine reports a table reference.
   - `Words::read`: the tokens of a text of SQL, each with its word in upper case and its depth of parentheses.
@@ -492,9 +495,9 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Words::outside`: the first token outside parentheses whose word is one of the given ones.
   - `Words::kinds_outside`: the kinds of a text's tokens outside parentheses.
   - `Words::closing`: the token that closes a parenthesis.
-  - `Words::span`: the offsets of the characters of some tokens.
   - `Words::at`: the first token at an offset or after it.
   - `first_at`: the same, among tokens that stand without their words.
+  - `covered`: the offsets of the characters that a run of tokens covers.
   - `Sql::using`: the names of the keys that a join's `USING` lists.
   - `Sql::merge`: the columns that a join gives a `*`, its merged keys once, in the dialect's order.
   - `Sql::of_table`: the columns of a table that a query names, a CTE's or a relation's.

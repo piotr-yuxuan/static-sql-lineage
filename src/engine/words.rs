@@ -72,12 +72,6 @@ impl Words {
         (open + 1..self.tokens.len()).find(|&at| self.depths[at] == self.depths[open])
     }
 
-    /// The offsets of the characters of the tokens at `tokens`, from the first's first to the
-    /// last's last.
-    pub fn span(&self, tokens: Range<usize>) -> Range<usize> {
-        self.tokens[tokens.start].span.start..self.tokens[tokens.end - 1].span.end
-    }
-
     /// The first token that starts at `offset` or after it, the number of tokens where none does.
     pub fn at(&self, offset: usize) -> usize {
         first_at(&self.tokens, offset)
@@ -87,6 +81,11 @@ impl Words {
 /// The first of `tokens` that starts at `offset` or after it, their number where none does.
 pub fn first_at(tokens: &[Token], offset: usize) -> usize {
     tokens.partition_point(|token| token.span.start < offset)
+}
+
+/// The offsets of the characters that `tokens` cover, from the first's first to the last's last.
+pub fn covered(tokens: &[Token]) -> Range<usize> {
+    tokens[0].span.start..tokens[tokens.len() - 1].span.end
 }
 
 /// How far `token` moves the depth of parentheses: in at `(`, out at `)`.

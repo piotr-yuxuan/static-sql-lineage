@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::engine::grammar::Grammar;
 use crate::engine::scoped::{ClauseUse, ScopePath};
 use crate::engine::words::{SETS, Words};
-use crate::write::{Place, Step};
+use crate::write::{Place, QUERIES, Step};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
 const CLAUSES: &str =
@@ -23,9 +23,6 @@ const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
 
 /// The words that end those of a join's clause.
 const JOINED: [&str; 2] = ["JOIN", "APPLY"];
-
-/// The words after a `(` that open a query inside its parentheses.
-const QUERIES: [&str; 3] = ["SELECT", "WITH", "("];
 
 /// Words of [`CLAUSES`] that open no clause after the word before them: `FROM` in `IS [NOT]
 /// DISTINCT FROM`, and `EXCEPT` in Databricks's `* EXCEPT (...)`, the columns that a `*` leaves
@@ -74,14 +71,14 @@ pub struct Location {
 
 impl Location {
     /// The location part of the statement `sql` under `dialect`: the clauses of each of its texts
-    /// that hold a query, the statement's, then that inside each `(` before one of [`QUERIES`], up
-    /// to its `)`.
+    /// that hold a query, the statement's, then that inside each `(` before another or one of
+    /// [`QUERIES`], up to its `)`.
     pub fn of(sql: &str, dialect: &dyn Grammar) -> Location {
         let (words, starts) = (Words::read(sql, dialect), Place::starts(&sql.chars().collect::<Vec<_>>()));
         let location = Location { words, starts, clauses: Vec::new() };
         let words = &location.words;
         let opens = (0..words.tokens.len())
-            .filter(|&at| words.word(at) == "(" && QUERIES.contains(&words.word(at + 1)))
+            .filter(|&at| words.word(at) == "(" && (QUERIES.contains(&words.word(at + 1)) || words.word(at + 1) == "("))
             .map(|open| (words.tokens[open].span.end, open + 1..words.closing(open).unwrap_or(words.tokens.len())));
         let texts = std::iter::once((0, 0..words.tokens.len())).chain(opens);
         let mut clauses: Vec<Clause> =

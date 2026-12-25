@@ -42,10 +42,10 @@ pub struct Answered {
 
 /// A clause of a write, with the columns that its answer says that it reads.
 #[derive(Serialize)]
-struct Listed<'a> {
+pub struct Listed<'a> {
     #[serde(flatten)]
-    clause: &'a Clause,
-    reads: &'a [End],
+    pub clause: &'a Clause,
+    pub reads: &'a [End],
 }
 
 impl From<Unread> for Refusal {
@@ -238,7 +238,7 @@ impl Answered {
     }
 
     /// The clauses that the answer lists, each with what it reads.
-    fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
+    pub fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
         self.clauses.iter().zip(&self.answer.clauses).map(|(clause, listed)| Listed { clause, reads: &listed.reads })
     }
 }

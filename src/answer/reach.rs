@@ -9,7 +9,7 @@ use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnal
 
 use crate::answer::{Gap, GapReason, Kind, Query};
 use crate::engine::known::Known;
-use crate::engine::naming::{ctes_and_left, joined, merges_keys, of_one_part, query_of};
+use crate::engine::naming::{ctes_and_left, joined, merges_keys, query_of, tables_of_one_part};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
@@ -372,13 +372,4 @@ impl<'q> Reach<'q> {
 /// its rows: the second of an `INTERSECT` or an `EXCEPT`.
 pub fn filters(set: &Scope, branch: usize) -> bool {
     branch == 1 && matches!(query_of(set), Expression::Intersect(_) | Expression::Except(_))
-}
-
-/// The tables of one part that `query` names at any level, as a CTE is named.
-fn tables_of_one_part(query: &Expression) -> Vec<&TableRef> {
-    let tables = query.dfs().filter_map(|node| match node {
-        Expression::Table(table) => Some(&**table),
-        _ => None,
-    });
-    tables.filter(|table| of_one_part(table)).collect()
 }

@@ -373,9 +373,8 @@ impl Command {
         let expressions = answer.expressions.iter().flatten().zip(answer.answer.columns.iter().flatten());
         let expressions = expressions.map(|((place, end), column)| format!("expression: {column} {place} to {end}"));
         let clauses = clauses.iter().map(|clause| {
-            let mut listed = answer.clauses.iter().zip(&answer.answer.clauses);
-            let listed = listed.find(|(listed, _)| listed.place == clause.place);
-            let reads = listed.map(|(listed, read)| format!(" to {} reads {}", listed.end, listing(&read.reads)));
+            let listed = answer.listed().find(|listed| listed.clause.place == clause.place);
+            let reads = listed.map(|listed| format!(" to {} reads {}", listed.clause.end, listing(listed.reads)));
             format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
         });
         let lines = fields.into_iter().chain(expressions).chain(clauses);

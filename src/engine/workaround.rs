@@ -19,12 +19,12 @@ use polyglot_sql::{
 use crate::answer::{Gap, GapReason, Holder, Key, Kind, filters};
 use crate::engine::grammar::Grammar;
 use crate::engine::naming::{
-    added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, of_one_part, query_of, relations_of,
-    source_columns, sources,
+    added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, projected_as, query_of, relations_of,
+    source_columns, sources, tables_of_one_part,
 };
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of, in_scope};
 use crate::engine::sql::Sql;
-use crate::engine::words::{SETS, Words, first_at, nesting};
+use crate::engine::words::{SETS, Words, covered, first_at, nesting};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 
@@ -82,8 +82,8 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
     let Some(close) = words.closing(open).filter(|_| branch) else { return };
     let held = |at: usize| words.depth(at) == words.depth(open) + 1 && HELD.contains(&words.word(at));
     if HELD[..4].contains(&words.word(close + 1)) && !(open + 1..close).any(held) {
-        blank(chars, words.span(open..open + 1));
-        blank(chars, words.span(close..close + 1));
+        blank(chars, covered(&words.tokens[open..open + 1]));
+        blank(chars, covered(&words.tokens[close..close + 1]));
     }
 }
 
@@ -106,7 +106,7 @@ fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: &dyn Gram
             None
         };
         if let Some(end) = end {
-            blank(chars, words.span(at..end + 1));
+            blank(chars, covered(&words.tokens[at..end + 1]));
         }
     }
 }
@@ -150,15 +150,13 @@ pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
     if sql.dialect.polyglot() == DialectType::Snowflake {
         return Vec::new();
     }
-    let root = sql.dialect.scope(query);
+    let (root, tables) = (sql.dialect.scope(query), tables_of_one_part(query));
     let mut gaps = Vec::new();
     for Scoped { scope, .. } in Scoped::all(&root, None) {
         let Expression::Cte(cte) = &scope.expression else { continue };
-        for item in query.dfs() {
-            let Expression::Table(table) = item else { continue };
+        for table in &tables {
             let (name, alias) = (sql.name(&table.name), sql.name(&cte.alias));
-            let taken = name.zip(alias).is_some_and(|(name, alias)| name.apart_by_case(&alias));
-            if of_one_part(table) && taken {
+            if name.zip(alias).is_some_and(|(name, alias)| name.apart_by_case(&alias)) {
                 let detail = format!("{} and the CTE {}", table.name.name, cte.alias.name);
                 gaps.push(Gap::of(GapReason::AmbiguousRelation, None, detail));
             }
@@ -186,9 +184,10 @@ pub fn unswapped(
     }
     let names = named(query, &[], sql).unwrap_or_default();
     let projections = &analysis.projections;
-    let alike = names.iter().zip(projections).all(|(name, projection)| {
-        name.as_ref().is_none_or(|name| projection.name.as_deref().is_some_and(|text| name.reported_as(text)))
-    });
+    let alike = names
+        .iter()
+        .zip(projections)
+        .all(|(name, projection)| name.as_ref().is_none_or(|name| projected_as(projection, name)));
     order.filter(|_| alike && names.len() == projections.len())
 }
 
@@ -313,8 +312,7 @@ pub fn folded_keys(query: &Expression, sql: &Sql) -> Vec<(End, Name)> {
             if let Expression::Table(table) = source {
                 sides.extend(read.iter().filter(|(known, _)| known.reported_as(&known_by(table).name)).cloned());
             }
-            let keys = at.map_or(&[][..], |at| &select.joins[at].using[..]);
-            for name in keys.iter().filter_map(|key| sql.name(key)) {
+            for name in at.map_or_else(Vec::new, |at| sql.using(&select.joins[at])) {
                 ends.extend(ends_apart_by_case(sides.iter().cloned(), &name, sql));
             }
         }
@@ -646,8 +644,7 @@ pub fn unplaced_values(scopes: &[Scoped], path: &ScopePath, tokens: &[Token]) ->
 /// dialect, where Snowflake, PostgreSQL, Redshift and Databricks list the merged keys first
 /// (row `star_order_over_using`); none where no other projection, or more than one, does.
 pub fn reordered(projections: &[ProjectionFact], output: &Name) -> Option<usize> {
-    let named = |at: &usize| projections[*at].name.as_deref().is_some_and(|name| output.reported_as(name));
-    let mut others = (0..projections.len()).filter(named);
+    let mut others = (0..projections.len()).filter(|at| projected_as(&projections[*at], output));
     match (others.next(), others.next()) {
         (Some(at), None) => Some(at),
         _ => None,
@@ -1063,7 +1060,7 @@ pub fn without_sparse_or_filestream(chars: &mut [char], words: &Words, list: usi
     for at in 0..list {
         let attribute = words.depth(at) > 0 && ["SPARSE", "FILESTREAM"].contains(&words.word(at));
         if attribute && !["(", ","].contains(&words.word(at - 1)) {
-            blank(chars, words.span(at..at + 1));
+            blank(chars, covered(&words.tokens[at..at + 1]));
         }
     }
 }
@@ -1083,7 +1080,7 @@ pub fn without_storage_clauses(chars: &mut [char], words: &Words, list: usize) {
         let storage = keyword || ["FILESTREAM_ON", "WITH"].contains(&words.word(at));
         blanked |= words.depth(at) == 0 && storage;
         if blanked {
-            blank(chars, words.span(at..at + 1));
+            blank(chars, covered(&words.tokens[at..at + 1]));
         }
     }
 }

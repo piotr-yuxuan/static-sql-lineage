@@ -4,15 +4,14 @@
 use polyglot_sql::DialectType;
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::engine::grammar::Grammar;
 use crate::shared::name::{Name, RelationName};
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
     Snowflake,
     Tsql,
@@ -94,6 +93,13 @@ impl Dialect {
     /// The schema of a database given without one.
     pub fn default_schema(self) -> &'static str {
         self.rules().schema
+    }
+}
+
+impl Serialize for Dialect {
+    /// The dialect as its name.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
     }
 }
 

@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::answer::Kind;
+use crate::answer::{Edge, Kind};
 use crate::format::{Drawing, Printed};
 use crate::lineage::Walk;
 use crate::shared::text::{listing, spelled};
@@ -114,8 +114,8 @@ impl Printed for Followed<'_> {
     /// per finding, and per cycle, after its kind and a colon; then [`Skipped::lines`].
     fn lines(&self) -> Vec<String> {
         let edges = self.walk.edges.iter().map(|(edge, depth)| {
-            let (parent, child, kind) = (edge.parent, edge.child, spelled(&edge.kind));
-            format!("{}{parent} -> {child} {kind} {}", "  ".repeat(depth - 1), listing(&edge.writes))
+            let text = Edge::text(edge.parent, edge.child, edge.kind);
+            format!("{}{text} {}", "  ".repeat(depth - 1), listing(&edge.writes))
         });
         let (mut gaps, mut refusals, mut findings) = (Vec::new(), Vec::new(), Vec::new());
         for hiding in &self.walk.hiding {

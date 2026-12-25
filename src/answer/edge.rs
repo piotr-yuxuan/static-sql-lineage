@@ -84,13 +84,17 @@ pub struct Hop {
 }
 
 impl fmt::Display for Edge {
-    /// `<parent> -> <child> <kind>`.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} -> {} {}", self.parent, self.child, spelled(&self.kind))
+        formatter.write_str(&Edge::text(&self.parent, &self.child, self.kind))
     }
 }
 
 impl Edge {
+    /// The text of an edge of `kind` from `parent` to `child`: `<parent> -> <child> <kind>`.
+    pub fn text(parent: &End, child: &End, kind: Kind) -> String {
+        format!("{parent} -> {child} {}", spelled(&kind))
+    }
+
     /// The edge that `found`, a reference that `reach` gives, makes to `child`, the end of the
     /// output column that it reaches, from the end that [`Reach::end_of`] gives, of the kind
     /// with which `reach` says that it does, its paths not known yet. None where it makes none, as

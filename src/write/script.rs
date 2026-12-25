@@ -14,11 +14,11 @@ use serde_json::{Value, json};
 
 use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
-use crate::engine::words::{Words, nesting, word};
+use crate::engine::words::{Words, covered, nesting, word};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{listing, one_line};
-use crate::write::{Place, Write};
+use crate::write::{Place, QUERIES, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -142,7 +142,7 @@ impl Skipped {
         let listed = listing(self.counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
         let listed = (!listed.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
         let skipped = format!("skipped: {}{listed}", self.counts.values().sum::<usize>());
-        let queries: usize = ["SELECT", "WITH"].iter().filter_map(|keyword| self.counts.get(*keyword)).sum();
+        let queries: usize = QUERIES.iter().filter_map(|keyword| self.counts.get(*keyword)).sum();
         let advice = format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
         std::iter::once(skipped).chain((queries > 0).then_some(advice)).collect()
     }
@@ -246,8 +246,9 @@ impl<'g> FileText<'g> {
 
     /// The text of the statement whose tokens are at `tokens`, and its position.
     pub fn statement(&self, tokens: Range<usize>) -> (String, Position) {
-        let (first, end) = (self.tokens[tokens.start].span.start, self.tokens[tokens.end - 1].span.end);
-        (self.chars[first..end].iter().collect(), Position { starts: Arc::clone(&self.starts), first, run: None })
+        let text = covered(&self.tokens[tokens]);
+        let position = Position { starts: Arc::clone(&self.starts), first: text.start, run: None };
+        (self.chars[text].iter().collect(), position)
     }
 
     /// The token before which the statement ends in the window whose tokens are at `tokens`, and

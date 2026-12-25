@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The columns that a query names through the engine's scopes.
 
+use polyglot_sql::ProjectionFact;
 use polyglot_sql::expressions::{Cte, Expression, Identifier, Join, JoinKind, Select, Star, TableRef};
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
 use crate::engine::sql::Sql;
-use crate::shared::name::{Name, RelationName};
+use crate::shared::name::{Name, RelationName, dotted};
 
 /// The columns of the sources of `select`, as [`named`] gives them, each with the places
 /// of the joins that merge it, as [`Sql::merge`] merges them.
@@ -254,12 +255,26 @@ pub fn merged_into(statement: &Expression) -> Option<&TableRef> {
 /// The text by which the engine reports `table`: its parts, unquoted, joined by dots.
 pub fn reported(table: &TableRef) -> String {
     let parts = [&table.catalog, &table.schema].into_iter().flatten().chain([&table.name]);
-    parts.map(|part| part.name.as_str()).collect::<Vec<_>>().join(".")
+    dotted(parts.map(|part| part.name.as_str()))
+}
+
+/// Whether `projection`, one of the engine's analysis of a query, gives the output column `name`.
+pub fn projected_as(projection: &ProjectionFact, name: &Name) -> bool {
+    projection.name.as_deref().is_some_and(|text| name.reported_as(text))
 }
 
 /// Whether `table` is a name of one part, as a CTE's is.
 pub fn of_one_part(table: &TableRef) -> bool {
     table.schema.is_none() && table.catalog.is_none()
+}
+
+/// The tables of one part that `query` names at any level, as a CTE is named.
+pub fn tables_of_one_part(query: &Expression) -> Vec<&TableRef> {
+    let tables = query.dfs().filter_map(|node| match node {
+        Expression::Table(table) => Some(&**table),
+        _ => None,
+    });
+    tables.filter(|table| of_one_part(table)).collect()
 }
 
 /// The identifier by which `table` is known in its query: its alias, else its name.

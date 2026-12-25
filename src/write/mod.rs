@@ -14,7 +14,7 @@ use crate::engine::known::Known;
 use crate::engine::naming::{ctes_in_scope, named, query_of, relations_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
 use crate::engine::sql::Sql;
-use crate::engine::words::Words;
+use crate::engine::words::{Words, covered};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
@@ -30,6 +30,9 @@ pub use location::{Clause, Location};
 pub use place::Place;
 pub use reading::Reading;
 pub use script::{Finding, Position, Script, Scripted, Skipped};
+
+/// The words that open a query, but a `(`.
+const QUERIES: [&str; 2] = ["SELECT", "WITH"];
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
 /// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its
@@ -304,14 +307,13 @@ impl Write {
     /// name reads there.
     pub fn target_by_words(sql: &Sql, words: &Words) -> Option<RelationName> {
         (Write::mode_by_words(words) == Some(Mode::Replace)).then_some(())?;
-        let opening: &[&str] = if ["SELECT", "WITH"].contains(&words.word(0)) { &["INTO"] } else { &["VIEW", "TABLE"] };
+        let opening: &[&str] = if QUERIES.contains(&words.word(0)) { &["INTO"] } else { &["VIEW", "TABLE"] };
         let opened = words.outside(opening)?;
         let past = 3 * usize::from(words.follow(opened + 1, &["IF", "NOT", "EXISTS"]));
         let name = &words.tokens[opened + 1 + past..];
         // A part, then a dot and a part, as often as there are.
         let dots = name.iter().skip(1).step_by(2).take_while(|token| token.token_type == TokenType::Dot).count();
-        let (first, last) = (name.first()?, name.get(2 * dots)?);
-        let name: String = sql.chars[first.span.start..last.span.end].iter().collect();
+        let name: String = sql.chars[covered(name.get(..=2 * dots)?)].iter().collect();
         sql.dialect.relation_spelled(&name, sql.defaults).ok()
     }
 

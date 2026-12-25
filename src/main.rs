@@ -44,7 +44,7 @@ fn main() -> ExitCode {
             .and_then(Request::respond)
             .map(|response| (serde_json::to_string(&response).expect("a response serializes"), ExitCode::SUCCESS)),
         Cli { verb: Some(Verb::Completions { shell }), .. } => {
-            clap_complete::generate(shell, &mut Cli::command(), "static-sql-lineage", &mut std::io::stdout());
+            clap_complete::generate(shell, &mut Cli::command(), env!("CARGO_PKG_NAME"), &mut std::io::stdout());
             return ExitCode::SUCCESS;
         }
         Cli { verb: Some(verb), .. } => Command::read(verb).and_then(|command| command.run()),
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
             code
         }
         Err(reason) => {
-            eprintln!("static-sql-lineage: {reason}");
+            eprintln!("{}: {reason}", env!("CARGO_PKG_NAME"));
             ExitCode::from(2)
         }
     }

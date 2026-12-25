@@ -10,6 +10,7 @@ use polyglot_sql::{QueryAnalysis, ValidationError, ValidationSeverity};
 use serde::Serialize;
 
 use crate::engine::known::Known;
+use crate::engine::naming::projected_as;
 use crate::engine::scoped::{ClauseUse, ScopePath, Scoped};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
@@ -320,8 +321,11 @@ impl Answer {
     pub fn order(outputs: &[Name], mapped: bool, analysis: &QueryAnalysis) -> Option<Vec<usize>> {
         let projections = &analysis.projections;
         let found = (outputs.iter().enumerate()).map(|(index, output)| {
-            let named = || projections[index].name.as_deref().is_some_and(|name| output.reported_as(name));
-            if mapped || named() { Some(index) } else { workaround::reordered(projections, output) }
+            if mapped || projected_as(&projections[index], output) {
+                Some(index)
+            } else {
+                workaround::reordered(projections, output)
+            }
         });
         (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
     }
