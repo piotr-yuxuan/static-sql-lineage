@@ -325,6 +325,7 @@ tests, which are its home (`decisions.md`, R7).
   - `Answer::starred`: the relation that nobody describes from which a `*` takes the output columns that an answer leaves unknown.
   - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
   - `Answer::through`: the edges whose paths go through a column of a step.
+  - `Answer::unrouted`: the number of an answer's edges whose paths are unknown.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's edges, clauses and gaps from the answers to its queries.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge

@@ -922,6 +922,28 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
 }
 
 #[test]
+fn a_walk_from_a_step_counts_the_edges_whose_paths_are_unknown() {
+    // The key that the join merges leaves unknown the paths of what comes from it, `c.m`, and of
+    // the rows that it decides: whether these go through `c.x` cannot be told, and is said.
+    let sql = "create table a (k int, x int); create table b (k int);\n\
+               create view v as with c as (select k as m, x from a join b using (k)) select m, x from c;\n\
+               create view w as with c as (select x from a) select x from c;\n";
+    let path = scratch("steps-of-unknown-paths.sql", sql);
+    let (view, whole) = (format!("{path}:2:1"), format!("{path}:3:1"));
+    let vias = walked("outline", "postgresql", &view, &[&path]);
+    let unknown = vias.iter().filter(|line| *line == "via: unknown").count();
+    assert!(unknown > 0, "{vias:?}");
+    let lines = [format!("a.x -> v.x copy {view}"), format!("paths_unknown: {view} {unknown}"), "skipped: 0".into()];
+    for verb in ["trace", "uses"] {
+        assert_eq!(walked(verb, "postgresql", &format!("{view}/c.x"), &[&path]), lines);
+    }
+    let of = |from: &str| traced("trace", "postgresql", from, &[&path])["paths_unknown"].clone();
+    assert_eq!(of(&format!("{view}/c.x")), json!([{"write": view, "count": unknown}]));
+    assert_eq!(of(&format!("{whole}/c.x")), json!([]));
+    assert_eq!(of("v.x"), Value::Null, "a walk from a column reads no path");
+}
+
+#[test]
 fn a_column_of_a_relation_whose_columns_are_unknown_names_the_writes_that_leave_them_so() {
     let sql = "create view v as select * from r, q;\ncreate table k (a int);\n";
     let path = scratch("columns-left-unknown.sql", sql);

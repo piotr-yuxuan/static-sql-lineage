@@ -62,13 +62,14 @@ impl Printed for Followed<'_> {
     ];
 
     /// The column or step that the walk is from, its edges, its gaps, its refusals, its findings,
-    /// each kind under its name, and its cycles, with the fields of [`Skipped::told_in`].
+    /// each kind under its name, its cycles and, from a step, its write's edges of unknown paths,
+    /// with the fields of [`Skipped::told_in`].
     fn json(&self) -> Value {
         let edges = self.walk.edges.iter().map(|(edge, depth)| {
             let (parent, child, kind, writes) = (edge.parent, edge.child, edge.kind, &edge.writes);
             json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
         });
-        let (mut gaps, mut refusals) = (Vec::new(), Vec::new());
+        let (mut gaps, mut refusals, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
         for hiding in &self.walk.hiding {
             match hiding {
                 Hiding::Gap(write, gap) => {
@@ -76,11 +77,12 @@ impl Printed for Followed<'_> {
                     gaps.push(json!({"write": write, "reason": reason, "relation": relation, "column": column}));
                 }
                 Hiding::Refusal(write, refusal) => refusals.push(json!({"write": write, "reason": refusal.reason})),
+                Hiding::PathsUnknown(write, count) => unknown.push(json!({"write": write, "count": count})),
                 Hiding::Finding(_) => {}
             }
         }
         refusals.extend(self.found("refused"));
-        let value = json!({
+        let mut value = json!({
             "column": self.from,
             "edges": edges.collect::<Vec<_>>(),
             "gaps": gaps,
@@ -89,6 +91,9 @@ impl Printed for Followed<'_> {
             "replaced_twice": self.found("replaced_twice"),
             "cycles": self.walk.cycles,
         });
+        if self.from.get("step").is_some() {
+            value["paths_unknown"] = json!(unknown);
+        }
         self.skipped.told_in(value)
     }
 
@@ -111,7 +116,8 @@ impl Printed for Followed<'_> {
 
     /// The lines of the walk's text: one per edge, indented by two spaces for each depth after
     /// the first, with the ids of its writes; then one per gap, per refusal of the writes met,
-    /// per finding, and per cycle, after its kind and a colon; then [`Skipped::lines`].
+    /// for the step's write's edges of unknown paths, per finding, and per cycle, after its kind and
+    /// a colon; then [`Skipped::lines`].
     fn lines(&self) -> Vec<String> {
         let edges = self.walk.edges.iter().map(|(edge, depth)| {
             let text = Edge::text(edge.parent, edge.child, edge.kind);
@@ -122,6 +128,7 @@ impl Printed for Followed<'_> {
             match hiding {
                 Hiding::Gap(write, gap) => gaps.push(format!("gap: {write} {gap}")),
                 Hiding::Refusal(write, refusal) => refusals.push(format!("refused: {write} {}", refusal.reason)),
+                Hiding::PathsUnknown(write, count) => refusals.push(format!("paths_unknown: {write} {count}")),
                 Hiding::Finding(finding) => findings.push(finding.to_string()),
             }
         }

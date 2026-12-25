@@ -488,7 +488,9 @@ column of it, the first one included.
 - A write that fills a relation on the way, for `trace`, or reads one, for `uses`, gives its
   refusal and its gaps: for `uses`, every gap, since what it leaves out may read the column;
   for `trace`, the gaps on the whole write or on a column of its target that the walk
-  follows. So does the write of the step that a walk is from.
+  follows. So does the write of the step that a walk is from, which also gives the number of
+  its edges whose paths are unknown, where some are: each may go through the step's column,
+  and the walk from it leaves it out.
 - A relation on the way that more than one write replaces is told with those writes: a
   database holds one definition at a time, and the walk follows them all.
 - What was not read, wherever it stands: every refused statement of the scripts, a write or
@@ -512,7 +514,8 @@ the writes met, one per refused statement of the scripts, `refused: <place> <det
 detail on one line, one per finding not read, `not_read: <place> <detail>`, one per relation
 on the way that is replaced twice, `replaced_twice: <relation> (<id>, ...)`, and one per
 cycle, after its kind and a colon; then the statements skipped, on the lines that `graph`
-gives them:
+gives them. From a step whose write has edges of unknown paths, `paths_unknown: <id> <n>`
+comes after the refusals of writes:
 
 ```
 [dbo].[Fact].[Amount] -> dbo.vBase.Total copy views.sql:3:1
@@ -530,7 +533,8 @@ With `--json`, the same as one object, each end a `relation` and a `column`, spe
 edge of protocol 1 spells them; a refused statement of the scripts is in `refusals` with its
 `place` and its `detail`, and no `write`; a finding not read is in `not_read`, with its
 `place` and its `detail`; a relation replaced twice is in `replaced_twice`, with its
-`writes`; `skipped` and `skipped_by` are `graph`'s:
+`writes`; `skipped` and `skipped_by` are `graph`'s. From a step, `paths_unknown` lists its
+write with their number, `[{"write": "views.sql:3:1", "count": 2}]`, or nothing:
 
 ```json
 {
@@ -684,8 +688,8 @@ default, `json`, `jsonl`, `csv`, `mermaid` or `dot`; `outline`, `text` or `json`
 JSON Lines and CSV list the items of the command's JSON: each element of each field that
 holds a list, and the value of each other field that is not `null`, the fields in the order
 of their names. An item is named after its field, less a final `s`: `cycle`, `edge`, `gap`,
-`refusal`, `finding`, `write`; `column`, `not_read`, `replaced_twice`, `skipped` and
-`skipped_by` keep theirs. JSON Lines: a line per item, `{"<name>": <value>}`.
+`refusal`, `finding`, `write`; `column`, `not_read`, `paths_unknown`, `replaced_twice`,
+`skipped` and `skipped_by` keep theirs. JSON Lines: a line per item, `{"<name>": <value>}`.
 
 CSV, quoted as RFC 4180 says: a line of headings, then a record per item. The first
 heading, `item`, holds the item's name; each other names the field that it reads in the
@@ -699,7 +703,8 @@ of ids. A walk's headings, for `trace`, `uses` and `lineage`: `item`, `parent_re
 `count`, `value`.
 
 Every line ends with LF. In JSON Lines and CSV, a walk lists its `column` first, then its
-cycles, edges, gaps, findings not read, refusals, relations replaced twice, count of
+cycles, edges, gaps, findings not read, edges of unknown paths, refusals, relations
+replaced twice, count of
 statements skipped and keywords with their counts, and `lineage`, whose `column` is `null`,
 the same without it; `graph` lists its findings, then its count of statements
 skipped, then each keyword with its count, then its writes. A `lineage` that finds nothing prints its count of

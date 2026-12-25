@@ -24,11 +24,13 @@ pub struct Gathered<'w> {
     declared: Catalog,
 }
 
-/// What may hide an edge of a lineage: a gap or the refusal of a write, with the write's id, or a
-/// finding of the scripts.
+/// What may hide an edge of a lineage: a gap or the refusal of a write, with the write's id; the
+/// number of the edges of a write whose paths are unknown, any of which may go through the step that
+/// a walk is from; or a finding of the scripts.
 pub enum Hiding<'a> {
     Gap(&'a str, &'a Gap),
     Refusal(&'a str, &'a Refusal),
+    PathsUnknown(&'a str, usize),
     Finding(&'a Finding),
 }
 
@@ -91,13 +93,22 @@ impl<'w> Gathered<'w> {
     /// Where a walk over `lineage`, that of these writes, begins from `start`; or why it does not:
     /// no declaration, edge's end or answer's output names a relation's column, with the writes that
     /// leave the columns of that relation unknown; or no path has a hop at that column of the step.
-    pub fn origin<'a>(&'a self, start: &'a Start, lineage: &Lineage<Kind, Hiding>) -> Result<Origin<'a, Kind>, String> {
+    /// `lineage` is given what a step's edges leave out, those whose paths are unknown.
+    pub fn origin<'a>(
+        &'a self,
+        start: &'a Start,
+        lineage: &mut Lineage<'a, Kind, Hiding<'a>>,
+    ) -> Result<Origin<'a, Kind>, String> {
         match start {
             Start::Column(end) if lineage.joins(end) || self.knows(end) => Ok(Origin::Column(end)),
             Start::Column(end) => Err(format!("no script knows the column {end}{}", self.untold(&end.relation))),
             Start::Step { write, step, column, .. } => {
                 let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
-                Ok(Origin::Step(at, self.through(at, step, column)?))
+                let (joined, unknown) = (self.through(at, step, column)?, self.answers[at].answer.unrouted());
+                if unknown > 0 {
+                    lineage.hide(Hides::Write(at, None), Hiding::PathsUnknown(write, unknown));
+                }
+                Ok(Origin::Step(at, joined))
             }
         }
     }
@@ -142,7 +153,7 @@ impl<'w> Gathered<'w> {
     /// the column reaches no column of the target.
     pub fn no_hop(&self, at: usize, named: bool, step: &Name, column: &Name) -> String {
         let Answered { write, answer, .. } = &self.answers[at];
-        let unknown = answer.edges.iter().filter(|edge| edge.paths.is_none()).count();
+        let unknown = answer.unrouted();
         let why = match (&answer.refusal, named) {
             (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
             (None, false) => "the write has no such step".to_string(),

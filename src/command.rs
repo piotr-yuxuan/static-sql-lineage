@@ -331,8 +331,8 @@ impl Command {
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
         let gathered = Gathered::of(graph, from_writes, catalog, &self.dialect, matches!(from, Start::Step { .. }));
-        let lineage = gathered.lineage();
-        let origin = gathered.origin(&from, &lineage)?;
+        let mut lineage = gathered.lineage();
+        let origin = gathered.origin(&from, &mut lineage)?;
         let walk = lineage.walk(&origin, upstream);
         let followed = Followed { from: json!(from), walk, skipped: &graph.skipped };
         Ok((followed.printed(self.format), ExitCode::SUCCESS))

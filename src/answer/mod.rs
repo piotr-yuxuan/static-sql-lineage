@@ -315,6 +315,11 @@ impl Answer {
         self.edges.iter().filter(move |edge| edge.paths.iter().flatten().flatten().any(hopped))
     }
 
+    /// The number of its edges whose paths are not known.
+    pub fn unrouted(&self) -> usize {
+        self.edges.iter().filter(|edge| edge.paths.is_none()).count()
+    }
+
     /// The index of the projection of `analysis` that names each of `outputs`, a query's
     /// output columns: the one at its index, else as `workaround::reordered` finds it; for
     /// outputs that are `mapped` by position, the one at its index. None where the analysis
