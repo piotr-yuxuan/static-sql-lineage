@@ -208,7 +208,7 @@ scripts/bench.py     the benchmarks: synthetic estates, the corpora, and their f
 Until it moves into the folders that the next section names:
 
 - **Dialect**: `src/dialect/mod.rs`; the names it makes are values of `src/shared/name.rs`.
-- **Catalog**: `src/catalog.rs`.
+- **Catalog**: `src/catalog/mod.rs`.
 - **Write**: `src/write.rs`, `src/write/`, `src/script.rs` for the scripts, and
   `src/graph.rs` for the order.
 - **Answer**: `src/answer.rs`, `src/edge.rs`, and `src/write/reach.rs`.
