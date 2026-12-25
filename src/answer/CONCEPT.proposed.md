@@ -39,8 +39,8 @@ unknown is not none.
 - answer: what the tool says of one write: its edges, its gaps and its refusal.
 - edge: `(parent relation, parent column) -> (child relation, child column)`, with a kind.
 - copy: on every row that takes the parent's value, it comes unchanged, perhaps renamed: a column selected or aliased,
-  through `*`, CTEs and subqueries, in each branch of a `UNION` that reads it. A column that one branch copies and
-  another computes is a `derive`.
+  through `*`, CTEs and subqueries, in each branch of a `UNION` that reads it. Where one branch copies a parent and
+  another computes from that same parent, the edge is a `derive`.
 - derive: the child's value is computed from the parent's: an operator, a cast, any function, `coalesce` and `CASE`
   included, an aggregate, a window function with its partition, order and frame, a path into a semi-structured value.
 - rows: the parent column decides which rows the child has, or how they group, and its value does not reach the child:
@@ -50,9 +50,9 @@ unknown is not none.
 - path: the columns of steps through which an edge's parent reaches its child.
 - gap: a place where an edge may be missing, with its reason: a `*` whose columns are unknown; a relation that the
   catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
-  which the engine cannot tell apart; a clause whose reach the analysis cannot place, or a function that the query takes
-  its rows from; an analysis that failed. A gap names an unknown relation only where a list or a write could tell its
-  columns.
+  which the engine cannot tell apart; a clause whose reach the analysis cannot place, or a function that gives rows and
+  that the analysis does not follow; an analysis that failed. A gap names an unknown relation only where a list or a
+  write could tell its columns.
 - refusal: the write is not one query or statement that the tool reads, is a statement whose target is not the write's,
   has an output column that nothing names, or two named alike, or is not valid against the catalog, such as a
   contribute write with more or fewer output columns than the target's columns that it names, or than all of them where

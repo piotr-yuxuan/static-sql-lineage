@@ -380,9 +380,10 @@ have. A reject scenario names an answer that must not be given.
   (`unknown_relation`); a reference that resolves to nothing known
   (`unresolved_reference`); two relations whose names differ only in case, which the
   engine cannot tell apart, so that the write is not traced (`ambiguous_relation`); a
-  clause whose reach the analysis cannot place, or a function that the query takes its
-  rows from (`unattributed_use`); an analysis that failed (`analysis_failed`). A gap names
-  an unknown relation only where a list or a write could tell its columns.
+  clause whose reach the analysis cannot place, or a function that gives rows and that
+  the analysis does not follow (`unattributed_use`); an analysis that failed
+  (`analysis_failed`). A gap names an unknown relation only where a list or a write could
+  tell its columns.
 - part, columns: the write's output columns, when all are known, so that "no
   upstream" is said of named columns; for a contribute write, the target's columns that
   the write reaches.

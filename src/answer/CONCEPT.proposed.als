@@ -108,8 +108,8 @@ assert FromItsNamesake {
 }
 check FromItsNamesake for 4
 
--- What a query takes its rows from: relations, whose columns a list or a write may tell, and functions, whose columns
--- none tells. What the gaps name: the relations that are unknown, and the functions, of which nobody can say more.
+-- What a query takes its rows from: relations, whose columns a list or a write may tell, and functions that the analysis
+-- does not follow, whose columns none tells. What the gaps name: the relations that are unknown, and these functions.
 sig Function {}
 sig Reading { takes: set Relation + Function, known: set Relation, unfound, unfollowed: set Relation + Function }
 pred named[r: Reading] {
