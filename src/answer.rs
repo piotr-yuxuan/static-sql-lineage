@@ -12,9 +12,9 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
+use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::{listing, one_line, spelled};
-use crate::workaround;
 use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Write};
 
 /// The answer to one write.

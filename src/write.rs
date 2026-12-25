@@ -14,9 +14,9 @@ use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::Kind;
+use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
-use crate::workaround;
 
 mod location;
 mod naming;

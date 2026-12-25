@@ -144,15 +144,15 @@ Ruled by the owner on 2026-11-28, after the usability report on 0.1.11, and amen
 on 2026-12-01:
 
 - R26. The engine's faults are worked around first, so that the tool delivers more
-  and earlier, and no module but `src/workaround.rs` holds a workaround. A fault of
+  and earlier, and no module but `src/engine/workaround.rs` holds a workaround. A fault of
   polyglot-sql that bears on answers is worked around where a workaround is exact
   under the dialect, and gives a gap where it cannot be, each workaround a function of
-  `src/workaround.rs`. Where more than a workaround is needed, the fault is fixed,
+  `src/engine/workaround.rs`. Where more than a workaround is needed, the fault is fixed,
   narrowly, on the owner's fork of polyglot-sql, pinned by commit. Where a fix
   upstream is really needed, it starts with an issue, opened on the owner's word.
   `tests/engine.rs` lists every fault, each row saying where it is handled; a version
   of the engine that passes a row removes its workaround or its patch in that
-  version's plan. `make size` gives `src/workaround.rs` apart, and the check of every
+  version's plan. `make size` gives `src/engine/workaround.rs` apart, and the check of every
   three plans counts `src/` without it. This supersedes Q9 of the field report of
   2026-11-24 and the rulings of 2026-11-26 against workarounds and a fork; from
   2026-12-01, it also supersedes the workarounds that `AGENTS.md` let stay in place,

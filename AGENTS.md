@@ -50,7 +50,7 @@ Reuses: <operations and types at the base that the steps call or extend>
   without one, from the dialect's documented behavior that its comment states, never
   from the engine's output nor from `docs/concepts.md`. A row is ignored while the
   engine of our build fails it, its reason saying where the fault is handled: a function
-  of `src/workaround.rs`, the code's general rule, as the gap that any unknown gives, a
+  of `src/engine/workaround.rs`, the code's general rule, as the gap that any unknown gives, a
   patch on the fork, or nowhere yet; it is active once it passes, and a version that
   passes it removes its workaround or patch, a mismatch going to the plan's notes.
 - The diagrams in `docs/diagrams/` are derived from `docs/concepts.md` and
@@ -74,7 +74,7 @@ Reuses: <operations and types at the base that the steps call or extend>
   to the same code at ruff's default width, 0.820 at plan 012 (972 lines against
   1,186), taken again at each check; the rule of 0.05 covers `src/` and `tests/` only.
 - `make size` gives the counts, so that no count is taken by hand. It gives
-  `src/workaround.rs` apart, and `src/` without it, which the check of every three plans
+  `src/engine/workaround.rs` apart, and `src/` without it, which the check of every three plans
   counts (R26).
 - The review's findings (step 5 of `workflow:plans`) are recorded with
   `coordinator:instrument` in `docs/work/findings/NNN.json`, and its summary is quoted
@@ -172,7 +172,9 @@ src/                 one module per home of `docs/concepts.md`: relation, write,
                      name, as write's: the words of its SQL, how each kind of statement is
                      read, the places of its clauses, where these reach, and the columns
                      that a query names through the engine's scopes
-src/workaround.rs    every workaround of polyglot-sql's faults (R26), a function each,
+src/engine/          polyglot-sql: every call of it, and what reads its trees
+src/engine/workaround.rs
+                     every workaround of polyglot-sql's faults (R26), a function each,
                      naming its faults, their issues if any and their rows of
                      tests/engine.rs; no other module holds one
 tests/concepts.rs    the concept check
@@ -211,7 +213,7 @@ Until it moves into the folders that the next section names:
 - **Answer**: `src/answer.rs`, `src/edge.rs`, and `src/write/reach.rs`.
 - **Lineage**: `src/lineage.rs`.
 - No concept's: `src/main.rs`, `src/command.rs`, `src/format.rs`, `src/request.rs`, `src/describe.rs` and
-  `src/workaround.rs`.
+  `src/engine/workaround.rs`.
 
 New code stays beside what it extends. Nothing goes into `src/syncs/` nor `src/shared/`
 yet.

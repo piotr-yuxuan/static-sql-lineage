@@ -64,7 +64,7 @@ kernel-unchanged:
 		cargo test --locked -j $(CARGO_JOBS) --test concepts -- --test-threads=$(TEST_THREADS) --ignored --exact kernel_unchanged
 
 # tokei's count of code, as formatted, which AGENTS.md's budgets read: the Rust
-# of src/ without src/workaround.rs, of src/workaround.rs (R26) and of tests/, and
+# of src/ without src/engine/workaround.rs, of src/engine/workaround.rs (R26) and of tests/, and
 # the Python of scripts/ and tests/tools/.  tokei reads the character literal
 # '"' as opening a string, so src/ is counted from a copy under target/size/ in
 # which each is written '\u{22}'.
@@ -73,7 +73,7 @@ QUOTE_ESCAPED := python3 -c 'import pathlib, sys; q = chr(39); [path.write_text(
 size:
 	@rm -rf target/size && mkdir -p target/size && cp -r src target/size/ && $(QUOTE_ESCAPED) target/size/src
 	@cd target/size && tokei src -t Rust -e workaround.rs -o json | $(TOKEI_CODE) src
-	@cd target/size && tokei src/workaround.rs -t Rust -o json | $(TOKEI_CODE) workaround
+	@cd target/size && tokei src/engine/workaround.rs -t Rust -o json | $(TOKEI_CODE) workaround
 	@tokei tests -t Rust -o json | $(TOKEI_CODE) tests
 	@tokei scripts tests/tools -t Python -o json | $(TOKEI_CODE) python
 

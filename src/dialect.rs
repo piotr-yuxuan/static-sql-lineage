@@ -9,7 +9,7 @@ use polyglot_sql::scope::{Scope, build_scope_for_dialect};
 use polyglot_sql::{DialectType, Token};
 use serde::Serialize;
 
-use crate::workaround;
+use crate::engine::workaround;
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.

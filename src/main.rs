@@ -8,6 +8,7 @@ mod command;
 mod describe;
 mod dialect;
 mod edge;
+mod engine;
 mod format;
 mod graph;
 mod lineage;
@@ -15,7 +16,6 @@ mod relation;
 mod request;
 mod script;
 mod shared;
-mod workaround;
 mod write;
 
 use std::process::ExitCode;

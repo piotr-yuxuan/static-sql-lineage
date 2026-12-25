@@ -18,8 +18,8 @@ use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
+use crate::engine::workaround;
 use crate::relation::{Name, RelationName, names_cte, of_one_part};
-use crate::workaround;
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
 /// the relations that it reads; whether a `SELECT` of it is under a limit; the paths of the
