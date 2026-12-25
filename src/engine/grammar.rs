@@ -3,10 +3,20 @@
 
 use std::collections::HashMap;
 
-use polyglot_sql::expressions::{Expression, Identifier, TableRef, UseKind};
+use polyglot_sql::expressions::{Expression, Identifier, Null, TableRef, UseKind};
+use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
+use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
+use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, build_scope_for_dialect};
-use polyglot_sql::{DialectType, Error, Token, generate, parse_one};
+use polyglot_sql::traversal::transform_all;
+use polyglot_sql::validation::{
+    SchemaValidationOptions, ValidationSchema, mapping_schema_from_validation_schema_with_dialect, validate_with_schema,
+};
+use polyglot_sql::{
+    AnalyzeQueryOptions, DialectType, Error, QueryAnalysis, Token, TokenType, ValidationError, analyze_query, generate,
+    parse_one,
+};
 
 use crate::shared::name::{Name, RelationName};
 
@@ -81,4 +91,82 @@ pub trait Grammar: Sync {
     fn scope(&self, query: &Expression) -> Scope {
         build_scope_for_dialect(query, &HashMap::new(), Some(self.polyglot()))
     }
+
+    /// The query that `text` holds, the outermost one where it is parenthesized; none for a
+    /// statement that is not one.
+    fn query(&self, text: &str) -> Result<Option<Expression>, Error> {
+        Ok(match tracing::trace_span!("parse_one").in_scope(|| self.parse(text))? {
+            Expression::Subquery(subquery) if subquery.alias.is_none() => Some(subquery.this),
+            query @ (Expression::Select(_)
+            | Expression::Union(_)
+            | Expression::Intersect(_)
+            | Expression::Except(_)) => Some(query),
+            _ => None,
+        })
+    }
+
+    /// What polyglot-sql's check of `text`, a query, against `schema`, that of its relations, says.
+    fn checked(&self, text: &str, schema: &ValidationSchema) -> Vec<ValidationError> {
+        let (text, options) = (self.polyglot_text(text), SchemaValidationOptions::default());
+        let checked = tracing::trace_span!("validate_with_schema")
+            .in_scope(|| validate_with_schema(&text, self.polyglot(), schema, &options));
+        checked.errors
+    }
+
+    /// polyglot-sql's analysis of `text`, a query, against `schema`, that of its relations.
+    fn analyzed(&self, text: &str, schema: &ValidationSchema) -> Result<QueryAnalysis, Error> {
+        let (text, dialect) = (self.polyglot_text(text), self.polyglot());
+        let options = AnalyzeQueryOptions { dialect, schema: Some(schema.clone()), complexity_guard: None };
+        tracing::trace_span!("analyze_query").in_scope(|| analyze_query(&text, options))
+    }
+
+    /// `schema` in the form that polyglot-sql prepares a query and gives its lineage against.
+    fn mapped(&self, schema: &ValidationSchema) -> MappingSchema {
+        mapping_schema_from_validation_schema_with_dialect(schema, self.polyglot())
+    }
+
+    /// The scopes of `query` prepared against `schema` as the engine prepares a query for its
+    /// lineage, its branches in parentheses read without them, which the engine would wrap in a
+    /// derived table of its own; none where the preparation fails.
+    fn prepared(&self, query: &Expression, schema: &MappingSchema) -> Option<Scope> {
+        let polyglot = self.polyglot();
+        // Unaliased tables kept, unaliased subqueries aliased, set operations kept.
+        let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);
+        let tables = tables.with_normalize_set_operation_subqueries(false).with_dialect(polyglot);
+        let columns = QualifyColumnsOptions::new().with_allow_partial(true).with_dialect(polyglot);
+        let query = transform_all(query.clone(), &unwrapped).ok()?;
+        let query = tracing::trace_span!("qualify_tables").in_scope(|| qualify_tables(query, &tables));
+        let mut query =
+            tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, schema, &columns)).ok()?;
+        tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(schema)));
+        Some(self.scope(&query))
+    }
+
+    /// The two sides of the last `.` of `named` outside its quoted names; none
+    /// where it has none.
+    fn parts(&self, named: &str) -> Option<(String, String)> {
+        let tokens = self.tokens(named).unwrap_or_default();
+        let dot = tokens.iter().rfind(|token| token.token_type == TokenType::Dot)?.span;
+        let chars: Vec<char> = named.chars().collect();
+        Some((chars[..dot.start].iter().collect(), chars[dot.end..].iter().collect()))
+    }
+}
+
+/// `node`, where it is a set operation, with each of its branches that stands in parentheses
+/// without them.
+pub fn unwrapped(mut node: Expression) -> polyglot_sql::Result<Expression> {
+    let branches = match &mut node {
+        Expression::Union(set) => [&mut set.left, &mut set.right],
+        Expression::Intersect(set) => [&mut set.left, &mut set.right],
+        Expression::Except(set) => [&mut set.left, &mut set.right],
+        _ => return Ok(node),
+    };
+    for branch in branches {
+        if let Expression::Subquery(subquery) = branch
+            && subquery.alias.is_none()
+        {
+            *branch = std::mem::replace(&mut subquery.this, Expression::Null(Null));
+        }
+    }
+    Ok(node)
 }

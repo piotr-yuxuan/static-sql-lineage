@@ -10,7 +10,7 @@ use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
-use crate::engine::words::Words;
+use crate::engine::words::{SETS, Words};
 use crate::write::Place;
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
@@ -22,10 +22,6 @@ const JOINS: &str = "INNER LEFT RIGHT FULL CROSS OUTER NATURAL";
 
 /// The words that end those of a join's clause.
 const JOINED: [&str; 2] = ["JOIN", "APPLY"];
-
-/// The words of a set operation, whose clause holds its second branch, the first four, which
-/// `workaround::HELD` reads too, then the clauses of the set operation's own order and limit.
-pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY", "LIMIT"];
 
 /// The words after a `(` that open a query inside its parentheses.
 const QUERIES: [&str; 3] = ["SELECT", "WITH", "("];

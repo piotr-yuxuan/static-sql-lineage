@@ -9,7 +9,7 @@ use polyglot_sql::traversal::ExpressionWalk;
 use crate::edge::{Hop, Kind, Paths};
 use crate::engine::known::Known;
 use crate::engine::naming::{query_of, reported};
-use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name, same};
+use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, first_name, same};
 use crate::shared::end::End;
 use crate::write::{Reach, Step, expressed, filters};
 
@@ -42,16 +42,6 @@ impl Read {
             read => read,
         }
     }
-}
-
-/// A use of columns in a clause: the path of the clause's scope; the offset of the reference to a
-/// column that it writes, none where the engine gives none; and its expression path,
-/// polyglot-sql's.
-#[derive(Clone)]
-pub struct ClauseUse<'a> {
-    pub path: ScopePath,
-    pub at: Option<usize>,
-    pub expression: &'a str,
 }
 
 /// The routes of a query, by its reach, against a catalog: its scopes, prepared for paths, the

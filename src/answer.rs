@@ -5,20 +5,21 @@ use std::collections::HashSet;
 use std::fmt;
 
 use polyglot_sql::expressions::Expression;
-use polyglot_sql::validation::{SchemaValidationOptions, ValidationSchema, validate_with_schema};
-use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationError, ValidationSeverity, analyze_query};
+use polyglot_sql::validation::ValidationSchema;
+use polyglot_sql::{QueryAnalysis, ValidationError, ValidationSeverity};
 use serde::Serialize;
 
 use crate::catalog::Catalog;
 use crate::edge::{Edge, Hop};
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
+use crate::engine::scoped::ClauseUse;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{listing, one_line, spelled};
-use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Step, Write};
+use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -302,7 +303,8 @@ impl Answer {
         let lacked = workaround::keys_a_side_lacks(&query, &sql);
         let mut gaps: Vec<Gap> = Gap::unknown(relations, catalog).chain(lacked).collect();
         let schema = catalog.schema(relations);
-        let checked = Answer::checked(&piece.text, &schema, &query, &sql);
+        // But for the columns of a table function, which the engine does not know.
+        let checked = workaround::without_function_columns(dialect.checked(&piece.text, &schema), &query, &sql);
         gaps.extend(workaround::unread_functions(tree.unwrap_or((piece.text.as_str(), &query)), dialect));
         let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
         let through = workaround::folded_through_pivots(&query, &sql);
@@ -336,16 +338,6 @@ impl Answer {
         Answer { edges, ..answer }.with_location(location, piece, &query, &reach, uses).ended(gaps)
     }
 
-    /// What the engine's check of `text`, a piece's, whose query is `query`, against `schema`, that
-    /// of its relations, says of it, but for the columns of a table function, which it does not
-    /// know.
-    pub fn checked(text: &str, schema: &ValidationSchema, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
-        let (text, options) = (sql.dialect.polyglot_text(text), SchemaValidationOptions::default());
-        let checked = tracing::trace_span!("validate_with_schema")
-            .in_scope(|| validate_with_schema(&text, sql.dialect.polyglot(), schema, &options));
-        workaround::without_function_columns(checked.errors, query, sql)
-    }
-
     /// The engine's analysis of `piece`, whose query, `query`, reads `relations`, against `schema`,
     /// that of the known ones, with the place of
     /// the projection that gives each of `outputs`, its output columns; or the gaps that say why
@@ -370,15 +362,11 @@ impl Answer {
         if !misread.is_empty() {
             return Err(misread);
         }
-        let (text, dialect) = (sql.dialect.polyglot_text(&piece.text), sql.dialect);
-        let options =
-            AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
         let failed = |detail: String| vec![Gap::of(GapReason::AnalysisFailed, None, detail)];
-        let analysis = tracing::trace_span!("analyze_query").in_scope(|| analyze_query(&text, options));
-        let analysis = analysis.map_err(|error| failed(error.to_string()))?;
+        let analysis = sql.dialect.analyzed(&piece.text, schema).map_err(|error| failed(error.to_string()))?;
         let order = workaround::unswapped(Answer::order(outputs, piece, &analysis), piece, sql, query, &analysis);
-        let order = workaround::unswapped_by_derived_tables(order, query, dialect);
-        let order = workaround::order_without_cte_lists(order, query, dialect);
+        let order = workaround::unswapped_by_derived_tables(order, query, sql.dialect);
+        let order = workaround::order_without_cte_lists(order, query, sql.dialect);
         Ok((analysis, order.ok_or_else(|| failed("the analysis names other output columns".to_string()))?))
     }
 

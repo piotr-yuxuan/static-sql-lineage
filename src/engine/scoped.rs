@@ -162,6 +162,16 @@ impl<'a> Scoped<'a> {
     }
 }
 
+/// A use of columns in a clause: the path of the clause's scope; the offset of the reference to a
+/// column that it writes, none where the engine gives none; and its expression path,
+/// polyglot-sql's.
+#[derive(Clone)]
+pub struct ClauseUse<'a> {
+    pub path: ScopePath,
+    pub at: Option<usize>,
+    pub expression: &'a str,
+}
+
 /// The identifier of the alias of the derived table at `at` among those of `scope`, with its offset
 /// in the SQL: that of the source that holds its query. Its scope keeps that query and the places
 /// of its names, which tell apart two equal queries; two that write none are told apart by their

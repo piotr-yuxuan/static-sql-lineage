@@ -7,6 +7,10 @@ use polyglot_sql::{Token, TokenType};
 
 use crate::engine::grammar::Grammar;
 
+/// The words of a set operation, whose clause holds its second branch, the first four, which
+/// `workaround::HELD` reads too, then the clauses of the set operation's own order and limit.
+pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY", "LIMIT"];
+
 /// The tokens of a text of SQL, each with its word in upper case, `""` for a quoted name, a
 /// string or a national string, whose text is no word, and with its depth outside its own
 /// parentheses: a `(` and its `)` at the depth around them. The three are made together, so that

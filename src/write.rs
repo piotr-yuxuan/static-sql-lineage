@@ -28,11 +28,11 @@ mod reach;
 mod reading;
 mod routes;
 
-pub use location::{Clause, Location, SETS};
+pub use location::{Clause, Location};
 pub use place::Place;
 pub use reach::{Reach, Reaching};
 pub use reading::Reading;
-pub use routes::{ClauseUse, Routes};
+pub use routes::Routes;
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
 /// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its
@@ -229,13 +229,8 @@ impl Write {
         let (words, mut chars) = workaround::given(sql, dialect);
         workaround::uncommented(&mut chars, &words.tokens);
         let read = String::from_iter(chars);
-        Write::tree(&read, dialect).map(|tree| (tree, read))
-    }
-
-    /// The tree that the engine reads in `sql`; refused when it does not parse.
-    pub fn tree(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Refusal> {
-        let tree = tracing::trace_span!("parse_one").in_scope(|| dialect.parse(sql));
-        tree.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
+        let tree = tracing::trace_span!("parse_one").in_scope(|| dialect.parse(&read));
+        tree.map(|tree| (tree, read)).map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
     /// The pieces that the write's statement is read into, and its target as the statement
@@ -319,17 +314,11 @@ impl Write {
         text.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
-    /// The query that `sql` holds, the outermost one when it is parenthesized, as the
-    /// engine reads it; refused when it is not one statement, or not a query.
+    /// The query that `sql` holds, as [`Grammar::query`] reads it; refused when it is not one
+    /// statement, or not a query.
     pub fn query(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Refusal> {
-        match Write::tree(sql, dialect)? {
-            Expression::Subquery(subquery) if subquery.alias.is_none() => Ok(subquery.this),
-            query @ (Expression::Select(_)
-            | Expression::Union(_)
-            | Expression::Intersect(_)
-            | Expression::Except(_)) => Ok(query),
-            _ => Err(Refusal::of(RefusalReason::NotAQuery, "a statement, not a query")),
-        }
+        let query = dialect.query(sql).map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))?;
+        query.ok_or_else(|| Refusal::of(RefusalReason::NotAQuery, "a statement, not a query"))
     }
 
     /// The relations that `query`, parsed from `sql`, whose scopes `all` lists, reads: its

@@ -4,7 +4,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use polyglot_sql::TokenType;
 use serde_json::{Value, json};
 
 use crate::answer::{Answer, Gap, Refusal};
@@ -288,10 +287,10 @@ impl<'w> Start<'w> {
         let unnamed = || format!("{argument:?} is not <relation>.<column>");
         // The relation or the step is read before the column, so that it is refused first.
         if let Some((write, named)) = Start::write(argument, writes) {
-            let (step, column) = Start::parts(named, dialect).ok_or_else(unnamed)?;
+            let (step, column) = dialect.parts(named).ok_or_else(unnamed)?;
             return Ok(Start::Step(write, dialect.name_spelled(&step)?, dialect.name_spelled(&column)?));
         }
-        let (relation, column) = Start::parts(argument, dialect).ok_or_else(unnamed)?;
+        let (relation, column) = dialect.parts(argument).ok_or_else(unnamed)?;
         let relation = dialect.relation_spelled(&relation, defaults)?;
         Ok(Start::Column(End { relation, column: dialect.name_spelled(&column)? }))
     }
@@ -301,15 +300,6 @@ impl<'w> Start<'w> {
         let (id, named) = argument.rsplit_once('/')?;
         let known = writes.iter().find(|scripted| scripted.write.id == id)?;
         Some((&known.write, named))
-    }
-
-    /// The two sides of the last `.` of `named` outside its quoted names, under `dialect`; none
-    /// where it has none.
-    pub fn parts(named: &str, dialect: &dyn Grammar) -> Option<(String, String)> {
-        let tokens = dialect.tokens(named).unwrap_or_default();
-        let dot = tokens.iter().rfind(|token| token.token_type == TokenType::Dot)?.span;
-        let chars: Vec<char> = named.chars().collect();
-        Some((chars[..dot.start].iter().collect(), chars[dot.end..].iter().collect()))
     }
 }
 

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! Where a write's clauses reach: [`Reach`], with the kinds and the paths of the write's edges.
 
-use polyglot_sql::expressions::{Cte, Expression, Null, TableRef};
-use polyglot_sql::lineage::expand_cte_stars;
-use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
-use polyglot_sql::schema::MappingSchema;
+use polyglot_sql::expressions::{Cte, Expression, TableRef};
 use polyglot_sql::scope::{Scope, SourceKind};
-use polyglot_sql::traversal::{ExpressionWalk, transform_all};
-use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_schema_with_dialect};
+use polyglot_sql::traversal::ExpressionWalk;
+use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis, ReferenceConfidence};
 
 use crate::answer::{Gap, GapReason};
@@ -15,12 +12,13 @@ use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_and_left, of_one_part, query_of};
-use crate::engine::scoped::{ScopeKind, ScopePath, Scoped};
+use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
+use crate::engine::words::SETS;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::write::{Clause, ClauseUse, Holder, Key, Location, SETS, Step, Write};
+use crate::write::{Clause, Holder, Key, Location, Step, Write};
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
 /// the relations that it reads; whether a `SELECT` of it is under a limit; the paths of the
@@ -142,7 +140,7 @@ impl Reach {
     /// it from the text that the engine reads for `sql`, the piece's; none where the engine
     /// gives none; where [`Reach::gated`] says so, and for no other. Where its steps are read, and
     /// it has one: the scopes of the query that the engine reads, `query`, the piece's, where that
-    /// text is `sql`, prepared once, as [`Reach::prepared`] does.
+    /// text is `sql`, prepared once, as [`Grammar::prepared`] does.
     pub fn with_outputs(
         mut self,
         sql: &str,
@@ -157,10 +155,10 @@ impl Reach {
             return self;
         }
         let (text, polyglot) = (dialect.polyglot_text(sql), dialect.polyglot());
-        let schema = mapping_schema_from_validation_schema_with_dialect(schema, polyglot);
-        let read = (gated || text != sql).then(|| Write::query(&text, dialect).ok()).flatten();
+        let schema = dialect.mapped(schema);
+        let read = (gated || text != sql).then(|| dialect.query(&text).ok().flatten()).flatten();
         let prepared = if text == sql { Some(query) } else { read.as_ref() };
-        self.scoped = prepared.filter(|_| paths).and_then(|query| Reach::prepared(query, &schema, dialect));
+        self.scoped = prepared.filter(|_| paths).and_then(|query| dialect.prepared(query, &schema));
         // The engine's lineage only where the rules take it.
         self.engine_lineage = workaround::lineages(read.as_ref(), order.iter().filter(|_| gated), &schema, polyglot);
         self
@@ -172,42 +170,6 @@ impl Reach {
     pub fn gated(&self) -> bool {
         let held = self.holders.iter().any(|(_, holder)| matches!(holder, Some(Holder::Column(..))));
         self.filtering || held || self.keys.as_ref().is_some_and(|keys| !keys.is_empty())
-    }
-
-    /// The scopes of `query` prepared against `schema` as the engine prepares a query for its
-    /// lineage, its branches in parentheses read without them, which the engine would wrap in a
-    /// derived table of its own; none where the preparation fails.
-    pub fn prepared(query: &Expression, schema: &MappingSchema, dialect: &dyn Grammar) -> Option<Scope> {
-        let polyglot = dialect.polyglot();
-        // Unaliased tables kept, unaliased subqueries aliased, set operations kept.
-        let tables = QualifyTablesOptions::new().with_alias_unaliased_tables(false);
-        let tables = tables.with_normalize_set_operation_subqueries(false).with_dialect(polyglot);
-        let columns = QualifyColumnsOptions::new().with_allow_partial(true).with_dialect(polyglot);
-        let query = transform_all(query.clone(), &Reach::unwrapped).ok()?;
-        let query = tracing::trace_span!("qualify_tables").in_scope(|| qualify_tables(query, &tables));
-        let mut query =
-            tracing::trace_span!("qualify_columns").in_scope(|| qualify_columns(query, schema, &columns)).ok()?;
-        tracing::trace_span!("expand_cte_stars").in_scope(|| expand_cte_stars(&mut query, Some(schema)));
-        Some(dialect.scope(&query))
-    }
-
-    /// `node`, where it is a set operation, with each of its branches that stands in parentheses
-    /// without them.
-    pub fn unwrapped(mut node: Expression) -> polyglot_sql::Result<Expression> {
-        let branches = match &mut node {
-            Expression::Union(set) => [&mut set.left, &mut set.right],
-            Expression::Intersect(set) => [&mut set.left, &mut set.right],
-            Expression::Except(set) => [&mut set.left, &mut set.right],
-            _ => return Ok(node),
-        };
-        for branch in branches {
-            if let Expression::Subquery(subquery) = branch
-                && subquery.alias.is_none()
-            {
-                *branch = std::mem::replace(&mut subquery.this, Expression::Null(Null));
-            }
-        }
-        Ok(node)
     }
 
     /// Each reference of the engine's `analysis` of the query to an output column that it reaches:

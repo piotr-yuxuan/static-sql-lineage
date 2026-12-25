@@ -145,7 +145,6 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
-  - `Write::tree`: the tree that the engine reads in a text, or its refusal.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
   - `Reading::of_view`: a view's statement read into its one piece, its query.
   - `Reading::of_table`: a `CREATE TABLE ... AS` read into its one piece, its query.
@@ -200,8 +199,6 @@ have. A reject scenario names an answer that must not be given.
   - `Reach::limited`: whether a query keeps some of its rows alone, by a limit, an offset, `FETCH` or `TOP`.
   - `Reach::ctes_read`: which CTEs of its outermost `WITH` a query reads, directly or through others.
   - `Reach::gated`: whether the rules take the engine's lineage of a query.
-  - `Reach::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
-  - `Reach::unwrapped`: a set operation without the parentheses of its branches.
   - `Reach::references`: each reference of the engine's analysis with the output column that it reaches, and the gap of each use that cannot be placed.
   - `Reach::reads_all`: whether the rows of a scope are those of every output column.
   - `Reach::with_outputs`: the engine's lineage of each output column, through the query's steps, when the rules take it.
@@ -413,7 +410,6 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::told`: the answer to a whole write, without the edges by which its pieces' clauses were merged.
   - `Answer::logged`: the answer to a write as it is made, its numbers and its time told in the log.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
-  - `Answer::checked`: what the engine's check of a piece against its relations' columns says of it.
   - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
   - `Refusal::of`: a refusal for a reason, with its detail.
   - `Refusal::invalid`: the refusal of a query that the engine's check finds invalid.
@@ -546,6 +542,13 @@ have. A reject scenario names an answer that must not be given.
   - `Dialect::strategy`: the rule by which the dialect normalizes a name for comparison.
   - `Grammar::normalized`: the form of an identifier's name by that rule.
   - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
+  - `Grammar::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
+  - `unwrapped`: a set operation without the parentheses of its branches.
+  - `Grammar::query`: the query that a text holds, the outermost one where it is parenthesized.
+  - `Grammar::checked`: what the engine's check of a query against its relations' columns says of it.
+  - `Grammar::analyzed`: the engine's analysis of a query against its relations' columns.
+  - `Grammar::mapped`: the relations' columns in the form that the engine gives a lineage against.
+  - `Grammar::parts`: the two sides of the last dot of a name.
   - `Grammar::generated`: the text that polyglot-sql writes for a tree.
   - `Grammar::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
@@ -617,7 +620,6 @@ The derived term *lineage*:
   - `Walk::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
   - `Start::write`: the write that an argument names before its last `/`.
-  - `Start::parts`: the two sides of the last dot of an argument, outside its quoted names.
   - `Lineage::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
 
 ## Context

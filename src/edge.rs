@@ -9,10 +9,11 @@ use serde::Serialize;
 
 use crate::answer::{Gap, GapReason};
 use crate::engine::known::Known;
+use crate::engine::scoped::ClauseUse;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::spelled;
-use crate::write::{ClauseUse, Reach, Reaching, Routes};
+use crate::write::{Reach, Reaching, Routes};
 
 /// How a parent column reaches a child column, in the order in which one is kept when
 /// several apply.
