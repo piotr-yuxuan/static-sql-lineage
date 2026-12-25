@@ -376,6 +376,25 @@ fn graph_json_lists_writes_and_findings() {
     assert_eq!(graph, json!({"writes": writes, "findings": findings, "skipped": 3, "skipped_by": skipped_by}));
 }
 
+#[test]
+fn a_broken_query_that_no_write_holds_is_skipped() {
+    // The Write entry: a statement that is no write is counted under its first words, and one that
+    // should be a write and does not parse is told with its place. A query is no write, after a
+    // `WITH` as without one; with an `INTO`, or where an `INSERT` holds it, it is one.
+    let sql = "select from where;\nwith c as (select a from s) select from where;\n\
+               with c as (select a from s) select a into t from from;\n\
+               with c as (select a from s) insert into t select from from;\n";
+    let path = scratch("broken-queries.sql", sql);
+    for dialect in ["snowflake", "postgresql", "tsql"] {
+        let output = command(&["lineage", "--dialect", dialect, &path]);
+        let found = String::from_utf8_lossy(&output.stdout).into_owned();
+        let found: Vec<&str> = found.lines().collect();
+        let refused = |at: usize, line: usize| found[at].starts_with(&format!("refused: {path}:{line}:1 "));
+        assert!(refused(0, 3) && refused(1, 4), "{found:?}");
+        assert_eq!(found[2], "skipped: 2 (SELECT 1, WITH 1)", "{dialect}");
+    }
+}
+
 /// The scripts whose statements are skipped under each keyword that the protocol names.
 const SKIPPED: [&str; 2] = ["tests/scripts/tsql/27-skipped.sql", "tests/scripts/snowflake/10-skipped.sql"];
 

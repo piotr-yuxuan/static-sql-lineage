@@ -33,25 +33,26 @@ pub use routes::{ClauseUse, Routes};
 pub use scoped::{ScopeKind, ScopePath, Scoped};
 pub use words::{Place, Words, first_at, nesting, word};
 
-/// The first word of a statement that makes it a write, though it does not parse, with the
-/// words that it needs outside parentheses, before its first `AS` and anywhere, and its
-/// mode; the first row that fits says so, since after a `WITH` an `INSERT` holds
-/// a `SELECT`, which may end in `FOR UPDATE`.
-const WRITES: [(TokenType, &[TokenType], &[TokenType], Mode); 14] = [
-    (TokenType::Create, &[TokenType::View], &[], Mode::Replace),
-    (TokenType::Create, &[TokenType::Table], &[TokenType::As], Mode::Replace),
-    (TokenType::Alter, &[TokenType::View], &[TokenType::As], Mode::Replace),
-    (TokenType::Insert, &[], &[], Mode::Contribute),
-    (TokenType::Update, &[], &[], Mode::Contribute),
-    (TokenType::Delete, &[], &[], Mode::Contribute),
-    (TokenType::Merge, &[], &[], Mode::Contribute),
-    (TokenType::With, &[], &[TokenType::Insert], Mode::Contribute),
-    (TokenType::With, &[], &[TokenType::Merge], Mode::Contribute),
-    (TokenType::With, &[], &[TokenType::Select], Mode::Replace),
-    (TokenType::With, &[], &[TokenType::Update], Mode::Contribute),
-    (TokenType::With, &[], &[TokenType::Delete], Mode::Contribute),
-    (TokenType::With, &[], &[], Mode::Replace),
-    (TokenType::Select, &[], &[TokenType::Into], Mode::Replace),
+/// What makes a statement a write, though it does not parse: the words that it needs outside
+/// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its
+/// mode, none for a query that no write holds. The first row that fits says so, since after a
+/// `WITH` an `INSERT` holds a `SELECT`, which may end in `FOR UPDATE`.
+const WRITES: [(&[TokenType], &[TokenType], Option<Mode>); 15] = [
+    (&[TokenType::Create, TokenType::View], &[], Some(Mode::Replace)),
+    (&[TokenType::Create, TokenType::Table], &[TokenType::As], Some(Mode::Replace)),
+    (&[TokenType::Alter, TokenType::View], &[TokenType::As], Some(Mode::Replace)),
+    (&[TokenType::Insert], &[], Some(Mode::Contribute)),
+    (&[TokenType::Update], &[], Some(Mode::Contribute)),
+    (&[TokenType::Delete], &[], Some(Mode::Contribute)),
+    (&[TokenType::Merge], &[], Some(Mode::Contribute)),
+    (&[TokenType::With], &[TokenType::Insert], Some(Mode::Contribute)),
+    (&[TokenType::With], &[TokenType::Merge], Some(Mode::Contribute)),
+    (&[TokenType::With], &[TokenType::Select, TokenType::Into], Some(Mode::Replace)),
+    (&[TokenType::With], &[TokenType::Select], None),
+    (&[TokenType::With], &[TokenType::Update], Some(Mode::Contribute)),
+    (&[TokenType::With], &[TokenType::Delete], Some(Mode::Contribute)),
+    (&[TokenType::With], &[], Some(Mode::Replace)),
+    (&[TokenType::Select], &[TokenType::Into], Some(Mode::Replace)),
 ];
 
 /// Whether a write replaces its target, whose rows are then exactly its query's, or contributes to
@@ -336,10 +337,10 @@ impl Write {
         let words = words.kinds_outside();
         let head = words.split(|word| *word == TokenType::As).next()?;
         let needs = |needed: &[TokenType], among: &[TokenType]| needed.iter().all(|word| among.contains(word));
-        let write = WRITES.iter().find(|(first, before, anywhere, _)| {
-            words.first() == Some(first) && needs(before, head) && needs(anywhere, &words)
+        let row = WRITES.iter().find(|(before, anywhere, _)| {
+            words.first() == before.first() && needs(before, head) && needs(anywhere, &words)
         });
-        write.map(|(.., mode)| *mode)
+        row.and_then(|(.., mode)| *mode)
     }
 
     /// The target of `text`, a statement that does not parse, whose words are `words`, where they
