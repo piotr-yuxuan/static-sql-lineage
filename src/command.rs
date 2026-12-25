@@ -13,15 +13,16 @@ use clap_complete::Shell;
 use serde_json::json;
 use tracing::field::Empty;
 
-use crate::answer::{Answer, spelled};
+use crate::answer::Answer;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::format::{Format, Printed};
 use crate::graph::Graph;
 use crate::lineage::{Lineage, Start};
-use crate::relation::{Defaults, RelationName, listing};
+use crate::relation::{Defaults, RelationName};
 use crate::script::{Finding, Position, Script, Scripted};
 use crate::shared::parallel::in_parallel;
+use crate::shared::text::{listing, spelled};
 use crate::write::{Clause, Location, Mode, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.

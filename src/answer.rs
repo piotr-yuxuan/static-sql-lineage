@@ -12,7 +12,8 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
-use crate::relation::{Name, RelationName, listing, one_line};
+use crate::relation::{Name, RelationName};
+use crate::shared::text::{listing, one_line, spelled};
 use crate::workaround;
 use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Write};
 
@@ -455,10 +456,4 @@ impl Answer {
         self.clauses = alike.filter(|listed| !listed.reads.is_empty()).collect();
         self
     }
-}
-
-/// The text of `value`, a part of an answer, as protocol 1 spells it; `-` for none.
-pub fn spelled(value: &impl Serialize) -> String {
-    let value = serde_json::to_value(value).expect("a part of an answer serializes");
-    value.as_str().unwrap_or("-").to_string()
 }

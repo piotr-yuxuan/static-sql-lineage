@@ -7,14 +7,15 @@ use std::collections::{HashMap, HashSet};
 use polyglot_sql::TokenType;
 use serde_json::{Value, json};
 
-use crate::answer::{Answer, Gap, Refusal, spelled};
+use crate::answer::{Answer, Gap, Refusal};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::format::{Drawing, Printed};
 use crate::graph::{Graph, Search};
-use crate::relation::{Defaults, Name, RelationName, listing, unrepeated};
+use crate::relation::{Defaults, Name, RelationName};
 use crate::script::{Finding, Scripted, Skipped};
+use crate::shared::text::{listing, spelled, unrepeated};
 use crate::write::Write;
 
 /// Writes of scripts in migration order and their answers; the edges of all these

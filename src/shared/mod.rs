@@ -2,3 +2,4 @@
 //! Names and values that every concept may use, which decide nothing that a concept decides.
 
 pub mod parallel;
+pub mod text;

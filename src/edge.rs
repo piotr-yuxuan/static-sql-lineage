@@ -8,9 +8,10 @@ use polyglot_sql::scope::SourceKind;
 use polyglot_sql::{ColumnReferenceFact, QueryAnalysis, ReferenceConfidence, TransformKind};
 use serde::Serialize;
 
-use crate::answer::{Gap, GapReason, spelled};
+use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
 use crate::relation::{Name, RelationName};
+use crate::shared::text::spelled;
 use crate::write::{ClauseUse, Reach, Reaching, Routes};
 
 /// How a parent column reaches a child column, in the order in which one is kept when

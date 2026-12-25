@@ -10,8 +10,9 @@ use serde_json::json;
 use crate::answer::Answer;
 use crate::dialect::Dialect;
 use crate::graph::Graph;
-use crate::relation::{Name, RelationName, repeated, unrepeated};
+use crate::relation::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
+use crate::shared::text::{repeated, unrepeated};
 use crate::write::{Mode, Write};
 
 /// The request's form of a relation of its catalog: its name and its columns.

@@ -10,8 +10,9 @@ use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::format::{Drawing, Marks, Printed};
-use crate::relation::{RelationName, listing, unrepeated};
+use crate::relation::RelationName;
 use crate::script::{Finding, Script, Scripted, Skipped};
+use crate::shared::text::{listing, unrepeated};
 use crate::write::{Mode, Write};
 
 /// The writes of scripts in migration order; what their reading and their order find; and

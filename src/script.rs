@@ -13,7 +13,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::dialect::Dialect;
-use crate::relation::{Defaults, Name, RelationName, listing, one_line};
+use crate::relation::{Defaults, Name, RelationName};
+use crate::shared::text::{listing, one_line};
 use crate::workaround;
 use crate::write::{Place, Words, Write, nesting, word};
 
