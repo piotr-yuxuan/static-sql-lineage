@@ -6,9 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::answer::{Gap, Refusal};
+use crate::answer::{Edge, Gap, Hop, Refusal};
 use crate::catalog::Catalog;
-use crate::edge::{Edge, Hop};
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::format::{Drawing, Printed};

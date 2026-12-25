@@ -7,9 +7,8 @@ use std::fmt;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::answer::{Answer, Query, Refusal};
+use crate::answer::{Answer, Hop, Query, Refusal};
 use crate::catalog::Catalog;
-use crate::edge::Hop;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::scoped::Scoped;

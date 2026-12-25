@@ -6,13 +6,12 @@ use polyglot_sql::expressions::{Column, Expression};
 use polyglot_sql::scope::{Scope, SourceInfo, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 
-use crate::edge::{Hop, Kind, Paths};
+use crate::answer::{Hop, Kind, Paths, Reach, filters};
 use crate::engine::known::Known;
 use crate::engine::naming::{query_of, reported};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, first_name, in_scope, same};
 use crate::shared::end::End;
 use crate::shared::name::Name;
-use crate::write::{Reach, filters};
 
 /// The most reads that one search of routes follows, and the most paths that one reference
 /// gives: past either, the reference's paths are unknown.

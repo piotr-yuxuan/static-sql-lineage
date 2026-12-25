@@ -7,13 +7,12 @@ use polyglot_sql::expressions::{Expression, JoinKind};
 use polyglot_sql::{QueryAnalysis, TransformKind};
 use serde::Serialize;
 
-use crate::answer::{Gap, GapReason};
+use crate::answer::{Gap, GapReason, Reach, Reaching, Routes};
 use crate::engine::known::Known;
 use crate::engine::scoped::ClauseUse;
 use crate::shared::end::End;
 use crate::shared::name::Name;
 use crate::shared::text::spelled;
-use crate::write::{Reach, Reaching, Routes};
 
 /// How a parent column reaches a child column, in the order in which one is kept when
 /// several apply.

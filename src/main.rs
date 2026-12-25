@@ -7,7 +7,6 @@ mod catalog;
 mod command;
 mod describe;
 mod dialect;
-mod edge;
 mod engine;
 mod format;
 mod graph;

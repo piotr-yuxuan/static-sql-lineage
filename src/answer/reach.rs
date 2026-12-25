@@ -7,8 +7,7 @@ use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis, ReferenceConfidence};
 
-use crate::answer::{Gap, GapReason, Query};
-use crate::edge::Kind;
+use crate::answer::{Gap, GapReason, Kind, Query};
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_and_left, joined, merges_keys, of_one_part, query_of};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped};

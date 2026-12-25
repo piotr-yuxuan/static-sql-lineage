@@ -9,7 +9,6 @@ use polyglot_sql::validation::ValidationSchema;
 use polyglot_sql::{QueryAnalysis, ValidationError, ValidationSeverity};
 use serde::Serialize;
 
-use crate::edge::Edge;
 use crate::engine::known::Known;
 use crate::engine::scoped::{ClauseUse, ScopePath, Scoped};
 use crate::engine::sql::Sql;
@@ -17,7 +16,14 @@ use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{one_line, spelled};
-use crate::write::Reach;
+
+mod edge;
+mod reach;
+mod routes;
+
+pub use edge::{Edge, Hop, Kind, Paths};
+pub use reach::{Holder, Key, Reach, Reaching, filters};
+pub use routes::Routes;
 
 /// The answer to one query that a write is read into, then to the whole write.
 #[derive(Default)]

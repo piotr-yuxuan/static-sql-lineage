@@ -16,8 +16,7 @@ use polyglot_sql::{
     TokenType, ValidationError, lineage_at_with_schema,
 };
 
-use crate::answer::{Gap, GapReason};
-use crate::edge::Kind;
+use crate::answer::{Gap, GapReason, Holder, Key, Kind, filters};
 use crate::engine::grammar::Grammar;
 use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, of_one_part, query_of, relations_of,
@@ -28,7 +27,6 @@ use crate::engine::sql::Sql;
 use crate::engine::words::{SETS, Words, first_at, nesting};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::write::{Holder, Key, filters};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as

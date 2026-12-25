@@ -21,15 +21,11 @@ use crate::shared::text::{repeated, unrepeated};
 
 mod location;
 mod place;
-mod reach;
 mod reading;
-mod routes;
 
 pub use location::{Clause, Location};
 pub use place::Place;
-pub use reach::{Holder, Key, Reach, Reaching, filters};
 pub use reading::Reading;
-pub use routes::Routes;
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
 /// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its

@@ -736,7 +736,7 @@ why. Only the owner adds a line, through a plan.
   reading of `src/`, and a command's reading of scripts with its rule for links.
 - `Gap`'s column and `Way::hides`'s reading of it: the gap keeps the spelling, by
   which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
-- The two `Catalog::get(...).map(...)` of `src/write.rs` and `src/answer.rs`: one call
+- The two `Catalog::get(...).map(...)` of `src/write.rs` and `src/answer/mod.rs`: one call
   each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
   field they test.
