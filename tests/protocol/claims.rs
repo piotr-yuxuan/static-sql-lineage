@@ -83,6 +83,39 @@ fn a_name_is_one_wherever_it_is_spelled() {
     }
 }
 
+/// The dialects whose names ignore case, quoted or not, as the Dialect entry says.
+const IGNORE_CASE: [&str; 4] = ["tsql", "duckdb", "redshift", "databricks"];
+
+#[test]
+fn a_dialect_that_ignores_case_answers_any_case_alike() {
+    // Claim: dialect.OneNameThroughout
+    let catalog: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k", "x"])];
+    for sql in [
+        "select q.* from s as q",
+        "select q.a from ( select a , k from s ) as q join u on q.k = u.k",
+        "select s.k , ( select max( u.x ) from u where u.k = s.k ) as m from s",
+        "with c as ( select a , k from s where k > 0 ) , d as ( select a from c ) select d.a from d",
+    ] {
+        // The text with every other word in capitals, from the first or from the second.
+        let mixed = |from: usize| {
+            let words = sql.split(' ').enumerate();
+            let words = words.map(|(at, word)| if at % 2 == from { word.to_uppercase() } else { word.to_string() });
+            words.collect::<Vec<_>>().join(" ")
+        };
+        for dialect in IGNORE_CASE {
+            let answer = |sql: &str| {
+                let answers = respond(&request_in(dialect, catalog, &[("t", sql)]));
+                answers[0].to_string().to_lowercase()
+            };
+            let plain = answer(sql);
+            assert!(plain.contains("\"kind\":\"copy\"") && plain.contains("\"gaps\":[]"), "{dialect}: {sql}: {plain}");
+            for from in [0, 1] {
+                assert_eq!(answer(&mixed(from)), plain, "{dialect}: {}", mixed(from));
+            }
+        }
+    }
+}
+
 #[test]
 fn a_dialect_that_is_not_built_is_never_read_as_another() {
     // Claim: dialect.NeverGeneric

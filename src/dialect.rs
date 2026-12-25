@@ -25,14 +25,12 @@ pub enum Dialect {
 }
 
 /// What sets a dialect apart: its name, as `--describe` spells it; polyglot-sql's name for
-/// it; the schema of a database given without one; whether its text is lowered, its names
-/// ignoring case, delimited or not; whether a `*` over `USING` or `NATURAL` lists the keys
-/// that the join merges first.
+/// it; the schema of a database given without one; whether a `*` over `USING` or `NATURAL` lists
+/// the keys that the join merges first.
 struct Rules {
     name: &'static str,
     polyglot: DialectType,
     schema: &'static str,
-    lowered: bool,
     keys_first: bool,
 }
 
@@ -56,19 +54,17 @@ impl Dialect {
 
     /// The row of this dialect's rules.
     fn rules(self) -> Rules {
-        // Name, polyglot-sql's name, default schema, lowered, keys first.
-        let rules = |name, polyglot, schema, lowered, keys_first| Rules { name, polyglot, schema, lowered, keys_first };
+        // Name, polyglot-sql's name, default schema, keys first.
+        let rules = |name, polyglot, schema, keys_first| Rules { name, polyglot, schema, keys_first };
         match self {
-            Dialect::Snowflake => rules("snowflake", DialectType::Snowflake, "PUBLIC", false, true),
-            // SQL Server's default collation compares names ignoring case, delimited or not.
-            Dialect::Tsql => rules("tsql", DialectType::TSQL, "dbo", true, false),
-            Dialect::Duckdb => rules("duckdb", DialectType::DuckDB, "main", false, false),
-            Dialect::Postgresql => rules("postgresql", DialectType::PostgreSQL, "public", false, true),
-            // Names ignore case, with `enable_case_sensitive_identifier` off, as by default.
+            Dialect::Snowflake => rules("snowflake", DialectType::Snowflake, "PUBLIC", true),
+            Dialect::Tsql => rules("tsql", DialectType::TSQL, "dbo", false),
+            Dialect::Duckdb => rules("duckdb", DialectType::DuckDB, "main", false),
+            Dialect::Postgresql => rules("postgresql", DialectType::PostgreSQL, "public", true),
             // Redshift's documentation says nothing of the order of a `*` over `USING`: the
             // SQL standard's, for a joined table, puts the merged keys first, as PostgreSQL does.
-            Dialect::Redshift => rules("redshift", DialectType::Redshift, "public", true, true),
-            Dialect::Databricks => rules("databricks", DialectType::Databricks, "default", true, true),
+            Dialect::Redshift => rules("redshift", DialectType::Redshift, "public", true),
+            Dialect::Databricks => rules("databricks", DialectType::Databricks, "default", true),
         }
     }
 
@@ -114,7 +110,7 @@ impl Dialect {
     /// itself. The whole text is lowered, as polyglot-sql ignores the case of keywords, and no
     /// edge depends on a literal's.
     pub fn polyglot_text(self, sql: &str) -> String {
-        if self.rules().lowered { sql.to_lowercase() } else { sql.to_string() }
+        if self.strategy() == NormalizationStrategy::CaseInsensitive { sql.to_lowercase() } else { sql.to_string() }
     }
 
     /// Whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first.
