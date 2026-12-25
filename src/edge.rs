@@ -9,7 +9,7 @@ use polyglot_sql::{ColumnReferenceFact, QueryAnalysis, ReferenceConfidence, Tran
 use serde::Serialize;
 
 use crate::answer::{Gap, GapReason};
-use crate::catalog::Catalog;
+use crate::engine::known::Known;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::spelled;
 use crate::write::{ClauseUse, Reach, Reaching, Routes};
@@ -69,7 +69,7 @@ impl End {
         source: &str,
         column: &str,
         relations: &[RelationName],
-        catalog: &Catalog,
+        catalog: &dyn Known,
     ) -> Result<Option<End>, String> {
         let unresolved = || format!("{source}.{column}");
         let mut read = relations.iter().filter(|relation| relation.reported_as(source));
@@ -94,7 +94,7 @@ impl End {
     pub fn of_reference(
         reference: &ColumnReferenceFact,
         relations: &[RelationName],
-        catalog: &Catalog,
+        catalog: &dyn Known,
         folded: &[(End, Name)],
     ) -> Result<Option<End>, String> {
         let source = reference.source_name.as_deref().unwrap_or_default();
@@ -164,7 +164,7 @@ impl Edge {
         found: &Reaching,
         reach: &Reach,
         child: &End,
-        catalog: &Catalog,
+        catalog: &dyn Known,
         own: Option<&RelationName>,
         folded: &[(End, Name)],
     ) -> Result<Option<Edge>, Gap> {
@@ -188,7 +188,7 @@ impl Edge {
         analysis: &'a QueryAnalysis,
         reach: &Reach,
         children: &[End],
-        catalog: &Catalog,
+        catalog: &dyn Known,
         own: Option<&RelationName>,
         folded: &[(End, Name)],
     ) -> (Vec<Edge>, Vec<Gap>, Vec<(ClauseUse<'a>, Edge)>) {

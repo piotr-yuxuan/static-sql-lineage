@@ -6,8 +6,8 @@ use polyglot_sql::expressions::{Column, Expression};
 use polyglot_sql::scope::{Scope, SourceInfo, SourceKind, walk_in_scope};
 use polyglot_sql::traversal::ExpressionWalk;
 
-use crate::catalog::Catalog;
 use crate::edge::{End, Hop, Kind, Paths};
+use crate::engine::known::Known;
 use crate::engine::naming::{query_of, reported};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name, same};
 use crate::write::{Reach, Step, expressed, filters};
@@ -58,7 +58,7 @@ pub struct ClauseUse<'a> {
 /// index of the step that it is, if any.
 pub struct Routes<'r> {
     reach: &'r Reach,
-    catalog: &'r Catalog,
+    catalog: &'r dyn Known,
     scopes: Vec<Scoped<'r>>,
     steps: &'r [Step],
     step_of: Vec<Option<usize>>,
@@ -66,7 +66,7 @@ pub struct Routes<'r> {
 
 impl<'r> Routes<'r> {
     /// The routes of the query whose reach is `reach`, against `catalog`.
-    pub fn of(reach: &'r Reach, catalog: &'r Catalog) -> Routes<'r> {
+    pub fn of(reach: &'r Reach, catalog: &'r dyn Known) -> Routes<'r> {
         // The prepared query's text is not kept: its scopes are known by their paths alone.
         let scopes = reach.scoped.as_ref().map_or_else(Vec::new, |root| Scoped::all(root, None));
         let steps = reach.steps.as_deref().unwrap_or_default();

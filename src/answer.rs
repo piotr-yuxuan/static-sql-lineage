@@ -12,6 +12,7 @@ use serde::Serialize;
 use crate::catalog::Catalog;
 use crate::edge::{Edge, End, Hop};
 use crate::engine::grammar::Grammar;
+use crate::engine::known::Known;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -102,7 +103,7 @@ impl Gap {
     /// them, or as the statements that do differ.
     fn unknown<'a>(
         relations: impl IntoIterator<Item = &'a RelationName>,
-        catalog: &Catalog,
+        catalog: &dyn Known,
     ) -> impl Iterator<Item = Gap> {
         relations.into_iter().filter(|relation| catalog.get(relation).is_none()).map(|relation| {
             let detail = match catalog.named(relation) {
@@ -237,7 +238,8 @@ impl Answer {
         let (None, None, None, [relation]) = unknown else { return self };
         let given = || {
             let (_, listed) = catalog.get(&write.target).filter(|_| catalog.named(relation).is_none())?;
-            let columns = write.taken_by_star(&piece.text, relation, listed, dialect)?;
+            let all = Catalog::alone(relation, listed.to_vec())?;
+            let columns = write.taken_by_star(&piece.text, &all, listed, dialect)?;
             let given = Answer::of_piece(write, found, piece, &Catalog::alone(relation, columns)?, dialect, location);
             (given.columns.as_deref() == Some(listed)).then_some(given)
         };

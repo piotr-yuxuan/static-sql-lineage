@@ -3,6 +3,7 @@
 //! concept decides.
 
 pub mod grammar;
+pub mod known;
 pub mod naming;
 pub mod scoped;
 pub mod sql;

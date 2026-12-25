@@ -11,6 +11,7 @@ use crate::answer::{Answer, Gap, Refusal};
 use crate::catalog::Catalog;
 use crate::edge::{Edge, End, Hop};
 use crate::engine::grammar::Grammar;
+use crate::engine::known::Known;
 use crate::format::{Drawing, Printed};
 use crate::graph::Graph;
 use crate::script::{Finding, Scripted, Skipped};

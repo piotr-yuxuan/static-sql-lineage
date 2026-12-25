@@ -3,12 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use polyglot_sql::validation::ValidationSchema;
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::answer::Answer;
 use crate::engine::grammar::Grammar;
+use crate::engine::known::Known;
 use crate::graph::Graph;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
@@ -113,33 +112,6 @@ impl Catalog {
         self.untold.extend(relations);
     }
 
-    /// The relation as the catalog knows it, and its columns, if it knows them.
-    pub fn get(&self, relation: &RelationName) -> Option<(&RelationName, &[Name])> {
-        let known = self.relations.get_key_value(relation).filter(|(_, told)| told.agreed);
-        known.map(|(known, told)| (known, told.columns.as_slice()))
-    }
-
-    /// The relation as the last statement that counts for it spells it, and the columns that
-    /// these statements name, whether they agree or not.
-    pub fn named(&self, relation: &RelationName) -> Option<(&RelationName, &[Name])> {
-        self.relations.get_key_value(relation).map(|(known, told)| (known, told.columns.as_slice()))
-    }
-
-    /// What the engine is told of the known relations among `relations`: each under its
-    /// parts, quoted, and under its full name, which a `*` in a CTE needs, with its
-    /// columns, each quoted as its parts are.
-    pub fn schema(&self, relations: &[RelationName]) -> ValidationSchema {
-        let tables: Vec<_> = (relations.iter().filter_map(|relation| self.get(relation)))
-            .map(|(known, columns)| {
-                let quoted = known.quoted();
-                let mut parts = quoted.iter().rev();
-                let columns: Vec<_> = columns.iter().map(|column| json!({"name": column.quoted()})).collect();
-                json!({"name": parts.next(), "schema": parts.next(), "aliases": [quoted.join(".")], "columns": columns})
-            })
-            .collect();
-        serde_json::from_value(json!({"tables": tables, "strict": true})).expect("a schema of names and columns")
-    }
-
     /// The answers to `writes`, given together, in their order, each `full` or not, as
     /// [`Answer::of`] says. They are answered in migration order, each against the catalog that
     /// the lists and the writes before it make, a relation being defined once all its replace
@@ -160,5 +132,19 @@ impl Catalog {
             }
         }
         answers.into_iter().map(|answer| answer.expect("each write is in a wave")).collect()
+    }
+}
+
+impl Known for Catalog {
+    /// The relation as the catalog knows it, and its columns, if it knows them.
+    fn get(&self, relation: &RelationName) -> Option<(&RelationName, &[Name])> {
+        let known = self.relations.get_key_value(relation).filter(|(_, told)| told.agreed);
+        known.map(|(known, told)| (known, told.columns.as_slice()))
+    }
+
+    /// The relation as the last statement that counts for it spells it, and the columns that
+    /// these statements name, whether they agree or not.
+    fn named(&self, relation: &RelationName) -> Option<(&RelationName, &[Name])> {
+        self.relations.get_key_value(relation).map(|(known, told)| (known, told.columns.as_slice()))
     }
 }

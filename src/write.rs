@@ -11,9 +11,9 @@ use polyglot_sql::{ColumnUseContext, TokenType};
 use serde::Serialize;
 
 use crate::answer::{Refusal, RefusalReason};
-use crate::catalog::Catalog;
 use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
+use crate::engine::known::Known;
 use crate::engine::naming::{ctes_in_scope, joined, merges_keys, named, query_of, relations_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
 use crate::engine::sql::Sql;
@@ -243,7 +243,7 @@ impl Write {
     /// target's columns, as `catalog` knows them, or, the target unknown, onto those that the
     /// statement names; a piece that would need the target's columns is left out. Refused as
     /// [`Write::of`] refuses it, or when it names a column that the target lacks.
-    pub fn pieces(&self, catalog: &Catalog, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Refusal> {
+    pub fn pieces(&self, catalog: &dyn Known, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Refusal> {
         let (statement, text) = Write::parsed(&self.sql, dialect)?;
         let sql = Sql::of(&text, dialect, &self.defaults, Some(catalog));
         let known = sql.columns(&self.target).map(|(_, columns)| columns);
@@ -374,19 +374,18 @@ impl Write {
     }
 
     /// Of `listed`, the list of the columns of this write's target, those that a `*` of its query,
-    /// `text`, takes from `relation`, the one relation that it reads: each that the query gives
-    /// once if the relation has them all, since it gives twice a column that another of its items
-    /// names. None where a `*` renames a column, which is then no namesake of the relation's.
+    /// `text`, takes from the one relation that it reads: each that the query gives once where that
+    /// relation has them all, as `all` says, since it gives twice a column that another of its
+    /// items names. None where a `*` renames a column, which is then no namesake of the relation's.
     pub fn taken_by_star(
         &self,
         text: &str,
-        relation: &RelationName,
+        all: &dyn Known,
         listed: &[Name],
         dialect: &dyn Grammar,
     ) -> Option<Vec<Name>> {
         let query = Write::query(text, dialect).ok()?;
-        let all = Catalog::alone(relation, listed.to_vec())?;
-        let names = named(&query, &[], &Sql::of(text, dialect, &self.defaults, Some(&all))).ok()?;
+        let names = named(&query, &[], &Sql::of(text, dialect, &self.defaults, Some(all))).ok()?;
         let once = |column: &&Name| names.iter().flatten().filter(|name| name == column).count() == 1;
         let renames = |node: &Expression| matches!(node, Expression::Star(star) if star.rename.is_some());
         (!query.dfs().any(renames)).then(|| listed.iter().filter(once).cloned().collect())

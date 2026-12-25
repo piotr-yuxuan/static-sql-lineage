@@ -11,9 +11,9 @@ use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_
 use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis};
 
 use crate::answer::{Gap, GapReason};
-use crate::catalog::Catalog;
 use crate::edge::{End, Kind};
 use crate::engine::grammar::Grammar;
+use crate::engine::known::Known;
 use crate::engine::naming::{ctes_and_left, of_one_part, query_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
@@ -330,7 +330,7 @@ impl Reach {
     /// [`workaround::own_kind`] and [`workaround::side_kind`] read them. None where the
     /// lineage does not say, such as for a key merged across more than two sources, or
     /// whose right side the lineage does not tell from its left.
-    pub fn kind(&self, index: usize, parent: &End, kind: Kind, catalog: &Catalog) -> Option<Kind> {
+    pub fn kind(&self, index: usize, parent: &End, kind: Kind, catalog: &dyn Known) -> Option<Kind> {
         let keys = self.keys.as_ref()?;
         let Some(step) = self.engine_lineage.get(index) else { return Some(kind) };
         let step = step.as_ref()?;

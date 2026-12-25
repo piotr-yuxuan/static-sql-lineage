@@ -3,8 +3,8 @@
 
 use polyglot_sql::expressions::{Identifier, TableRef};
 
-use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
+use crate::engine::known::Known;
 use crate::engine::naming::of_one_part;
 use crate::shared::name::{Name, RelationName};
 
@@ -16,12 +16,17 @@ pub struct Sql<'a> {
     pub chars: Vec<char>,
     pub dialect: &'a dyn Grammar,
     pub defaults: &'a [Name],
-    pub catalog: Option<&'a Catalog>,
+    pub catalog: Option<&'a dyn Known>,
 }
 
 impl<'a> Sql<'a> {
     /// The text `text`, read under `dialect` and `defaults`, against `catalog`.
-    pub fn of(text: &'a str, dialect: &'a dyn Grammar, defaults: &'a [Name], catalog: Option<&'a Catalog>) -> Sql<'a> {
+    pub fn of(
+        text: &'a str,
+        dialect: &'a dyn Grammar,
+        defaults: &'a [Name],
+        catalog: Option<&'a dyn Known>,
+    ) -> Sql<'a> {
         Sql { text, chars: text.chars().collect(), dialect, defaults, catalog }
     }
 

@@ -470,7 +470,7 @@ have. A reject scenario names an answer that must not be given.
   columns that a query happens to read, which say nothing of the columns a relation
   has.
 - avoid: schema, which is also a part of a name; metadata, information schema, sources.
-- home: `Catalog`, `Declared`, `Told`.
+- home: `Catalog`, `Declared`, `Told`, `Known`.
 - operations:
   - `Catalog::declared`: the catalog that the request declares.
   - `Catalog::declare`: one declared relation, with a column and no column twice, beside an earlier one.
@@ -478,7 +478,7 @@ have. A reject scenario names an answer that must not be given.
   - `Catalog::untold`: the relations that replace writes that do not parse define, whose columns their lists alone tell.
   - `Catalog::get`: a relation as the catalog knows it, with its columns.
   - `Catalog::named`: a relation as the last statement that counts spells it, with the columns that these statements name, whether they agree or not.
-  - `Catalog::schema`: what the engine is told of the known relations that a write reads.
+  - `Known::schema`: what the engine is told of the known relations that a write reads.
   - `Catalog::alone`: the catalog that knows one relation, with the columns that it is taken to have.
   - `Catalog::answers`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
 - accept `catalog.unknown-relation`: query `select a from r`, with no catalog: an
