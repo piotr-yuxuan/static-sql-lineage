@@ -163,15 +163,22 @@ docs/release-pipeline.md
                      CI and CD: what each runs, and what a release writes and decides
 docs/performance.md  how the binary's time and memory are measured, and the limit on them
 docs/work/           plans and their notes, not tracked
-src/                 one module per home of `docs/concepts.md`: write, edge, answer,
-                     catalog, request, dialect, describe, script (files read
-                     as scripts), graph (the migration order), lineage (the lineage
-                     and its walks), command (the command line), format (how the commands
-                     print what they find);
-                     a module that grows large holds its parts in a folder of its
-                     name, as write's: how each kind of statement is read, the places of
-                     its clauses, and where these reach
-src/shared/          names, texts and lists, which decide nothing that a concept decides
+src/                 a folder for each concept, which the next section lists; what ties them
+                     together; and, beside main.rs, how a caller speaks to the tool
+src/dialect/         the dialects: how each reads a name, and what completes one
+src/catalog/         what is known of each relation's columns
+src/write/           statements read as writes: reading.rs, how each kind of statement is
+                     read; location.rs and place.rs, where its clauses lie; script.rs, files
+                     read as scripts; graph.rs, the migration order
+src/answer/          what is said of one write: edge.rs, its edges; reach.rs, how far each of
+                     its clauses reaches; routes.rs, the paths of its edges
+src/lineage/         the edges of several writes joined, and the walk over them
+src/syncs/           what ties the concepts together, a file for each tie: a script is read, a
+                     write is answered, a column is followed
+src/shared/          names, ends, texts and lists, which decide nothing that a concept decides
+src/command.rs       the command line; format.rs beside it, the formats and the drawings;
+                     walk.rs, how a walk prints
+src/request.rs       protocol 1: a request read and answered; describe.rs beside it, --describe
 src/engine/          polyglot-sql: every call of it, the words of a text of SQL, and the
                      columns that a query names through the engine's scopes
 src/engine/workaround.rs
@@ -202,22 +209,6 @@ scripts/bench.py     the benchmarks: synthetic estates, the corpora, and their f
 .github/workflows/   CI, `make check` on every push; CD, a release after each green push
                      to main; bench.yml, the benchmarks, weekly and by hand
 ```
-
-## Where the code of each concept lies today
-
-Until it moves into the folders that the next section names:
-
-- **Dialect**: `src/dialect/mod.rs`; the names it makes are values of `src/shared/name.rs`.
-- **Catalog**: `src/catalog/mod.rs`.
-- **Write**: `src/write/mod.rs`, `src/write/`, `src/write/script.rs` for the scripts, and
-  `src/write/graph.rs` for the order.
-- **Answer**: `src/answer/mod.rs`, `src/answer/edge.rs`, and `src/answer/reach.rs`.
-- **Lineage**: `src/lineage/mod.rs`.
-- No concept's: `src/main.rs`, `src/command.rs`, `src/format.rs`, `src/request.rs`, `src/describe.rs` and
-  `src/engine/workaround.rs`.
-
-New code stays beside what it extends. Nothing goes into `src/syncs/` nor `src/shared/`
-yet.
 
 <!-- four-loops:page: written by `four-loops page` from the CONCEPT.md files; edit those, not this -->
 ## The words of this project
