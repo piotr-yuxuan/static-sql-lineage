@@ -377,7 +377,7 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, those of `src/write/naming.rs`, `Reach::paths` of
+    // The functions that read select lists, those of `src/engine/naming.rs`, `Reach::paths` of
     // `src/write/reach.rs`, `expressed` of `src/write.rs`, which reads the items that
     // `Reach::paths` gives it, and `listed_reads`, `listed_holders`, `star_listed`,
     // `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on `uncommented`,
@@ -393,7 +393,7 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, those of `src/write/naming.rs`, `Reach::paths` of
+    // The functions that read select lists, those of `src/engine/naming.rs`, `Reach::paths` of
     // `src/write/reach.rs`, `expressed` of `src/write.rs`, which reads the items that
     // `Reach::paths` gives it, and `listed_reads`, `listed_holders`, `star_listed`,
     // `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on `uncommented`,

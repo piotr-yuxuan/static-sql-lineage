@@ -14,10 +14,11 @@ use serde_json::{Value, json};
 
 use crate::dialect::Dialect;
 use crate::engine::sql::Sql;
+use crate::engine::words::{Words, nesting, word};
 use crate::engine::workaround;
 use crate::relation::{Defaults, Name, RelationName};
 use crate::shared::text::{listing, one_line};
-use crate::write::{Place, Words, Write, nesting, word};
+use crate::write::{Place, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.

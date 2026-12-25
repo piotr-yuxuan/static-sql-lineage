@@ -11,10 +11,11 @@ use crate::answer::{Answer, Refusal, RefusalReason};
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
 use crate::engine::sql::Sql;
+use crate::engine::words::Words;
 use crate::relation::{Defaults, Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
-use crate::write::{Mode, Words, Write};
+use crate::write::{Mode, Write};
 
 /// The number of the request's and the response's format.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

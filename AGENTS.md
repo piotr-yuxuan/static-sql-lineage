@@ -169,10 +169,11 @@ src/                 one module per home of `docs/concepts.md`: relation, write,
                      and its walks), command (the command line), format (how the commands
                      print what they find);
                      a module that grows large holds its parts in a folder of its
-                     name, as write's: the words of its SQL, how each kind of statement is
-                     read, the places of its clauses, where these reach, and the columns
-                     that a query names through the engine's scopes
-src/engine/          polyglot-sql: every call of it, and what reads its trees
+                     name, as write's: how each kind of statement is read, the places of
+                     its clauses, and where these reach
+src/shared/          names, texts and lists, which decide nothing that a concept decides
+src/engine/          polyglot-sql: every call of it, the words of a text of SQL, and the
+                     columns that a query names through the engine's scopes
 src/engine/workaround.rs
                      every workaround of polyglot-sql's faults (R26), a function each,
                      naming its faults, their issues if any and their rows of
@@ -208,7 +209,7 @@ Until it moves into the folders that the next section names:
 
 - **Dialect**: `src/dialect.rs`, and `src/relation.rs` for the names.
 - **Catalog**: `src/catalog.rs`.
-- **Write**: `src/write.rs`, `src/write/naming.rs`, `src/script.rs` for the scripts, and
+- **Write**: `src/write.rs`, `src/write/`, `src/script.rs` for the scripts, and
   `src/graph.rs` for the order.
 - **Answer**: `src/answer.rs`, `src/edge.rs`, and `src/write/reach.rs`.
 - **Lineage**: `src/lineage.rs`.

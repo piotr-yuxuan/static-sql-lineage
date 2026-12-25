@@ -14,28 +14,25 @@ use crate::answer::{Refusal, RefusalReason};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::edge::Kind;
+use crate::engine::naming::{ctes_in_scope, joined, merges_keys, named, query_of, relations_of};
+use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
 use crate::engine::sql::Sql;
+use crate::engine::words::Words;
 use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
 
 mod location;
-mod naming;
 mod place;
 mod reach;
 mod reading;
 mod routes;
-mod scoped;
-mod words;
 
 pub use location::{Clause, Location, SETS};
-pub(crate) use naming::*;
 pub use place::Place;
 pub use reach::{Reach, Reaching};
 pub use reading::Reading;
 pub use routes::{ClauseUse, Routes};
-pub use scoped::{ScopeKind, ScopePath, Scoped, alias_of, first_name, same};
-pub use words::{Words, first_at, nesting, word};
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
 /// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its

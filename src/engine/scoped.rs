@@ -8,7 +8,7 @@ use polyglot_sql::scope::{Scope, walk_in_scope};
 use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use super::query_of;
+use crate::engine::naming::query_of;
 use crate::engine::sql::Sql;
 use crate::relation::Name;
 

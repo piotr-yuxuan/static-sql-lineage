@@ -20,13 +20,15 @@ use polyglot_sql::{
 use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
 use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
-use crate::engine::sql::Sql;
-use crate::relation::{Name, RelationName, of_one_part};
-use crate::write::{
-    Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Words, added_columns, alias_of, ctes_in_scope, expressed,
-    filters, first_at, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of, source_columns,
+use crate::engine::naming::{
+    added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, query_of, relations_of, source_columns,
     sources,
 };
+use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of};
+use crate::engine::sql::Sql;
+use crate::engine::words::{Words, first_at, nesting};
+use crate::relation::{Name, RelationName, of_one_part};
+use crate::write::{Holder, Key, Piece, SETS, expressed, filters};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
@@ -40,7 +42,7 @@ const HELD: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", 
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analyzed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, those of
-/// `src/write/naming.rs`, `Reach::paths` of `src/write/reach.rs`, `expressed` of
+/// `src/engine/naming.rs`, `Reach::paths` of `src/write/reach.rs`, `expressed` of
 /// `src/write.rs`, which reads the items that `Reach::paths` gives it, and `listed_reads`,
 /// `listed_holders`, `star_listed`, `wildcard_arguments`, `traced_in_ctes` and
 /// `strings_aliased`, rest on this function too: polyglot-sql wraps an item after a

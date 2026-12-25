@@ -7,12 +7,13 @@ use polyglot_sql::expressions::{
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
-use super::{Mode, known_by};
 use crate::answer::{Refusal, RefusalReason};
+use crate::engine::naming::known_by;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::relation::{Name, RelationName};
 use crate::shared::text::repeated;
+use crate::write::Mode;
 
 /// The columns of a piece as its statement names them: a replace write's column list,
 /// none where its query names them, or why the list is refused; or the identifiers of a

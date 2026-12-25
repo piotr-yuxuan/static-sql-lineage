@@ -9,8 +9,9 @@ use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use super::{Place, Words};
 use crate::dialect::Dialect;
+use crate::engine::words::Words;
+use crate::write::Place;
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
 const CLAUSES: &str =
