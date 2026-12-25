@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What is said of one write: its output columns, its edges, its gaps and its refusal.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use polyglot_sql::expressions::Expression;
@@ -192,7 +193,7 @@ impl Answer {
         let mut answers = pieces.iter().map(|piece| Answer::of_piece(write, &found, piece, catalog, dialect, location));
         if write.mode == Mode::Replace {
             let answer = answers.next().expect("a replace write is one piece");
-            return answer.by_list(write, &found, &pieces[0], catalog, dialect, location);
+            return answer.by_list(write, &found, &pieces[0], catalog, dialect, location).told();
         }
         // A contribute write's columns are its target's that its pieces map onto, or, the
         // target unknown, a gap for it and those that the statement names.
@@ -205,7 +206,14 @@ impl Answer {
         });
         let (ends, gaps) = (End::of_columns(target, &columns), Gap::unknown([&found], catalog).chain(lacked).collect());
         let answer = Answer { columns: known.map(|_| columns), ..answer };
-        answer.merged(answers, &ends, gaps)
+        answer.merged(answers, &ends, gaps).told()
+    }
+
+    /// This answer to a whole write, its clauses without the edges that their uses give, many times
+    /// what they read: no other piece's answer is to be merged with it.
+    pub fn told(mut self) -> Answer {
+        self.clauses.iter_mut().for_each(|listed| listed.edges = Vec::new());
+        self
     }
 
     /// This answer, to `piece`, the query of the replace write `write`, whose statement names its
@@ -435,7 +443,7 @@ impl Answer {
         gaps.dedup();
         self.gaps = gaps;
         self.clauses.sort_by_key(|listed| listed.clause.place);
-        let ends: Vec<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
+        let ends: HashSet<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
         let alike = self.clauses.chunk_by(|one, other| one.clause.place == other.clause.place).map(|alike| {
             let edges = alike.iter().flat_map(|listed| listed.edges.clone());
             let edges: Vec<Edge> = edges.filter(|edge| ends.contains(&(&edge.parent, &edge.child))).collect();

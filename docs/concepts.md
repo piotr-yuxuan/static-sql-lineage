@@ -405,6 +405,7 @@ have. A reject scenario names an answer that must not be given.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::unread`: the answer to a write that is refused as it is read.
+  - `Answer::told`: the answer to a whole write, without the edges by which its pieces' clauses were merged.
   - `Answer::logged`: the answer to a write as it is made, its numbers and its time told in the log.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::checked`: what the engine's check of a piece against its relations' columns says of it.
