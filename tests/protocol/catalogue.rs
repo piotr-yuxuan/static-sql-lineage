@@ -473,6 +473,18 @@ fn a_transformed_key_through_a_cte_derives() {
     }
 }
 
+/// Parentheses around a key compute nothing: each side reaches the column as the key's does.
+#[test]
+fn a_key_in_parentheses_is_the_key() {
+    for join in ["inner", "left", "right", "full"] {
+        for key in ["(k)", "((k))"] {
+            let query = |key: &str| format!("select {key} as j from s {join} join u using (k)");
+            assert_eq!(trace(KEYED, &query(key)), trace(KEYED, &query("k")), "{join} {key}");
+        }
+    }
+    assert_eq!(trace(KEYED, "select (k) as j from s join u using (k)"), ["s.k -> t.j copy", "u.k -> t.j copy"]);
+}
+
 #[test]
 fn a_key_transformed_where_it_is_merged_keeps_its_sides() {
     for (join, expected) in joins("j") {

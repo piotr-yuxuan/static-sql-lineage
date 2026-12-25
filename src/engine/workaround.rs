@@ -801,7 +801,7 @@ pub fn listed_reads(item: &Expression, columns: &[(Name, Vec<usize>)], sql: &Sql
         }
         Expression::Alias(alias) => {
             let named = name(item, sql);
-            let computed = bare_read(&alias.this, sql).is_none();
+            let computed = Kind::expressed(&alias.this) != Kind::Copy;
             let read = in_scope(&alias.this).filter_map(|node| bare_read(node, sql));
             read.filter_map(|read| Some((named.clone()?, read, computed))).collect()
         }
