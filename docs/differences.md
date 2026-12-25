@@ -424,6 +424,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   `unresolved_reference` gap, where the Answer entry gives the `rows` edges of its
   clauses: polyglot-sql's analysis resolves no column that they read (row
   `order_of_a_parenthesized_branch` of `tests/engine.rs`). Class: a defect of the code.
+- In Snowflake, a `CREATE VIEW` with an aggregation policy or a join policy, and a `*` that
+  renames a column to `key`, as `select * rename (k as key) from t`, are refused
+  `unparsed`, where the Write entry reads them: polyglot-sql parses neither (rows
+  `snowflake_view_policies` and `snowflake_star_renames_to_key` of `tests/engine.rs`).
+  Class: a defect of the code.
 - In PostgreSQL, a query that locks its rows `FOR NO KEY UPDATE` is refused `unparsed`,
   where the Write entry reads it: polyglot-sql does not parse that lock strength, which
   PostgreSQL's *SELECT* gives beside `UPDATE`, `SHARE` and `KEY SHARE`, which it parses
@@ -433,6 +438,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   gap for each column that it reads, and no clause lists them, where the Answer entry
   gives a gap only for what is unknown, and a clause for each `rows` edge: polyglot-sql's
   analysis resolves no column of that branch (row `filtering_branch_in_parentheses` of
+  `tests/engine.rs`). Class: a defect of the code.
+- A later branch of any set operation in parentheses that filters by a column, as `select
+  a from s union all (select a from u where b > 0)`, gives no `rows` edge from `u.b`, and an
+  `unresolved_reference` gap in its place, where the Answer entry gives the edge, as the
+  tool does without these parentheses (row `filter_of_a_later_branch_in_parentheses` of
   `tests/engine.rs`). Class: a defect of the code.
 - A `WITH` that `Location::opened` does not find, after `INSERT INTO <relation>` or
   after T-SQL's leading `;`, before a query in parentheses, as `insert into t with c as

@@ -331,6 +331,18 @@ cases! {
         let Ok(Expression::CreateTable(table)) = parse_one(&sql, Snowflake) else { panic!("{sql} declares no table") };
         assert_eq!(table.columns.iter().map(|column| column.name.name.as_str()).collect::<Vec<_>>(), ["a"], "{sql}");
     };
+    // Snowflake's CREATE VIEW takes `[ WITH ] AGGREGATION POLICY` and `[ WITH ] JOIN POLICY` before
+    // its AS, as it takes ROW ACCESS POLICY and TAG, which the engine reads. Not filed.
+    #[ignore = "nowhere yet: refused unparsed"]
+    snowflake_view_policies: for policy in ["aggregation policy p", "join policy p"] {
+        assert!(parse_one(&format!("create view v with {policy} as select a from s.t"), Snowflake).is_ok(), "{policy}");
+    };
+    // KEY is no reserved word of Snowflake (its *Reserved and limited keywords*): a `*`'s RENAME
+    // gives it as a name, as an alias does, which the engine reads. Not filed.
+    #[ignore = "nowhere yet: refused unparsed"]
+    snowflake_star_renames_to_key: {
+        assert!(parse_one("select * rename (k as key) from s.t", Snowflake).is_ok());
+    };
     polyglot_581: {
         let parsed = parse_one("select N'it''s' as a", TSQL).expect("it parses");
         let generated = generate(&parsed, TSQL).expect("it generates");
@@ -883,6 +895,16 @@ cases! {
         let found = analysis(PostgreSQL, tables, &format!("select a from s.t {operation} (select a from s.u)"));
         let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
         assert_eq!(named(references), ["s.u.a"], "{operation}");
+    };
+    // Any later branch of a set operation filters in parentheses as without them (SQL's <query
+    // primary>): `b` is of the table of its own FROM. Not filed.
+    #[ignore = "nowhere yet: no rows edge from its WHERE, and an unresolved_reference gap (docs/differences.md)"]
+    filter_of_a_later_branch_in_parentheses: for operation in ["union all", "union", "intersect", "except"] {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["a"]), ("s.u", &["a", "b"])];
+        let sql = format!("select a from s.t {operation} (select a from s.u where b > 0)");
+        let found = analysis(PostgreSQL, tables, &sql);
+        let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
+        assert!(named(references).contains(&"s.u.b".to_string()), "{operation}");
     };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
