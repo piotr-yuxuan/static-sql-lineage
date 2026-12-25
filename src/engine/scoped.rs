@@ -188,10 +188,15 @@ pub fn alias_of(scope: &Scope, at: usize) -> Option<&Identifier> {
     named.get(twins.count()).copied()
 }
 
+/// The nodes of `expression` in its own scope: those of the queries that it holds left out.
+pub fn in_scope(expression: &Expression) -> impl Iterator<Item = &Expression> {
+    walk_in_scope(expression, false)
+}
+
 /// The offset of the first name, a column, a relation or an alias, a CTE's own included,
 /// that `query` writes in its own scope; none where it writes none.
 pub fn first_name(query: &Expression) -> Option<usize> {
-    let names = walk_in_scope(query, false).filter_map(|node| match node {
+    let names = in_scope(query).filter_map(|node| match node {
         Expression::Cte(cte) => cte.alias.span,
         Expression::Column(column) => column.span.or(column.name.span),
         Expression::Table(table) => table.name.span,

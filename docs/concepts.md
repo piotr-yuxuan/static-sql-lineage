@@ -227,6 +227,8 @@ have. A reject scenario names an answer that must not be given.
   - `Place::at`: the line and the column of an offset in a text of SQL.
   - `alias_of`: the identifier of a derived table's alias, a step's, told from an equal twin's by their order.
   - `first_name`: the offset of the first name that a query writes in its own scope.
+  - `in_scope`: the nodes of an expression in its own scope.
+  - `merged_into`: the table that a `MERGE` fills, past its alias.
   - `same`: whether two queries of the engine's scopes are one, by their names' places too.
   - `Step::of_scopes`: the steps of a query, from its scopes, each with its place and its columns.
   - `Clause::holds`: whether a clause's text holds an offset after its first character.

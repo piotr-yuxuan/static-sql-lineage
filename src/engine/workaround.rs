@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Join, Literal, Select, TableRef, ViewColumn};
 use polyglot_sql::schema::MappingSchema;
-use polyglot_sql::scope::{SourceKind, walk_in_scope};
+use polyglot_sql::scope::SourceKind;
 use polyglot_sql::traversal::{ExpressionWalk, transform_all};
 use polyglot_sql::{
     ColumnUseContext, DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token,
@@ -23,7 +23,7 @@ use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, of_one_part, query_of, relations_of,
     source_columns, sources,
 };
-use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of};
+use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of, in_scope};
 use crate::engine::sql::Sql;
 use crate::engine::words::{SETS, Words, first_at, nesting};
 use crate::shared::end::End;
@@ -282,7 +282,7 @@ pub fn folded(errors: &[ValidationError], query: &Expression, sql: &Sql) -> Vec<
     let root = sql.dialect.scope(query);
     let (all, mut ends) = (Scoped::all(&root, None), Vec::new());
     for Scoped { path, scope, .. } in &all {
-        for expression in walk_in_scope(query_of(scope), false) {
+        for expression in in_scope(query_of(scope)) {
             let Expression::Column(column) = expression else { continue };
             let (Some(span), Some(name)) = (column.name.span, sql.name(&column.name)) else {
                 continue;
@@ -465,7 +465,7 @@ pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> 
         }
         let held = all.iter().filter(|other| path.holds(&other.path));
         let read: Vec<_> = held.flat_map(|other| relations_of(other.scope, sql)).collect();
-        for expression in walk_in_scope(query_of(scope), false) {
+        for expression in in_scope(query_of(scope)) {
             let Expression::Column(column) = expression else { continue };
             let Some(name) = sql.name(&column.name) else { continue };
             ends.extend(ends_apart_by_case(read.iter().cloned(), &name, sql));
@@ -806,7 +806,7 @@ pub fn listed_reads(item: &Expression, columns: &[(Name, Vec<usize>)], sql: &Sql
         Expression::Alias(alias) => {
             let named = name(item, sql);
             let computed = bare_read(&alias.this, sql).is_none();
-            let read = walk_in_scope(&alias.this, false).filter_map(|node| bare_read(node, sql));
+            let read = in_scope(&alias.this).filter_map(|node| bare_read(node, sql));
             read.filter_map(|read| Some((named.clone()?, read, computed))).collect()
         }
         column => {
@@ -1017,7 +1017,7 @@ pub fn later_clause_holders(select: &Select) -> impl Iterator<Item = (Option<Hol
 /// `Subquery` with no alias, the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL`.
 pub fn subqueries_held(holder: Option<Holder>, clause: &Expression) -> Vec<(Option<Holder>, &Expression)> {
     let mut seen = HashSet::new();
-    let held = walk_in_scope(clause, false).filter_map(|node| {
+    let held = in_scope(clause).filter_map(|node| {
         let query = match node {
             Expression::Subquery(subquery) if subquery.alias.is_none() => &subquery.this,
             Expression::Exists(exists) => &exists.this,

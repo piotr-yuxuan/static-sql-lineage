@@ -5,9 +5,9 @@ use polyglot_sql::expressions::{
     AlterViewAction, CreateTable, Delete, Expression, From, Identifier, Insert, Join, Merge, Null, Select, TableRef,
     Update, ViewColumn, Where, With,
 };
-use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
+use polyglot_sql::traversal::ExpressionWalk;
 
-use crate::engine::naming::known_by;
+use crate::engine::naming::{known_by, merged_into};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -153,7 +153,7 @@ impl<'a> Reading<'a> {
     /// of its values over the target and the source, where its condition holds, as
     /// [`Reading::action`] reads it; none where a clause names a target that is not a column.
     pub fn of_merge(statement: &'a Expression, merge: &Merge, width: usize) -> Option<Reading<'a>> {
-        let Some(Expression::Table(table)) = get_merge_target(statement) else { return None };
+        let table = merged_into(statement)?;
         let with = match merge.with_.as_deref() {
             Some(Expression::With(with)) => Some((**with).clone()),
             _ => None,
@@ -173,7 +173,7 @@ impl<'a> Reading<'a> {
             let piece = synthetic(values, sources.clone(), Vec::new(), condition(&when.condition), with.clone());
             pieces.push((Some(piece), columns));
         }
-        Some(Reading { table: Some(&**table), mode: Mode::Contribute, own: true, pieces })
+        Some(Reading { table: Some(table), mode: Mode::Contribute, own: true, pieces })
     }
 
     /// The columns that `assignments`, those of a `SET`, set, and their values; none where one sets

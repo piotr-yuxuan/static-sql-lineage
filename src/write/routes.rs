@@ -3,13 +3,13 @@
 //! gives.
 
 use polyglot_sql::expressions::{Column, Expression};
-use polyglot_sql::scope::{Scope, SourceInfo, SourceKind, walk_in_scope};
+use polyglot_sql::scope::{Scope, SourceInfo, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::edge::{Hop, Kind, Paths};
 use crate::engine::known::Known;
 use crate::engine::naming::{query_of, reported};
-use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, first_name, same};
+use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, first_name, in_scope, same};
 use crate::shared::end::End;
 use crate::shared::name::Name;
 use crate::write::{Reach, filters};
@@ -210,7 +210,7 @@ impl<'r> Routes<'r> {
         };
         let Some(item) = select.expressions.get(at) else { return Vec::new() };
         let mut found = Vec::new();
-        for read in walk_in_scope(item, false).filter_map(|node| self.read(path, scope, node)) {
+        for read in in_scope(item).filter_map(|node| self.read(path, scope, node)) {
             let read = read.towards(parent);
             if !found.iter().any(|(known, _)| *known == read) {
                 found.push((read, Kind::expressed(item)));

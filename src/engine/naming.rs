@@ -3,7 +3,7 @@
 
 use polyglot_sql::expressions::{Cte, Expression, Identifier, Join, JoinKind, Select, Star, TableRef};
 use polyglot_sql::scope::{Scope, SourceKind};
-use polyglot_sql::traversal::ExpressionWalk;
+use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
 use crate::engine::sql::Sql;
 use crate::shared::name::{Name, RelationName};
@@ -241,6 +241,14 @@ pub fn relations_of<'s>(scope: &'s Scope, sql: &'s Sql) -> impl Iterator<Item = 
         }
         _ => None,
     })
+}
+
+/// The table that `statement`, a `MERGE`, fills, past its alias.
+pub fn merged_into(statement: &Expression) -> Option<&TableRef> {
+    match get_merge_target(statement) {
+        Some(Expression::Table(table)) => Some(table),
+        _ => None,
+    }
 }
 
 /// The text by which the engine reports `table`: its parts, unquoted, joined by dots.
