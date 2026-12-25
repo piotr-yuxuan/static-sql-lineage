@@ -247,6 +247,28 @@ cases! {
         let step = &answer_in("tsql", &[("s", &["a", "b"])], applied)["steps"];
         assert_eq!(step, &json!([{"kind": "derived_table", "name": "v", "place": "1:49"}]));
     };
+    // PostgreSQL's and DuckDB's `ARRAY (...)` holds a query, a subquery as any other: in a clause its
+    // columns decide rows, in the select list the array is computed from them.
+    a_query_in_an_array_is_a_subquery: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"]), ("u", &["k", "z"]), ("w", &["y"])];
+        for (dialect, query) in [
+            ("postgresql", "select z from u"),
+            ("postgresql", "(select z from u) limit 3"),
+            ("postgresql", "with c as (select z from u) select z from c"),
+            ("duckdb", "select z from u"),
+            ("duckdb", "from u select z"),
+        ] {
+            traces_in(dialect, catalog, &format!("select k from s where x = array({query})"),
+                &["s.k -> t.k copy", "s.x -> t.k rows", "u.z -> t.k rows"]);
+            traces_in(dialect, catalog, &format!("select array({query}) as a from s"), &["u.z -> t.a derive"]);
+        }
+        for query in ["select z from u union select y from w", "(select z from u) union (select y from w)"] {
+            traces_in("postgresql", catalog, &format!("select k from s where x = any (array({query}))"),
+                &["s.k -> t.k copy", "s.x -> t.k rows", "u.z -> t.k rows", "w.y -> t.k rows"]);
+        }
+        traces_in("postgresql", catalog, "select k from s where x = array(select z from u where k > 0)",
+            &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k rows", "u.z -> t.k rows"]);
+    };
     // A step stands at the word that opens it (`docs/protocol.md`, `steps`), here after each `^`, in
     // the order of the places: DuckDB's may be its `FROM`, which `TRIM`, `EXTRACT`, `SUBSTRING` and
     // `IS DISTINCT FROM` write too, where no query opens; and Databricks's `EXCEPT` after a `*` opens

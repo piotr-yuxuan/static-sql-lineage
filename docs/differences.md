@@ -412,10 +412,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   or numbers them by a `ROW_NUMBER` without an order (row
   `order_by_under_the_limit_of_another_step_is_a_gap`). Nor does it under a limit on two pairs of
   parentheses around the whole query. Class: a defect of the code.
-- A column that a query in `ARRAY (...)` reads inside a clause, as `z` in `where x = array(select
-  z from u)`, gives neither edge nor gap, where the Answer entry gives `rows` from a column that
-  a clause reads through a subquery: polyglot-sql's analysis gives that query no scope. In a
-  select list the same query gives an `unresolved_reference` gap. Class: a defect of the code.
 - A set operation in parentheses that is the first branch of another inside an expression, and
   whose own first branch keeps its parentheses, as `k in (((select k from s limit 1) union
   select k from u) except select k from w)`, is refused `unparsed`, where the Write entry reads

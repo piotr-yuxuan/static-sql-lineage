@@ -928,6 +928,15 @@ cases! {
         let references = named(found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference));
         assert!(["s.u.k", "s.w.k"].iter().all(|k| references.contains(&k.to_string())), "{references:?}");
     };
+    // ARRAY makes an array of the rows of the query in its parentheses (PostgreSQL's *Array
+    // Constructors*), which reads `z` as any subquery does. Not filed.
+    #[ignore = "workaround::arrays"]
+    query_of_an_array: {
+        let tables: &[(&str, &[&str])] = &[("s.t", &["k", "x"]), ("s.u", &["z"])];
+        let found = analysis(PostgreSQL, tables, "select k from s.t where x = array(select z from s.u)");
+        let references = named(found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference));
+        assert!(references.contains(&"s.u.z".to_string()), "{references:?}");
+    };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.

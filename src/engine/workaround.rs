@@ -127,13 +127,14 @@ pub fn parsed(
 }
 
 /// The tokens and the text under `dialect` of `text`, a statement whose words are `words`, those of
-/// its grants and tags among them, with each query that [`operands`] finds in two more pairs of
-/// parentheses, which change nothing of its meaning; none where it finds none. Each added token
+/// its grants and tags among them, with each query that [`operands`] and [`arrays`] find in two more
+/// pairs of parentheses, which change nothing of its meaning; none where it finds none. Each added token
 /// stands at the place of the one beside it, so that every place is that of `text`.
 fn paired(text: &str, words: &Words, dialect: &dyn Grammar) -> Option<(Vec<Token>, String)> {
-    operands(words).next()?;
+    operands(words).chain(arrays(words)).next()?;
     let words = Words::read(text, dialect);
-    let places: Vec<usize> = operands(&words).flatten().map(|at| words.tokens[at].span.start).collect();
+    let places: Vec<usize> =
+        operands(&words).chain(arrays(&words)).flatten().map(|at| words.tokens[at].span.start).collect();
     let times = |place| if places.contains(&place) { 3 } else { 1 };
     let tokens = words.tokens.iter().flat_map(|token| std::iter::repeat_n(token.clone(), times(token.span.start)));
     let chars = text.chars().enumerate().flat_map(|(at, char)| std::iter::repeat_n(char, times(at)));
@@ -154,6 +155,20 @@ fn operands(words: &Words) -> impl Iterator<Item = [usize; 2]> {
         let ended = ended && !words.follow(open.saturating_sub(2), &["DISTINCT", "FROM"]);
         let taken = HELD[..4].contains(&words.word(close + 1)) && !ended && !branch(words, open, close);
         taken.then_some([open, close])
+    })
+}
+
+/// The `(` and the `)` of each `ARRAY (...)` of `words` that holds a query, which polyglot-sql reads as
+/// a value, and its analysis as no query, in every dialect (row `query_of_an_array`), or refuses
+/// where it begins with its `WITH` or its `FROM`, unless more pairs of parentheses hold it. It reads
+/// one that is in parentheses under a limit of its own, as in `array((select ...) limit 1)`, and
+/// refuses it in more pairs.
+fn arrays(words: &Words) -> impl Iterator<Item = [usize; 2]> {
+    let array = |open: &usize| words.word(*open) == "(" && words.before(0, *open) == "ARRAY";
+    let query = |open: &usize| ["SELECT", "WITH", "FROM"].contains(&words.inside(*open));
+    (0..words.tokens.len()).filter(array).filter(query).filter_map(|open| {
+        let limited = words.word(open + 1) == "(" && HELD[4..].contains(&words.word(words.closing(open + 1)? + 1));
+        (!limited).then_some([open, words.closing(open)?])
     })
 }
 
