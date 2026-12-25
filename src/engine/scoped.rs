@@ -132,10 +132,11 @@ impl<'a> Scoped<'a> {
     /// [`first_name`] finds it.
     pub fn first_name(&self) -> Option<usize> {
         let first = std::iter::successors(Some(self.scope), |scope| scope.union_scopes.first()).last()?;
-        match query_of(first) {
-            Expression::Subquery(subquery) => first_name(&subquery.this),
-            query => first_name(query),
-        }
+        let held = |query: &&'a Expression| match query {
+            Expression::Subquery(subquery) => Some(&subquery.this),
+            _ => None,
+        };
+        first_name(std::iter::successors(Some(query_of(first)), held).last()?)
     }
 
     /// Every scope of `root`, the engine's scopes of a query parsed from `sql`; without a text,

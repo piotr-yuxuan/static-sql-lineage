@@ -7,6 +7,7 @@ use polyglot_sql::expressions::{Expression, Identifier, Null, TableRef, UseKind}
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
 use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
+use polyglot_sql::parser::{Parser, ParserConfig};
 use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::{Scope, build_scope_for_dialect};
 use polyglot_sql::traversal::transform_all;
@@ -80,6 +81,14 @@ pub trait Grammar: Sync {
     /// The tree of `text`, one statement.
     fn parse(&self, text: &str) -> Result<Expression, Error> {
         parse_one(text, self.polyglot())
+    }
+
+    /// The tree of `tokens`, one statement, those of `text` or others at their places.
+    fn parse_tokens(&self, tokens: Vec<Token>, text: &str) -> Result<Expression, Error> {
+        let config = ParserConfig { dialect: Some(self.polyglot()), ..ParserConfig::default() };
+        let mut trees = Parser::with_source(tokens, config, text.to_string()).parse()?;
+        // The engine's own refusal of a text that is not one statement.
+        if trees.len() == 1 { Ok(trees.remove(0)) } else { self.parse(text) }
     }
 
     /// The text that polyglot-sql writes for `tree`.

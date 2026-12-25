@@ -391,40 +391,19 @@ code, a defect of the definition, an aspiration or an intended gap.
   `order_of_a_parenthesized_query` of `tests/engine.rs`), and the tool reads a limit on
   a `SELECT` or a set operation alone, not on the parentheses. Class: a defect of the
   code.
-- A branch of a set operation after one that ends with a subquery, as `select k from s
-  where x = (select max(z) from u) union all select k from w`, or, but in DuckDB, `select k
-  from s cross join (select z from u) union all select k from w`, gives no edge, and no gap
-  in its place, where the Answer entry gives its edges: polyglot-sql reads the operation as
-  the subquery's own (row `set_operation_after_a_subquery` of `tests/engine.rs`), but after
-  `FROM`, `IN` and `EXISTS`, and after `ANY`, `SOME` or `ALL` in a comparison. Class: a
-  defect of the code.
-- A set operation inside a condition whose first branch keeps its parentheses, as `k in
-  ((select k from s limit 1) union all select k from u)`, `k in ((select k from s union
-  select k from u) union select k from w)`, or the same after `not in` or `=`, gives no edge
-  from its branches, and no gap in its place, where the Answer entry gives `rows` edges:
-  polyglot-sql's analysis reads no query there (row
+- A set operation in parentheses that is the first branch of another inside an expression, and
+  whose own first branch keeps its parentheses, as `k in (((select k from s limit 1) union
+  select k from u) except select k from w)`, is refused `unparsed`, where the Write entry reads
+  it: polyglot-sql parses no operation after those parentheses (row
   `set_operation_in_an_in_after_a_parenthesized_branch` of `tests/engine.rs`). Class: a
   defect of the code.
-- A branch of a set operation in parentheses that filters by a column, in a statement that
-  holds a subquery elsewhere than after `FROM`, `IN` or `EXISTS`, as `select a from s union
-  all (select a from u where b > (select max(c) from w))`, or that is an `INSERT` whose
-  first branch is in parentheses too, gives no `rows` edge from `u.b`, and an
-  `unresolved_reference` gap in its place, where the Answer entry gives the edge, but in the
-  first branch of a view's query: without the parentheses, polyglot-sql could lose the
-  branch after it (rows `filter_of_a_later_branch_in_parentheses` and
-  `set_operation_after_a_subquery` of `tests/engine.rs`). Class: a defect of the code.
-- A branch of a set operation in two pairs of parentheses, as `select a from s union all
-  ((select a from u where b > 0))`, gives no `rows` edge from `u.b`, and an
-  `unresolved_reference` gap in its place, where the Answer entry gives the edge: the tool
-  reads a branch without its parentheses where it has one pair alone (row
-  `filter_of_a_later_branch_in_parentheses` of `tests/engine.rs`). Class: a defect of the
-  code.
 - A branch of a set operation in parentheses that holds its own `ORDER BY`, `LIMIT`,
   `OFFSET`, `FETCH`, `TOP` or `WITH`, as `(select distinct on (k) a from s order by k, ts)
   union all select x from u`, gives an `unresolved_reference` gap, where the Answer entry
-  gives the `rows` edges of its clauses: polyglot-sql's analysis resolves no column that
-  they read (row `order_of_a_parenthesized_branch` of `tests/engine.rs`), and without its
-  parentheses the branch would mean another query. Class: a defect of the code.
+  gives the `rows` edges of its clauses, and no clause lists what such a branch reads after
+  `EXCEPT` or `INTERSECT`: polyglot-sql's analysis resolves no column that they read (row
+  `order_of_a_parenthesized_branch` of `tests/engine.rs`), and without its parentheses the
+  branch would mean another query. Class: a defect of the code.
 - In Snowflake, a `CREATE VIEW` with an aggregation policy or a join policy, and a `*` that
   renames a column to `key`, as `select * rename (k as key) from t`, are refused
   `unparsed`, where the Write entry reads them: polyglot-sql parses neither (rows

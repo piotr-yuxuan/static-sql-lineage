@@ -73,7 +73,7 @@ impl Asked {
     /// `defaults`, its rank left to the request. One that does not parse hides the columns of its
     /// target, unless its first words make it a contribute write.
     pub fn read(&self, target: &RelationName, dialect: &dyn Grammar, defaults: &[Name]) -> Given {
-        let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
+        let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text, _)| {
             Write::of(self.id.clone(), &tree, &Sql::of(&text, dialect, defaults, None), Some(target))
         });
         let hides = |unread: &Unread| {

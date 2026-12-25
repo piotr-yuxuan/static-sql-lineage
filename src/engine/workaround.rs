@@ -7,17 +7,19 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use polyglot_sql::expressions::{Alias, Expression, Function, Identifier, Join, Literal, Select, TableRef, ViewColumn};
+use polyglot_sql::expressions::{
+    Alias, Expression, Function, Identifier, Join, Literal, Select, Subquery, TableRef, ViewColumn,
+};
 use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::SourceKind;
-use polyglot_sql::traversal::{ExpressionWalk, transform_all};
+use polyglot_sql::traversal::{ExpressionWalk, is_set_operation, transform_all};
 use polyglot_sql::{
     ColumnUseContext, DialectType, LineageNode, ProjectionFact, QueryAnalysis, ReferenceConfidence, SetOperator, Token,
     TokenType, ValidationError, lineage_at_with_schema,
 };
 
 use crate::answer::{Gap, GapReason, Holder, Key, Kind, filters};
-use crate::engine::grammar::Grammar;
+use crate::engine::grammar::{Grammar, branches};
 use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, projected_as, query_of, relations_of,
     source_columns, sources, tables_of_one_part,
@@ -32,10 +34,6 @@ use crate::shared::name::{Name, RelationName};
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
 /// [`SETS`] gives them, then those of a query's own order and limit.
 const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP"];
-/// The words before a query in parentheses, as [`joined`] gives them, after which polyglot-sql ends
-/// that query with them, or after which it is a branch or a statement's whole query: those of a set
-/// operation, the first four, as [`SETS`] gives them, then the others.
-const READ: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "", "AS", "FROM", "IN", "EXISTS"];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -62,11 +60,14 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     blank(chars, from..if tokens.is_empty() { 0 } else { chars.len() });
 }
 
-/// The words of `text`, a statement, under `dialect`, and its characters as polyglot-sql is given
-/// them: without what [`unparenthesized`] and [`without_grants_and_tags`] read as spaces.
+/// The characters of `text`, a statement, as polyglot-sql is given them under `dialect`, without what
+/// [`unparenthesized`] and [`without_grants_and_tags`] read as spaces, and their words, those of the
+/// grants and tags among them.
 pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
-    let (words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
-    unparenthesized(&mut chars, &words);
+    let (mut words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
+    while unparenthesized(&mut chars, &words) {
+        words = Words::read(&String::from_iter(&chars), dialect);
+    }
     without_grants_and_tags(&mut chars, &words, dialect);
     (words, chars)
 }
@@ -78,45 +79,120 @@ pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
 /// view's `AS` for the view's whole query, and refuses the statement (row
 /// `parenthesized_first_branch`), and it resolves no column that the clauses of a later branch read
 /// (rows `filter_of_a_later_branch_in_parentheses` and `filtering_branch_in_parentheses`). A branch
-/// that holds one of [`HELD`], or that begins with its own `WITH`, is left as it is, and so is one
-/// that opens after [`branches_end`]. A first branch is one only where no `SELECT` and no `FROM`
-/// comes before it in the parentheses that hold it, or in the text: `select ... from (select ...)
-/// union ...`, whose `select ...` DuckDB may leave out, reads a derived table.
-fn unparenthesized(chars: &mut [char], words: &Words) {
-    let operations = &HELD[..4];
-    for open in (0..branches_end(words)).filter(|&at| words.follow(at, &["(", "SELECT"])) {
-        let Some(close) = words.closing(open) else { return };
-        let read = words.preceding(open).any(|word| ["SELECT", "FROM"].contains(&word));
-        let first = !read && operations.contains(&words.word(close + 1));
-        let branch = first || operations.contains(&joined(words, open));
-        if branch && words.among(open + 1..close, &HELD).is_none() {
+/// that holds one of [`HELD`], or that begins with its own `WITH`, is left as it is, but in one pair
+/// of parentheses where it has more. Whether there is any pair to read so: the words must then be
+/// read anew, and may hold another.
+fn unparenthesized(chars: &mut [char], words: &Words) -> bool {
+    let mut found = false;
+    for open in (0..words.tokens.len()).filter(|&at| words.word(at) == "(" && words.inside(at) == "SELECT") {
+        let Some(close) = words.closing(open) else { break };
+        let bare = words.word(open + 1) == "SELECT" && words.among(open + 1..close, &HELD).is_none();
+        if branch(words, open, close) && (bare || words.closing(open + 1) == Some(close - 1)) {
             blank(chars, covered(&words.tokens[open..open + 1]));
             blank(chars, covered(&words.tokens[close..close + 1]));
+            found = true;
         }
     }
+    found
 }
 
-/// The word before the query in parentheses at `open`, but those that may follow a set operation's,
-/// as in `UNION ALL BY NAME`, and other parentheses, as the last CTE's; `""` where it begins the text
-/// or the parentheses that hold it.
-fn joined(words: &Words, open: usize) -> &str {
-    words.preceding(open).find(|word| !["ALL", "DISTINCT", "BY", "NAME", "(", ")"].contains(word)).unwrap_or("")
+/// Whether the query in parentheses from `open` to `close` is a branch of a set operation: a later
+/// one, after the words of one with those that may follow them, as in `UNION ALL BY NAME`; or the
+/// first, before the words of one, where no `SELECT` and no `FROM` comes before it in the
+/// parentheses that hold it, or in the text: `select ... from (select ...) union ...`, whose
+/// `select ...` DuckDB may leave out, reads a derived table.
+fn branch(words: &Words, open: usize, close: usize) -> bool {
+    let (operations, follow) = (&HELD[..4], ["ALL", "DISTINCT", "BY", "NAME", "(", ")"]);
+    let after = words.preceding(open).find(|word| !follow.contains(word));
+    let read = words.preceding(open).any(|word| ["SELECT", "FROM"].contains(&word));
+    after.is_some_and(|word| operations.contains(&word)) || !read && operations.contains(&words.word(close + 1))
 }
 
-/// The token before which the branches that [`unparenthesized`] reads open: the end of the text; or,
-/// where a query in parentheses stands after none of [`READ`], as in `where x = (select ...)`, or
-/// after `IS DISTINCT FROM`, the end of what may open the first branch of a view's query, the start
-/// of a text that writes no view. polyglot-sql takes an operation after such a query for the
-/// query's own (row `set_operation_after_a_subquery`), so that a branch read without its
-/// parentheses could hide the next one; but it refuses a view whose first branch has them.
-fn branches_end(words: &Words) -> usize {
-    let query = |at: &usize| words.word(*at) == "(" && ["SELECT", "WITH"].contains(&words.inside(*at));
-    let compared = |at: usize| words.follow(at.saturating_sub(2), &["DISTINCT", "FROM"]);
-    if !(0..words.tokens.len()).filter(query).any(|at| compared(at) || !READ.contains(&joined(words, at))) {
-        return words.tokens.len();
+/// The tree under `dialect` of `text`, what [`given`] gives for a statement, whose words are `words`,
+/// as [`subqueried`] reads it; and whether polyglot-sql would read `text` itself otherwise. Each query
+/// that [`operands`] finds is read in two more pairs of parentheses, which change nothing of its
+/// meaning, each at the place of the one that it stands beside.
+pub fn parsed(text: &str, words: &Words, dialect: &dyn Grammar) -> Result<(Expression, bool), polyglot_sql::Error> {
+    if operands(words).next().is_none() {
+        return dialect.parse(text).map(subqueried);
     }
-    let view = |at: &usize| (0..*at).any(|before| words.word(before) == "VIEW");
-    words.outside(&["AS"]).filter(view).map_or(0, |at| at + 3)
+    // The words of `text` alone, which may hold no comment any more.
+    let words = Words::read(text, dialect);
+    let held: Vec<usize> = operands(&words).flatten().collect();
+    let thrice = |(at, token): (usize, &Token)| vec![token.clone(); if held.contains(&at) { 3 } else { 1 }];
+    let tokens = words.tokens.iter().enumerate().flat_map(thrice).collect();
+    Ok((subqueried(dialect.parse_tokens(tokens, text)?).0, true))
+}
+
+/// The `(` and the `)` of each query in parentheses of `words` that ends an expression or a join right
+/// before the words of a set operation, as in `where x = (select ...) union ...`: polyglot-sql takes
+/// the operation for that query's own, and the branch after it goes, in every dialect (row
+/// `set_operation_after_a_subquery`), unless three pairs of parentheses hold the query. It ends one
+/// after `FROM`, but that of `IS DISTINCT FROM`, `IN` or `EXISTS` with its `)`.
+fn operands(words: &Words) -> impl Iterator<Item = [usize; 2]> {
+    let query = |at: &usize| words.word(*at) == "(" && ["SELECT", "WITH"].contains(&words.inside(*at));
+    (0..words.tokens.len()).filter(query).filter_map(|open| {
+        let close = words.closing(open)?;
+        let ended = ["FROM", "IN", "EXISTS"].contains(&words.before(0, open));
+        let ended = ended && !words.follow(open.saturating_sub(2), &["DISTINCT", "FROM"]);
+        let taken = HELD[..4].contains(&words.word(close + 1)) && !ended && !branch(words, open, close);
+        taken.then_some([open, close])
+    })
+}
+
+/// `tree`, a statement's, with each set operation that an expression holds in parentheses, or that
+/// is an item of an `IN`, and whose first branch is in parentheses, as in `k in ((select ... limit 1)
+/// union ...)`, read as a subquery; and whether it holds one. polyglot-sql reads it as a value, and
+/// its analysis no query there, in every dialect (row
+/// `set_operation_in_an_in_after_a_parenthesized_branch`), unless two pairs of parentheses hold the
+/// first branch, as [`twice`] writes it in the text generated for this tree.
+fn subqueried(tree: Expression) -> (Expression, bool) {
+    let unread = |node: &Expression| match node {
+        Expression::Paren(held) => is_set_operation(&held.this),
+        Expression::In(list) => list.expressions.iter().any(is_set_operation),
+        _ => false,
+    };
+    if !tree.dfs().any(unread) {
+        return (tree, false);
+    }
+    let read = transform_all(tree.clone(), &|node| match node {
+        Expression::Paren(mut held) => {
+            held.this = subquery(held.this);
+            Ok(Expression::Paren(held))
+        }
+        Expression::In(mut list) => {
+            list.expressions = list.expressions.into_iter().map(subquery).collect();
+            Ok(Expression::In(list))
+        }
+        node => Ok(node),
+    });
+    (read.unwrap_or(tree), true)
+}
+
+/// `query`, where it is a set operation whose first branch is in parentheses, as the subquery that
+/// holds it, that branch as [`twice`] puts it; else `query` itself.
+fn subquery(mut query: Expression) -> Expression {
+    match is_set_operation(&query).then(|| twice(&mut query)).flatten() {
+        Some(held) => Expression::Subquery(Box::new(Subquery { this: query, ..held })),
+        None => query,
+    }
+}
+
+/// Puts the first branch of `query`, where it is in parentheses, in one more pair, and gives that
+/// pair; none where it is in none.
+fn twice(query: &mut Expression) -> Option<Subquery> {
+    if let Some([first, _]) = branches(query) {
+        return twice(first);
+    }
+    match query {
+        Expression::Annotated(held) => twice(&mut held.this),
+        Expression::Subquery(held) => {
+            let pair = Subquery { order_by: None, limit: None, offset: None, ..(**held).clone() };
+            *query = Expression::Subquery(Box::new(Subquery { this: query.clone(), ..pair.clone() }));
+            Some(pair)
+        }
+        _ => None,
+    }
 }
 
 /// In Snowflake, `COPY GRANTS` after `CLUSTER BY (...)`, and `WITH TAG (...)`, which

@@ -69,12 +69,11 @@ cases! {
         for operation in ["intersect", "except"] {
             expect("snowflake", &format!("select k from s {operation} ({later})"), &filters);
         }
-        // After a list of CTEs, and after an `INSERT`'s first branch without parentheses.
-        for sql in [
-            format!("with c as (select 1 as one) ({first}) union all ({later})"),
-            format!("insert into t (k) {first} union all ({later})"),
-        ] {
-            expect("postgresql", &sql, &edges);
+        // After an `INSERT`'s target with its columns, and after a list of CTEs; in two pairs of
+        // parentheses too.
+        for before in ["insert into t (k)", "with c as (select 1 as one)"] {
+            expect("postgresql", &format!("{before} ({first}) union all ({later})"), &edges);
+            expect("postgresql", &format!("{before} (({first})) union all (({later}))"), &edges);
         }
         // T-SQL's `WITH` of a table's hint opens no CTE.
         let hinted = "select k from s where x > 0 union all (select k from u with (nolock) where z > 0)";
@@ -89,25 +88,47 @@ cases! {
         &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k"])],
         "select k from s where k in ((select k from u where z > 0) union select k from w)",
         &["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows", "w.k -> t.k rows"]);
-    // A branch that ends with a subquery keeps its parentheses, for the engine to read the branch
-    // after it: what the first one's condition reads is a gap, and the other's edge is there.
+    // The words of a set operation after a subquery end it: they join the branch that holds it and
+    // the next one, whether that branch is in parentheses or not.
     a_branch_that_ends_with_a_subquery_hides_no_later_branch: {
-        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k", "y"])];
-        for ends in [
-            "where z = (select max(y) from w)",
-            "where z = ((select max(y) from w))",
-            "where z = ((select max(y) from w) union (select max(k) from s))",
-            "where z = (with c as (select y from w) select max(y) from c)",
-            "where z is distinct from (select max(y) from w)",
-            "where z like some (select y from w)",
-            "group by k, z, (select max(y) from w)",
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k", "y"]), ("t", &["k"])];
+        let copies = ["s.k -> t.k copy", "u.k -> t.k copy"];
+        for (ends, reads) in [
+            ("where z = (select max(y) from w)", &["u.z -> t.k rows"][..]),
+            ("where z = ((select max(y) from w))", &["u.z -> t.k rows"]),
+            ("where z > 0 and not (select true from w)", &["u.z -> t.k rows"]),
+            ("where z between 1 and (select max(y) from w)", &["u.z -> t.k rows"]),
+            ("where z = (with c as (select y from w) select max(y) from c)", &["u.z -> t.k rows"]),
+            ("where z is distinct from (select max(y) from w)", &["u.z -> t.k rows"]),
+            ("where z like some (select y from w)", &["u.z -> t.k rows"]),
+            ("group by k, z, (select max(y) from w)", &["u.z -> t.k rows"]),
+            ("group by k having k > (select max(y) from w)", &[]),
+            ("cross join (select y from w)", &[]),
+            (", (select y from w)", &[]),
         ] {
-            for before in ["insert into t (k)", "select k from s union all"] {
-                let sql = format!("{before} (select k from u {ends}) union all select y from w");
-                let found = trace_in("snowflake", tables, &sql);
-                assert!(found.contains(&"w.y -> t.k copy".to_string()), "{sql}: {found:?}");
-                assert!(found.iter().any(|line| line.starts_with("gap ")), "{sql}: {found:?}");
+            for before in ["", "create view t as ", "insert into t (k) "] {
+                for branch in [format!("select k from u {ends}"), format!("(select k from u {ends})")] {
+                    let sql = format!("{before}select k from s union all {branch} union all select y from w");
+                    let expected = [&copies[..], reads, &["w.y -> t.k copy"]].concat();
+                    assert_eq!(trace_in("snowflake", tables, &sql), expected, "{sql}");
+                }
             }
+        }
+    };
+    // `IN`, a comparison and a select list take a query, a set operation whose first branch is in
+    // parentheses with its own limit among them.
+    a_set_operation_in_an_expression_is_read: {
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k"])];
+        let set = "(select k from u where z > 0 limit 1) union all select k from w";
+        let read = ["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows", "w.k -> t.k rows"];
+        for before in ["", "create view t as "] {
+            for holds in ["k in", "k not in", "k =", "k like"] {
+                let sql = format!("{before}select k from s where {holds} ({set})");
+                assert_eq!(trace_in("postgresql", tables, &sql), read, "{sql}");
+            }
+            let sql = format!("{before}select ({set}) as k from s");
+            let listed = ["u.k -> t.k copy", "u.z -> t.k rows", "w.k -> t.k copy"];
+            assert_eq!(trace_in("postgresql", tables, &sql), listed, "{sql}");
         }
     };
     // A subquery in a select list is no branch, though the word `EXCEPT` stands before it.

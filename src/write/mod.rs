@@ -132,14 +132,13 @@ pub struct Piece {
 
 impl Piece {
     /// The piece of `statement`, parsed from `sql`, whose tree is `tree`, none for the whole
-    /// statement: the first one, whose query names its columns. Refused when its text does not
-    /// generate, or when the whole statement is not a query.
-    pub fn of(tree: Option<Expression>, statement: &Expression, sql: &Sql) -> Result<Piece, Unread> {
-        let whole = tree.is_none();
-        let (text, tree) = match tree {
-            Some(tree) => (Write::text(&tree, sql.dialect)?, tree),
-            None => (sql.text.to_string(), held(statement.clone()).ok_or_else(Unread::no_query)?),
-        };
+    /// statement: the first one, whose query names its columns. It is read as a part where the text of
+    /// `sql` gives the engine an `other` tree. Refused when its text does not generate, or when the
+    /// whole statement is not a query.
+    pub fn of(tree: Option<Expression>, (statement, other): (&Expression, bool), sql: &Sql) -> Result<Piece, Unread> {
+        let whole = tree.is_none() && !other;
+        let tree = tree.or_else(|| held(statement.clone())).ok_or_else(Unread::no_query)?;
+        let text = if whole { sql.text.to_string() } else { Write::text(&tree, sql.dialect)? };
         Ok(Piece { text, columns: None, own: false, tree, whole, index: 0 })
     }
 
@@ -262,13 +261,15 @@ impl Write {
 
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
     /// its comments, the parentheses of a set operation's branches, and what bears on no
-    /// lineage; refused when it does not parse.
-    pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String), Unread> {
+    /// lineage, with whether that text gives the engine another tree, as [`workaround::parsed`]
+    /// says; refused when it does not parse.
+    pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String, bool), Unread> {
         let (words, mut chars) = workaround::given(sql, dialect);
         workaround::uncommented(&mut chars, &words.tokens);
         let read = String::from_iter(chars);
-        let tree = tracing::trace_span!("parse_one").in_scope(|| dialect.parse(&read));
-        tree.map(|tree| (tree, read)).map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
+        let parsed = tracing::trace_span!("parse_one").in_scope(|| workaround::parsed(&read, &words, dialect));
+        let (tree, other) = parsed.map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))?;
+        Ok((tree, read, other))
     }
 
     /// The pieces that the write's statement is read into, and its target as the statement
@@ -277,7 +278,7 @@ impl Write {
     /// statement names; a piece that would need the target's columns is left out. Refused as
     /// [`Write::of`] refuses it, or when it names a column that the target lacks.
     pub fn pieces(&self, catalog: &dyn Known, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Unread> {
-        let (statement, text) = Write::parsed(&self.sql, dialect)?;
+        let (statement, text, other) = Write::parsed(&self.sql, dialect)?;
         let sql = Sql::of(&text, dialect, &self.defaults, Some(catalog));
         let known = sql.columns(&self.target).map(|(_, columns)| columns);
         let reading = Write::read(&statement, &sql, known.map_or(0, <[Name]>::len))?;
@@ -289,7 +290,7 @@ impl Write {
                 continue;
             }
             let tree = workaround::strings_aliased(tree, &statement, dialect);
-            pieces.push(Piece { index, columns, own: reading.own, ..Piece::of(tree, &statement, &sql)? });
+            pieces.push(Piece { index, columns, own: reading.own, ..Piece::of(tree, (&statement, other), &sql)? });
         }
         Ok((found, pieces))
     }

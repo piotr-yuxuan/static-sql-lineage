@@ -909,7 +909,7 @@ cases! {
     // A set operation joins two whole queries (SQL's <query expression body>), and the parentheses
     // of a subquery end it, whether a condition compares it or a join reads it, whose alias
     // Snowflake and Databricks let one leave out: the query is the UNION. Not filed.
-    #[ignore = "nowhere yet: no edge from the later branch, and no gap (docs/differences.md)"]
+    #[ignore = "workaround::operands"]
     set_operation_after_a_subquery: {
         let compared = ["where k =", "where not", "group by k having k >"];
         let compared = ALL.iter().flat_map(|dialect| compared.map(|clause| (*dialect, clause)));
@@ -920,7 +920,7 @@ cases! {
     };
     // IN takes a query (SQL's <in predicate value>), a set operation whose first branch is in
     // parentheses with its own LIMIT among them: `k` is read in each branch. Not filed.
-    #[ignore = "nowhere yet: no edge from its branches, and no gap (docs/differences.md)"]
+    #[ignore = "workaround::subqueried"]
     set_operation_in_an_in_after_a_parenthesized_branch: {
         let tables: &[(&str, &[&str])] = &[("s.t", &["k"]), ("s.u", &["k"]), ("s.w", &["k"])];
         let sql = "select k from s.t where k in ((select k from s.u limit 1) union all select k from s.w)";

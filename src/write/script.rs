@@ -512,5 +512,5 @@ fn parse(text: &str, dialect: &dyn Grammar) -> Result<Expression, polyglot_sql::
         workaround::without_sparse_or_filestream(&mut chars, &words, list);
         workaround::without_storage_clauses(&mut chars, &words, list);
     }
-    dialect.parse(&chars.into_iter().collect::<String>())
+    workaround::parsed(&String::from_iter(chars), &words, dialect).map(|(tree, _)| tree)
 }

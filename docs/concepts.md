@@ -166,7 +166,7 @@ a step and a place are, and in which order writes are told.
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Unread::of`: why a statement is not read, by its reason and its detail.
   - `Unread::no_query`: the same, where a query is needed and the statement is of another kind.
-  - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
+  - `Write::parsed`: the tree of a request's statement, its text as the engine reads it, and whether that text gives the engine another tree.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
   - `Reading::of_view`: a view's statement read into its one piece, its query.
   - `Reading::of_table`: a `CREATE TABLE ... AS` read into its one piece, its query.
@@ -532,6 +532,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Grammar::scope`: polyglot-sql's root scope of a query, built under the dialect.
   - `Grammar::normalized`: the form of an identifier's name by that rule.
   - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
+  - `Grammar::parse_tokens`: the same, of tokens that may be others than the text's.
   - `Grammar::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
   - `branches`: the two branches of a set operation.
   - `unwrapped`: a set operation without the parentheses of its branches.
