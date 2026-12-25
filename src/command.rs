@@ -18,10 +18,10 @@ use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::format::{Format, Printed};
 use crate::graph::Graph;
-use crate::in_parallel;
 use crate::lineage::{Lineage, Start};
 use crate::relation::{Defaults, RelationName, listing};
 use crate::script::{Finding, Position, Script, Scripted};
+use crate::shared::parallel::in_parallel;
 use crate::write::{Clause, Location, Mode, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.

@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::answer::{Answer, Refusal, RefusalReason};
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::Dialect;
-use crate::in_parallel;
 use crate::relation::{Defaults, Name, RelationName, repeated};
+use crate::shared::parallel::in_parallel;
 use crate::write::{Mode, Words, Write};
 
 /// The number of the request's and the response's format.
