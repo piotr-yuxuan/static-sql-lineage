@@ -215,6 +215,9 @@ code, a defect of the definition, an aspiration or an intended gap.
 - A route through a step whose columns a list renames, or a `*` over a source unknown to
   the catalog, is not followed: the edge's paths are `null`, where the path names that
   step's column. Class: an aspiration.
+- A route through a CTE's or a derived table's query in parentheses of its own, as `with c as
+  ((select k from s)) select k from c`, is not followed: the edge's paths are `null`, and such a
+  derived table has no place. Class: an aspiration.
 - A use of a key that `USING` or `NATURAL` names, which the prepared query holds as no
   column, has no known route: the paths of each edge that it gives are `null`, where the
   path names the steps between its ends. Class: an aspiration.
@@ -361,6 +364,10 @@ code, a defect of the definition, an aspiration or an intended gap.
   part places each: the location part reads the select list of the outermost query's
   first clause, which is then the set operation's word, not the first branch's `SELECT`
   inside its parentheses. Class: an aspiration.
+- A step that begins with its `FROM`, as DuckDB's `z = (from w select max(y))`, or a derived
+  table or a branch that does, is placed at the `SELECT` before it, that of another query,
+  where the Write entry gives each step its own place: the tool looks for the last `SELECT`
+  before the first name that the step's own scope writes. Class: a defect of the code.
 - A use in a step that has no place, as a subquery whose first branch writes no name
   (`exists (select 1 union select k from u where ...)`) or a derived table in two pairs
   of parentheses (`from ((select a from s where ...)) d`), is read by no clause, where
