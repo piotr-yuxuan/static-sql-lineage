@@ -906,6 +906,15 @@ cases! {
         let references = found.column_uses.iter().flat_map(|u| &u.references).map(|used| &used.reference);
         assert!(named(references).contains(&"s.u.b".to_string()), "{operation}");
     };
+    // A set operation joins two whole queries (SQL's <query expression body>), and a comparison's
+    // right side is a <scalar subquery>, which its parentheses end: the query is the UNION. Not filed.
+    #[ignore = "nowhere yet: no edge from the later branch, and no gap (docs/differences.md)"]
+    set_operation_after_a_compared_subquery: for dialect in ALL {
+        for (clause, end) in [("where", "k = "), ("where", "not "), ("group by k having", "k > ")] {
+            let sql = format!("select k from s.t {clause} {end}(select max(k) from s.u) union all select k from s.w");
+            assert!(matches!(parse_one(&sql, dialect), Ok(Expression::Union(_))), "{dialect:?}: {sql}");
+        }
+    };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.
