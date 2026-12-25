@@ -499,8 +499,8 @@ column of it, the first one included.
 
 A usage error, or unable to run, as `graph` is, without its argument too; and unable to
 run, on one line, for an argument that is not `<relation>.<column>`, a column that no
-declaration, edge or answer's output column names, or a step's column that no path of its
-write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
+declaration, edge or answer's output column names, with the ids of the writes that leave the
+columns of its relation unknown, or a step's column that no path of its write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
 <step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
 has no such step`, `the paths of <n> of its edges are unknown`, and `the step lacks the
 column, or the column reaches no column of the target`.

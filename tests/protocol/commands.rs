@@ -922,6 +922,17 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
 }
 
 #[test]
+fn a_column_of_a_relation_whose_columns_are_unknown_names_the_writes_that_leave_them_so() {
+    let sql = "create view v as select * from r, q;\ncreate table k (a int);\n";
+    let path = scratch("columns-left-unknown.sql", sql);
+    for verb in ["trace", "uses"] {
+        let ask = |column: &str| command(&[verb, "--dialect", "postgresql", column, &path]);
+        assert_says(&ask("v.a"), &format!("no script knows the column v.a; the columns of v are unknown: {path}:1:1"));
+        assert_says(&ask("k.b"), "no script knows the column k.b");
+    }
+}
+
+#[test]
 fn outline_says_which_paths_are_unknown() {
     // A line `via: unknown` after each edge whose paths are unknown, which is no hop; none
     // where they are known.

@@ -449,6 +449,7 @@ gives to the next.
   - `Gathered::origin`: where a walk begins, or why it does not.
   - `Gathered::knows`: whether a declaration or an answer's output names a column.
   - `Gathered::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
+  - `Gathered::untold`: which writes leave a relation's columns unknown.
   - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
   - `Start::write`: the write that an argument names before its last `/`.
 

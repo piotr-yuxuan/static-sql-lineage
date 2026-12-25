@@ -11,6 +11,7 @@ use crate::engine::known::Known;
 use crate::lineage::{Filling, Hides, Joined, Lineage, Origin};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
+use crate::shared::text::listing;
 use crate::syncs::write_is_answered::Answered;
 use crate::write::{Finding, Graph, Scripted, Write};
 
@@ -88,17 +89,26 @@ impl<'w> Gathered<'w> {
     }
 
     /// Where a walk over `lineage`, that of these writes, begins from `start`; or why it does not:
-    /// no declaration, edge's end or answer's output names a relation's column; or no path has a
-    /// hop at that column of the step.
+    /// no declaration, edge's end or answer's output names a relation's column, with the writes that
+    /// leave the columns of that relation unknown; or no path has a hop at that column of the step.
     pub fn origin<'a>(&'a self, start: &'a Start, lineage: &Lineage<Kind, Hiding>) -> Result<Origin<'a, Kind>, String> {
         match start {
             Start::Column(end) if lineage.joins(end) || self.knows(end) => Ok(Origin::Column(end)),
-            Start::Column(end) => Err(format!("no script knows the column {end}")),
+            Start::Column(end) => Err(format!("no script knows the column {end}{}", self.untold(&end.relation))),
             Start::Step { write, step, column, .. } => {
                 let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
                 Ok(Origin::Step(at, self.through(at, step, column)?))
             }
         }
+    }
+
+    /// What says that the columns of `relation` are unknown, with the ids of the writes that leave
+    /// them so; nothing where none does.
+    pub fn untold(&self, relation: &RelationName) -> String {
+        let writes = self.writes.iter().zip(&self.answers);
+        let untold = writes.filter(|(write, told)| write.target == *relation && told.answer.columns.is_none());
+        let untold = listing(untold.map(|(write, _)| &write.id));
+        if untold.is_empty() { untold } else { format!("; the columns of {relation} are unknown: {untold}") }
     }
 
     /// Whether a declaration or an answer's output names the column `end`.
