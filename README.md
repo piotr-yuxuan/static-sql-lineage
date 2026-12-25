@@ -433,6 +433,23 @@ m3>"skipped: 0"]
 Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads it
 has a gap: the tool says what it does not know rather than guess.
 
+### How do I ask this of a dbt project?
+
+`dbt compile` writes each model's SQL, and the name of its table, in
+`target/manifest.json`. With [jq](https://jqlang.org), make each model a view of one
+script, then ask as above:
+
+```sh
+dbt compile
+jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code)
+  | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
+static-sql-lineage uses --dialect postgresql shop.core.stg_orders.amount models.sql
+```
+
+Name the columns of the tables that the models start from in `create table` statements,
+in a file given beside `models.sql`: without them, a `select *` over one of these tables
+is a gap.
+
 ### Legacy SQL Server support
 
 [`examples/legacy-estate/`](examples/legacy-estate/) is a small estate in T-SQL, with `GO` batches and no semicolons:
@@ -448,8 +465,8 @@ skipped: 0
 
 ## What it does not do
 
-- It knows nothing of dbt or Jinja: give it compiled SQL, which
-  [the protocol](docs/protocol.md) takes as writes, each with its target.
+- It knows nothing of dbt or Jinja: give it compiled SQL, as a script, or as writes of
+  [the protocol](docs/protocol.md), each with its target.
 - It does not translate SQL from one dialect to another.
 - It does not read stored procedures or the bodies of functions yet, and counts them
   as skipped. Dynamic SQL is a finding, save SSMS's existence check.
