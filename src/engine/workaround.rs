@@ -652,7 +652,7 @@ pub fn reordered(projections: &[ProjectionFact], output: &Name) -> Option<usize>
     }
 }
 
-/// A gap, `wildcard`, where `query`, read from `text`, holds a `*` as a function's argument
+/// A gap, `unattributed_use`, where `query`, read from `text`, holds a `*` as a function's argument
 /// that `analysis` does not trace: polyglot-sql gives such a function no upstream (#556), but
 /// where the function of `*` alone is a column of the outermost select list, as Snowflake's
 /// `object_construct(*)`, and its projection reads the columns that the `*` reads, or one of a
@@ -669,7 +669,7 @@ pub fn wildcard_arguments(query: &Expression, analysis: &QueryAnalysis, text: &s
     };
     let counted = list.iter().enumerate().filter(traced).count() + traced_in_ctes(query, analysis, text);
     (query.dfs().filter(starred).count() > counted)
-        .then(|| Gap::of(GapReason::Wildcard, None, "the engine does not trace a * as a function's argument"))
+        .then(|| Gap::of(GapReason::UnattributedUse, None, "the engine does not trace a * as a function's argument"))
 }
 
 /// The relations that Snowflake's `IDENTIFIER('<name>')` names by its one string literal in a

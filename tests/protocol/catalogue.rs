@@ -439,13 +439,13 @@ cases! {
 const USERS: &[(&str, &[&str])] = &[("users", &["id", "name"])];
 
 /// Asserts that the answer to `sql` against `catalog` in `dialect`, its target `t`, gives
-/// the edges `required`, in their order, and a `wildcard` gap, and no other line but edges
+/// the edges `required`, in their order, and an `unattributed_use` gap, and no other line but edges
 /// among `fed`, those that the Answer entry gives from the `*`.
 #[track_caller]
 fn traces_a_gap_among(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, required: &[&str], fed: &[&str]) {
     let found = super::trace_in(dialect, catalog, sql);
     let rest: Vec<&str> = found.iter().map(String::as_str).filter(|line| !fed.contains(line)).collect();
-    assert_eq!(rest, [required, &["gap wildcard - -"]].concat(), "{sql}: {found:?}");
+    assert_eq!(rest, [required, &["gap unattributed_use - -"]].concat(), "{sql}: {found:?}");
 }
 
 /// For each join that merges `s` and `u` on `k`, the edges of `s.k` and `u.k` to the column

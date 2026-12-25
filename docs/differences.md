@@ -71,7 +71,7 @@ code, a defect of the definition, an aspiration or an intended gap.
   `s.t o` in a `FROM`, is refused `invalid`, where the Write entry reads it: polyglot-sql's
   validation does not know the alias whose value it unpivots (row
   `redshift_super_unpivot`). Class: a defect of the code.
-- A `*` as a function's argument gives a `wildcard` gap, where the Answer entry derives
+- A `*` as a function's argument gives an `unattributed_use` gap, where the Answer entry derives
   the output column from every column the `*` reads, but for Snowflake's
   `object_construct(*)`, `object_construct_keep_null(*)` and `hash(*)`, each alone in a
   column of the outermost select list and after no `*`, or alone in a CTE's select list
