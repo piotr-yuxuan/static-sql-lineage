@@ -238,7 +238,7 @@ a step and a place are, and in which order writes are told.
   - `Script::execute`: the statement that dynamic SQL runs read in its turn, or reported as not read.
   - `Script::declare`: what a declaration gives kept, or its refusal reported.
   - `Script::after_use`: the defaults that a `USE` leaves in force, or none.
-  - `Script::dynamic`: whether an `EXEC` runs dynamic SQL.
+  - `Script::dynamic`: whether a statement runs dynamic SQL, by its words.
   - `Script::run`: the statement that `sp_executesql` runs, where a string gives it.
   - `Script::declares`: whether a `CREATE TABLE` without a query gives its relation a list of columns.
   - `Script::declared`: the relation that such a statement declares, and its columns.

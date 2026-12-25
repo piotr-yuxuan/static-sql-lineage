@@ -352,7 +352,7 @@ impl<'g> Script<'g> {
             let sql = Sql::of(text, self.dialect, &self.defaults, None);
             self.untold.extend(Write::target_by_words(&sql, &words));
         } else {
-            self.skip(text);
+            self.skip(text, self.id(&position));
         }
     }
 
@@ -361,12 +361,17 @@ impl<'g> Script<'g> {
         format!("{}:{}", self.path, position.start())
     }
 
-    /// Counts `text`, a statement skipped, under its keyword: its first word
+    /// Tells `text`, a statement whose place is `id`, as not read where it runs dynamic SQL, as
+    /// [`Script::dynamic`] finds; else counts it as skipped, under its keyword: its first word
     /// past any `(`, in upper case, `-` where its first token is a quoted name or a string;
     /// after `CREATE`, `ALTER` or `DROP`, with the first word after it that is none of those
     /// passed over, as `CREATE INDEX` for `CREATE UNIQUE NONCLUSTERED INDEX`.
-    fn skip(&mut self, text: &str) {
+    fn skip(&mut self, text: &str, id: String) {
         let words = Words::read(text, self.dialect);
+        if Script::dynamic(&words) {
+            self.findings.push(Finding::NotRead { place: id, detail: "dynamic SQL".to_string() });
+            return;
+        }
         let count = words.tokens.len();
         let opened = (0..count).find(|&at| words.word(at) != "(").unwrap_or(count);
         let first = Some(words.word(opened)).filter(|word| !word.is_empty()).unwrap_or("-");
@@ -381,8 +386,8 @@ impl<'g> Script<'g> {
 
     /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write; a
     /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does;
-    /// dynamic SQL, `EXEC` of a string, a variable or `sp_executesql`, not read but for the
-    /// statement that [`Script::run`] finds; any other statement, skipped.
+    /// dynamic SQL, not read but for the statement that [`Script::run`] finds; any other statement,
+    /// skipped.
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
         let dialect = self.dialect;
         let id = self.id(&position);
@@ -400,11 +405,11 @@ impl<'g> Script<'g> {
             {
                 self.defaults = defaults;
             }
-            Expression::Execute(execute) if Script::dynamic(execute, text, dialect) => {
+            Expression::Execute(execute) if Script::dynamic(&Words::read(text, dialect)) => {
                 self.execute(execute, text, position, id);
             }
             Expression::CreateTable(create) if Script::declares(create) => self.declare(create, &sql, id),
-            _ => self.skip(text),
+            _ => self.skip(text, id),
         }
     }
 
@@ -414,7 +419,7 @@ impl<'g> Script<'g> {
     pub fn execute(&mut self, execute: &ExecuteStatement, text: &str, position: Position, id: String) {
         match Script::run(execute, text, self.dialect).filter(|_| position.run.is_none()) {
             Some((tree, text, offsets)) => self.parsed(tree, &text, position.run(offsets.into_iter())),
-            None => self.findings.push(Finding::NotRead { place: id, detail: "dynamic SQL".to_string() }),
+            None => self.skip(text, id),
         }
     }
 
@@ -440,18 +445,17 @@ impl<'g> Script<'g> {
         self.dialect.after_use(&self.defaults, used.kind, &parts)
     }
 
-    /// Whether `execute`, the `EXEC` that `text` is, runs dynamic SQL: a string, a variable, or
-    /// `sp_executesql`, bare or under `dbo`, which SSMS's existence check calls.
-    pub fn dynamic(execute: &ExecuteStatement, text: &str, dialect: &dyn Grammar) -> bool {
-        match &execute.this {
-            Expression::Paren(_) => true,
-            Expression::Table(table) => {
-                let called = Sql::of(text, dialect, &[], None).relation(table);
-                let executesql = ["sp_executesql", "dbo.sp_executesql"].map(|name| dialect.relation_spelled(name, &[]));
-                executesql.into_iter().any(|name| name.ok() == called)
-            }
-            _ => false,
-        }
+    /// Whether the statement whose words are `words` runs dynamic SQL: the `EXEC` of a string or a
+    /// variable in parentheses, `EXECUTE IMMEDIATE`, or `sp_executesql`, in any database and under
+    /// any schema, what it returns kept or not, and its `EXEC` left out or not, as T-SQL allows
+    /// for the first statement of a batch.
+    pub fn dynamic(words: &Words) -> bool {
+        let exec = ["EXEC", "EXECUTE"].contains(&words.word(0));
+        let called = usize::from(exec) + 2 * usize::from(exec && words.word(2) == "=");
+        let part = |at: &usize| !words.follow(*at, &["."]) && !words.follow(at + 1, &["."]);
+        let procedure = (called..).find(part).and_then(|at| words.tokens.get(at));
+        exec && ["(", "IMMEDIATE"].contains(&words.word(1))
+            || procedure.is_some_and(|name| name.text.eq_ignore_ascii_case("sp_executesql"))
     }
 
     /// The statement that `execute`, the `EXEC` that `text` is, runs, as SSMS's existence check

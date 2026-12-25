@@ -148,11 +148,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   write gives an `ambiguous_relation` gap and is not traced, and `graph` does not list
   the quoted relation among its reads, where the Write entry reads it. Class: a defect of
   the code.
-- Some dynamic SQL is counted as skipped, under `EXEC` or `EXECUTE`, where the Write entry
-  tells it with its place: in T-SQL, `sp_executesql` of a string that is not SSMS's
-  existence check, as `EXEC sp_executesql N'insert into t select a from s'`, and
-  `sys.sp_executesql`; in Snowflake, `EXECUTE IMMEDIATE`. `EXEC (...)` and `sp_executesql`
-  of a variable are told, as `not_read`. Class: a defect of the code.
 - Where writes read each other in a cycle, the one given first is answered first, and only
   what it reads of the others is unknown, so that the order of the files says on which of
   them the gap falls, where the Write entry says that this order changes nothing but the

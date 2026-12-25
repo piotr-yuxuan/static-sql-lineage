@@ -745,6 +745,31 @@ fn a_statement_that_is_no_write_nor_list_is_skipped() {
 }
 
 #[test]
+fn each_form_of_dynamic_sql_is_told_with_its_place() {
+    let told = |dialect: &str, sql: &str| {
+        let path = scratch(&format!("dynamic-{dialect}.sql"), sql);
+        let found = lines(&["graph", "--dialect", dialect, &path]);
+        found.into_iter().map(|line| line.replace(&path, "f")).collect::<Vec<_>>()
+    };
+    let not_read = |count: usize| (1..=count).map(|line| format!("not_read: f:{line}:1 dynamic SQL"));
+    // SQL Server's sp_executesql lives in every database, under sys as under dbo; its string may
+    // come first, unnamed, and what it returns may be kept; EXEC of a string may run elsewhere.
+    let tsql = "EXEC sp_executesql N'INSERT INTO t SELECT a FROM s';\n\
+                EXEC @code = sys.sp_executesql @sql, N'@p int', @p = 1;\n\
+                EXECUTE [master]..[sp_executesql] @sql;\n\
+                EXEC (@sql) AT linked;\n\
+                EXEC @procedure 1;\n\
+                EXEC dbo.run @sql = N'sp_executesql';\n";
+    assert_eq!(told("tsql", tsql), not_read(4).chain(["skipped: 2 (EXEC 2)".to_string()]).collect::<Vec<_>>());
+    // Snowflake's and Databricks's EXECUTE IMMEDIATE; Snowflake's EXECUTE TASK runs no string.
+    let immediate = "execute immediate 'insert into t select a from s';\n";
+    let skipped = |line: &str| vec![line.to_string()];
+    assert_eq!(told("databricks", immediate), [not_read(1).collect(), skipped("skipped: 0")].concat());
+    let snowflake = format!("{immediate}execute immediate $$insert into t select a from s$$;\nexecute task t1;\n");
+    assert_eq!(told("snowflake", &snowflake), [not_read(2).collect(), skipped("skipped: 1 (EXECUTE 1)")].concat());
+}
+
+#[test]
 fn an_existence_check_may_give_its_parameters_first() {
     // The places are in the file, past the `N'` of `@statement`, whatever string stands before it.
     let sql = "IF NOT EXISTS (SELECT 1) EXEC dbo.sp_executesql @params = N'@a int', \
