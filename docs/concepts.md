@@ -621,8 +621,6 @@ why. Only the owner adds a line, through a plan.
   parenthesized branch of a set operation means the same without its parentheses.
 - The column lists of `Write::read` and of a declaration in `Script::declared`: one field
   of the engine, two facts, a write's renamed outputs and a relation's columns.
-- `Script::dynamic`'s `dbo` and `Dialect::default_schema`'s: the schema under which SSMS
-  calls `sp_executesql`, and the schema of a database given without one.
 - `tests/protocol/main.rs`'s `outline`, the `Display` of `Edge` and `Gap`, and
   `Answered::fmt`: the tests take their expectations from the protocol, and cannot link
   the binary.
