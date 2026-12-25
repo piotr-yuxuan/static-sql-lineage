@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The clauses of the proof of concept's catalogue that its Snowflake cases leave out,
-//! as the Answer entry and its `definition.md` give them: uses in subqueries, filtering
-//! branches, keys that a join merges, an aggregate's order; and
-//! the gaps or refusals of the clauses that polyglot does not trace.
+//! The clauses of the proof of concept's catalogue that its Snowflake cases leave out, as
+//! the Answer entry gives them: uses in subqueries, filtering branches, keys that a join
+//! merges, an aggregate's order; and the gaps or refusals of the clauses that polyglot does
+//! not trace. The catalogue is not tracked here (`docs/decisions.md`, *Provenance*).
 
 use serde_json::json;
 

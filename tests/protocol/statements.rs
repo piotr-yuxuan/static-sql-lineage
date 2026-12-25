@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! Writes given as statements, as D1 to D7 of plan 006 and the Write entry read them:
-//! replace statements, contribute statements, and the statements that are not writes.
-//! Expectations from those, the owner's rulings on Q3 and Q4, and the probe's checks on
-//! Snowflake.
+//! Writes given as statements, as the Write entry reads them: replace statements,
+//! contribute statements, and the statements that are not writes. Expectations from it, the
+//! owner's rulings, and checks on Snowflake.
 
 use serde_json::{Value, json};
 
@@ -316,7 +315,7 @@ fn a_view_answers_as_its_bare_query() {
 #[test]
 fn a_statement_for_another_target_is_refused() {
     expect("snowflake", "create view v as select k, x from s", &["refused other_target"]);
-    // Traced under its request's target before plan 006, a name that its answer got wrong.
+    // T-SQL's `into` names the target too: never traced under the request's name for it.
     expect("tsql", "select k, x into v from s", &["refused other_target"]);
     // A statement's target is completed by the defaults, as the request's is.
     let mut request = request_in("snowflake", &[("s", &["k"])], &[("t", "create view db.sch.t as select k from s")]);

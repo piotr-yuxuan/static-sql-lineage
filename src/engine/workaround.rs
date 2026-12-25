@@ -440,7 +440,7 @@ pub fn folded_pivot_columns(query: &Expression, sql: &Sql) -> Vec<Gap> {
 /// alone from a column that the `SELECT` names, each with that column's name; `Reach::end_of` gives
 /// no edge from them. A `SELECT` around it, through a CTE or a derived table, needs none: the
 /// analysis does not fold a name there, and `Reach::end_of` gives a gap. Nor does a subquery that
-/// the `SELECT` holds, for a relation's column (the probe of plan 033, item 34): in its select list
+/// the `SELECT` holds, for a relation's column: in its select list
 /// the analysis resolves no column through the pivot, folded or exact, which gets a gap; in a
 /// filter it folds the name to a column that the pivot groups by, which decides every row already,
 /// so that the edge is right and the gap alone is missing. A name apart by case from a pivot's own

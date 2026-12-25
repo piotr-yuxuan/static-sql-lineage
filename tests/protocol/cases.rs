@@ -4,8 +4,8 @@
 //! which takes them from its `definition.md`, in protocol 1's terms: an edge spells its
 //! parent as the catalog does, and its child as the write's query, or a `*`, does; an
 //! "error" is a refusal and a "gap" a gap and no edge; its one case "outside", a `MERGE`,
-//! is read as plan 006 reads a `MERGE`. The pivot's `FOR` column is a `derive`, as the Edge
-//! entry calls `CASE`.
+//! is read as the Write entry reads one. The pivot's `FOR` column is a `derive`, as the
+//! Answer entry calls `CASE`.
 
 use super::{outline, request, respond};
 
