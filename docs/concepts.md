@@ -588,12 +588,19 @@ why. Only the owner adds a line, through a plan.
 - `Lineage::join` and `Edge::ordered`: both keep one edge per pair of ends, of the first
   kind, but the lineage's rule (R12) spans writes and keeps each edge's write ids, where
   a write's edges are ordered by their child's place.
-- `filters` and `workaround::filtering_kind`: both know that the second branch of an
-  `INTERSECT` or `EXCEPT` decides rows, but read two structures of the engine, the scope
-  path and the lineage's `set_branch`.
-- `Followed::json` and the serialization of `Gap` and `Finding`: a walk lists a gap with
-  its write and without its detail, and a refusal or a finding not read by its place and
-  detail, as `docs/protocol.md` gives.
+- `filters`, `workaround::filtering_kind` and `Location::clause`: each knows that the second
+  branch of an `INTERSECT` or `EXCEPT` decides rows, but reads another structure: the scope
+  path, the lineage's `set_branch`, and the words of the SQL.
+- `HEADS` and `CLAUSES` in `src/write/location.rs`: the first pairs polyglot-sql's name of a
+  clause with its words, `GROUP BY` and `ORDER BY` among them; the second lists the words that
+  open a clause in the SQL, but those two, which take a word more.
+- `Script::skip` and `FileText::routine`: what a `CREATE` or an `ALTER` makes, for any kind
+  that a count may name, and for the four kinds whose body runs to the end of its batch.
+- `Search::cycles` and `Graph::cycles`: columns that reach each other in a walk, and writes
+  that depend on each other.
+- `Catalog::define` and `Command::graph`: both spell a relation as its last statement does,
+  but the catalog's counts only the statements that give its columns, where `graph` also
+  spells a relation whose columns are unknown.
 - The `refused:` lines of `Followed::lines`, `Answered::fmt` and `Finding::fmt`: a met
   write's refusal, one write's refusal with its detail, and a refused statement by its
   place; three facts, one word.
@@ -612,11 +619,6 @@ why. Only the owner adds a line, through a plan.
   the binary.
 - `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.
-- `Gap`'s column and `Way::hidden_by`'s reading of it: the gap keeps the spelling, by
-  which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
-- The two `Catalog::get(...).map(...)` of `src/write/mod.rs` and
-  `src/syncs/write_is_answered.rs`: one call
-  each, shorter than a function.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
   field they test.
 - The edges of `Followed::json` and the serialization of `Edge`: the walk names an
@@ -638,9 +640,6 @@ why. Only the owner adds a line, through a plan.
   `IDENTIFIER` and `TABLE` out, takes `OPENJSON` and keeps the alias; the first goes
   once polyglot-sql places `IDENTIFIER`'s parts, the second once it resolves a table
   function (R26).
-- `Lineage::whole` and `Lineage::walk`: both pair each gap and refusal with its
-  write's id, by two rules of selection: `whole` takes every answer's, `walk` those
-  of the writes that a walk meets, on the columns that it follows.
 - `tests/protocol/commands.rs`'s `items` and `Format::rendered`: the tests take a
   command's items from the protocol, and cannot link the binary.
 - `tests/protocol/main.rs`'s `describe_names_the_build` and `Description::of_build`: the
