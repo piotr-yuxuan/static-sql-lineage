@@ -26,7 +26,7 @@ use crate::engine::naming::{
 };
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of, in_scope};
 use crate::engine::sql::Sql;
-use crate::engine::words::{SETS, Words, covered, first_at, nesting};
+use crate::engine::words::{SETS, Words, covered, first_at};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 
@@ -827,18 +827,25 @@ pub fn ambiguous_relations<'a>(known: &'a [&RelationName]) -> impl Iterator<Item
         .map(|(one, other)| Gap::of(GapReason::AmbiguousRelation, None, format!("{one} and {other}")))
 }
 
-/// The offset of the `SELECT` that opens a step, a derived table, a subquery or a branch, whose
-/// first name is at `offset` in the text of `tokens`: the nearest before it, not inside
-/// parentheses that close before it, where polyglot-sql's scope of such a step has no place
-/// (rows `step_place`, `subquery_place`, `branch_place`).
-pub fn unplaced_selects(tokens: &[Token], offset: usize) -> Option<usize> {
-    let mut depth = 0;
-    let before = tokens[..first_at(tokens, offset)].iter().rev();
-    let mut found = before.filter(|token| {
-        depth += nesting(token);
-        depth >= 0 && token.token_type == TokenType::Select
-    });
-    found.next().map(|token| token.span.start)
+/// The offset of the word that opens a step, a derived table, a subquery or a branch, whose first
+/// name is at `offset` in the text of `words`: its `SELECT`, or the `FROM` with which DuckDB's may
+/// begin, where polyglot-sql's scope of such a step has no place (rows `step_place`,
+/// `subquery_place`, `branch_place`). It is the first of the two in the text that holds the name, as
+/// [`Words::start`] says where it begins, else in the one that holds that text, and so on: a `FROM`
+/// alone opens a query where the text begins with it or with a `WITH`, but for `TRIM (FROM ...)`,
+/// which holds none.
+pub fn unplaced_queries(words: &Words, offset: usize) -> Option<usize> {
+    let mut end = words.at(offset);
+    loop {
+        let start = words.start(end);
+        let begins = ["FROM", "WITH", "ALL", "DISTINCT", "BY"].contains(&words.word(start));
+        let begins = begins && !words.follow(start.saturating_sub(2), &["TRIM", "("]);
+        match words.among(start..end, &["SELECT", "FROM"]) {
+            Some(first) if begins || words.word(first) == "SELECT" => return Some(words.tokens[first].span.start),
+            _ if start == 0 => return None,
+            _ => end = start - 1,
+        }
+    }
 }
 
 /// polyglot-sql's message for the token after a complete statement, once its parse is done:

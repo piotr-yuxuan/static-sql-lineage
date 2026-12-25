@@ -689,7 +689,7 @@ cases! {
     };
     // The derived table of `select x from (select a as x from s.t) d` stands at its `SELECT`,
     // 1:16, the offset 15.
-    #[ignore = "src/engine/workaround.rs unplaced_selects"]
+    #[ignore = "src/engine/workaround.rs unplaced_queries"]
     step_place: {
         let sql = "select x from (select a as x from s.t) d";
         let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
@@ -698,7 +698,7 @@ cases! {
     // A subquery stands at its `SELECT`, as a derived table does: `step_place`, kept as it was,
     // states a derived table alone, and this row the rest of its fault. In
     // `select k from s.t where k in (select x from s.u)`, the offset 30.
-    #[ignore = "src/engine/workaround.rs unplaced_selects"]
+    #[ignore = "src/engine/workaround.rs unplaced_queries"]
     subquery_place: {
         let sql = "select k from s.t where k in (select x from s.u)";
         let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));
@@ -706,7 +706,7 @@ cases! {
     };
     // A branch of a set operation stands at its `SELECT` too, as `step_place`'s derived table:
     // in `select k from s.t union select k from s.u`, the second at the offset 24.
-    #[ignore = "src/engine/workaround.rs unplaced_selects"]
+    #[ignore = "src/engine/workaround.rs unplaced_queries"]
     branch_place: {
         let sql = "select k from s.t union select k from s.u";
         let scope = build_scope_for_dialect(&parse_one(sql, Snowflake).expect("it parses"), &HashMap::new(), Some(Snowflake));

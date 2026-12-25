@@ -247,6 +247,36 @@ cases! {
         let step = &answer_in("tsql", &[("s", &["a", "b"])], applied)["steps"];
         assert_eq!(step, &json!([{"kind": "derived_table", "name": "v", "place": "1:49"}]));
     };
+    // A step stands at the word that opens it (`docs/protocol.md`, `steps`), here after each `^`, in
+    // the order of the places: DuckDB's may be its `FROM`, which `TRIM`, `EXTRACT`, `SUBSTRING` and
+    // `IS DISTINCT FROM` write too, where no query opens; and Databricks's `EXCEPT` after a `*` opens
+    // no branch.
+    a_step_stands_at_the_word_that_opens_it: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"]), ("u", &["k", "z"])];
+        for (dialect, marked) in [
+            ("duckdb", "select k from s where k = (^from u select max(z))"),
+            ("duckdb", "^from s select k union all ^from u select k"),
+            ("duckdb", "^from s select k union all by name ^from u select k"),
+            ("duckdb", "^select k from s union ^from u select k"),
+            ("duckdb", "(^from u select k) union (^from s select k)"),
+            ("duckdb", "select k from (^from u select k, z) d"),
+            ("duckdb", "select k from (^from (^select k from s) e select k) d"),
+            ("duckdb", "select k from (with ^c as (select k from s) ^from c select k) d"),
+            ("duckdb", "with ^c as (from s select k) ^from c select k union all ^from u select k"),
+            ("duckdb", "select k from s semi join (^from u select k) e using (k)"),
+            ("duckdb", "select k from (^from s select trim(from k) as k) d"),
+            ("duckdb", "select k from (^select trim(from k) as k from s) d"),
+            ("duckdb", "select k from (^select extract(year from k) as k from s) d"),
+            ("postgresql", "select k from (^select substring(k from 2) as k from s) d"),
+            ("postgresql", "select k from (^select (x is distinct from k) as k from s) d"),
+            ("databricks", "select k from s where k in (^select * except (z) from u)"),
+        ] {
+            let places = marked.match_indices('^').enumerate().map(|(before, (at, _))| format!("1:{}", at - before + 1));
+            let steps = &answer_in(dialect, catalog, &marked.replace('^', ""))["steps"];
+            let found = steps.as_array().expect("steps").iter().map(|step| step["place"].as_str().unwrap_or("none"));
+            assert_eq!(found.collect::<Vec<_>>(), places.collect::<Vec<_>>(), "{dialect}: {marked}");
+        }
+    };
     twin_subqueries_of_two_columns_are_two_steps: assert_eq!(
         stepped(&[("s", &["a"]), ("u", &["k"])],
             "select (select max(k) from u) as a, (select max(k) from u) as b from s"), [

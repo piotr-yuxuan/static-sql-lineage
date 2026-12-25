@@ -210,10 +210,9 @@ impl Step {
     /// order of their places: each scope but the root, a table function's and a branch that is
     /// itself a set operation, a CTE placed at its name, a derived table of `VALUES` with an alias
     /// as [`workaround::unplaced_values`] places it, any other step at the `SELECT` that opens it,
-    /// as [`workaround::unplaced_selects`] finds it, the nearest before the first column, alias or
-    /// relation name that its own scope, or its first branch's, writes, not inside parentheses that
-    /// close before that name; each with its columns, as [`named`] gives them under the CTEs that
-    /// its scope sees.
+    /// or at the `FROM` with which DuckDB's may begin, as [`workaround::unplaced_queries`] finds it
+    /// before the first column, alias or relation name that its own scope, or its first branch's,
+    /// writes; each with its columns, as [`named`] gives them under the CTEs that its scope sees.
     pub fn of_scopes(all: &[Scoped], sql: &Sql) -> Vec<Step> {
         let words = LazyCell::new(|| Words::read(sql.text, sql.dialect));
         let starts = Place::starts(&sql.chars);
@@ -223,7 +222,7 @@ impl Step {
                 first_name(&scope.expression)
             } else {
                 workaround::unplaced_values(all, &scoped.path, &words.tokens)
-                    .or(scoped.first_name().and_then(|at| workaround::unplaced_selects(&words.tokens, at)))
+                    .or(scoped.first_name().and_then(|at| workaround::unplaced_queries(&words, at)))
             };
             let name = scoped.owner.clone().filter(|_| [ScopeKind::Cte, ScopeKind::DerivedTable].contains(&kind));
             let columns = named(query_of(scope), &ctes_in_scope(scope).collect::<Vec<_>>(), sql);

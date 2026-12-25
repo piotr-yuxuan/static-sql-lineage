@@ -364,10 +364,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   part places each: the location part reads the select list of the outermost query's
   first clause, which is then the set operation's word, not the first branch's `SELECT`
   inside its parentheses. Class: an aspiration.
-- A step that begins with its `FROM`, as DuckDB's `z = (from w select max(y))`, or a derived
-  table or a branch that does, is placed at the `SELECT` before it, that of another query, or
-  has no place, where the Write entry gives each step its own: the tool looks for the last
-  `SELECT` before the first name that the step's own scope writes. Class: a defect of the code.
+- A query in parentheses that begins with its `FROM`, as DuckDB's `(from u select a where k >
+  0)`, has none of its clauses listed, and a use in one of them is read by the clause around the
+  parentheses, or by none, where the Write entry's location part places each clause:
+  `Location::of` reads the clauses of the parentheses that open before a `SELECT` or a `WITH`
+  alone. Class: a defect of the code.
 - A use in a step that has no place, as a subquery whose first branch writes no name
   (`exists (select 1 union select k from u where ...)`) or a derived table in two pairs
   of parentheses (`from ((select a from s where ...)) d`), is read by no clause, where

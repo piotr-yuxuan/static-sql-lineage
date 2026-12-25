@@ -505,6 +505,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Words::outside`: the first token outside parentheses whose word is one of the given ones.
   - `Words::among`: the first of some tokens, at the depth of the first of them, whose word is one of the given ones.
   - `Words::kinds_outside`: the kinds of a text's tokens outside parentheses.
+  - `Words::start`: the first token of the text that holds a token, past a `(` or the word of a set operation.
   - `Words::closing`: the token that closes a parenthesis.
   - `Words::inside`: the first word inside a parenthesis, past those that open right after it.
   - `Words::at`: the first token at an offset or after it.

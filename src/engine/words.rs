@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The words of a text of SQL.
 
+use std::cmp::Ordering;
 use std::ops::Range;
 
 use polyglot_sql::{Token, TokenType};
@@ -10,6 +11,10 @@ use crate::engine::grammar::Grammar;
 /// The words of a set operation, whose clause holds its second branch, the first four, which
 /// `workaround::HELD` reads too, then the clauses of the set operation's own order and limit.
 pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY", "LIMIT"];
+
+/// `EXCEPT` after a `*`, as in Databricks's `* EXCEPT (...)`: the columns that the `*` leaves out,
+/// and no set operation.
+pub const LEFT_OUT: [&str; 2] = ["*", "EXCEPT"];
 
 /// The tokens of a text of SQL, each with its word in upper case, `""` for a quoted name, a
 /// string or a national string, whose text is no word, and with its depth outside its own
@@ -56,6 +61,20 @@ impl Words {
     /// The depth of the token at `at`.
     pub fn depth(&self, at: usize) -> i32 {
         self.depths[at]
+    }
+
+    /// The first token of the text that holds the token at `at`: the one after the `(` around it, or
+    /// after the word of a set operation, one of the first four of [`SETS`], that comes before it at
+    /// its depth; else the first of all.
+    pub fn start(&self, at: usize) -> usize {
+        let operation =
+            |word: usize| SETS[..4].contains(&self.word(word)) && [self.before(0, word), self.word(word)] != LEFT_OUT;
+        let bounds = |&before: &usize| match self.depths[before].cmp(&self.depths[at]) {
+            Ordering::Less => true,
+            Ordering::Equal => operation(before),
+            Ordering::Greater => false,
+        };
+        (0..at).rev().find(bounds).map_or(0, |before| before + 1)
     }
 
     /// Whether the words from the token at `at` on are `words`.
