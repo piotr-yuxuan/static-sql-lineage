@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The clauses of the proof of concept's catalogue that its Snowflake cases leave out,
-//! as the Edge entry of `docs/concepts.md` and its `definition.md` give them: uses in
-//! subqueries, filtering branches, keys that a join merges, an aggregate's order; and
+//! as the Answer entry and its `definition.md` give them: uses in subqueries, filtering
+//! branches, keys that a join merges, an aggregate's order; and
 //! the gaps or refusals of the clauses that polyglot does not trace.
 
 use serde_json::json;
@@ -276,8 +276,8 @@ cases! {
     // its OPENJSON, DuckDB's and PostgreSQL's functions) is a gap, `unattributed_use`, since no list and no
     // write could tell its columns (the Answer entry), which names it as the write spells it
     // (`docs/protocol.md`), each column that reads it unresolved, the other columns' edges kept; under
-    // `CROSS APPLY` its argument decides the rows, as the Edge entry gives a lateral table function's
-    // input, but OPENJSON's (`docs/differences.md`).
+    // `CROSS APPLY` its argument decides the rows, as the Answer entry gives a lateral table
+    // function's input, but OPENJSON's (`docs/differences.md`).
     a_table_function_is_a_gap: {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"])];
         traces_in("tsql", catalog, "select s.k, f.k as v from s join [dbo].[udf](1) as f on f.k = s.k", &[
@@ -440,7 +440,7 @@ const USERS: &[(&str, &[&str])] = &[("users", &["id", "name"])];
 
 /// Asserts that the answer to `sql` against `catalog` in `dialect`, its target `t`, gives
 /// the edges `required`, in their order, and a `wildcard` gap, and no other line but edges
-/// among `fed`, those that the Edge entry gives from the `*`.
+/// among `fed`, those that the Answer entry gives from the `*`.
 #[track_caller]
 fn traces_a_gap_among(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, required: &[&str], fed: &[&str]) {
     let found = super::trace_in(dialect, catalog, sql);

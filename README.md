@@ -459,5 +459,6 @@ skipped: 0
 
 - [The protocol](docs/protocol.md): how to call it, from a shell or a program, and what
   it answers.
-- [The concepts](docs/concepts.md): the terms that it uses, defined.
+- [The concepts](docs/concepts.md): the few ideas that it is built on, and where each is
+  defined.
 - [The decisions](docs/decisions.md): what it is for, and what it leaves out.

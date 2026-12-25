@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! Output columns through a `*`, each a `copy` as the Edge entry of `docs/concepts.md`
-//! says, and named as what the `*` reads names it, as its Relation entry says.
+//! Output columns through a `*`, each a `copy` as the Answer entry says, and named as
+//! what the `*` reads names it, as the Dialect entry says.
 
 use serde_json::{Value, json};
 
@@ -81,8 +81,8 @@ cases! {
         ("snowflake", "s pivot (sum(x) for q in ('it''s', 'Q2')) as p"),
         ("snowflake", "s pivot (sum(x) as total for q in ('Q1')) as p"),
         // Snowflake's `IN` takes values, which name its columns, or `ANY` or a subquery: an
-        // identifier names none (the Dialect entry, `Dialect::name_of_pivot_value`, "as Snowflake
-        // names it").
+        // identifier names none (`docs/concepts.md`, `Dialect::name_of_pivot_value`, "as
+        // Snowflake names it").
         ("snowflake", "s pivot (sum(x) for q in (q1, q2)) as p"),
         ("snowflake", "s join u on s.k = u.j pivot (sum(y) for q in ('Q1', 'Q2'))"),
         ("snowflake", "s join u on s.k = u.j unpivot (v for n in (x, y))"),

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! Writes given as statements, as D1 to D7 of plan 006 and the Write entry of
-//! `docs/concepts.md` read them: replace statements, contribute statements, and the
-//! statements that are not writes. Expectations from those, the owner's rulings on Q3 and
-//! Q4, and the probe's checks on Snowflake.
+//! Writes given as statements, as D1 to D7 of plan 006 and the Write entry read them:
+//! replace statements, contribute statements, and the statements that are not writes.
+//! Expectations from those, the owner's rulings on Q3 and Q4, and the probe's checks on
+//! Snowflake.
 
 use serde_json::{Value, json};
 

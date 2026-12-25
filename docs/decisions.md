@@ -10,7 +10,7 @@ for it.
 `static-sql-lineage` reads SQL that writes relations and answers, for each write,
 which columns of which relations reach which columns of its target, and how. It knows
 SQL and nothing of dbt, and it never connects to a database (see "Promises"). Its terms
-are those of `concepts.md`.
+are those of the concepts' entries, to which `concepts.md` leads.
 
 ## Use cases
 
@@ -241,7 +241,7 @@ concept's yet.
   malformed JSON, an unknown field, another protocol, a dialect that the build lacks,
   or a relation's name that is not a bare name.
 - Writes come in any order (R30), and the catalog is what they and the lists of columns
-  say together, as `concepts.md` says: a replace write's output columns are its target's;
+  say together, as the entry of Catalog says: a replace write's output columns are its target's;
   where a replace write is refused, or a `*` leaves its output unknown, the lists count, or
   the target is unknown; a contribute write, refused or not, leaves its target as it was.
 - Names are SQL text, settled by the dialect on both sides of the protocol. An edge
@@ -262,10 +262,10 @@ returns through a plan that the owner approves, when needed.
   `concepts.md` lists as not yet modeled. Q2 and Q6 stay open, parked until routines
   return, and R2's probe still comes first. They would serve U2.
 - BigQuery: one quoted identifier holds three parts, whose parts compare case
-  differently. It needs a ruling under R11 and the Relation entry of `concepts.md`.
+  differently. It needs a ruling under R11 and the Dialect entry.
 - ClickHouse: its names have two levels, a database and a table, and
   `CREATE MATERIALIZED VIEW ... TO` adds rows to another relation, a contribute write
-  where the Write entry of `concepts.md` calls a materialized view a replace write.
+  where the Write entry calls a materialized view a replace write.
 
 ## Out of scope
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The commands `graph`, `trace`, `uses` and `outline`, run as a caller runs them on the scripts of
 //! `tests/scripts/`, as `docs/protocol.md` gives them. Expectations from plans 008 and 009,
-//! the probe's observations of the scripts of SQL Server's tools, the rulings and the Edge
-//! entry of `docs/concepts.md`; and the README's examples.
+//! the probe's observations of the scripts of SQL Server's tools, the rulings and the Answer
+//! entry; and the README's examples.
 
 use std::process::Output;
 

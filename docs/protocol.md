@@ -3,7 +3,7 @@
 How a caller runs `static-sql-lineage`, and what it answers. Protocol 1 gives each
 write as a query and its target, as dbt-lsp-plus gives a compiled model, or as a
 statement and its target, and answers each write with its output columns, edges, gaps
-or refusal, in the terms of `docs/concepts.md`.
+or refusal, in the terms that `docs/concepts.md` leads to.
 
 ## Uses
 
@@ -339,7 +339,7 @@ Each file is a script, read in order:
   last token has run out of text, and grows over the next such line; one where
   polyglot-sql stops after a complete statement at a statement's first word, even within
   a line, as in `IF ... INSERT ...`, ends there.
-- A write is a statement that `docs/concepts.md` calls one, other than a bare query. Its
+- A write is a statement that the entry of Write calls one, other than a bare query. Its
   id is its place, `<path>:<line>:<column>`: the path as given, or as found under a
   directory, then the line and the column of its first token, from 1, counted in
   characters.

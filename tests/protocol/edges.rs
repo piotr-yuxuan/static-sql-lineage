@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The kinds of edges and their reach, as the Edge entry of `docs/concepts.md` and the
-//! proof of concept's catalogue of clauses give them.
+//! The kinds of edges and their reach, as the Answer entry and the proof of concept's
+//! catalogue of clauses give them.
 
 use serde_json::json;
 
@@ -101,13 +101,13 @@ cases! {
     // An unaliased derived table is read as an aliased one: its `c` groups the rows of `n`.
     a_group_through_an_unaliased_derived_table_decides_rows: traces(&[("s", &["id"])],
         "select c, count(*) as n from (select id as c from s) group by c", &["s.id -> t.c copy", "s.id -> t.n rows"]);
-    // The Edge entry's `rows`: `DISTINCT ON`, where the dialect has it, decides rows as
+    // The Answer entry's `rows`: `DISTINCT ON`, where the dialect has it, decides rows as
     // `DISTINCT` and `GROUP BY` do.
     distinct_on_decides_rows: for dialect in ["duckdb", "postgresql"] {
         let expected = ["s.a -> t.a copy", "s.k -> t.a rows"];
         traces_in(dialect, &[("s", &["k", "a"])], "select distinct on (k) a from s", &expected);
     };
-    // The Edge entry's `rows`: under a `DISTINCT ON`, `ORDER BY` chooses the row that each key
+    // The Answer entry's `rows`: under a `DISTINCT ON`, `ORDER BY` chooses the row that each key
     // keeps, so that it reaches what the other clauses of its `SELECT` reach.
     order_under_distinct_on_decides_rows: for dialect in ["duckdb", "postgresql"] {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "ts"]), ("u", &["k", "x"])];

@@ -4,7 +4,7 @@ This repository holds `static-sql-lineage`, a command-line tool in Rust on
 polyglot-sql. For each SQL write, it answers which columns of which relations reach
 which columns of the write's target, and how. It knows SQL and nothing of dbt.
 `docs/decisions.md` says what it is for and what it leaves out; `docs/concepts.md`
-defines its terms.
+leads to where each of its terms is defined.
 
 ## Workflow
 
@@ -155,7 +155,8 @@ README.md            what the tool tells a user, and its examples, which a test 
 examples/            synthetic scripts that the README reads: tpch, of DuckDB over TPC-H's
                      tables, and legacy-estate, of SQL Server
 docs/decisions.md    what the tool is for: users, rulings, promises, scope, open questions
-docs/concepts.md     the kernel, its derived terms, and scenarios with their verdicts
+docs/concepts.md     a guide to the concepts: the types and functions of each, and scenarios with
+                     their verdicts; its entry alone defines a concept
 docs/differences.md  where the code differs from a definition, each difference classed
 docs/diagrams/       views of the two documents above: the kernel, the use cases
 docs/protocol.md     how a caller runs the binary, and what it answers

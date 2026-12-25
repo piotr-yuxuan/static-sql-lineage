@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The parts of an answer: its columns, its refusals and its gaps, as
-//! `docs/protocol.md` and the Answer entry of `docs/concepts.md` define them, and the
-//! names of T-SQL, which compare as SQL Server's default collation compares them,
-//! ignoring case, bare or delimited.
+//! `docs/protocol.md` and the Answer entry define them, and the names of T-SQL, which
+//! compare as SQL Server's default collation compares them, ignoring case, bare or
+//! delimited.
 
 use serde_json::json;
 
@@ -39,7 +39,7 @@ cases! {
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
     };
     // A quoted name names its relation through a `*`, a key of `USING` and a path into a value
-    // too, the answers of the catalogue's and the Edge entry's clauses.
+    // too, the answers of the catalogue's and the Answer entry's clauses.
     a_star_over_a_quoted_relation_copies_its_columns:
         traces(&[("\"s\"", &["k", "a"])], "select * from \"s\"", &["\"s\".k -> t.k copy", "\"s\".a -> t.a copy"]);
     an_inner_using_key_of_a_quoted_relation_copies_both: traces(&[("\"s\"", &["k", "a"]), ("u", &["k", "c"])],
@@ -227,7 +227,7 @@ cases! {
         "s.k -> t.[it's] rows",
     ]);
     // Such a name in a CTE, which a `*` reads, and in a derived table, under a pivot whose aggregate
-    // reads it (the Edge entry's `edge.pivot-groups-and-derives`).
+    // reads it (the scenario `edge.pivot-groups-and-derives`).
     tsql_a_string_alias_in_a_cte_under_a_star: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
     // SQL Server's select list names the column of `a as '2010'` and `a '2011'` by the string's
