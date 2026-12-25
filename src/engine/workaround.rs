@@ -97,7 +97,7 @@ fn unparenthesized(chars: &mut [char], words: &Words) {
 /// tag's list with it; neither bears on lineage. A CTE named `tag` after that `AS`, and every other
 /// dialect's text, are left as they are.
 fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) {
-    if dialect != Dialect::Snowflake || words.word(0) != "CREATE" {
+    if dialect.polyglot() != DialectType::Snowflake || words.word(0) != "CREATE" {
         return;
     }
     for at in 0..words.outside(&["AS"]).unwrap_or(words.tokens.len()) {
@@ -123,7 +123,7 @@ fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: Dialect) 
 /// itself where no item is one, and in any other dialect. A piece so rewritten is read from
 /// its generated text, as a view's is.
 pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect: Dialect) -> Option<Expression> {
-    if dialect != Dialect::Tsql {
+    if dialect.polyglot() != DialectType::TSQL {
         return tree;
     }
     let named = |item: Expression| {
@@ -151,7 +151,7 @@ pub fn strings_aliased(tree: Option<Expression>, statement: &Expression, dialect
 /// `ambiguous_relation`, so that the write is not traced. [`Name::apart_by_case`] ignores more
 /// than ASCII case: at most more gaps.
 pub fn taken_for_ctes(query: &Expression, sql: &Sql) -> Vec<Gap> {
-    if sql.dialect == Dialect::Snowflake {
+    if sql.dialect.polyglot() == DialectType::Snowflake {
         return Vec::new();
     }
     let root = sql.dialect.scope(query);
@@ -763,8 +763,8 @@ pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Resul
 /// T-SQL's rule for case, that of SQL Server's default collation, under which a name ignores
 /// case whether it is delimited or not, where polyglot-sql's rule for T-SQL keeps a delimited
 /// name's case (row `tsql_ignores_case`): `CaseInsensitive`, in T-SQL alone.
-pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
-    (dialect == Dialect::Tsql).then_some(NormalizationStrategy::CaseInsensitive)
+pub fn tsql_strategy(dialect: DialectType) -> Option<NormalizationStrategy> {
+    (dialect == DialectType::TSQL).then_some(NormalizationStrategy::CaseInsensitive)
 }
 
 /// polyglot-sql's analysis gives a projection's references without the steps that their
@@ -1058,7 +1058,7 @@ pub fn holders_at(
 /// of its column list, its first parentheses; none otherwise.
 pub fn declared_list(words: &Words, dialect: Dialect) -> Option<usize> {
     let first: Vec<TokenType> = words.tokens.iter().take(2).map(|token| token.token_type).collect();
-    let declaration = dialect == Dialect::Tsql && first == [TokenType::Create, TokenType::Table];
+    let declaration = dialect.polyglot() == DialectType::TSQL && first == [TokenType::Create, TokenType::Table];
     words.outside(&[")"]).filter(|_| declaration && words.outside(&["AS"]).is_none())
 }
 

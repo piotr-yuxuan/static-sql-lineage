@@ -545,6 +545,8 @@ have. A reject scenario names an answer that must not be given.
   - `Dialect::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
   - `Dialect::default_schema`: the schema of a database given without one.
   - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.
+  - `Dialect::batches`: whether a script holds batches, and statements that need no `;` between them.
+  - `Dialect::pivots`: whether the columns of a pivot and of an unpivot are told.
   - `Dialect::minus`: `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none.
 - accept `dialect.not-built`: a request in `bigquery`, to a build of `snowflake`,
   `tsql` and `duckdb`: refused as a whole, with exit status 2 and no response.

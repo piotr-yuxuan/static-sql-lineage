@@ -189,7 +189,7 @@ impl FileText {
     /// Whether the token at `at` is one of T-SQL's first words of statements, [`CUTS`].
     pub fn opens_statement(&self, at: usize) -> bool {
         let cuts = |word: &str| CUTS.split(' ').any(|cut| word.eq_ignore_ascii_case(cut));
-        self.dialect == Dialect::Tsql && word(&self.tokens[at]).is_some_and(cuts)
+        self.dialect.batches() && word(&self.tokens[at]).is_some_and(cuts)
     }
 
     /// Whether the tokens at `line`, those of a line, separate two batches of T-SQL, which no
@@ -205,16 +205,17 @@ impl FileText {
         }
     }
 
-    /// The batches of the text, each its tokens and whether it is one statement: in T-SQL, what
-    /// stands between the lines that [`FileText::separates`] finds, a batch that creates or alters
-    /// one of [`ROUTINES`] being one statement; in any other dialect, the whole text.
+    /// The batches of the text, each its tokens and whether it is one statement: where the
+    /// dialect has batches, what stands between the lines that [`FileText::separates`] finds, a
+    /// batch that creates or alters one of [`ROUTINES`] being one statement; in any other dialect,
+    /// the whole text.
     pub fn batches(&self) -> Vec<(Range<usize>, bool)> {
-        let (count, tsql) = (self.tokens.len(), self.dialect == Dialect::Tsql);
+        let (count, batched) = (self.tokens.len(), self.dialect.batches());
         let breaks: Vec<usize> = (0..count).filter(|&at| self.opens_line(at)).chain([count]).collect();
         let lines: Vec<Range<usize>> = breaks.windows(2).map(|pair| pair[0]..pair[1]).collect();
-        let batches = lines.split(|line| tsql && self.separates(line)).filter_map(|batch| {
+        let batches = lines.split(|line| batched && self.separates(line)).filter_map(|batch| {
             let batch = batch.first()?.start..batch.last()?.end;
-            Some((batch.clone(), tsql && self.routine(batch)))
+            Some((batch.clone(), batched && self.routine(batch)))
         });
         batches.collect()
     }

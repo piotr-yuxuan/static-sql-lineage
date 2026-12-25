@@ -26,12 +26,15 @@ pub enum Dialect {
 
 /// What sets a dialect apart: its name, as `--describe` spells it; polyglot-sql's name for
 /// it; the schema of a database given without one; whether a `*` over `USING` or `NATURAL` lists
-/// the keys that the join merges first.
+/// the keys that the join merges first; whether a script holds batches; and whether the columns of
+/// a pivot are told.
 struct Rules {
     name: &'static str,
     polyglot: DialectType,
     schema: &'static str,
     keys_first: bool,
+    batches: bool,
+    pivots: bool,
 }
 
 impl Dialect {
@@ -55,10 +58,13 @@ impl Dialect {
     /// The row of this dialect's rules.
     fn rules(self) -> Rules {
         // Name, polyglot-sql's name, default schema, keys first.
-        let rules = |name, polyglot, schema, keys_first| Rules { name, polyglot, schema, keys_first };
+        let rules = |name, polyglot, schema, keys_first| {
+            let (batches, pivots) = (false, false);
+            Rules { name, polyglot, schema, keys_first, batches, pivots }
+        };
         match self {
-            Dialect::Snowflake => rules("snowflake", DialectType::Snowflake, "PUBLIC", true),
-            Dialect::Tsql => rules("tsql", DialectType::TSQL, "dbo", false),
+            Dialect::Snowflake => Rules { pivots: true, ..rules("snowflake", DialectType::Snowflake, "PUBLIC", true) },
+            Dialect::Tsql => Rules { batches: true, ..rules("tsql", DialectType::TSQL, "dbo", false) },
             Dialect::Duckdb => rules("duckdb", DialectType::DuckDB, "main", false),
             Dialect::Postgresql => rules("postgresql", DialectType::PostgreSQL, "public", true),
             // Redshift's documentation says nothing of the order of a `*` over `USING`: the
@@ -102,7 +108,7 @@ impl Dialect {
     /// The rule by which a name is normalized: polyglot-sql's rule for the dialect, but
     /// T-SQL's, which [`workaround::tsql_strategy`] gives.
     pub fn strategy(self) -> NormalizationStrategy {
-        workaround::tsql_strategy(self).unwrap_or_else(|| get_normalization_strategy(Some(self.polyglot())))
+        workaround::tsql_strategy(self.polyglot()).unwrap_or_else(|| get_normalization_strategy(Some(self.polyglot())))
     }
 
     /// The text that polyglot-sql reads for `sql`: `sql` lowered where the dialect's names
@@ -116,6 +122,18 @@ impl Dialect {
     /// Whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first.
     pub fn keys_first(self) -> bool {
         self.rules().keys_first
+    }
+
+    /// Whether a script holds batches, which lines of `GO` separate, and statements that need no
+    /// `;` between them, as T-SQL's does.
+    pub fn batches(self) -> bool {
+        self.rules().batches
+    }
+
+    /// Whether the columns of a pivot and of an unpivot are told: Snowflake's, whose documentation
+    /// says how it names and orders them.
+    pub fn pivots(self) -> bool {
+        self.rules().pivots
     }
 
     /// `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none: Snowflake's

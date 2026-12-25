@@ -5,7 +5,6 @@ use polyglot_sql::expressions::{Cte, Expression, Identifier, Join, JoinKind, Sel
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 
-use crate::dialect::Dialect;
 use crate::engine::sql::Sql;
 use crate::relation::{Name, RelationName};
 
@@ -135,18 +134,17 @@ pub fn named<'a>(query: &'a Expression, ctes: &[&'a Cte], sql: &Sql) -> Result<V
 }
 
 /// The columns of `source`, an item of a `FROM` or a join as [`sources`] gives it, under
-/// `ctes`, read from `sql`: in Snowflake, a pivot's, those of what it reads but the columns
-/// that its aggregate and its `FOR` read, then one for each value of its `IN`, as
-/// [`Name::of_pivot_value`] names it; an unpivot's, those of what it reads but the columns
-/// that its `IN` lists, then its name column and its value column, as Snowflake orders them.
-/// Unknown for a pivot or an unpivot of another form, as one over another or with a list of
-/// columns, for a value that names no column, and in any other dialect. Any other item's as
-/// [`named`] gives them; `listed` names a qualified `*`'s by `named`, which a pivot's alias
-/// never reaches.
+/// `ctes`, read from `sql`: where the dialect tells them, a pivot's, those of what it reads but the
+/// columns that its aggregate and its `FOR` read, then one for each value of its `IN`, as
+/// [`Name::of_pivot_value`] names it; an unpivot's, those of what it reads but the columns that its
+/// `IN` lists, then its name column and its value column, as Snowflake orders them. Unknown for a
+/// pivot or an unpivot of another form, as one over another or with a list of columns, for a value
+/// that names no column, and in any other dialect. Any other item's as [`named`] gives them;
+/// `listed` names a qualified `*`'s by `named`, which a pivot's alias never reaches.
 pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<Vec<Option<Name>>, Option<String>> {
     let column = |node: &Expression| name(node, sql);
-    let removed: Vec<Option<Name>> = match (source, sql.dialect) {
-        (Expression::Pivot(pivot), Dialect::Snowflake) => {
+    let removed: Vec<Option<Name>> = match (source, sql.dialect.pivots()) {
+        (Expression::Pivot(pivot), true) => {
             let read = (&pivot.expressions[..], &pivot.fields[..], &pivot.alias_columns[..], &pivot.group, &pivot.this);
             let ([_], [Expression::In(for_in)], [], None, Expression::Table(_) | Expression::Subquery(_)) = read else {
                 return Err(None);
@@ -154,7 +152,7 @@ pub fn source_columns(source: &Expression, ctes: &[&Cte], sql: &Sql) -> Result<V
             let removed = pivot.expressions.iter().chain([&for_in.this]).flat_map(Expression::dfs).filter_map(column);
             removed.map(Some).collect()
         }
-        (Expression::Unpivot(unpivot), Dialect::Snowflake) => {
+        (Expression::Unpivot(unpivot), true) => {
             let read = (&unpivot.alias_columns[..], &unpivot.this);
             let ([], Expression::Table(_) | Expression::Subquery(_)) = read else { return Err(None) };
             // An item of its `IN` is a column, which an alias after it does not rename.
