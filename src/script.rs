@@ -385,7 +385,7 @@ impl Script {
     }
 
     /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write; a
-    /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::used`] does; dynamic
+    /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does; dynamic
     /// SQL, `EXEC` of a string, a variable or `sp_executesql`, not read but for the statement that
     /// [`Script::run`] finds; any other statement, skipped.
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
@@ -400,7 +400,7 @@ impl Script {
             // A `USE` that dynamic SQL runs holds for that SQL alone.
             Expression::Use(used)
                 if position.run.is_none()
-                    && let Some(defaults) = self.used(used, text) =>
+                    && let Some(defaults) = self.after_use(used, text) =>
             {
                 self.defaults = defaults;
             }
@@ -436,12 +436,12 @@ impl Script {
 
     /// The defaults after `used`, the `USE` that `text` is: the parts of its name are what follows
     /// `USE` and the word of its kind, whatever that word. None where it sets no default.
-    pub fn used(&self, used: &Use, text: &str) -> Option<Defaults> {
+    pub fn after_use(&self, used: &Use, text: &str) -> Option<Defaults> {
         let (words, sql) = (Words::read(text, self.dialect), text.chars().collect::<Vec<_>>());
         let named = words.tokens.iter().skip(1 + usize::from(used.kind.is_some()));
         let named = named.filter(|token| token.token_type != TokenType::Dot);
         let parts: Vec<String> = named.map(|token| sql[token.span.start..token.span.end].iter().collect()).collect();
-        self.defaults.used(used.kind, &parts, self.dialect)
+        self.defaults.after_use(used.kind, &parts, self.dialect)
     }
 
     /// Whether `execute`, the `EXEC` that `text` is, runs dynamic SQL: a string, a variable, or

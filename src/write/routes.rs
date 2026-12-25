@@ -35,7 +35,7 @@ impl Read {
 /// A use of columns in a clause: the path of the clause's scope; the offset of the reference to a
 /// column that it writes, none where the engine gives none; and its expression path, polyglot-sql's.
 #[derive(Clone)]
-pub struct Used<'a> {
+pub struct ClauseUse<'a> {
     pub path: ScopePath,
     pub at: Option<usize>,
     pub expression: &'a str,
@@ -63,17 +63,17 @@ impl<'r> Routes<'r> {
     }
 
     /// The paths through which `parent`, which a reference of the engine reads, reaches the
-    /// output column at `place`: for a projection's reference, each route down from that output
+    /// output column at `index`: for a projection's reference, each route down from that output
     /// column to the parent; for that of a use, `used`, each route down from what its clause
     /// reads, then each of [`Routes::onwards`]. A route through no step is no path. No path where
     /// the query has no step; none where its steps are not read, the preparation failed, no column
     /// is at the reference's offset, no route reaches the parent, or one search follows more than
     /// [`ROUTES`] reads, or the reference gives more than [`ROUTES`] paths.
-    pub fn paths(&self, place: usize, parent: &End, used: Option<&Used>) -> Paths {
+    pub fn paths(&self, index: usize, parent: &End, used: Option<&ClauseUse>) -> Paths {
         if self.scopes.is_empty() {
             return self.reach.steps.as_ref()?.is_empty().then(Vec::new);
         }
-        let (starts, onwards) = self.sides(Read::Scope(0, self.reach.order[place]), used)?;
+        let (starts, onwards) = self.sides(Read::Scope(0, self.reach.order[index]), used)?;
         let down = self.down(starts, parent)?;
         if !(1..=ROUTES).contains(&(down.len() * onwards.len())) {
             return None;
@@ -86,10 +86,10 @@ impl<'r> Routes<'r> {
     /// from, down to the relation, and how they go on from there, up to `child`: `child` itself and
     /// nothing for a projection's reference; for that of a use, `used`, what its clause reads, and
     /// [`Routes::onwards`].
-    pub fn sides(&self, child: Read, used: Option<&Used>) -> Option<(Vec<Read>, Vec<Vec<Hop>>)> {
+    pub fn sides(&self, child: Read, used: Option<&ClauseUse>) -> Option<(Vec<Read>, Vec<Vec<Hop>>)> {
         match used {
             None => Some((vec![child], vec![Vec::new()])),
-            Some(used) => Some((self.used(used)?, self.onwards(child, &used.path)?)),
+            Some(used) => Some((self.read_by(used)?, self.onwards(child, &used.path)?)),
         }
     }
 
@@ -107,7 +107,7 @@ impl<'r> Routes<'r> {
     /// What the clause of `used` reads: the column that it writes at the reference's offset, or,
     /// with no offset, the first column of each subquery that its scope holds; none where it
     /// writes no column there.
-    pub fn used(&self, used: &Used) -> Option<Vec<Read>> {
+    pub fn read_by(&self, used: &ClauseUse) -> Option<Vec<Read>> {
         let Some(at) = used.at else {
             let held =
                 self.scopes.iter().enumerate().filter(|(_, held)| held.path.holder().as_ref() == Some(&used.path));

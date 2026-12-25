@@ -219,19 +219,19 @@ impl<'w> Lineage<'w> {
         }
         // The columns in the order of their reaching, each with its depth, and the columns
         // that each reaches.
-        let mut places: HashMap<&End, usize> =
+        let mut indices: HashMap<&End, usize> =
             start.iter().enumerate().map(|(at, (column, _))| (*column, at)).collect();
-        let (mut columns, mut reaches, mut edges) = (start, vec![Vec::new(); places.len()], Vec::new());
+        let (mut columns, mut reaches, mut edges) = (start, vec![Vec::new(); indices.len()], Vec::new());
         let mut at = 0;
         while let Some(&(column, depth)) = columns.get(at) {
             for &edge in next.get(column).into_iter().flatten() {
                 let ((known, ids), reached) = (&self.edges[edge], self.edges[edge].0.ends(upstream).1);
-                let place = *places.entry(reached).or_insert(columns.len());
-                if place == columns.len() {
+                let index = *indices.entry(reached).or_insert(columns.len());
+                if index == columns.len() {
                     columns.push((reached, depth + 1));
                     reaches.push(Vec::new());
                 }
-                reaches[at].push(place);
+                reaches[at].push(index);
                 edges.push((known, ids.as_slice(), depth + 1));
             }
             at += 1;

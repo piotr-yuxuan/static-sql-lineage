@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::answer::{Gap, GapReason, spelled};
 use crate::catalog::Catalog;
 use crate::relation::{Name, RelationName};
-use crate::write::{Reach, Reaching, Routes, Used};
+use crate::write::{ClauseUse, Reach, Reaching, Routes};
 
 /// How a parent column reaches a child column, in the order in which one is kept when
 /// several apply.
@@ -170,7 +170,7 @@ impl Edge {
         let gap = |reason, detail| Gap::of(reason, Some(child.column.to_string()), detail);
         let read = End::of_reference(found.reference, &reach.relations, catalog, folded);
         let Some(parent) = read.map_err(|detail| gap(GapReason::UnresolvedReference, detail))? else { return Ok(None) };
-        let kind = found.value.map_or(Some(Kind::Rows), |kind| reach.kind(found.place, &parent, kind, catalog));
+        let kind = found.value.map_or(Some(Kind::Rows), |kind| reach.kind(found.index, &parent, kind, catalog));
         let unsaid = "the engine's lineage does not say how its values reach it";
         let kind = kind.ok_or_else(|| gap(GapReason::UnattributedUse, unsaid.to_string()))?;
         let source = found.reference.source_name.as_deref().unwrap_or_default();
@@ -190,15 +190,15 @@ impl Edge {
         catalog: &Catalog,
         own: Option<&RelationName>,
         folded: &[(End, Name)],
-    ) -> (Vec<Edge>, Vec<Gap>, Vec<(Used<'a>, Edge)>) {
+    ) -> (Vec<Edge>, Vec<Gap>, Vec<(ClauseUse<'a>, Edge)>) {
         let (routes, (found, mut gaps)) = (Routes::of(reach, catalog), reach.references(analysis));
         let (mut edges, mut uses) = (Vec::new(), Vec::new());
         for found in found {
-            match Edge::of_reaching(&found, reach, &children[found.place], catalog, own, folded) {
+            match Edge::of_reaching(&found, reach, &children[found.index], catalog, own, folded) {
                 Ok(Some(edge)) => {
-                    let paths = routes.paths(found.place, &edge.parent, found.used.as_ref());
+                    let paths = routes.paths(found.index, &edge.parent, found.used.as_ref());
                     uses.extend(found.used.zip(Some(edge.clone())));
-                    edges.push((Some(found.place), Edge { paths, ..edge }));
+                    edges.push((Some(found.index), Edge { paths, ..edge }));
                 }
                 Ok(None) => {}
                 Err(gap) => gaps.push(gap),
@@ -207,16 +207,16 @@ impl Edge {
         (Edge::ordered(edges), gaps, uses)
     }
 
-    /// A write's `edges`, placed by their child's place among the write's output columns,
-    /// an edge whose child has no place there being none of the write's: ordered by that
-    /// place, then by the parent's spelling and the child's, as protocol 1 orders edges,
+    /// A write's `edges`, placed by their child's index among the write's output columns,
+    /// an edge whose child has no index there being none of the write's: ordered by that
+    /// index, then by the parent's spelling and the child's, as protocol 1 orders edges,
     /// then by their kind; the first of each pair of ends, with the paths of all of them,
     /// each once, ordered by their hops' steps, columns and kinds, unknown where those of
     /// one are.
     pub fn ordered(mut edges: Vec<(Option<usize>, Edge)>) -> Vec<Edge> {
-        edges.retain(|(place, _)| place.is_some());
-        edges.sort_by_cached_key(|(place, Edge { parent, child, kind, .. })| {
-            (*place, parent.key(), child.column.to_string(), *kind)
+        edges.retain(|(index, _)| index.is_some());
+        edges.sort_by_cached_key(|(index, Edge { parent, child, kind, .. })| {
+            (*index, parent.key(), child.column.to_string(), *kind)
         });
         let hops = |path: &Vec<Hop>| {
             path.iter().map(|hop| (hop.step, hop.column.as_ref().map(Name::to_string), hop.kind)).collect::<Vec<_>>()

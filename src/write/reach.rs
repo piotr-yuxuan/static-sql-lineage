@@ -11,7 +11,8 @@ use polyglot_sql::validation::{ValidationSchema, mapping_schema_from_validation_
 use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnalysis};
 
 use super::{
-    Clause, Holder, Key, Location, SETS, ScopeKind, ScopePath, Scoped, Sql, Step, Used, Write, ctes_and_left, query_of,
+    Clause, ClauseUse, Holder, Key, Location, SETS, ScopeKind, ScopePath, Scoped, Sql, Step, Write, ctes_and_left,
+    query_of,
 };
 use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
@@ -27,7 +28,7 @@ use crate::workaround;
 /// which CTEs of its outermost `WITH` that query reads, directly or through others of that
 /// `WITH`; the holders of its subqueries; the keys that its joins merge, if their sides are
 /// told; its steps, in the order of their places; its dialect; and, once
-/// [`Reach::with_lineage`] gives them, the places of its output columns, the engine's
+/// [`Reach::with_outputs`] gives them, the indices of its output columns, the engine's
 /// lineage of each, where the write needs it, and the scopes of the query prepared for
 /// paths, where its answer gives them.
 pub struct Reach {
@@ -41,18 +42,18 @@ pub struct Reach {
     keys: Option<Vec<Key>>,
     pub steps: Option<Vec<Step>>,
     pub(super) dialect: Dialect,
-    lineage: Vec<Option<LineageNode>>,
+    engine_lineage: Vec<Option<LineageNode>>,
     pub(super) scoped: Option<Scope>,
 }
 
-/// A reference of the engine to a column that a query reads, and the place of an output column that
+/// A reference of the engine to a column that a query reads, and the index of an output column that
 /// it reaches: with its kind, where it gives the value of that column's projection; or the use that
 /// it is of, whose clause decides the column's rows.
 pub struct Reaching<'a> {
-    pub place: usize,
+    pub index: usize,
     pub reference: &'a ColumnReferenceFact,
     pub value: Option<Kind>,
-    pub used: Option<Used<'a>>,
+    pub used: Option<ClauseUse<'a>>,
 }
 
 impl Reach {
@@ -85,8 +86,21 @@ impl Reach {
         let selects = |node: &&Expression| matches!(node, Expression::Select(_));
         let limited = Reach::limited(query) || query.dfs().filter(selects).any(Reach::limited);
         let ordered = Reach::by_order(&all, Reach::limited(query));
-        let (order, lineage, scoped) = (Vec::new(), Vec::new(), None);
-        Reach { relations, limited, ordered, filtering, read, order, holders, keys, steps, dialect, lineage, scoped }
+        let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
+        Reach {
+            relations,
+            limited,
+            ordered,
+            filtering,
+            read,
+            order,
+            holders,
+            keys,
+            steps,
+            dialect,
+            engine_lineage,
+            scoped,
+        }
     }
 
     /// Whether `query` keeps some of its rows alone, by its own limit, offset, `FETCH` or `TOP`.
@@ -136,13 +150,13 @@ impl Reach {
         kept.map(|scoped| scoped.path.clone()).collect()
     }
 
-    /// This reach with the places of the output columns, whose projections `order` gives,
+    /// This reach with the indices of the output columns, whose projections `order` gives,
     /// and the engine's lineage of each against `schema`, as [`workaround::lineages`] reads
     /// it from the text that the engine reads for `sql`, the piece's; none where the engine
     /// gives none; where [`Reach::gated`] says so, and for no other. Where its steps are read, and it has one: the scopes of the query
     /// that the engine reads, `query`, the piece's, where that text is `sql`, prepared once, as
     /// [`Reach::prepared`] does.
-    pub fn with_lineage(
+    pub fn with_outputs(
         mut self,
         sql: &str,
         query: &Expression,
@@ -161,7 +175,7 @@ impl Reach {
         let prepared = if text == sql { Some(query) } else { read.as_ref() };
         self.scoped = prepared.filter(|_| paths).and_then(|query| Reach::prepared(query, &schema, dialect));
         // The engine's lineage only where the rules take it.
-        self.lineage = workaround::lineages(read.as_ref(), order.iter().filter(|_| gated), &schema, polyglot);
+        self.engine_lineage = workaround::lineages(read.as_ref(), order.iter().filter(|_| gated), &schema, polyglot);
         self
     }
 
@@ -210,30 +224,30 @@ impl Reach {
     }
 
     /// Each reference of the engine's `analysis` of the query to an output column that it reaches:
-    /// those upstream of each projection, whose places `order` gives, but a constant's; and those of
+    /// those upstream of each projection, whose indices `order` gives, but a constant's; and those of
     /// each use, to each column whose rows [`Reach::rows`] says that it decides. Then the gap of each
     /// use whose reach cannot be placed.
     pub fn references<'a>(&self, analysis: &'a QueryAnalysis) -> (Vec<Reaching<'a>>, Vec<Gap>) {
         let (mut found, mut gaps) = (Vec::new(), Vec::new());
-        for (place, &at) in self.order.iter().enumerate() {
+        for (index, &at) in self.order.iter().enumerate() {
             for reference in &analysis.projections[at].upstream {
                 let value = reference.path_transform_kind.and_then(Kind::of);
-                found.extend(value.map(|kind| Reaching { place, reference, value: Some(kind), used: None }));
+                found.extend(value.map(|kind| Reaching { index, reference, value: Some(kind), used: None }));
             }
         }
         for use_ in &analysis.column_uses {
             let (path, expression) = (ScopePath::read(&use_.scope_path), use_.expression_path.as_str());
-            let Some(places) = self.rows(&path, use_.context) else {
+            let Some(indices) = self.rows(&path, use_.context) else {
                 let detail = format!("{:?} at {}: {}", use_.context, path, use_.expression_sql);
                 gaps.push(Gap::of(GapReason::UnattributedUse, None, detail));
                 continue;
             };
             found.extend(
-                places.into_iter().flat_map(|place| use_.references.iter().map(move |used| (place, used))).map(
-                    |(place, used)| {
+                indices.into_iter().flat_map(|index| use_.references.iter().map(move |used| (index, used))).map(
+                    |(index, used)| {
                         let at = used.span.map(|span| span.start);
-                        let used_ = Used { path: path.clone(), at, expression };
-                        Reaching { place, reference: &used.reference, value: None, used: Some(used_) }
+                        let clause_use = ClauseUse { path: path.clone(), at, expression };
+                        Reaching { index, reference: &used.reference, value: None, used: Some(clause_use) }
                     },
                 ),
             );
@@ -241,7 +255,7 @@ impl Reach {
         (found, gaps)
     }
 
-    /// The places of the output columns whose rows a use of `context` in the scope at
+    /// The indices of the output columns whose rows a use of `context` in the scope at
     /// `path` decides; none when where it reaches cannot be placed. An `ORDER BY` decides
     /// rows only where they are kept by their order. A clause that decides rows reaches
     /// every output column where [`Reach::reads_all`] says so, and a use in a subquery reaches what
@@ -272,19 +286,19 @@ impl Reach {
         })
     }
 
-    /// The places of the output columns whose rows a use in the subquery at `path`, whose
+    /// The indices of the output columns whose rows a use in the subquery at `path`, whose
     /// parent is in none, decides, by the subquery's holder: what a use of its clause in the
     /// parent's scope decides; the output
-    /// column at its place in the select list of the outermost query or a branch; the output
+    /// column at its index in the select list of the outermost query or a branch; the output
     /// columns whose lineage passes through its column in the select list of a CTE or a
     /// derived table, as [`workaround::passing_through`] finds them.
     pub fn subquery_rows(&self, path: &ScopePath) -> Option<Vec<usize>> {
         let (_, holder) = self.holders.iter().find(|(held, _)| held == path)?;
         match holder.as_ref()? {
             Holder::Clause(context) => self.rows(&path.holder()?, *context),
-            Holder::Output(place) => Some(vec![*place]),
+            Holder::Output(index) => Some(vec![*index]),
             Holder::Column(source, column) => {
-                workaround::passing_through(&self.lineage, self.order.len(), source, column)
+                workaround::passing_through(&self.engine_lineage, self.order.len(), source, column)
             }
         }
     }
@@ -294,7 +308,7 @@ impl Reach {
     /// text holds the scope's first clause, as [`Reach::opening`] finds it; in a subquery, the
     /// clause whose text holds the outermost subquery's first clause, the innermost; else the
     /// clause of the scope that [`Location::by_head`] finds.
-    pub fn clause(&self, used: &Used, location: &Location, piece: usize) -> Option<usize> {
+    pub fn clause(&self, used: &ClauseUse, location: &Location, piece: usize) -> Option<usize> {
         let (scope, clauses) = (self.opening(&used.path, location)?, &location.clauses);
         let filtering =
             |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.place.offset);
@@ -318,7 +332,7 @@ impl Reach {
     }
 
     /// The kind with which a projection's reference of `kind`, from `parent`, reaches the
-    /// output column at `place`, by the engine's lineage of that column where the write
+    /// output column at `index`, by the engine's lineage of that column where the write
     /// needs it, as [`workaround::lineage_kind`] walks it: the weaker of its own and that
     /// of its path, rows through the filtering branch of an `INTERSECT` or an `EXCEPT`, as
     /// [`workaround::filtering_kind`] gives them. For a key that a join merges, in the
@@ -329,9 +343,9 @@ impl Reach {
     /// [`workaround::own_kind`] and [`workaround::side_kind`] read them. None where the
     /// lineage does not say, such as for a key merged across more than two sources, or
     /// whose right side the lineage does not tell from its left.
-    pub fn kind(&self, place: usize, parent: &End, kind: Kind, catalog: &Catalog) -> Option<Kind> {
+    pub fn kind(&self, index: usize, parent: &End, kind: Kind, catalog: &Catalog) -> Option<Kind> {
         let keys = self.keys.as_ref()?;
-        let Some(step) = self.lineage.get(place) else { return Some(kind) };
+        let Some(step) = self.engine_lineage.get(index) else { return Some(kind) };
         let step = step.as_ref()?;
         let leaf = |node: &LineageNode| match (&node.source_kind, &node.expression) {
             (SourceKind::Table, Expression::Column(column)) => {

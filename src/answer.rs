@@ -14,7 +14,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::relation::{Name, RelationName, listing, one_line};
 use crate::workaround;
-use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Used, Write};
+use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Sql, Step, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -317,7 +317,7 @@ impl Answer {
         gaps.extend(workaround::wildcard_arguments(&query, &analysis, &piece.text));
         gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
         let children = End::of_columns(&write.target, &outputs);
-        let reach = reach.with_lineage(&piece.text, &query, &order, &schema, dialect);
+        let reach = reach.with_outputs(&piece.text, &query, &order, &schema, dialect);
         let own = piece.own.then_some(found);
         let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
         gaps.extend(found);
@@ -380,7 +380,7 @@ impl Answer {
         piece: &Piece,
         query: &Expression,
         reach: &Reach,
-        uses: Vec<(Used, Edge)>,
+        uses: Vec<(ClauseUse, Edge)>,
     ) -> Answer {
         let Some(location) = location else { return self };
         let mut given: BTreeMap<usize, Vec<Edge>> = BTreeMap::new();
@@ -397,15 +397,15 @@ impl Answer {
         Answer { clauses: given.into_iter().map(clause).collect(), expressions, ..self }
     }
 
-    /// The place of the projection of `analysis` that names each of `outputs`, a piece's
-    /// output columns: the one at its place, else as `workaround::reordered` finds it; for a
-    /// piece whose outputs map by position, the one at its place. None where the analysis
+    /// The index of the projection of `analysis` that names each of `outputs`, a piece's
+    /// output columns: the one at its index, else as `workaround::reordered` finds it; for a
+    /// piece whose outputs map by position, the one at its index. None where the analysis
     /// has more or fewer projections, or one names no projection.
     pub fn order(outputs: &[Name], piece: &Piece, analysis: &QueryAnalysis) -> Option<Vec<usize>> {
         let projections = &analysis.projections;
-        let found = (outputs.iter().enumerate()).map(|(place, output)| {
-            let named = || projections[place].name.as_deref().is_some_and(|name| output.reported_as(name));
-            if piece.columns.is_some() || named() { Some(place) } else { workaround::reordered(projections, output) }
+        let found = (outputs.iter().enumerate()).map(|(index, output)| {
+            let named = || projections[index].name.as_deref().is_some_and(|name| output.reported_as(name));
+            if piece.columns.is_some() || named() { Some(index) } else { workaround::reordered(projections, output) }
         });
         (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
     }

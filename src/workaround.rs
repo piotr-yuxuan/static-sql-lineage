@@ -465,7 +465,7 @@ pub fn folded_through_pivots(query: &Expression, sql: &Sql) -> Vec<(End, Name)> 
 /// over a relation it gives the column as an unknown reference (row
 /// `pivot_input_lacks_a_column`). A gap, `unresolved_reference`, for each such column of a pivot
 /// of `query`, read from `sql`, on each of `outputs` named as a pivoted column, one that the
-/// pivot's `IN` names, whose projection in `analysis`, at its place in `order`, reads only
+/// pivot's `IN` names, whose projection in `analysis`, at its index in `order`, reads only
 /// resolved references, so that none gets a second gap where the engine gives one; one gap with
 /// no column where no output column is named as a pivoted column.
 pub fn dropped_through_pivots(
@@ -629,8 +629,8 @@ pub fn unplaced_values(scopes: &[Scoped], path: &ScopePath, tokens: &[Token]) ->
     before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
 }
 
-/// The one projection other than the one at its place that names `output`, as polyglot-sql
-/// lists a `*` over a join that merges keys with each key at its first place in every
+/// The one projection other than the one at its index that names `output`, as polyglot-sql
+/// lists a `*` over a join that merges keys with each key where it stands first in every
 /// dialect, where Snowflake, PostgreSQL, Redshift and Databricks list the merged keys first
 /// (row `star_order_over_using`); none where no other projection, or more than one, does.
 pub fn reordered(projections: &[ProjectionFact], output: &Name) -> Option<usize> {
@@ -764,27 +764,27 @@ pub fn tsql_strategy(dialect: Dialect) -> Option<NormalizationStrategy> {
 /// paths cross, those steps' sides or their branches, which its lineage gives, one output
 /// column at a time (rows `inner_using_key`, `filtering_branch` and
 /// `reference_through_a_cte_column`): the engine's lineage of each output column at
-/// `places`, read from `read`, the query that the engine reads, against `schema`; none for
-/// a column whose lineage fails, and for each where `read` is none. `Reach::with_lineage`
+/// `indices`, read from `read`, the query that the engine reads, against `schema`; none for
+/// a column whose lineage fails, and for each where `read` is none. `Reach::with_outputs`
 /// asks for it under its condition, which goes with it.
 pub fn lineages<'a>(
     read: Option<&Expression>,
-    places: impl Iterator<Item = &'a usize>,
+    indices: impl Iterator<Item = &'a usize>,
     schema: &MappingSchema,
     polyglot: DialectType,
 ) -> Vec<Option<LineageNode>> {
-    let lineage = |place: &usize| {
+    let lineage = |index: &usize| {
         tracing::trace_span!("lineage_at_with_schema")
-            .in_scope(|| lineage_at_with_schema(*place, read?, Some(schema), Some(polyglot), false).ok())
+            .in_scope(|| lineage_at_with_schema(*index, read?, Some(schema), Some(polyglot), false).ok())
     };
-    places.map(lineage).collect()
+    indices.map(lineage).collect()
 }
 
 /// polyglot-sql's lineage gives the second branch of an `INTERSECT` or an `EXCEPT`, which
 /// decides the rows that the first branch gives, as a value of the output column, a copy or
 /// a derive (row `filtering_branch`): rows, for `node`, a step of the lineage, in that
 /// branch; none for any other step. `Reach`'s member `filtering`, the test of `Reach::of`
-/// that sets it, and its part of the condition of `Reach::with_lineage` go with it.
+/// that sets it, and its part of the condition of `Reach::with_outputs` go with it.
 pub fn filtering_kind(node: &LineageNode) -> Option<Kind> {
     let filtering = node.set_branch.filter(|branch| branch.ordinal == 1 && branch.operator != SetOperator::Union);
     filtering.map(|_| Kind::Rows)
@@ -826,7 +826,7 @@ fn bare_read(expression: &Expression, sql: &Sql) -> Option<Name> {
 /// at `path`, of the CTE or the derived table `owner`, none for the outermost, merge among
 /// `columns`, the columns of its sources as [`crate::write::joined`] gives them, for each of
 /// `listed`, as [`listed_reads`] gives them, by the column that it reads. `Reach`'s member
-/// `keys`, which `Write::keys` fills, and its part of the condition of `Reach::with_lineage`
+/// `keys`, which `Write::keys` fills, and its part of the condition of `Reach::with_outputs`
 /// go with it.
 pub fn merged_keys(
     select: &Select,
@@ -962,9 +962,9 @@ pub fn in_filtering_branch(all: &[Scoped], path: &ScopePath) -> bool {
 }
 
 /// The same fault (row `holding_clause`): each item of `select`'s list with its holder: the
-/// output column at its place or, in the CTE or the derived table `owner`, the column that
+/// output column at its index or, in the CTE or the derived table `owner`, the column that
 /// the list names there; a set operation's filter where `filtering`, as
-/// [`in_filtering_branch`] tells it; none after a `*`, where its place would count the `*`
+/// [`in_filtering_branch`] tells it; none after a `*`, where its index would count the `*`
 /// as one.
 pub fn listed_holders<'a>(
     select: &'a Select,
@@ -1090,22 +1090,22 @@ pub fn without_storage_clauses(chars: &mut [char], words: &Words, list: usize) {
 
 /// polyglot-sql's references name no column of the steps that their paths cross, so that a
 /// use in a subquery of a CTE's or a derived table's select list says nothing of the output
-/// columns that read that column (row `reference_through_a_cte_column`): the places, below
+/// columns that read that column (row `reference_through_a_cte_column`): the indices, below
 /// `outputs`, of the output columns whose lineage in `lineage`, as [`lineages`] gives it,
 /// passes through `column` of `source`, that CTE or derived table; none where a lineage is
-/// not given. The part `held` of the condition of `Reach::with_lineage` goes with it.
+/// not given. The part `held` of the condition of `Reach::with_outputs` goes with it.
 pub fn passing_through(
     lineage: &[Option<LineageNode>],
     outputs: usize,
     source: &Name,
     column: &Name,
 ) -> Option<Vec<usize>> {
-    let passes = |place: usize| {
-        let mut nodes = lineage.get(place)?.as_ref()?.walk();
-        Some(nodes.any(|node| source.reported_as(&node.source_name) && column.reported_as(&node.name)).then_some(place))
+    let passes = |index: usize| {
+        let mut nodes = lineage.get(index)?.as_ref()?.walk();
+        Some(nodes.any(|node| source.reported_as(&node.source_name) && column.reported_as(&node.name)).then_some(index))
     };
-    let places = (0..outputs).map(passes).collect::<Option<Vec<_>>>();
-    places.map(|places| places.into_iter().flatten().collect())
+    let indices = (0..outputs).map(passes).collect::<Option<Vec<_>>>();
+    indices.map(|indices| indices.into_iter().flatten().collect())
 }
 
 /// Whether the select list of `select` holds a `*`, qualified or not.

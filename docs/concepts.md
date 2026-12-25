@@ -79,7 +79,7 @@ have. A reject scenario names an answer that must not be given.
   - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
-  - `Defaults::used`: the defaults after a `USE`.
+  - `Defaults::after_use`: the defaults after a `USE`.
   - `names_cte`: whether a table reference names a CTE, a step, rather than a relation.
   - `listing`: names, or ends of names, as text separated by `, `.
   - `one_line`: a text, such as polyglot-sql's message in a refusal or a finding, on one line.
@@ -141,7 +141,7 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Mode`, `Outputs`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `Used`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
+- home: `Write`, `Mode`, `Outputs`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `ClauseUse`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
@@ -202,7 +202,7 @@ have. A reject scenario names an answer that must not be given.
   - `Reach::unwrapped`: a set operation without the parentheses of its branches.
   - `Reach::references`: each reference of the engine's analysis with the output column that it reaches, and the gap of each use that cannot be placed.
   - `Reach::reads_all`: whether the rows of a scope are those of every output column.
-  - `Reach::with_lineage`: the engine's lineage of each output column, through the query's steps, when the rules take it.
+  - `Reach::with_outputs`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
@@ -211,7 +211,7 @@ have. A reject scenario names an answer that must not be given.
   - `Routes::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
   - `Routes::sides`: what the routes of a reference start from, and how they go on to its output column.
   - `Routes::down`: the hops of each route from some columns down to a relation's column.
-  - `Routes::used`: the columns that the clause of a use reads.
+  - `Routes::read_by`: the columns that the clause of a use reads.
   - `Routes::onwards`: the routes on from the rows of a scope whose clause holds a use to an output column.
   - `Routes::search`: each route from a column down to those of a kind, a column visited once.
   - `Routes::reads`: the columns that a column of a scope reads, each with its kind.
@@ -636,7 +636,7 @@ The context term *script*:
   - `Script::batch`: the statements of a batch read one by one.
   - `Script::execute`: the statement that dynamic SQL runs read in its turn, or reported as not read.
   - `Script::declare`: what a declaration gives kept, or its refusal reported.
-  - `Script::used`: the defaults that a `USE` leaves in force, or none.
+  - `Script::after_use`: the defaults that a `USE` leaves in force, or none.
   - `Script::dynamic`: whether an `EXEC` runs dynamic SQL.
   - `Script::run`: the statement that `sp_executesql` runs, where a string gives it.
   - `Script::declares`: whether a `CREATE TABLE` without a query gives its relation a list of columns.

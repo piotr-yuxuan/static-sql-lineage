@@ -45,9 +45,9 @@ const HEADINGS: &[&str] = &[
 /// `depends`, the nodes that each depends on.
 pub struct Search<'a> {
     depends: &'a [Vec<usize>],
-    /// Each write's place in the search, none before it is searched, `usize::MAX` once it
+    /// Each write's index in the search, none before it is searched, `usize::MAX` once it
     /// is in a component.
-    places: Vec<Option<usize>>,
+    indices: Vec<Option<usize>>,
     searched: usize,
     /// The writes searched and in no component yet.
     stack: Vec<usize>,
@@ -63,10 +63,10 @@ impl Search<'_> {
     /// depends on, its nodes in order.
     pub fn components(depends: &[Vec<usize>]) -> (Vec<usize>, Vec<Vec<usize>>) {
         let count = depends.len();
-        let (places, component) = (vec![None; count], vec![0; count]);
-        let mut search = Search { depends, places, searched: 0, stack: Vec::new(), component, components: Vec::new() };
+        let (indices, component) = (vec![None; count], vec![0; count]);
+        let mut search = Search { depends, indices, searched: 0, stack: Vec::new(), component, components: Vec::new() };
         for write in 0..count {
-            if search.places[write].is_none() {
+            if search.indices[write].is_none() {
                 search.connect(write);
             }
         }
@@ -81,27 +81,27 @@ impl Search<'_> {
         cycles
     }
 
-    /// Searches from `write`, closing each component that it finds; the lowest place that
+    /// Searches from `write`, closing each component that it finds; the lowest index that
     /// it reaches.
     fn connect(&mut self, write: usize) -> usize {
-        let (place, depends) = (self.searched, self.depends);
+        let (index, depends) = (self.searched, self.depends);
         self.searched += 1;
-        self.places[write] = Some(place);
+        self.indices[write] = Some(index);
         self.stack.push(write);
-        let mut low = place;
+        let mut low = index;
         for &depended in &depends[write] {
-            let reached = match self.places[depended] {
+            let reached = match self.indices[depended] {
                 Some(reached) => reached,
                 None => self.connect(depended),
             };
             low = low.min(reached);
         }
-        if low == place {
+        if low == index {
             let at = self.stack.iter().rposition(|&other| other == write).expect("a write searched is stacked");
             let mut members = self.stack.split_off(at);
             members.sort_unstable();
             for &member in &members {
-                (self.places[member], self.component[member]) = (Some(usize::MAX), self.components.len());
+                (self.indices[member], self.component[member]) = (Some(usize::MAX), self.components.len());
             }
             self.components.push(members);
         }

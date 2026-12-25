@@ -29,7 +29,7 @@ pub use location::{Clause, Location, SETS};
 pub(crate) use naming::*;
 pub use reach::{Reach, Reaching};
 pub use reading::Reading;
-pub use routes::{Routes, Used};
+pub use routes::{ClauseUse, Routes};
 pub use scoped::{ScopeKind, ScopePath, Scoped};
 pub use words::{Place, Words, nesting, word};
 
@@ -91,7 +91,7 @@ pub enum Outputs {
 
 /// Where a subquery sits in the `SELECT` that holds it: in a clause, whose uses have the
 /// context it gives; in the select list of the outermost query or of one of its
-/// branches, at an output column's place; or in that of a CTE or a derived table, whose
+/// branches, at an output column's index; or in that of a CTE or a derived table, whose
 /// name it gives with the column's.
 #[derive(Clone)]
 pub enum Holder {
@@ -411,8 +411,8 @@ impl Write {
             }
             None => names,
         };
-        if let Some(place) = names.iter().position(Option::is_none) {
-            let detail = format!("output column {} has no name", place + 1);
+        if let Some(index) = names.iter().position(Option::is_none) {
+            let detail = format!("output column {} has no name", index + 1);
             return Err(Refusal::of(RefusalReason::UnnamedColumn, detail));
         }
         let names: Vec<Name> = names.into_iter().flatten().collect();
@@ -445,7 +445,7 @@ impl Write {
     /// Each subquery of the query whose scopes `all` lists, parsed from `sql`, that no
     /// subquery holds, by the scope path that the engine gives it, with its holder; none
     /// for one that the engine numbers otherwise, or that follows a `*` in its select
-    /// list, where its place would count the `*` as one. The engine numbers the subqueries
+    /// list, where its index would count the `*` as one. The engine numbers the subqueries
     /// of a `SELECT` by its `collect_subqueries`: the fields that hold them, in the order
     /// of its struct, each walked by `walk_in_scope`, finding a `Subquery` with no alias,
     /// the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL` twice, as a

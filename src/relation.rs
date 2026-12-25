@@ -244,7 +244,7 @@ impl Defaults {
     /// one. In Databricks, a `USE` of no kind or of a database is one of a schema, and one of
     /// a catalog is one of a database. None for a `USE` of anything else, such as a role, or
     /// of a name that does not read.
-    pub fn used(&self, kind: Option<UseKind>, parts: &[String], dialect: Dialect) -> Option<Defaults> {
+    pub fn after_use(&self, kind: Option<UseKind>, parts: &[String], dialect: Dialect) -> Option<Defaults> {
         let kind = match (dialect, kind) {
             (Dialect::Databricks, None | Some(UseKind::Database)) => Some(UseKind::Schema),
             (Dialect::Databricks, Some(UseKind::Catalog)) => Some(UseKind::Database),
