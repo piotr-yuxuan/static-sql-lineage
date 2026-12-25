@@ -19,7 +19,7 @@ use crate::write::Write;
 
 /// Writes of scripts in migration order and their answers; the edges of all these
 /// answers, one per pair of ends, of the first kind where several writes give it, each with
-/// the ids of those writes; the scripts' findings that bear on a walk, their refused writes,
+/// the ids of those writes; the scripts' findings that bear on a walk, their refused statements,
 /// what they do not read, then the relations replaced twice, and their statements skipped; and
 /// the catalog as the scripts' declarations give it.
 pub struct Lineage<'w> {
@@ -107,7 +107,7 @@ impl<'w> Lineage<'w> {
         let (writes, declared): (Vec<_>, _) =
             (needed.into_iter().map(|at| &graph.writes[at].write).collect(), catalog.clone());
         let bearing: [fn(&&Finding) -> bool; 3] = [
-            |finding| matches!(finding, Finding::Refused { write: true, .. }),
+            |finding| matches!(finding, Finding::Refused { .. }),
             |finding| matches!(finding, Finding::NotRead { .. }),
             |finding| matches!(finding, Finding::ReplacedTwice { .. }),
         ];
@@ -194,7 +194,7 @@ impl<'w> Lineage<'w> {
     /// The whole lineage as a walk from every child of its edges, upstream, each edge at depth
     /// 1 and `from` `null`, with every answer's gaps and refusal, each with its write's id, and
     /// every finding that bears on a walk; then whether `fail_on_refusal` holds and the walk
-    /// lists a refusal, an answer's or a script's refused write.
+    /// lists a refusal, an answer's or a script's refused statement.
     pub fn whole(&self, fail_on_refusal: bool) -> (Walk<'_>, bool) {
         let children = unrepeated(self.edges.iter().map(|(edge, _)| (&edge.child, 0)));
         let (mut walk, _) = self.search(Value::Null, children.collect(), true);
@@ -244,7 +244,7 @@ impl<'w> Lineage<'w> {
     }
 
     /// `walk`, whose way is `way`, with what may hide an edge of it: the refusal of each write
-    /// that it meets, and its gaps that may, as [`Way`] says; each refused write of the scripts
+    /// that it meets, and its gaps that may, as [`Way`] says; each refused statement of the scripts
     /// and what they do not read, any of which may read or write a column of it; and each
     /// relation on the way that is replaced twice, as one of its definitions alone holds.
     pub fn told<'l>(&'l self, mut walk: Walk<'l>, way: &Way) -> Walk<'l> {

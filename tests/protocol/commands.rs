@@ -223,11 +223,14 @@ cases! {
     // Claim: catalog.NeverOneOfTwo
     trace_keeps_neither_of_two_declarations_that_differ: {
         prints("trace-duckdb-declared-t-c");
+        // The refused statements are told in reading order, the gap before them in both.
         let files = ["1", "2"].map(|name| format!("tests/scripts/duckdb/declared/{name}.sql"));
-        assert_eq!(
-            walked("trace", "duckdb", "t.c", &[&files[1], &files[0]]),
-            walked("trace", "duckdb", "t.c", &[&files[0], &files[1]])
-        );
+        let [mut one, mut other] = [[1, 0], [0, 1]]
+            .map(|order| walked("trace", "duckdb", "t.c", &order.map(|at: usize| files[at].as_str())));
+        assert!(one[0] == other[0] && one[0].starts_with("gap: "), "{one:?}");
+        one.sort();
+        other.sort();
+        assert_eq!(one, other);
     };
     // No declaration, edge or output names these; nor does an argument with no relation.
     an_unknown_column_is_refused: {
@@ -427,9 +430,10 @@ fn a_declaration_breaking_the_catalogs_rule_is_refused() {
     // that what a `*` over it gives is unknown.
     assert_eq!(found[0], format!("{path}:9:1 dbo.vStage <- [dbo].[Stage]"));
     assert_eq!(found[3..], [format!("declared_twice: {path}:7:1 [dbo].[Stage]"), "skipped: 0".to_string()]);
+    // A walk tells both lists that are refused, as `graph` does.
     let gaps = ["unknown_relation", "wildcard"].map(|reason| format!("gap: {path}:9:1 {reason} dbo.Stage -"));
-    let found = walked("uses", "tsql", "dbo.Stage.Note", &[path]);
-    assert_eq!((&found[..2], &found[2..]), (&gaps[..], &["skipped: 0".to_string()][..]));
+    let told = [&gaps[..], &found[1..3], &["skipped: 0".to_string()]].concat();
+    assert_eq!(walked("uses", "tsql", "dbo.Stage.Note", &[path]), told);
 }
 
 #[test]
@@ -732,6 +736,29 @@ fn walks_count_the_statements_skipped() {
     let json = traced("uses", "snowflake", "o.a", &[&path]);
     let by = ["CALL", "DROP TABLE", "SELECT"].map(|keyword| json!({"keyword": keyword, "count": 1}));
     assert_eq!((&json["skipped"], &json["skipped_by"]), (&json!(3), &json!(by)));
+}
+
+#[test]
+fn walks_tell_a_declaration_that_is_refused() {
+    // The Lineage entry: both walks tell all that was not read, the statements that do not parse
+    // with their places. The first list does not parse, the second declares `a` twice: `s` has
+    // columns that nobody knows, and the walk says why.
+    let sql = "create table s (a int,, b int);\ncreate table s (a int, a int);\ncreate view v as select a from s;\n";
+    let path = scratch("refused-declarations.sql", sql);
+    let refused = |found: &[String]| -> Vec<String> {
+        let told = found.iter().filter_map(|line| line.strip_prefix("refused: ")?.split_once(' '));
+        told.map(|(place, _)| place.to_string()).collect()
+    };
+    let places = [format!("{path}:1:1"), format!("{path}:2:1")];
+    for name in ["trace", "uses"] {
+        assert_eq!(refused(&walked(name, "snowflake", "v.a", &[&path])), places, "{name}");
+        let json = traced(name, "snowflake", "v.a", &[&path]);
+        let told: Vec<&Value> = all_of(&json["refusals"]).map(|refusal| &refusal["place"]).collect();
+        assert_eq!(told, places.each_ref().map(|place| json!(place)).each_ref(), "{name}");
+    }
+    let output = command(&["lineage", "--dialect", "snowflake", "--fail-on-refusal", &path]);
+    let found: Vec<String> = String::from_utf8_lossy(&output.stdout).lines().map(str::to_string).collect();
+    assert_eq!((output.status.code(), refused(&found)), (Some(1), places.to_vec()));
 }
 
 #[test]
@@ -1072,11 +1099,11 @@ fn lineage_says_every_refusal() {
     let path = "tests/scripts/tsql/23-refused-reader.sql";
     let found = lines(&["lineage", "--dialect", "tsql", path]);
     assert!(found.iter().any(|line| line.starts_with(&format!("refused: {path}:2:1 "))), "{found:?}");
-    // A refused write is listed, and neither refused declaration, which `graph` gives.
+    // Each statement that is refused is listed, a write or a declaration.
     let declared = "tests/scripts/duckdb/declared";
     let found = lines(&["lineage", "--dialect", "duckdb", declared]);
     let refused = |place: &str| found.iter().any(|line| line.starts_with(&format!("refused: {declared}/{place} ")));
-    assert_eq!((refused("2.sql:2:1"), refused("1.sql:2:1"), refused("2.sql:3:1")), (true, false, false), "{found:?}");
+    assert_eq!((refused("2.sql:2:1"), refused("1.sql:2:1"), refused("2.sql:3:1")), (true, true, true), "{found:?}");
 }
 
 #[test]

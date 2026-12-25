@@ -108,7 +108,7 @@ impl Graph {
             for (place, relation, columns, before) in script.declarations {
                 let finding = match catalog.declare(&relation, columns) {
                     Ok(again) => again.then_some(Finding::DeclaredTwice { place, relation }),
-                    Err(detail) => Some(Finding::Refused { place, detail, write: false }),
+                    Err(detail) => Some(Finding::Refused { place, detail }),
                 };
                 if let Some(finding) = finding {
                     findings.insert(start + before + found, finding);

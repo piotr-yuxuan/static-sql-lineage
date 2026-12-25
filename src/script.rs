@@ -82,28 +82,11 @@ pub struct Scripted {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Finding {
-    Refused {
-        place: String,
-        detail: String,
-        #[serde(skip)]
-        write: bool,
-    },
-    NotRead {
-        place: String,
-        detail: String,
-    },
-    DeclaredTwice {
-        place: String,
-        relation: RelationName,
-    },
-    Cycle {
-        writes: Vec<String>,
-        relations: Vec<RelationName>,
-    },
-    ReplacedTwice {
-        relation: RelationName,
-        writes: Vec<String>,
-    },
+    Refused { place: String, detail: String },
+    NotRead { place: String, detail: String },
+    DeclaredTwice { place: String, relation: RelationName },
+    Cycle { writes: Vec<String>, relations: Vec<RelationName> },
+    ReplacedTwice { relation: RelationName, writes: Vec<String> },
 }
 
 impl fmt::Display for Finding {
@@ -111,7 +94,7 @@ impl fmt::Display for Finding {
     /// relation, its writes and their relations, or its relation and its writes.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Finding::Refused { place, detail, .. } => write!(formatter, "refused: {place} {}", one_line(detail)),
+            Finding::Refused { place, detail } => write!(formatter, "refused: {place} {}", one_line(detail)),
             Finding::NotRead { place, detail } => write!(formatter, "not_read: {place} {}", one_line(detail)),
             Finding::DeclaredTwice { place, relation } => write!(formatter, "declared_twice: {place} {relation}"),
             Finding::Cycle { writes, relations } => {
@@ -360,7 +343,7 @@ impl Script {
         let head = kinds.split(|kind| *kind == TokenType::As).next().unwrap_or_default();
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
             let place = self.id(&position);
-            self.findings.push(Finding::Refused { place, detail, write });
+            self.findings.push(Finding::Refused { place, detail });
             let defaults = self.defaults.read(self.dialect).expect("the defaults read, as they did when given");
             self.untold.extend(Write::target_by_words(text, &words, self.dialect, &defaults));
         } else {
@@ -436,7 +419,7 @@ impl Script {
             Some((relation, columns)) => self.declarations.push((id, relation, columns, self.findings.len())),
             None => {
                 let detail = "a name that it declares does not read".to_string();
-                self.findings.push(Finding::Refused { place: id, detail, write: false });
+                self.findings.push(Finding::Refused { place: id, detail });
             }
         }
     }

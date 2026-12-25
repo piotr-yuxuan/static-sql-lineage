@@ -489,11 +489,11 @@ column of it, the first one included.
   follows. So does the write of the step that a walk is from.
 - A relation on the way that more than one write replaces is told with those writes: a
   database holds one definition at a time, and the walk follows them all.
-- What was not read, wherever it stands: every refused write of the scripts, a statement
-  whose first words make it a write and that does not parse, with its place and
-  polyglot-sql's message; every finding `not_read`, dynamic SQL or a file that does not
-  decode, with its place and detail; and the count of the statements skipped, as `graph`
-  gives it. Any of them may read or write the column, and the tool cannot tell which.
+- What was not read, wherever it stands: every refused statement of the scripts, a write or
+  a declaration, with its place and the detail that `graph` gives; every finding `not_read`,
+  dynamic SQL or a file that does not decode, with its place and detail; and the count of the
+  statements skipped, as `graph` gives it. Any of them may read or write the column, or say
+  which columns a relation on the way has, and the tool cannot tell which.
 
 A usage error, or unable to run, as `graph` is, without its argument too; and unable to
 run, on one line, for an argument that is not `<relation>.<column>`, a column that no
@@ -506,7 +506,7 @@ column, or the column reaches no column of the target`.
 The text, by default: one line per edge, in the walk's order, indented by two spaces for
 each depth after the first, `<parent> -> <child> <kind> <id>, ...`, each end as
 `<relation>.<column>`, with the ids of its writes; then one line per gap and per refusal of
-the writes met, one per refused write of the scripts, `refused: <place> <detail>`, its
+the writes met, one per refused statement of the scripts, `refused: <place> <detail>`, its
 detail on one line, one per finding not read, `not_read: <place> <detail>`, one per relation
 on the way that is replaced twice, `replaced_twice: <relation> (<id>, ...)`, and one per
 cycle, after its kind and a colon; then the statements skipped, on the lines that `graph`
@@ -525,7 +525,7 @@ skipped: 1 (DROP TABLE 1)
 ```
 
 With `--json`, the same as one object, each end a `relation` and a `column`, spelled as an
-edge of protocol 1 spells them; a refused write of the scripts is in `refusals` with its
+edge of protocol 1 spells them; a refused statement of the scripts is in `refusals` with its
 `place` and its `detail`, and no `write`; a finding not read is in `not_read`, with its
 `place` and its `detail`; a relation replaced twice is in `replaced_twice`, with its
 `writes`; `skipped` and `skipped_by` are `graph`'s:
@@ -557,11 +557,11 @@ Every write of the scripts is answered, in migration order, as `trace` answers a
 `lineage` prints the walk of the whole lineage, from every child of its edges, upstream:
 each edge once, at depth 1, with the ids of its writes, where several writes give one pair
 of columns the first of `copy`, `derive`, `rows` (R12); every gap of every write and every
-answer's refusal, each with its write's id; every refused write of the scripts, with its
+answer's refusal, each with its write's id; every refused statement of the scripts, with its
 place and detail; every finding not read; every relation replaced twice; every cycle of
 columns; and the count of the statements skipped. Its text and JSON are a
 walk's, its JSON's `column` `null`. A refusal is an element of `refusals`: an answer's
-refusal or a script's refused write. With `--fail-on-refusal`, the status is 1 when it
+refusal or a script's refused statement. With `--fail-on-refusal`, the status is 1 when it
 lists one, and standard output is the same.
 
 Its edges come in this order: the children in the order of their first edge, the answers in
@@ -747,7 +747,7 @@ out. A drawing shows each line of the text:
   to its target, labeled with its id; each relation, as a node labeled as first met, in no
   cluster;
 - every other line, as a note that holds it as the text prints it: a gap, a refusal, a
-  refused write, a finding, a cycle, the count of statements skipped, the line on queries
+  refused statement, a finding, a cycle, the count of statements skipped, the line on queries
   without a target, and a write that reads nothing.
 
 Two ends, or two relations, that name the same under the dialect are one node, however they

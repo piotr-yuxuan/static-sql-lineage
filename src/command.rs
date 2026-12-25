@@ -149,7 +149,7 @@ pub enum Verb {
         "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
     ))]
     Lineage {
-        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused write.
+        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused statement.
         #[arg(long)]
         fail_on_refusal: bool,
         #[command(flatten)]
