@@ -241,9 +241,7 @@ concept's yet.
   malformed JSON, an unknown field, another protocol, a dialect that the build lacks,
   or a relation's name that is not a bare name.
 - Writes come in any order (R30), and the catalog is what they and the lists of columns
-  say together, as the entry of Catalog says: a replace write's output columns are its target's;
-  where a replace write is refused, or a `*` leaves its output unknown, the lists count, or
-  the target is unknown; a contribute write, refused or not, leaves its target as it was.
+  say together, as the entry of Catalog says.
 - Names are SQL text, settled by the dialect on both sides of the protocol. An edge
   spells a relation and its columns as the catalog or the write that made it known
   does.
@@ -265,7 +263,8 @@ returns through a plan that the owner approves, when needed.
   differently. It needs a ruling under R11 and the Dialect entry.
 - ClickHouse: its names have two levels, a database and a table, and
   `CREATE MATERIALIZED VIEW ... TO` adds rows to another relation, a contribute write
-  where the Write entry calls a materialized view a replace write.
+  where `docs/protocol.md` calls a materialized view a replace statement.
+- OpenLineage's format, and its option `--namespace` (R20): put off, not forgotten.
 
 ## Out of scope
 

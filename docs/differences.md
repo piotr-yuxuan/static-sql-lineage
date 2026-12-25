@@ -4,12 +4,6 @@ Where the code differs from a concept's entry, the `CONCEPT.md` of its folder, f
 `docs/concepts.md` or from `docs/protocol.md`, each difference classed as a defect of the
 code, a defect of the definition, an aspiration or an intended gap.
 
-- A T-SQL database whose collation is sensitive to case, or a column with such a
-  collation, is not modeled: under T-SQL every name compares as SQL Server's default
-  collation compares it, ignoring case. Class: an intended gap.
-- A Redshift database with `enable_case_sensitive_identifier` on is not modeled: under
-  Redshift every name ignores case, quoted or not, as with that setting off, its
-  default. Class: an intended gap.
 - A `*` over a source whose columns a list renames, such as `with c (x) as (...)` or a
   derived table with column aliases, leaves a write's output columns unknown, a
   `wildcard` gap, where the Answer entry says that a column selected through `*` is a
@@ -33,10 +27,10 @@ code, a defect of the definition, an aspiration or an intended gap.
   `null` paths, where the path names the steps between its ends: the routes through a
   pivot or an unpivot are not followed. Class: an aspiration.
 - In Snowflake, an unpivot whose `IN` names a value by an alias that a column of what it
-  reads also has, as `a as k` beside `k`, gives an `analysis_failed` gap and no edge,
-  where the Answer entry traces the write: polyglot-sql takes the alias for a column
-  that the unpivot reads, and leaves that column out of its output (row
-  `unpivot_value_alias`). Class: a defect of the code.
+  reads also has, as `a as k` beside `k`, gives, where a `*` reads through it, an
+  `analysis_failed` gap and no edge, where the Answer entry traces the write:
+  polyglot-sql takes the alias for a column that the unpivot reads, and leaves that
+  column out of its output (row `unpivot_value_alias`). Class: a defect of the code.
 - In T-SQL, a pivot in a write that holds a derived table's column list is refused
   `invalid`, where the Answer entry traces it: polyglot-sql's validation looks each
   identifier of the pivot's `IN` up as a column of what the pivot reads (row
@@ -91,14 +85,15 @@ code, a defect of the definition, an aspiration or an intended gap.
 - A key that an inner or a full join's `USING` or `NATURAL` merges across more than two
   sources, or whose sides the engine's lineage does not tell apart, such as a relation
   joined to itself, gives an `unattributed_use` gap for its output column, where the
-  Answer entry gives each key the kind of its join's side. An outer join's key is its
-  kept side's column. Class: an aspiration.
+  Answer entry calls `copy` a value that comes unchanged from a side of its join, and
+  `derive` one made of both. An outer join's key is its kept side's column. Class: an
+  aspiration.
 - A key that an inner or a full join's `USING` or `NATURAL` merges in a branch of a set
   operation or in a subquery leaves the values of each output column whose lineage has a
   step of the key's name to an `unattributed_use` gap, and one merged among sources
-  whose columns are unknown those of every output column, where the Answer entry gives
-  each key the kind of its join's side: the engine's lineage does not tell its sides
-  there. Class: an aspiration.
+  whose columns are unknown those of every output column, where the Answer entry tells a
+  `copy` from a `derive`: the engine's lineage does not tell the key's sides there. Class:
+  an aspiration.
 - A subquery in a field of a `SELECT` other than its select list and the clauses that
   decide rows or order them, such as `LIMIT`, `TOP`, `DISTINCT ON` or a join's pivots,
   gives an `unattributed_use` gap for the uses in it. Class: an aspiration.
@@ -116,9 +111,10 @@ code, a defect of the definition, an aspiration or an intended gap.
 - A `MERGE` whose action is `UPDATE SET *` or `INSERT *`, which polyglot-sql parses in
   every dialect, or of another form that the tool does not read, such as Snowflake's
   `INSERT ALL BY NAME`, is answered with a refusal, `not_a_query`, where the Write entry
-  reads it as copying each column of the source onto the target's column of that name.
-  `graph` still orders it, after the writes of the relations that it reads and before
-  those that read its target. Class: an aspiration.
+  maps the output columns by the clauses of a `MERGE`: here, each column of the source
+  onto the target's column of that name. `graph` still orders it, after the writes of
+  the relations that it reads and before those that read its target. Class: an
+  aspiration.
 - A `MERGE` action that is not a tuple of its keyword and its lists, such as
   PostgreSQL's `DO NOTHING`, is read as a `DELETE`: its condition and the `ON` give
   `rows` edges to every column of the target, as in
@@ -142,8 +138,9 @@ code, a defect of the definition, an aspiration or an intended gap.
   statements of the dialects that accept them: validating SQL is out of scope. Class: an
   intended gap.
 - A subquery in `VALUES`, as in `insert into t values (1, (select max(x) from s))`, reads
-  a relation, which the Write entry's *not*, "a statement that reads no relation",
-  overlooks; it is refused `not_a_query`. Class: a defect of the definition.
+  a relation, so that it is a write by the Write entry, which leaves out only a statement
+  that takes no rows from a query and looks at none; it is refused `not_a_query`, and
+  counted as skipped in a script. Class: a defect of the code.
 - Under PostgreSQL, a quoted name that differs from a CTE's only by case, as `"C"` beside
   `with c as (...)`, names another relation, but polyglot-sql's scopes, built under the
   dialect, compare a CTE's name ignoring ASCII case in every dialect but Snowflake and
@@ -151,9 +148,19 @@ code, a defect of the definition, an aspiration or an intended gap.
   write gives an `ambiguous_relation` gap and is not traced, and `graph` does not list
   the quoted relation among its reads, where the Write entry reads it. Class: a defect of
   the code.
-- Dynamic SQL other than SSMS's existence check, such as `EXEC` of a string or of a
-  variable, or `sp_executesql` of a variable, is reported by `graph` as not read, where
-  the Write entry reads each statement that writes a relation. Class: an aspiration.
+- Some dynamic SQL is counted as skipped, under `EXEC` or `EXECUTE`, where the Write entry
+  tells it with its place: in T-SQL, `sp_executesql` of a string that is not SSMS's
+  existence check, as `EXEC sp_executesql N'insert into t select a from s'`, and
+  `sys.sp_executesql`; in Snowflake, `EXECUTE IMMEDIATE`. `EXEC (...)` and `sp_executesql`
+  of a variable are told, as `not_read`. Class: a defect of the code.
+- Where writes read each other in a cycle, the one given first is answered first, and only
+  what it reads of the others is unknown, so that the order of the files says on which of
+  them the gap falls, where the Write entry says that this order changes nothing but the
+  order in which writes are told. Class: a defect of the definition.
+- A replace statement whose own target is not its write's, refused `other_target`, leaves
+  the write's target as the other writes give it, as `docs/protocol.md` says, where the
+  Catalog entry makes unknown the target of any replace write that is refused: it says
+  nothing of that target. Class: a defect of the definition.
 - A user's default schema other than the dialect's usual one is known from `--schema`
   alone: `--database` without `--schema`, and a `USE` of a database, take `dbo`,
   `PUBLIC`, `main`, `public` or `default`, and PostgreSQL's and Redshift's `SET
@@ -190,9 +197,6 @@ code, a defect of the definition, an aspiration or an intended gap.
 - In a script in Databricks, `SET CATALOG`, a synonym of `USE CATALOG`, is skipped,
   where the Dialect entry completes a name with the defaults that the SQL is read under.
   Class: an aspiration.
-- A column that `ALTER TABLE ... ADD` adds to a declared relation is not added to its
-  columns, where the Catalog entry knows the columns that the scripts give a relation: the
-  statement is skipped. Class: an aspiration.
 - A key of `USING` that the relation joined after a comma lacks, as `b` in
   `select a.k from a, b join c using (k)` where `a` has `k`, gives no gap, where the
   Answer entry gives a missing column's: the tool checks the key against all that the
@@ -203,16 +207,16 @@ code, a defect of the definition, an aspiration or an intended gap.
 - The command line has uses that are not commands of lineage, where the term command of
   `docs/concepts.md` names `graph`, `trace`, `uses`, `outline` and `lineage` only:
   `completions`, which prints a shell's completion script, and `-`, which reads a
-  request on standard input, both of which `Verb` holds with the four; and clap's own
+  request on standard input, both of which `Verb` holds with the five; and clap's own
   `help`. Class: an intended gap.
 - A step whose own scope writes no name, as `(select 1)`, but a derived table of `VALUES`
   with an alias, placed at its `VALUES`, has no place, `null`: it is known by neither its
   name nor its place, only by its kind and its index among its answer's steps, where the
   Write entry knows a step without a name by its place. Class: an intended gap.
 - A hop through a key that an inner join's `USING` or `NATURAL` merges takes the kind of
-  the engine's `COALESCE`, `derive`, where the Answer entry gives each key the kind of
-  its join's side, `copy`; an outer join's key is its kept side's column, and a full
-  join's derives either way. Class: an aspiration.
+  the engine's `COALESCE`, `derive`, where the Answer entry calls `copy` a value that
+  comes unchanged from a side of its join; an outer join's key is its kept side's
+  column, and a full join's derives either way. Class: an aspiration.
 - A route through a step whose columns a list renames, or a `*` over a source unknown to
   the catalog, is not followed: the edge's paths are `null`, where the path names that
   step's column. Class: an aspiration.
@@ -265,11 +269,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   that a list hides through to the derived table's query, which would give it a wrong
   edge, and the tool does not look up which list a column reads. Class: a defect of the
   code.
-- The item of `Answered::fmt` in `docs/concepts.md` says that its line of
-  columns is `-` for none, where `-` stands for columns that are unknown (`null`) and the
-  line lists nothing for columns known and none (`[]`), as `docs/protocol.md` says: "none"
-  means `null` there and `[]` in the protocol. Proposed for the owner: "a line of its
-  columns, `-` for unknown". Class: a defect of the definition.
 - A table whose alias has a column list, as `s as x (b, a)`, gives an `analysis_failed`
   gap and no edge, where the Answer entry traces the write: polyglot-sql reads the
   relation's own columns through the list, and its validation does not flag a column
@@ -320,11 +319,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   not open it, where the Write entry gives each step its own place: the tool looks for the
   `VALUES` back from the alias, and without one for a `SELECT` back from the first name
   that the rows read (row `values_step_place`). Class: a defect of the code.
-- The item of `Dialect::name_of_pivot_value` in `docs/concepts.md` says that it
-  names a pivot's column as Snowflake does, where it also names a T-SQL pivot's column by its
-  identifier, as SQL Server does. Proposed for the owner: "`Dialect::name_of_pivot_value`: the
-  name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or
-  by its identifier in T-SQL." Class: a defect of the definition.
 - In T-SQL, the column that a string names in a select list, before `=` as `'Total' = a`
   or after its expression as `a as 'Total'` or `a 'Total'`, is spelled as the dialect
   quotes an identifier, `[Total]`, a `]` in the string doubled, where the Dialect entry
@@ -335,17 +329,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   Elsewhere a string keeps its spelling. Proposed for the owner: "`Dialect::name_of`:
   the name of an identifier parsed from a write's SQL, as it spells it, or, in T-SQL, of
   a string read as a name, as the dialect quotes an identifier." Class: an intended gap.
-- The item of `Answered::fmt` in `docs/concepts.md` lists a line for each path
-  of an edge, where `outline` also prints `via: unknown` after an edge whose paths are
-  unknown, which is no path. Proposed for the owner, taking in the proposal of the earlier
-  item on the same item's line of columns: "`Answered::fmt`: the answer as `outline` prints
-  it: a line of its columns, `-` for unknown, then a line for each step, each edge and each
-  of its paths, `via: unknown` where they are unknown, each gap, and its refusal." Class: a
-  defect of the definition.
-- `--describe` also gives `documentation`, the address of its version's documentation,
-  which the definition of *describe* does not list. Proposed for the owner: "what the build
-  is: its version, protocols, engine, dialects and the address of its documentation".
-  Class: a defect of the definition.
 - A use in a CTE of the outermost `WITH` that the outermost query does not read,
   directly or through another CTE, gives an `unattributed_use` gap, where the Answer
   entry gives no edge, since no route reaches the target, and the Answer entry's gap is
@@ -389,12 +372,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   reads the words of SQL outside parentheses and `CASE`, not their grammar, so that the
   clause before such a word ends before it, `outline` lists it, and a select list that
   holds it places none of its output columns' expressions. Class: a defect of the code.
-- The item of `docs/concepts.md` "`Edge::of_analysis`: the edges and gaps of a write's
-  projections and uses, from the engine's analysis" no longer says all that the function
-  does: since 038 it also gives each use from which it keeps an edge, which the answer's
-  clauses are read from. Proposed for the owner: "`Edge::of_analysis`: the edges and
-  gaps of a write's projections and uses, from the engine's analysis, with each use from
-  which it keeps an edge". Class: a defect of the definition.
 - An `OFFSET` or a `FETCH` whose count is no number, as `offset (5)`, T-SQL's `offset @n
   rows` or `fetch :n rows only`, is taken for part of the clause before it, where the
   Write entry's location part ends each clause at the place of its last character: the

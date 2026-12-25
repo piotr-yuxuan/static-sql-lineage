@@ -33,7 +33,8 @@ one of an option's possible values, such as a dialect that the build lacks; `--d
 with any other argument, `-` with any other argument but `-v` after it, and `-v` before
 a command or `-`. Its form is clap's (R18): a first line `error: ` and the
 reason, then, as clap chooses for each kind of error, the possible values, a tip and a
-usage, then a line that points to `--help`. A command line that is not UTF-8 is one too.
+usage, then a line that points to `--help`. An argument other than a path
+that is not UTF-8 is one too.
 `-h` and `--help` print the help, and `-V` and `--version` the version, with status 0,
 before a command or beside `--describe`, which they win over; after a command, `-h` and
 `--help` print that command's help, and `-V` and `--version` are an unknown option.
@@ -114,9 +115,9 @@ One JSON object, of which every object refuses a field that it does not name:
   view or a dynamic table, or `SELECT ... INTO`, whose query's rows the target becomes;
   or a contribute statement, `INSERT ... SELECT`, `UPDATE`, `DELETE` or `MERGE`, which
   adds rows to the target, changes or removes them, and leaves its columns as they are.
-  Several writes may have one target. The answers come in the order of the writes,
-  which changes nothing else: *What the catalog knows* says which write tells another
-  one what.
+  Several writes may have one target. The answers come in the order of the writes, which
+  otherwise decides only how a relation is spelled and which write of a cycle is answered
+  first: *What the catalog knows* says which write tells another one what.
 
 Every name is SQL text, read under the dialect and normalized by its rules for quoting
 and case: in Snowflake, `orders` and `"ORDERS"` name one relation, and `"Orders"`
@@ -265,10 +266,10 @@ response to the request above:
 
 ### What the catalog knows
 
-What the lists of columns and the writes given together say of a relation, they say
-together, in whatever order they are given. A request's `catalog` lists the columns of a
-relation once; in scripts, each `CREATE TABLE` with a column list does, so there may be
-several lists.
+The entry of Catalog decides which columns a relation has, from the lists and the writes
+given together, in whatever order; this is what a caller sees of it. A request's
+`catalog` lists the columns of a relation once; in scripts, each `CREATE TABLE` with a
+column list does, so there may be several lists.
 
 - The columns of a relation are the output columns of its replace writes, queries and
   replace statements. Where one of these is refused or does not parse, or its output
@@ -281,8 +282,7 @@ several lists.
   parse, its first words say which it is: `INSERT`, `UPDATE`, `DELETE` and `MERGE`, after a
   `WITH` or not, contribute. In scripts, the relation that one replaces is the name after its
   `VIEW` or `TABLE`, or after a query's `INTO`; where no name reads there, nothing changes.
-- A write that reads a relation is answered after every write of it, and a contribute
-  statement after the replace writes of its target. A replace write that reads its own
+- Writes are answered in the order that *`graph`* gives. A replace write that reads its own
   target finds there the columns of the lists alone. In a cycle, the write given first is
   answered first, and what it reads of the others is unknown but for the lists.
 - A relation and its columns are spelled as in the last statement that counts, in the
@@ -317,8 +317,8 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   PostgreSQL and Redshift, `default` in Databricks.
 - `--format`: `text`, by default, `json`, `jsonl`, `csv`, `mermaid` or `dot`, as *The
   commands' formats* says; `--json` is `--format json`, and the two together a usage error.
-- a path: a file, whatever its name, or a directory, whose files ending `.sql`, at any
-  depth, are read sorted by path; at least one, read in the order given.
+- a path: a file, whatever its name, or a directory, whose files ending `.sql`, in any
+  case and at any depth, are read sorted by path; at least one, read in the order given.
 
 A usage error, as *Uses* says: an option that `graph` does not know, or one without its
 value; no dialect, or one that the build lacks; no path. Unable to run, with status 2,
@@ -351,11 +351,12 @@ Each file is a script, read in order:
   Redshift's `SET search_path` is skipped.
 - SSMS's existence check, `EXEC sp_executesql` or `EXEC dbo.sp_executesql` with
   `@statement` a national string that parses as one statement, is read as that statement,
-  at its `EXEC`'s place; any other dynamic SQL is a finding, `not_read`.
+  at its `EXEC`'s place; any other dynamic SQL is a finding, `not_read`, but for the forms
+  that `docs/differences.md` gives.
 - A `CREATE TABLE` with a column list and no query is a declaration: its relation, as its
   statement names it, and its columns, computed ones included, go to the catalog of the
   commands, in reading order, and it is not counted as skipped. One with no column, or a
-  column twice, is a finding, `refused`, its relation left unknown; one that declares its
+  column twice, is a finding, `refused`, and gives its relation no column; one that declares its
   relation again is a finding, `declared_twice`, and both count, as *What the catalog
   knows* says. In T-SQL, its
   storage clauses, which never bear on lineage, are replaced by spaces before it is
@@ -378,9 +379,10 @@ Each file is a script, read in order:
   token past any `(` is none, as a procedure called by its bracketed name, is counted under
   `-`. A statement read from SSMS's existence check is counted under its own keyword.
 
-A write depends on every write of each relation that it reads, other than its own
-target, and a contribute write on the replace writes of its target too, wherever they
-stand. Among the writes whose dependencies are all ordered, the earliest in reading order comes next; writes that
+The entry of Write says which write comes before which: a write depends on every write
+of each relation that it reads, other than its own target, and a contribute write on the
+replace writes of its target too, wherever they stand. Among the writes whose
+dependencies are all ordered, the earliest in reading order comes next; writes that
 depend on each other in a cycle come together, at the turn of the earliest, in reading
 order, and are a finding, `cycle`, with the relations that they write. A relation with
 more than one replace write is a finding, `replaced_twice`.

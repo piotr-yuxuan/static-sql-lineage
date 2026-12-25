@@ -46,8 +46,8 @@ are, and when two spellings are one name.
   - `Dialect::name`: the dialect's name, as `--describe` spells it.
   - `Dialect::named`: a dialect of the build by its name.
   - `Dialect::name_spelled`: reads one identifier, alone, as SQL text under the dialect.
-  - `Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells it.
-  - `Dialect::name_of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it.
+  - `Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells it, or, in T-SQL, of a string read as a name, as the dialect quotes an identifier.
+  - `Dialect::name_of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or by its identifier in T-SQL.
   - `Dialect::relation_spelled`: reads a bare name of one to three parts, completed by the defaults.
   - `Dialect::relation_of`: the name of a table reference parsed from a write's SQL.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
@@ -315,7 +315,7 @@ tests, which are its home (`decisions.md`, R7).
   - `Reach::end_of`: the end that a reference of the engine reads.
   - `Edge::text`: an edge as text, from its ends and its kind.
   - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
-  - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
+  - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis, with each use from which it keeps an edge.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
   - `Answer::of`: the answer to one query against the catalog, or why its write is refused.
   - `Answer::refused`: the answer to a write that is refused.
@@ -442,7 +442,7 @@ gives to the next.
   - `Answered::by_list`: a replace write's answer with the edges that the list of its target's columns tells.
   - `Answered::unread`: the answer to a write that is refused as it is read.
   - `Answered::logged`: the answer to a write as it is made, its numbers and its time told in the log.
-  - `Answered::fmt`: the answer as `outline` prints it: a line of its columns, `-` for none, then a line for each step, each edge and each of its paths, each gap, and its refusal.
+  - `Answered::fmt`: the answer as `outline` prints it: a line of its columns, `-` for unknown, then a line for each step, each edge and each of its paths, `via: unknown` where they are unknown, each gap, and its refusal.
   - `graph_and_catalog`: the graph of scripts, and the catalog that their declarations give.
   - `Gathered::lineage`: the lineage of the answers to writes, with their gaps, their refusals and what the scripts leave out.
   - `Hiding::of_findings`: what the scripts' findings may hide.
@@ -548,7 +548,7 @@ is written.
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
-| describe | what the build is: its version, protocols, engine and dialects | `Description`, `Engine` |
+| describe | what the build is: its version, protocols, engine, dialects and the address of its documentation | `Description`, `Engine` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed` |
 | format | how a command prints what it finds: as text, as JSON, JSON Lines or CSV, or drawn, in Mermaid or DOT | `Format`, `Printed`, `Drawing`, `Marks` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |

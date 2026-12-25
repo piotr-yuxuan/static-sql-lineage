@@ -862,7 +862,7 @@ cases! {
         assert!(parse_one("from s.t", dialect).is_err(), "{dialect:?}");
     };
     // PostgreSQL's locking clause takes the lock strengths UPDATE, NO KEY UPDATE, SHARE and KEY
-    // SHARE (PostgreSQL's *SELECT*, *The Locking Clause*); `Write::trimmed` ends the clause before
+    // SHARE (PostgreSQL's *SELECT*, *The Locking Clause*); `Location::closer` ends the clause before
     // each. Not filed.
     #[ignore = "nowhere yet: refused unparsed"]
     postgresql_lock_strengths: for strength in ["update", "no key update", "share", "key share"] {

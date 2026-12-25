@@ -38,9 +38,10 @@ another tool column lineage over JSON.
   `uses` also start from a column of a CTE, named after its write's id, as in
   `marts.sql:3:1/paid.amount`.
 - **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
-  a statement that does not parse is refused; dynamic SQL, or a file that is not text,
-  is `not_read`; and `graph` tells each cycle of writes. With `--fail-on-refusal`,
-  `lineage` exits with status 1 where something is refused.
+  a write that does not parse is refused; dynamic SQL, or a file that is not text, is
+  `not_read`; any other statement is counted as skipped; and `graph` tells each cycle of
+  writes. With `--fail-on-refusal`, `lineage` exits with status 1 where something is
+  refused.
 - **Output for people and for programs**: short text by default; JSON, JSON Lines or
   CSV with `--format`; or a drawing, in Mermaid, which GitHub draws, or in DOT, for
   Graphviz. `outline` prints text or JSON only.
@@ -161,7 +162,7 @@ m1>"skipped: 0"]
 One line per write: its id (file, line, column), the table or view that it fills, and
 what it reads. Each write comes after those it depends on, whatever the files' order.
 `skipped` counts the statements that it does not read, such as stored procedures. A
-statement that does not parse has a line `refused:`, with its place and why.
+write that does not parse has a line `refused:`, with its place and why.
 
 ### Where does `order_revenue.revenue` come from?
 
