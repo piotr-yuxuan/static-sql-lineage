@@ -82,11 +82,38 @@ cases! {
         traces(catalog, "select a from s where a in (select x from u order by b limit 3)",
             &["s.a -> t.a copy", "u.b -> t.a rows", "u.x -> t.a rows"]);
     };
-    // Under the limit of another step its reach cannot be placed, and that is told: unknown is not
-    // none.
-    order_by_under_the_limit_of_another_step_is_a_gap: traces(&[("s", &["a", "b"])],
+    // Under the limit of another step that reads its rows its reach cannot be placed, and that is
+    // told: unknown is not none.
+    order_by_under_the_limit_of_another_step_is_a_gap: for sql in [
         "with c as (select a from s order by b), d as (select a from c limit 3) select a from d",
-        &["s.a -> t.a copy", "gap unattributed_use - -"]);
+        "with c as (select a from s order by b), d as (select a from c) select a from d limit 3",
+        "select d.a from (select a from s order by b) as d limit 3",
+        "select d.a from ((select a from s order by b) union all select a from s) as d limit 3",
+    ] {
+        traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
+    };
+    // One that no limited query reads decides no more than the order, wherever else a limit is, and
+    // a subquery's clause reads no order.
+    order_by_beside_the_limit_of_another_step_decides_nothing: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["x", "b"])];
+        for sql in [
+            "with c as (select a, b from s limit 3) select a from c order by b",
+            "with c as (select a, b from s limit 3), d as (select a from c order by b) select a from d",
+            "select d.a from (select a, b from s limit 3) as d order by d.b",
+        ] {
+            traces(catalog, sql, &["s.a -> t.a copy"]);
+        }
+        let joined = "with c as (select a from s order by b), d as (select x from u limit 3) select c.a from c join d on c.a = d.x";
+        for sql in [
+            "select a from s where a in (select x from u limit 3) order by b",
+            "select a from s where a in (select x from u order by b) limit 3",
+            joined,
+        ] {
+            traces(catalog, sql, &["s.a -> t.a copy", "u.x -> t.a rows"]);
+        }
+        traces(catalog, "(select a from s order by b) union all (select x from u limit 3)",
+            &["s.a -> t.a copy", "u.x -> t.a copy"]);
+    };
     a_lateral_table_functions_input_decides_rows: traces(&[("s", &["k", "items"])],
         "select s.k, f.value as v from s, lateral flatten(input => s.items) f",
         &["s.items -> t.k rows", "s.k -> t.k copy", "s.items -> t.v derive"]);

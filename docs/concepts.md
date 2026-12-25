@@ -291,6 +291,8 @@ tests, which are its home (`decisions.md`, R7).
   - `Reach::reads_all`: whether the rows of a scope are those of every output column.
   - `Reach::with_outputs`: the engine's lineage of each output column, through the query's steps, when the rules take it.
   - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
+  - `Reach::readers`: the scopes that read the rows of another in the order in which it gives them.
+  - `Reach::limited_onwards`: whether a query under a limit reads a scope's rows in their order, directly or through others.
   - `Reach::rows`: the output columns whose rows a use of a column decides.
   - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
   - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.

@@ -10,7 +10,7 @@ use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnal
 use crate::answer::{Gap, GapReason, Kind, Query};
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_and_left, joined, merges_keys, query_of, tables_of_one_part};
-use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped};
+use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, in_scope};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
@@ -187,6 +187,33 @@ impl<'q> Reach<'q> {
         all.iter().filter(|scoped| kept(query_of(scoped.scope))).map(|scoped| scoped.path.clone()).collect()
     }
 
+    /// The scopes that read the rows of `given` in the order in which it gives them: the one that
+    /// holds a derived table or a branch, or each that names a CTE; none for a subquery, whose clause
+    /// reads no order, nor for the outermost query.
+    pub fn readers(&self, given: &Scoped) -> impl Iterator<Item = &Scoped<'q>> {
+        let (last, sql) = (given.path.steps().next_back(), self.query.sql);
+        self.query.scopes.iter().filter(move |reader| match (&last, &given.scope.expression) {
+            (Some((_, ScopeKind::Cte, _)), Expression::Cte(cte)) => in_scope(query_of(reader.scope))
+                .any(|node| matches!(node, Expression::Table(table) if sql.names_cte(table, &cte.alias))),
+            (None | Some((_, ScopeKind::Subquery, _)), _) => false,
+            (Some((holder, ..)), _) => reader.path == *holder,
+        })
+    }
+
+    /// Whether a query under a limit reads the rows of the scope at `path` in their order, as
+    /// [`Reach::readers`] gives those that do, directly or through others.
+    pub fn limited_onwards(&self, path: &ScopePath) -> bool {
+        let mut found: Vec<&Scoped> = self.query.scopes.iter().filter(|scoped| scoped.path == *path).collect();
+        let mut at = 0;
+        while let Some(given) = found.get(at) {
+            let known = |reader: &&Scoped| found.iter().any(|other| other.path == reader.path);
+            let readers: Vec<&Scoped> = self.readers(given).filter(|reader| !known(reader)).collect();
+            found.extend(readers);
+            at += 1;
+        }
+        self.limited && found.iter().skip(1).any(|reader| Reach::limited(query_of(reader.scope)))
+    }
+
     /// This reach with the indices of the output columns, whose projections `order` gives,
     /// and the engine's lineage of each against `schema`, as [`workaround::lineages`] reads
     /// it from the text that the engine reads for the query's; none where the engine
@@ -252,7 +279,9 @@ impl<'q> Reach<'q> {
 
     /// The indices of the output columns whose rows a use of `context` in the scope at
     /// `path` decides; none when where it reaches cannot be placed. An `ORDER BY` decides
-    /// rows only where they are kept by their order. A clause that decides rows reaches
+    /// rows only where they are kept by their order; it depends on the database whether another
+    /// query, under a limit, that reads them by [`Reach::limited_onwards`] keeps them so, and where it
+    /// reaches cannot be placed then. A clause that decides rows reaches
     /// every output column where [`Reach::reads_all`] says so, and a use in a subquery reaches what
     /// the subquery's holder does, as [`Reach::subquery_rows`] finds it.
     pub fn rows(&self, path: &ScopePath, context: ColumnUseContext) -> Option<Vec<usize>> {
@@ -262,7 +291,7 @@ impl<'q> Reach<'q> {
             | ColumnUseContext::WindowOrder
             | ColumnUseContext::WindowFrame
             | ColumnUseContext::AggregateOrder => Some(Vec::new()),
-            ColumnUseContext::Order if !self.ordered.contains(path) => (!self.limited).then(Vec::new),
+            ColumnUseContext::Order if !self.ordered.contains(path) => (!self.limited_onwards(path)).then(Vec::new),
             _ => match path.subquery() {
                 Some(subquery) => self.subquery_rows(&subquery),
                 None => self.reads_all(path).then(|| (0..self.order.len()).collect()),
