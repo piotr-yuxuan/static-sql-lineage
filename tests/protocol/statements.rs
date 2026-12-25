@@ -99,6 +99,16 @@ cases! {
         for sql in ["insert into t (k, a) values (1, 2)", "create view v as select k, x from s"] {
             assert_eq!(traced("snowflake", &[("t", sql), ("w", "select b from t")])[1], ["t.b -> w.b copy"], "{sql}");
         };
+    // The Catalog entry: such a statement says nothing of its target's columns, nor does a contribute
+    // write that does not parse, so that the target's replace write tells them, and its spelling.
+    a_refused_statement_leaves_its_target_to_its_replace_write: for sql in [
+        "insert into t (k, a) values (1, 2)",
+        "create view v as select k, x from s",
+        "insert into t select from from",
+    ] {
+        let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
+        assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["T.b -> w.b copy"], "{sql}");
+    };
     a_broken_replace_statement_makes_its_target_unknown: for sql in [
         "select from where",
         "with c as (select a from s) select from where",

@@ -675,10 +675,45 @@ fn a_walk_goes_through_a_star_over_an_undescribed_table() {
         &["skipped: 0".to_string()],
     ];
     assert_eq!(walked("trace", "snowflake", "board.amount", &[&path]), walk.concat());
+    // `stg.id`, which this edge alone names, is a column to start from.
+    let found = walked("uses", "snowflake", "stg.id", &[&path]);
+    assert_eq!(
+        found[..2],
+        [format!("stg.id -> inc.id copy {path}:2:1"), format!("  inc.id -> board.id copy {path}:3:1")]
+    );
     let differing = format!("create table stg (id int);\ncreate table stg (amount int);\n{sql}");
     let path = scratch("one-table-described-twice.sql", &differing);
     let found = walked("trace", "snowflake", "board.amount", &[&path]);
     assert!(!found.iter().any(|line| line.contains("stg.amount")), "{found:?}");
+}
+
+#[test]
+fn a_use_of_more_than_a_database_and_a_schema_sets_nothing() {
+    // The Write entry: a `USE` completes the names after it. No dialect's names a third part.
+    let path = scratch("use-of-three-parts.sql", "use a.b.c;\ncreate view v as select x from s;\n");
+    let expected = [format!("{path}:2:1 v <- s"), "skipped: 1 (USE 1)".to_string()];
+    assert_eq!(lines(&["graph", "--dialect", "snowflake", &path]), expected);
+}
+
+#[test]
+fn a_word_and_a_number_on_a_line_end_no_batch() {
+    // `GO 5` ends a batch, run five times; `TOP 5`, on a line of its own, is a part of its statement.
+    let sql = "create view v as select\ntop 5\na from s\ngo 5\ncreate view w as select a from v\n";
+    let path = scratch("top-on-its-line.sql", sql);
+    let expected = [format!("{path}:1:1 v <- s"), format!("{path}:5:1 w <- v"), "skipped: 0".to_string()];
+    assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), expected);
+}
+
+#[test]
+fn tsql_writes_on_one_line_are_each_read() {
+    // T-SQL needs no `;` between two statements, nor a line for each.
+    let sql = "insert into t select a from s insert into u select a from t insert into v select a from u;\n\
+               insert into w select a from v insert into x select a from w";
+    let path = scratch("writes-on-one-line.sql", sql);
+    let writes = [(1, 1, "t <- s"), (1, 31, "u <- t"), (1, 61, "v <- u"), (2, 1, "w <- v"), (2, 31, "x <- w")];
+    let mut expected = writes.map(|(line, column, write)| format!("{path}:{line}:{column} {write}")).to_vec();
+    expected.push("skipped: 0".to_string());
+    assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), expected);
 }
 
 #[test]
