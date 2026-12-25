@@ -1,0 +1,19 @@
+about = "Answer"
+from = "src/workaround.rs, which names a table function in an unknown_relation gap, and the entry's line on gaps, which speaks of relations alone"
+asked = 2026-12-25
+case = """
+An agent asks where the column `day` of the view `calendar` comes from. The view reads `generate_series(...)`, a
+function that PostgreSQL has built in. The program does not look inside functions. It says so with a gap, whose one word
+gives the reason."""
+
+[[ending]]
+happens = "The word is `unattributed_use`: the program saw the function and cannot follow it. The agent reads the view itself."
+says = "A gap names an unknown relation only where a list or a write could tell its columns."
+
+[[ending]]
+happens = "The word stays `unknown_relation`, as for a table that no file describes. The agent looks for a file that describes `generate_series`."
+says = "Whatever a query reads that nothing describes is told as an unknown relation, a function too."
+
+[recommendation]
+ending = 1
+because = "Whoever reads the word wants to know what to do next. An unknown relation is cured by adding the file that describes it. Nothing cures a function, since the program reads none: only the view itself helps."
