@@ -889,7 +889,7 @@ cases! {
     };
     // The second branch of an INTERSECT or an EXCEPT filters in parentheses as without them (SQL's
     // <query primary>): what it reads is of the table of its own FROM. Not filed.
-    #[ignore = "nowhere yet: an unresolved_reference gap, and no clause (docs/differences.md)"]
+    #[ignore = "src/engine/workaround.rs unparenthesized"]
     filtering_branch_in_parentheses: for operation in ["intersect", "except"] {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a"]), ("s.u", &["a"])];
         let found = analysis(PostgreSQL, tables, &format!("select a from s.t {operation} (select a from s.u)"));
@@ -898,7 +898,7 @@ cases! {
     };
     // Any later branch of a set operation filters in parentheses as without them (SQL's <query
     // primary>): `b` is of the table of its own FROM. Not filed.
-    #[ignore = "nowhere yet: no rows edge from its WHERE, and an unresolved_reference gap (docs/differences.md)"]
+    #[ignore = "src/engine/workaround.rs unparenthesized"]
     filter_of_a_later_branch_in_parentheses: for operation in ["union all", "union", "intersect", "except"] {
         let tables: &[(&str, &[&str])] = &[("s.t", &["a"]), ("s.u", &["a", "b"])];
         let sql = format!("select a from s.t {operation} (select a from s.u where b > 0)");

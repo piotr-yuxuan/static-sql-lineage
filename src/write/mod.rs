@@ -261,7 +261,7 @@ impl Write {
     }
 
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
-    /// its comments, a view's first branch without its parentheses, and what bears on no
+    /// its comments, the parentheses of a set operation's branches, and what bears on no
     /// lineage; refused when it does not parse.
     pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String), Unread> {
         let (words, mut chars) = workaround::given(sql, dialect);

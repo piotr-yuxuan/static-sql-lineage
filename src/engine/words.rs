@@ -58,7 +58,13 @@ impl Words {
 
     /// The first token outside parentheses whose word is one of `words`.
     pub fn outside(&self, words: &[&str]) -> Option<usize> {
-        (0..self.tokens.len()).find(|&at| self.depths[at] == 0 && words.contains(&self.word(at)))
+        self.among(0..self.tokens.len(), words)
+    }
+
+    /// The first of the tokens at `text`, at the depth of the first of them, whose word is one of
+    /// `words`.
+    pub fn among(&self, text: Range<usize>, words: &[&str]) -> Option<usize> {
+        text.clone().find(|&at| self.depths[at] == self.depths[text.start] && words.contains(&self.word(at)))
     }
 
     /// The kinds of the tokens outside parentheses.

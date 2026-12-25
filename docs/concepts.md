@@ -496,6 +496,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Words::depth`: the depth of a token outside its own parentheses.
   - `Words::follow`: whether the words from a token on are the given ones.
   - `Words::outside`: the first token outside parentheses whose word is one of the given ones.
+  - `Words::among`: the first of some tokens, at the depth of the first of them, whose word is one of the given ones.
   - `Words::kinds_outside`: the kinds of a text's tokens outside parentheses.
   - `Words::closing`: the token that closes a parenthesis.
   - `Words::at`: the first token at an offset or after it.

@@ -67,23 +67,28 @@ pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
     (words, chars)
 }
 
-/// A `CREATE VIEW` whose query's first branch of a set operation is in parentheses, right
-/// after the view's `AS` or after a `(` that follows it, as dbt writes
-/// `create view v as ( (select ...) union all (select ...) )`, which polyglot-sql refuses
-/// in every dialect, taking that branch for the view's whole query (row
-/// `parenthesized_first_branch`): `chars`, whose words are `words`, with that branch's `(` and `)`
-/// as spaces, where a set operation's word follows its `)` and it holds none of [`HELD`] outside
-/// its own parentheses; else as it is, and the view stays refused.
+/// A branch of a set operation in parentheses, as dbt writes `create view v as ( (select ...)
+/// union all (select ...) )`, which means the same without them where it holds none of [`HELD`]
+/// outside its own parentheses: `chars`, whose words are `words`, with the `(` and `)` of each such
+/// branch as spaces. Two faults go, in every dialect: polyglot-sql takes a first branch after a
+/// view's `AS` for the view's whole query, and refuses the statement (row
+/// `parenthesized_first_branch`), and it resolves no column that the clauses of a later branch read
+/// (rows `filter_of_a_later_branch_in_parentheses` and `filtering_branch_in_parentheses`). A branch
+/// that holds one of [`HELD`] is left as it is. A first branch is one only at the text's start,
+/// after an `AS` or after a `(`: `from (select ...) union ...` reads a derived table.
 fn unparenthesized(chars: &mut [char], words: &Words) {
-    let Some(r#as) = words.outside(&["AS"]) else { return };
-    let open = r#as + 1 + usize::from(words.follow(r#as + 1, &["(", "("]));
-    let view = words.word(0) == "CREATE" && (0..r#as).any(|at| words.word(at) == "VIEW");
-    let branch = view && words.follow(open, &["(", "SELECT"]);
-    let Some(close) = words.closing(open).filter(|_| branch) else { return };
-    let held = |at: usize| words.depth(at) == words.depth(open) + 1 && HELD.contains(&words.word(at));
-    if HELD[..4].contains(&words.word(close + 1)) && !(open + 1..close).any(held) {
-        blank(chars, covered(&words.tokens[open..open + 1]));
-        blank(chars, covered(&words.tokens[close..close + 1]));
+    let operations = &HELD[..4];
+    for open in (0..words.tokens.len()).filter(|&at| words.follow(at, &["(", "SELECT"])) {
+        let Some(close) = words.closing(open) else { return };
+        // The word before it, but those of `UNION ALL BY NAME` after the first; a text's start is
+        // as an `AS`.
+        let mut before = (0..open).rev().map(|at| words.word(at));
+        let before = before.find(|word| !["ALL", "DISTINCT", "BY", "NAME"].contains(word)).unwrap_or("AS");
+        let first = ["AS", "("].contains(&before) && operations.contains(&words.word(close + 1));
+        if (first || operations.contains(&before)) && words.among(open + 1..close, &HELD).is_none() {
+            blank(chars, covered(&words.tokens[open..open + 1]));
+            blank(chars, covered(&words.tokens[close..close + 1]));
+        }
     }
 }
 

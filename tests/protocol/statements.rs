@@ -54,6 +54,26 @@ cases! {
             expect("snowflake", &sql, &["refused unparsed"]);
         }
     };
+    // A branch in parentheses means what it means without them: its condition decides rows, and
+    // its clauses read them, whichever branch it is.
+    a_branch_in_parentheses_reads_as_without_them: {
+        let edges = ["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy", "u.z -> t.k rows"];
+        let (first, later) = ("select k from s where x > 0", "select k from u where z > 0");
+        for (dialect, operation) in [("postgresql", "union all"), ("tsql", "union"), ("duckdb", "union all by name")] {
+            for (first, later) in [(first.to_string(), format!("({later})")), (format!("({first})"), format!("({later})"))] {
+                expect(dialect, &format!("{first} {operation} {later}"), &edges);
+                expect(dialect, &format!("with c as ({first} {operation} {later}) select k from c"), &edges);
+            }
+        }
+        let filters = ["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows"];
+        for operation in ["intersect", "except"] {
+            expect("snowflake", &format!("select k from s {operation} ({later})"), &filters);
+        }
+    };
+    // Parentheses after `FROM` hold a derived table, not a branch, whatever follows them.
+    a_derived_table_before_a_set_operation_is_no_branch: expect("duckdb",
+        "select k from (select k from s where x > 0) union all select k from u",
+        &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy"]);
     // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script
     // (`commands::snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing`).
     snowflake_copy_grants_and_tags_bear_on_nothing: for sql in [
