@@ -18,7 +18,7 @@ use crate::engine::naming::{ctes_and_left, of_one_part, query_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
-use crate::relation::RelationName;
+use crate::shared::name::RelationName;
 use crate::write::{Clause, ClauseUse, Holder, Key, Location, SETS, Step, Write};
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:

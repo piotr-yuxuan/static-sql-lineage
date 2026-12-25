@@ -19,7 +19,7 @@ use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
 use crate::engine::sql::Sql;
 use crate::engine::words::Words;
 use crate::engine::workaround;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
 
 mod location;

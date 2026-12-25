@@ -16,7 +16,7 @@ use crate::dialect::Dialect;
 use crate::engine::sql::Sql;
 use crate::engine::words::{Words, nesting, word};
 use crate::engine::workaround;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{listing, one_line};
 use crate::write::{Place, Write};
 

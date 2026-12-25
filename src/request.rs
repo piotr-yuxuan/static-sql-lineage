@@ -12,7 +12,7 @@ use crate::catalog::{Catalog, Declared};
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::sql::Sql;
 use crate::engine::words::Words;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
 use crate::write::{Mode, Write};

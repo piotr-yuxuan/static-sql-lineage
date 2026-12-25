@@ -12,7 +12,7 @@ use polyglot_sql::{DialectType, Token, generate, parse_one};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::workaround;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
 /// which a request is read.

@@ -14,7 +14,7 @@ use crate::dialect::Dialect;
 use crate::edge::{Edge, End, Hop};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{listing, one_line, spelled};
 use crate::write::{Clause, ClauseUse, Location, Mode, Outputs, Piece, Place, Reach, Step, Write};
 

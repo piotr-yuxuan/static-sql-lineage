@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::format::{Drawing, Marks, Printed};
-use crate::relation::RelationName;
 use crate::script::{Finding, Script, Scripted, Skipped};
+use crate::shared::name::RelationName;
 use crate::shared::search::Search;
 use crate::shared::text::{listing, unrepeated};
 use crate::write::{Mode, Write};

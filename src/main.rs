@@ -12,7 +12,6 @@ mod engine;
 mod format;
 mod graph;
 mod lineage;
-mod relation;
 mod request;
 mod script;
 mod shared;

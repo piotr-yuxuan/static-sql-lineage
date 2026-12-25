@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::engine::naming::query_of;
 use crate::engine::sql::Sql;
-use crate::relation::Name;
+use crate::shared::name::Name;
 
 /// What a scope is to the scope that holds it. A step's kind is one of them, but a table
 /// function's, as protocol 1 spells it.

@@ -163,8 +163,8 @@ docs/release-pipeline.md
                      CI and CD: what each runs, and what a release writes and decides
 docs/performance.md  how the binary's time and memory are measured, and the limit on them
 docs/work/           plans and their notes, not tracked
-src/                 one module per home of `docs/concepts.md`: relation, write, edge,
-                     answer, catalog, request, dialect, describe, script (files read
+src/                 one module per home of `docs/concepts.md`: write, edge, answer,
+                     catalog, request, dialect, describe, script (files read
                      as scripts), graph (the migration order), lineage (the lineage
                      and its walks), command (the command line), format (how the commands
                      print what they find);
@@ -207,7 +207,7 @@ scripts/bench.py     the benchmarks: synthetic estates, the corpora, and their f
 
 Until it moves into the folders that the next section names:
 
-- **Dialect**: `src/dialect.rs`, and `src/relation.rs` for the names.
+- **Dialect**: `src/dialect.rs`; the names it makes are values of `src/shared/name.rs`.
 - **Catalog**: `src/catalog.rs`.
 - **Write**: `src/write.rs`, `src/write/`, `src/script.rs` for the scripts, and
   `src/graph.rs` for the order.

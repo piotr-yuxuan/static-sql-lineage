@@ -11,7 +11,7 @@ use crate::answer::{Refusal, RefusalReason};
 use crate::engine::naming::known_by;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::shared::text::repeated;
 use crate::write::Mode;
 

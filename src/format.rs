@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 
 /// How a command prints what it finds: text for a person; JSON, one object; JSON Lines, a
 /// line per item; CSV, a record per item; Mermaid and DOT, a drawing of its text.

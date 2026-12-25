@@ -6,7 +6,7 @@ use polyglot_sql::expressions::{Identifier, TableRef};
 use crate::catalog::Catalog;
 use crate::dialect::Dialect;
 use crate::engine::naming::of_one_part;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 
 /// A text of SQL, a piece's or a statement's, and its characters; the dialect and the defaults
 /// that its names are read under; and the catalog that it is read against, none where nobody asks

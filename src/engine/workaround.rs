@@ -27,7 +27,7 @@ use crate::engine::naming::{
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of};
 use crate::engine::sql::Sql;
 use crate::engine::words::{Words, first_at, nesting};
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::write::{Holder, Key, Piece, SETS, expressed, filters};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own

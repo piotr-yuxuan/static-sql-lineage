@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::answer::{Gap, GapReason};
 use crate::catalog::Catalog;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 use crate::shared::text::spelled;
 use crate::write::{ClauseUse, Reach, Reaching, Routes};
 

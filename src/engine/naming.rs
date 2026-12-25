@@ -6,7 +6,7 @@ use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::sql::Sql;
-use crate::relation::{Name, RelationName};
+use crate::shared::name::{Name, RelationName};
 
 /// The columns of the sources of `select`, as [`named`] gives them, each with the places
 /// of the joins that merge it, as [`Sql::merge`] merges them.
