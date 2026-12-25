@@ -11,7 +11,7 @@ use crate::engine::known::Known;
 use crate::engine::naming::{query_of, reported};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, first_name, same};
 use crate::shared::end::End;
-use crate::write::{Reach, Step, expressed, filters};
+use crate::write::{Reach, Step, filters};
 
 /// The most reads that one search of routes follows, and the most paths that one reference
 /// gives: past either, the reference's paths are unknown.
@@ -196,8 +196,8 @@ impl<'r> Routes<'r> {
     /// [`Read::towards`] gives it, each once, with the kind with which it gives the column: a set
     /// operation's, the column at its position in each branch, rows from the branch that filters
     /// an `INTERSECT` or an `EXCEPT`, else copy; a `SELECT`'s, each column that its item reads and
-    /// the first column of each scalar subquery in it, by the kind that [`expressed`] reads of the
-    /// item.
+    /// the first column of each scalar subquery in it, by the kind that [`Kind::expressed`] reads
+    /// of the item.
     pub fn reads(&self, scope: usize, at: usize, parent: &End) -> Vec<(Read, Kind)> {
         let Scoped { path, scope, .. } = &self.scopes[scope];
         let Expression::Select(select) = query_of(scope) else {
@@ -212,7 +212,7 @@ impl<'r> Routes<'r> {
         for read in walk_in_scope(item, false).filter_map(|node| self.read(path, scope, node)) {
             let read = read.towards(parent);
             if !found.iter().any(|(known, _)| *known == read) {
-                found.push((read, expressed(item)));
+                found.push((read, Kind::expressed(item)));
             }
         }
         found

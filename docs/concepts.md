@@ -177,8 +177,8 @@ have. A reject scenario names an answer that must not be given.
   - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
   - `Write::relations`: the relations that a piece's query reads, as its text names them.
   - `Write::outputs`: the names of a piece's output columns, as its text names them, unknown, or its refusal.
-  - `Write::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
-  - `Write::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
+  - `Reach::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
+  - `Reach::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
   - `Write::taken_by_star`: the listed columns of a write's target that a `*` takes from the one relation that its query reads.
   - `Sql::using`: the names of the keys that a join's `USING` lists.
   - `Sql::merge`: the columns that a join gives a `*`, its merged keys once, in the dialect's order.
@@ -240,8 +240,8 @@ have. A reject scenario names an answer that must not be given.
   - `Location::expressions`: where each output column's expression starts and ends; none where one of them is not read, or where the list has no item.
   - `Location::expression`: where the expression of an item of the select list starts and ends, without its alias; none where the item starts with `*` or has one third or last.
   - `Location::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
-  - `Reach::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
-  - `Reach::opening`: the first clause of a scope of a write's query, among its location part's clauses.
+  - `Location::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
+  - `Location::opening`: the first clause of a scope of a write's query, among its location part's clauses.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
   and `s` with the column `x`; two writes in this order,
   `insert into t (a) select x from s` and `create view u as select a, b from t`: the
@@ -303,6 +303,7 @@ have. A reject scenario names an answer that must not be given.
 - home: `Edge`, `End`, `Kind`, `Paths`.
 - operations:
   - `Kind::of`: the kind of a projection's upstream reference.
+  - `Kind::expressed`: the kind with which a step's own expression gives its column.
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
   - `Reach::end`: the end that the engine's names of a relation and of its column resolve to.
   - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.

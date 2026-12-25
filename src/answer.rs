@@ -373,7 +373,7 @@ impl Answer {
     /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location
     /// part, tells where it is given: where its output columns' expressions start and end, where
     /// they are as many as its columns; and, for each of `uses`, a use and an edge that it gives,
-    /// the clause that [`Reach::clause`] finds, `reach` being the piece's, with that edge.
+    /// the clause that [`Location::clause`] finds, `reach` being the piece's, with that edge.
     pub fn with_location(
         self,
         location: Option<&Location>,
@@ -384,7 +384,8 @@ impl Answer {
     ) -> Answer {
         let Some(location) = location else { return self };
         let clause = |(used, edge)| {
-            let clause = location.clauses[reach.clause(&used, location, piece.index)?].clone();
+            let steps = reach.steps.as_deref().unwrap_or_default();
+            let clause = location.clauses[location.clause(&used, steps, piece.index)?].clone();
             Some(ClauseReads { clause, reads: Vec::new(), edges: vec![edge] })
         };
         let count = self.columns.as_ref().map(Vec::len);

@@ -10,8 +10,9 @@ use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
+use crate::engine::scoped::{ClauseUse, ScopePath};
 use crate::engine::words::{SETS, Words};
-use crate::write::Place;
+use crate::write::{Place, Step};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
 const CLAUSES: &str =
@@ -185,6 +186,34 @@ impl Location {
     pub fn onwards(&self, clause: &Clause) -> impl Iterator<Item = usize> + Clone {
         let (within, first) = (clause.within, clause.place);
         (0..self.clauses.len()).filter(move |&at| self.clauses[at].within == within && self.clauses[at].place >= first)
+    }
+
+    /// The clause that holds the use `used` of a query whose steps are `steps`, the piece at
+    /// `piece` among its statement's: the first `INTERSECT`, `EXCEPT` or `MINUS` whose text holds
+    /// the scope's first clause, as [`Location::opening`] finds it; in a subquery, the clause whose
+    /// text holds the outermost subquery's first clause, the innermost; else the clause of the
+    /// scope that [`Location::by_head`] finds.
+    pub fn clause(&self, used: &ClauseUse, steps: &[Step], piece: usize) -> Option<usize> {
+        let (scope, clauses) = (self.opening(&used.path, steps)?, &self.clauses);
+        let filtering =
+            |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.place.offset);
+        let held = match used.path.subquery() {
+            Some(subquery) => self
+                .opening(&subquery, steps)
+                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.place.offset))),
+            None => self.by_head(scope, used.expression, piece),
+        };
+        clauses.iter().position(filtering).or(held)
+    }
+
+    /// The first clause of the scope at `path` of a query whose steps are `steps`: of a step, the
+    /// first at or after its place; of the outermost query, as [`Location::outermost`] finds
+    /// it; none for a step without a place.
+    pub fn opening(&self, path: &ScopePath, steps: &[Step]) -> Option<&Clause> {
+        match steps.iter().find(|step| step.scope == *path) {
+            Some(step) => step.place.and_then(|at| self.clauses.iter().find(|clause| clause.place >= at)),
+            None => self.outermost(),
+        }
     }
 
     /// The clause that `head`, the head of a use's expression path, polyglot-sql's, names among

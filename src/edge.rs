@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use polyglot_sql::expressions::JoinKind;
+use polyglot_sql::expressions::{Expression, JoinKind};
 use polyglot_sql::{QueryAnalysis, TransformKind};
 use serde::Serialize;
 
@@ -33,6 +33,19 @@ impl Kind {
             TransformKind::Direct | TransformKind::Star => Some(Kind::Copy),
             TransformKind::Cast | TransformKind::Expression | TransformKind::Aggregation => Some(Kind::Derive),
             TransformKind::Constant => None,
+        }
+    }
+
+    /// The kind with which a step's own `expression` gives its column: copy for a column,
+    /// aliased or not, derive for anything else.
+    pub fn expressed(mut expression: &Expression) -> Kind {
+        loop {
+            expression = match expression {
+                Expression::Alias(alias) => &alias.this,
+                Expression::Paren(paren) => &paren.this,
+                Expression::Column(_) => return Kind::Copy,
+                _ => return Kind::Derive,
+            };
         }
     }
 

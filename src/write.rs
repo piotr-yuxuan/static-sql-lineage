@@ -4,17 +4,15 @@
 
 use std::cell::LazyCell;
 
-use polyglot_sql::expressions::{Cte, Expression, JoinKind};
-use polyglot_sql::scope::Scope;
+use polyglot_sql::TokenType;
+use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
-use polyglot_sql::{ColumnUseContext, TokenType};
 use serde::Serialize;
 
 use crate::answer::{Refusal, RefusalReason};
-use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
-use crate::engine::naming::{ctes_in_scope, joined, merges_keys, named, query_of, relations_of};
+use crate::engine::naming::{ctes_in_scope, named, query_of, relations_of};
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, first_name};
 use crate::engine::sql::Sql;
 use crate::engine::words::Words;
@@ -30,7 +28,7 @@ mod routes;
 
 pub use location::{Clause, Location};
 pub use place::Place;
-pub use reach::{Reach, Reaching};
+pub use reach::{Holder, Key, Reach, Reaching, filters};
 pub use reading::Reading;
 pub use routes::Routes;
 
@@ -89,33 +87,6 @@ pub struct Write {
 pub enum Outputs {
     Named(Vec<Name>),
     Unknown(Option<String>),
-}
-
-/// Where a subquery sits in the `SELECT` that holds it: in a clause, whose uses have the
-/// context it gives; in the select list of the outermost query or of one of its
-/// branches, at an output column's index; or in that of a CTE or a derived table, whose
-/// name it gives with the column's.
-#[derive(Clone)]
-pub enum Holder {
-    Clause(ColumnUseContext),
-    Output(usize),
-    Column(Name, Name),
-}
-
-/// A key that a join merges in a `SELECT` of a write's query: the CTE or derived table
-/// whose select it is, none for the outermost; whether the engine's lineage names that
-/// select's step, which it does not for a branch of a set operation or a subquery; the
-/// column that its list names, the key that the column reads, and whether an expression
-/// around the key computes the column; the kind of the join; and the relation or CTE that
-/// the join joins, when it joins one.
-pub struct Key {
-    pub owner: Option<Name>,
-    pub placed: bool,
-    pub column: Name,
-    pub read: Name,
-    pub computed: bool,
-    pub join: JoinKind,
-    pub right: Option<RelationName>,
 }
 
 /// One `SELECT` that a write is read into, as text; the target's columns onto which its
@@ -379,71 +350,4 @@ impl Write {
         let renames = |node: &Expression| matches!(node, Expression::Star(star) if star.rename.is_some());
         (!query.dfs().any(renames)).then(|| listed.iter().filter(once).cloned().collect())
     }
-
-    /// Each subquery of the query whose scopes `all` lists, parsed from `sql`, that no
-    /// subquery holds, by the scope path that the engine gives it, with its holder; none
-    /// for one that the engine numbers otherwise, or that follows a `*` in its select
-    /// list, where its index would count the `*` as one. The engine numbers the subqueries
-    /// of a `SELECT` by its `collect_subqueries`: the fields that hold them, in the order
-    /// of its struct, each walked by `walk_in_scope`, finding a `Subquery` with no alias,
-    /// the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL` twice, as a
-    /// quantifier's and as a `Subquery`; [`workaround::listed_holders`],
-    /// [`workaround::clause_holders`], [`workaround::later_clause_holders`],
-    /// [`workaround::subqueries_held`] and [`workaround::holders_at`] copy that numbering.
-    pub fn holders(all: &[Scoped], sql: &Sql) -> Vec<(ScopePath, Option<Holder>)> {
-        let mut found = Vec::new();
-        for Scoped { path, scope, owner } in all {
-            let Expression::Select(select) = query_of(scope) else { continue };
-            if path.steps().any(|(_, kind, _)| [ScopeKind::Subquery, ScopeKind::TableFunction].contains(&kind)) {
-                continue;
-            }
-            let filtering = workaround::in_filtering_branch(all, path);
-            let listed = workaround::listed_holders(select, owner.as_ref(), filtering, sql);
-            let clauses =
-                listed.chain(workaround::clause_holders(select)).chain(workaround::later_clause_holders(select));
-            let held: Vec<_> =
-                clauses.flat_map(|(holder, clause)| workaround::subqueries_held(holder, clause)).collect();
-            found.extend(workaround::holders_at(all, path, &held));
-        }
-        found
-    }
-
-    /// The keys that the joins of the query whose scopes `all` lists, parsed from `sql`,
-    /// under `ctes`, those of its outermost `WITH`, merge in each of its `SELECT`s,
-    /// selected bare, aliased or not, through a `*`, or read bare by an expression of its
-    /// select list, as [`workaround::listed_reads`] and [`workaround::merged_keys`] find
-    /// them; none when a join merges a key among sources whose columns are unknown, where
-    /// its keys are not told.
-    pub fn keys(all: &[Scoped], ctes: &[&Cte], sql: &Sql) -> Option<Vec<Key>> {
-        let mut keys = Vec::new();
-        for Scoped { path, scope, owner } in all {
-            let Expression::Select(select) = query_of(scope) else { continue };
-            if !select.joins.iter().any(merges_keys) {
-                continue;
-            }
-            let columns = joined(select, ctes, sql).ok()?;
-            let listed = select.expressions.iter().flat_map(|item| workaround::listed_reads(item, &columns, sql));
-            keys.extend(workaround::merged_keys(select, path, owner.as_ref(), &columns, listed.collect(), sql));
-        }
-        Some(keys)
-    }
-}
-
-/// The kind with which a step's own `expression` gives its column: copy for a column,
-/// aliased or not, derive for anything else.
-pub fn expressed(mut expression: &Expression) -> Kind {
-    loop {
-        expression = match expression {
-            Expression::Alias(alias) => &alias.this,
-            Expression::Paren(paren) => &paren.this,
-            Expression::Column(_) => return Kind::Copy,
-            _ => return Kind::Derive,
-        };
-    }
-}
-
-/// Whether the branch at `branch` of the set operation that is the scope `set` filters
-/// its rows: the second of an `INTERSECT` or an `EXCEPT`.
-pub fn filters(set: &Scope, branch: usize) -> bool {
-    branch == 1 && matches!(query_of(set), Expression::Intersect(_) | Expression::Except(_))
 }

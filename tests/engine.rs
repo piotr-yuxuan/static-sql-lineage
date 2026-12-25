@@ -377,15 +377,14 @@ cases! {
     };
     // A comment is a separator in SQL's grammar; `/*+ ... */` is a hint only right after a
     // `SELECT`, in a dialect that reads hints, and a comment elsewhere.
-    // The functions that read select lists, those of `src/engine/naming.rs`, `Reach::paths` of
-    // `src/write/reach.rs`, `expressed` of `src/write.rs`, which reads the items that
-    // `Reach::paths` gives it, and `listed_reads`, `listed_holders`, `star_listed`,
-    // `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on `uncommented`,
-    // which leaves them no `Annotated`, polyglot-sql's wrapping of an item after a comment, a
-    // `*` among them; the statement that `sp_executesql` runs keeps its comments, but is read
-    // for its relations and its steps' places only, and its answer reads it again through
-    // `Write::pieces`. Removing `uncommented` once a version of polyglot-sql passes this row
-    // means having those functions unwrap the `Annotated` again.
+    // The functions that read select lists, those of `src/engine/naming.rs`, `Routes::reads`,
+    // `Kind::expressed`, `listed_reads`, `listed_holders`, `star_listed`, `wildcard_arguments`,
+    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
+    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
+    // statement that `sp_executesql` runs keeps its comments, but is read for its relations and its
+    // steps' places only, and its answer reads it again through `Write::pieces`. Removing
+    // `uncommented` once a version of polyglot-sql passes this row means having those functions
+    // unwrap the `Annotated` again.
     #[ignore = "src/engine/workaround.rs uncommented"]
     hint_in_an_expression: for dialect in ALL {
         for sql in ["select a /*+ x */ from s.t", "select a + /*+ x */ k as c from s.t"] {
@@ -393,15 +392,14 @@ cases! {
         }
     };
     // A comment is a separator: `x.*` after one is every column of `x`.
-    // The functions that read select lists, those of `src/engine/naming.rs`, `Reach::paths` of
-    // `src/write/reach.rs`, `expressed` of `src/write.rs`, which reads the items that
-    // `Reach::paths` gives it, and `listed_reads`, `listed_holders`, `star_listed`,
-    // `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on `uncommented`,
-    // which leaves them no `Annotated`, polyglot-sql's wrapping of an item after a comment, a
-    // `*` among them; the statement that `sp_executesql` runs keeps its comments, but is read
-    // for its relations and its steps' places only, and its answer reads it again through
-    // `Write::pieces`. Removing `uncommented` once a version of polyglot-sql passes this row
-    // means having those functions unwrap the `Annotated` again.
+    // The functions that read select lists, those of `src/engine/naming.rs`, `Routes::reads`,
+    // `Kind::expressed`, `listed_reads`, `listed_holders`, `star_listed`, `wildcard_arguments`,
+    // `traced_in_ctes` and `strings_aliased`, rest on `uncommented`, which leaves them no
+    // `Annotated`, polyglot-sql's wrapping of an item after a comment, a `*` among them; the
+    // statement that `sp_executesql` runs keeps its comments, but is read for its relations and its
+    // steps' places only, and its answer reads it again through `Write::pieces`. Removing
+    // `uncommented` once a version of polyglot-sql passes this row means having those functions
+    // unwrap the `Annotated` again.
     #[ignore = "src/engine/workaround.rs uncommented"]
     qualified_star_after_a_comment: for dialect in ALL {
         for comment in ["-- all", "/* all */"] {
@@ -500,7 +498,8 @@ cases! {
         let Ok(Expression::CreateView(v)) = parse_one("create view v (\"a\") as select 1", Snowflake) else { panic!() };
         assert!(v.columns[0].name.quoted && v.columns[0].name.span.is_some_and(|span| span.start == 15));
     };
-    // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and 28.
+    // Snowflake's `IDENTIFIER('s.t')` names `s.t`, its parts where the literal writes them, 26 and
+    // 28.
     #[ignore = "src/engine/workaround.rs identifier_literals"]
     snowflake_identifier_literal: {
         let sql = "select k from identifier('s.t')";
@@ -607,7 +606,8 @@ cases! {
         assert_eq!(upstream(&analysis(Redshift, KAB, sql), 0), ["s.t.k"]);
     };
     // Redshift's FROM: `UNPIVOT expression AS value_alias [ AT attribute_alias ]`, the expression a
-    // `SUPER` value of a relation that the `FROM` names before it, as `UNPIVOT c.c_orders[0] AS val`.
+    // `SUPER` value of a relation that the `FROM` names before it, as `UNPIVOT c.c_orders[0] AS
+    // val`.
     #[ignore = "nowhere yet: refused invalid"]
     redshift_super_unpivot: {
         let sql = "select o.k, v from s.t o, unpivot o.items as v at a";
@@ -736,13 +736,13 @@ cases! {
         assert!(found.iter().any(|r| r.confidence != ReferenceConfidence::Resolved), "{sql}");
     };
     // A pivot is the one source of the query around it (SQL Server's FROM: a `<pivoted_table>` is a
-    // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the CTE
-    // under it, in the select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
+    // `table_source`): `k`, which its aggregate and its `FOR` do not read, is read once, from the
+    // CTE under it, in the select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
     cte_under_a_pivot_is_no_source: assert_read_once_from_the_cte(
         "with c as (select k, y, a from s.t) select k from c pivot (sum(a) for y in ([1])) as p where k > 0");
-    // An unpivot is the one source of the query around it (SQL Server's FROM: an `<unpivoted_table>`
-    // is a `table_source`): `k`, which it does not list, is read once, from the CTE under it, in the
-    // select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
+    // An unpivot is the one source of the query around it (SQL Server's FROM: an
+    // `<unpivoted_table>` is a `table_source`): `k`, which it does not list, is read once, from the
+    // CTE under it, in the select list and in the `WHERE`. Handled by the fork, 3e0b1b8.
     cte_under_an_unpivot_is_no_source: assert_read_once_from_the_cte(
         "with c as (select k, y, a from s.t) select k from c unpivot (v for n in (y, a)) as u where k > 0");
     // SQL Server's FROM takes `user_defined_function [ [ AS ] table_alias ]` as a table source, and
@@ -754,9 +754,10 @@ cases! {
     {
         assert!(!checked(dialect, T, sql).contains(&"E222".to_string()), "{sql}");
     };
-    // SQL Server's FROM takes `user_defined_function` as `[ schema_name. ] function_name`, each part
-    // an identifier that brackets may delimit, a dot inside one included: the call keeps its name's
-    // parts, `dbo` and `my.udf`, or the span of `[dbo].[my.udf]`, from the offset 16 to 30, exclusive.
+    // SQL Server's FROM takes `user_defined_function` as `[ schema_name. ] function_name`, each
+    // part an identifier that brackets may delimit, a dot inside one included: the call keeps its
+    // name's parts, `dbo` and `my.udf`, or the span of `[dbo].[my.udf]`, from the offset 16 to 30,
+    // exclusive.
     #[ignore = "src/engine/workaround.rs unread_functions"]
     function_name_parts: {
         let found = parse_one("select f.k from [dbo].[my.udf](1) as f", TSQL).expect("it parses");
@@ -772,7 +773,8 @@ cases! {
         assert!(found.column_uses.iter().any(|u| u.context == ColumnUseContext::TableFunctionInput), "{:?}", uses(&found));
     };
     // The derived table of `select v.id from (values (1, 'a')) as v (id, name)` stands at its
-    // `VALUES`, 1:19, the offset 18, as one of a `SELECT` stands at its `SELECT` (row `step_place`).
+    // `VALUES`, 1:19, the offset 18, as one of a `SELECT` stands at its `SELECT` (row
+    // `step_place`).
     #[ignore = "src/engine/workaround.rs unplaced_values"]
     values_step_place: {
         let sql = "select v.id from (values (1, 'a')) as v (id, name)";

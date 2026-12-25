@@ -28,7 +28,7 @@ use crate::engine::sql::Sql;
 use crate::engine::words::{SETS, Words, first_at, nesting};
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::write::{Holder, Key, Piece, expressed, filters};
+use crate::write::{Holder, Key, Piece, filters};
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
@@ -42,16 +42,14 @@ const HELD: [&str; 10] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", 
 /// a column refused, "Unexpected token: Hint" (row `hint_in_an_expression`); a qualified
 /// `*` on a line after a comment analyzed as one projection `*`, which names no column
 /// (row `qualified_star_after_a_comment`). The functions that read select lists, those of
-/// `src/engine/naming.rs`, `Reach::paths` of `src/write/reach.rs`, `expressed` of
-/// `src/write.rs`, which reads the items that `Reach::paths` gives it, and `listed_reads`,
-/// `listed_holders`, `star_listed`, `wildcard_arguments`, `traced_in_ctes` and
-/// `strings_aliased`, rest on this function too: polyglot-sql wraps an item after a
-/// comment, a `*` among them, in an `Annotated`, which those functions do not unwrap, since
-/// every text whose answer they give is blanked of comments first. The statement that
-/// `sp_executesql` runs keeps its comments, but is read for its relations and its steps'
-/// places only, and its answer reads it again through `Write::pieces`. Removing this
-/// function once a version of polyglot-sql passes both rows means having those functions
-/// unwrap the `Annotated` again.
+/// `src/engine/naming.rs`, `Routes::reads`, `Kind::expressed`, `listed_reads`, `listed_holders`,
+/// `star_listed`, `wildcard_arguments`, `traced_in_ctes` and `strings_aliased`, rest on this
+/// function too: polyglot-sql wraps an item after a comment, a `*` among them, in an `Annotated`,
+/// which those functions do not unwrap, since every text whose answer they give is blanked of
+/// comments first. The statement that `sp_executesql` runs keeps its comments, but is read for its
+/// relations and its steps' places only, and its answer reads it again through `Write::pieces`.
+/// Removing this function once a version of polyglot-sql passes both rows means having those
+/// functions unwrap the `Annotated` again.
 pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
     let mut from = 0;
     for token in tokens {
@@ -828,10 +826,10 @@ fn bare_read(expression: &Expression, sql: &Sql) -> Option<Name> {
 
 /// The same fault (row `inner_using_key`): the keys that the joins of `select`, in the scope
 /// at `path`, of the CTE or the derived table `owner`, none for the outermost, merge among
-/// `columns`, the columns of its sources as [`crate::write::joined`] gives them, for each of
-/// `listed`, as [`listed_reads`] gives them, by the column that it reads. `Reach`'s member
-/// `keys`, which `Write::keys` fills, and its part of the condition of `Reach::with_outputs`
-/// go with it.
+/// `columns`, the columns of its sources as [`crate::engine::naming::joined`] gives them, for each
+/// of `listed`, as [`listed_reads`] gives them, by the column that it reads. `Reach`'s member
+/// `keys`, which `Reach::keys` fills, and its part of the condition of `Reach::with_outputs` go
+/// with it.
 pub fn merged_keys(
     select: &Select,
     path: &ScopePath,
@@ -896,7 +894,8 @@ pub fn sides_of<'k>(node: &LineageNode, merged: &[&'k Key]) -> Option<Option<((K
 /// [`sides_of`] gives them for the step: a merge's own expression holds its `COALESCE`,
 /// which its sides' kinds replace; an expression around the key derives.
 pub fn own_kind(sides: Option<((Kind, Kind), &Key)>, own: Kind, expression: &Expression) -> Kind {
-    sides.map_or(own.max(expressed(expression)), |(_, key)| if key.computed { own.max(Kind::Derive) } else { own })
+    sides
+        .map_or(own.max(Kind::expressed(expression)), |(_, key)| if key.computed { own.max(Kind::Derive) } else { own })
 }
 
 /// The same fault (row `inner_using_key`): the kind of the side of a merge, whose `sides`

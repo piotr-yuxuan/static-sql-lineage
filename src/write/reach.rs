@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! Where a write's clauses reach: [`Reach`], with the kinds and the paths of the write's edges.
 
-use polyglot_sql::expressions::{Cte, Expression, TableRef};
+use polyglot_sql::expressions::{Cte, Expression, JoinKind, TableRef};
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::ValidationSchema;
@@ -11,14 +11,40 @@ use crate::answer::{Gap, GapReason};
 use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
-use crate::engine::naming::{ctes_and_left, of_one_part, query_of};
+use crate::engine::naming::{ctes_and_left, joined, merges_keys, of_one_part, query_of};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped};
 use crate::engine::sql::Sql;
-use crate::engine::words::SETS;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::write::{Clause, Holder, Key, Location, Step, Write};
+use crate::write::{Step, Write};
+
+/// Where a subquery sits in the `SELECT` that holds it: in a clause, whose uses have the
+/// context it gives; in the select list of the outermost query or of one of its
+/// branches, at an output column's index; or in that of a CTE or a derived table, whose
+/// name it gives with the column's.
+#[derive(Clone)]
+pub enum Holder {
+    Clause(ColumnUseContext),
+    Output(usize),
+    Column(Name, Name),
+}
+
+/// A key that a join merges in a `SELECT` of a write's query: the CTE or derived table
+/// whose select it is, none for the outermost; whether the engine's lineage names that
+/// select's step, which it does not for a branch of a set operation or a subquery; the
+/// column that its list names, the key that the column reads, and whether an expression
+/// around the key computes the column; the kind of the join; and the relation or CTE that
+/// the join joins, when it joins one.
+pub struct Key {
+    pub owner: Option<Name>,
+    pub placed: bool,
+    pub column: Name,
+    pub read: Name,
+    pub computed: bool,
+    pub join: JoinKind,
+    pub right: Option<RelationName>,
+}
 
 /// One reading of the query of a piece of a write, from the engine's scopes, built once:
 /// the relations that it reads; whether a `SELECT` of it is under a limit; the paths of the
@@ -57,8 +83,8 @@ pub struct Reaching<'a> {
 impl Reach {
     /// The reach of the clauses of `query`, parsed from `sql`, a piece's, before its output
     /// columns are known: its relations, as [`Write::relations`] finds them, the holders of
-    /// its subqueries, as [`Write::holders`] finds them, and the keys that its joins merge
-    /// against the catalog, as [`Write::keys`] finds them, all three from the one reading of
+    /// its subqueries, as [`Reach::holders`] finds them, and the keys that its joins merge
+    /// against the catalog, as [`Reach::keys`] finds them, all three from the one reading of
     /// its scopes. A CTE is matched by its name under the dialect. Its steps are read from
     /// `tree`, the piece's tree in the text of its statement, whose scopes are the piece's
     /// path for path, else from its own scopes, as [`Step::of_scopes`] gives them; none where the
@@ -77,8 +103,8 @@ impl Reach {
         let relations = Write::relations(&all, sql, query);
         // The CTEs of the outermost `WITH`, in its order, which the engine's scopes number.
         let ctes: Vec<&Cte> = ctes_and_left(query).0.iter().collect();
-        let holders = Write::holders(&all, sql);
-        let keys = Write::keys(&all, &ctes, sql);
+        let holders = Reach::holders(&all, sql);
+        let keys = Reach::keys(&all, &ctes, sql);
         let filtering = query.dfs().any(|node| matches!(node, Expression::Intersect(_) | Expression::Except(_)));
         let read = Reach::ctes_read(query, &ctes, sql);
         let selects = |node: &&Expression| matches!(node, Expression::Select(_));
@@ -86,6 +112,54 @@ impl Reach {
         let ordered = Reach::by_order(&all, Reach::limited(query));
         let (order, engine_lineage, scoped) = (Vec::new(), Vec::new(), None);
         Reach { relations, limited, ordered, filtering, read, order, holders, keys, steps, engine_lineage, scoped }
+    }
+
+    /// Each subquery of the query whose scopes `all` lists, parsed from `sql`, that no
+    /// subquery holds, by the scope path that the engine gives it, with its holder; none
+    /// for one that the engine numbers otherwise, or that follows a `*` in its select
+    /// list, where its index would count the `*` as one. The engine numbers the subqueries
+    /// of a `SELECT` by its `collect_subqueries`: the fields that hold them, in the order
+    /// of its struct, each walked by `walk_in_scope`, finding a `Subquery` with no alias,
+    /// the query of `EXISTS` and of `IN`, and that of `ANY` and `ALL` twice, as a
+    /// quantifier's and as a `Subquery`; [`workaround::listed_holders`],
+    /// [`workaround::clause_holders`], [`workaround::later_clause_holders`],
+    /// [`workaround::subqueries_held`] and [`workaround::holders_at`] copy that numbering.
+    pub fn holders(all: &[Scoped], sql: &Sql) -> Vec<(ScopePath, Option<Holder>)> {
+        let mut found = Vec::new();
+        for Scoped { path, scope, owner } in all {
+            let Expression::Select(select) = query_of(scope) else { continue };
+            if path.steps().any(|(_, kind, _)| [ScopeKind::Subquery, ScopeKind::TableFunction].contains(&kind)) {
+                continue;
+            }
+            let filtering = workaround::in_filtering_branch(all, path);
+            let listed = workaround::listed_holders(select, owner.as_ref(), filtering, sql);
+            let clauses =
+                listed.chain(workaround::clause_holders(select)).chain(workaround::later_clause_holders(select));
+            let held: Vec<_> =
+                clauses.flat_map(|(holder, clause)| workaround::subqueries_held(holder, clause)).collect();
+            found.extend(workaround::holders_at(all, path, &held));
+        }
+        found
+    }
+
+    /// The keys that the joins of the query whose scopes `all` lists, parsed from `sql`,
+    /// under `ctes`, those of its outermost `WITH`, merge in each of its `SELECT`s,
+    /// selected bare, aliased or not, through a `*`, or read bare by an expression of its
+    /// select list, as [`workaround::listed_reads`] and [`workaround::merged_keys`] find
+    /// them; none when a join merges a key among sources whose columns are unknown, where
+    /// its keys are not told.
+    pub fn keys(all: &[Scoped], ctes: &[&Cte], sql: &Sql) -> Option<Vec<Key>> {
+        let mut keys = Vec::new();
+        for Scoped { path, scope, owner } in all {
+            let Expression::Select(select) = query_of(scope) else { continue };
+            if !select.joins.iter().any(merges_keys) {
+                continue;
+            }
+            let columns = joined(select, ctes, sql).ok()?;
+            let listed = select.expressions.iter().flat_map(|item| workaround::listed_reads(item, &columns, sql));
+            keys.extend(workaround::merged_keys(select, path, owner.as_ref(), &columns, listed.collect(), sql));
+        }
+        Some(keys)
     }
 
     /// Whether `query` keeps some of its rows alone, by its own limit, offset, `FETCH` or `TOP`.
@@ -253,34 +327,6 @@ impl Reach {
         }
     }
 
-    /// The clause of `location`, the write's location part, that holds the use `used`, in the
-    /// piece at `piece` among its statement's: the first `INTERSECT`, `EXCEPT` or `MINUS` whose
-    /// text holds the scope's first clause, as [`Reach::opening`] finds it; in a subquery, the
-    /// clause whose text holds the outermost subquery's first clause, the innermost; else the
-    /// clause of the scope that [`Location::by_head`] finds.
-    pub fn clause(&self, used: &ClauseUse, location: &Location, piece: usize) -> Option<usize> {
-        let (scope, clauses) = (self.opening(&used.path, location)?, &location.clauses);
-        let filtering =
-            |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.place.offset);
-        let held = match used.path.subquery() {
-            Some(subquery) => self
-                .opening(&subquery, location)
-                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.place.offset))),
-            None => location.by_head(scope, used.expression, piece),
-        };
-        clauses.iter().position(filtering).or(held)
-    }
-
-    /// The first clause of the scope at `path` in `location`: of a step,
-    /// the first at or after its place; of the outermost query, as [`Location::outermost`] finds
-    /// it; none for a step without a place.
-    pub fn opening<'c>(&self, path: &ScopePath, location: &'c Location) -> Option<&'c Clause> {
-        match self.steps.iter().flatten().find(|step| step.scope == *path) {
-            Some(step) => step.place.and_then(|at| location.clauses.iter().find(|clause| clause.place >= at)),
-            None => location.outermost(),
-        }
-    }
-
     /// The column, reported as `column`, of the one known relation that the query reads and that
     /// the engine reports as `source`: none for a relation unknown to the catalog, whose
     /// gap says it; the engine's text when it names no such column, or several.
@@ -346,6 +392,12 @@ impl Reach {
         };
         workaround::lineage_kind(step, keys, kind, |node| leaf(node).as_ref() == Some(parent))
     }
+}
+
+/// Whether the branch at `branch` of the set operation that is the scope `set` filters
+/// its rows: the second of an `INTERSECT` or an `EXCEPT`.
+pub fn filters(set: &Scope, branch: usize) -> bool {
+    branch == 1 && matches!(query_of(set), Expression::Intersect(_) | Expression::Except(_))
 }
 
 /// The tables of one part that `query` names at any level, as a CTE is named.
