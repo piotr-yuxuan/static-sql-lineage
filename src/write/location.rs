@@ -115,36 +115,46 @@ impl Location {
         Place::at(&self.starts, offset)
     }
 
-    /// The clauses that the text whose tokens are at `text` opens, each its words and
-    /// its first token: outside parentheses and `CASE`, `WITH` as the text's first word or after
-    /// `AS`, `GROUP BY`, `ORDER BY`, a join from its first word to its last, and each word of
-    /// [`CLAUSES`], or the dialect's `MINUS`, but one that the word before it makes one of
-    /// [`NO_CLAUSE`]. Words in strings and quoted names are none.
+    /// The clauses that the text whose tokens are at `text` opens under `dialect`, each its words and
+    /// its first token: outside parentheses and `CASE`, those that [`Location::opens`] finds.
     pub fn opened(&self, text: Range<usize>, dialect: Dialect) -> Vec<(String, usize)> {
         let words = &self.words;
-        let clauses: Vec<&str> = CLAUSES.split(' ').chain(dialect.minus()).collect();
-        let (outside, mut cases) = (text.clone().next().map(|at| words.depth(at)), 0);
-        let opened = text.clone().filter_map(|at| {
-            let word = words.word(at);
-            let before = if at == text.start { "" } else { words.word(at - 1) };
-            cases += i32::from(word == "CASE") - i32::from(word == "END" && cases > 0);
-            let first = match word {
-                "WITH" => (at == text.start || before == "AS").then_some(at),
-                "BY" => ["GROUP", "ORDER"].contains(&before).then(|| at - 1),
-                word if JOINED.contains(&word) => {
-                    let joined = (text.start..at).rev();
-                    let joined = joined.take_while(|&at| JOINS.split(' ').any(|join| join == words.word(at)));
-                    Some(joined.last().unwrap_or(at))
-                }
-                word => (clauses.contains(&word) && !NO_CLAUSE.contains(&[before, word])).then_some(at),
-            };
-            first.filter(|_| Some(words.depth(at)) == outside && cases == 0).map(|first| (first, at))
-        });
-        let named = opened.map(|(first, last)| {
-            let keyword: Vec<&str> = (first..=last).map(|at| words.word(at)).collect();
-            (keyword.join(" "), first)
-        });
-        named.collect()
+        let outside = text.clone().next().map(|at| words.depth(at));
+        let (mut opened, mut cases) = (Vec::new(), 0);
+        for at in text.clone() {
+            cases += i32::from(words.word(at) == "CASE") - i32::from(words.word(at) == "END" && cases > 0);
+            if cases > 0 || Some(words.depth(at)) != outside {
+                continue;
+            }
+            if let Some(first) = self.opens(text.start, at, dialect) {
+                let keyword: Vec<&str> = (first..=at).map(|at| words.word(at)).collect();
+                opened.push((keyword.join(" "), first));
+            }
+        }
+        opened
+    }
+
+    /// The first token of the clause whose last word is the token at `at`, of a text that starts at
+    /// `start`: `WITH` as the text's first word or after `AS`, `GROUP BY`, `ORDER BY`, a join from
+    /// its first word to its last, and each word of [`CLAUSES`], or the `MINUS` of `dialect`, but
+    /// one that the word before it makes one of [`NO_CLAUSE`]. None for any other token, a word in
+    /// a string or a quoted name included.
+    pub fn opens(&self, start: usize, at: usize, dialect: Dialect) -> Option<usize> {
+        let before = self.words.before(start, at);
+        match self.words.word(at) {
+            "WITH" => ["", "AS"].contains(&before).then_some(at),
+            "BY" => ["GROUP", "ORDER"].contains(&before).then(|| at - 1),
+            word if JOINED.contains(&word) => Some(self.join(start, at)),
+            word if NO_CLAUSE.contains(&[before, word]) => None,
+            word => CLAUSES.split(' ').chain(dialect.minus()).any(|known| known == word).then_some(at),
+        }
+    }
+
+    /// The first word of the join whose last is the token at `at`, of a text that starts at `start`,
+    /// as [`JOINS`] gives them.
+    pub fn join(&self, start: usize, at: usize) -> usize {
+        let joins = |at: &usize| JOINS.split(' ').any(|join| join == self.words.word(*at));
+        (start..at).rev().take_while(joins).last().unwrap_or(at)
     }
 
     /// The first token of `clause`, the tokens of the clause that `keyword` names,
@@ -206,31 +216,37 @@ impl Location {
 
     /// The places of the first and the last character of the expression of each output column, as
     /// the select list of the outermost query's first clause gives them, where that clause is a
-    /// `SELECT`, `tree` being the query's: from an item's first token at the list's depth to its
-    /// last, but an alias at its end, with the `AS` before it, or, in T-SQL, an alias and the `=`
-    /// after it at its start. None where an item is a `*` or ends with one, or the list has no
-    /// item.
+    /// `SELECT`, `tree` being the query's, as [`Location::expression`] reads each item. None where
+    /// it reads none of one, or the list has no item.
     pub fn expressions(&self, tree: &Expression) -> Option<Vec<(Place, Place)>> {
         let select = self.outermost().filter(|outermost| outermost.keyword == "SELECT")?;
         let aliases =
             tree.dfs().filter_map(|node| if let Expression::Alias(alias) = node { alias.alias.span } else { None });
         let aliases: Vec<usize> = aliases.map(|span| span.start).collect();
-        let (words, listed) = (&self.words, self.select_list(select));
-        let bounds = listed.split(|&at| words.tokens[at].token_type == TokenType::Comma).map(|item| {
-            let (mut from, mut to) = (0, item.len().checked_sub(1)?);
-            if aliases.contains(&words.tokens[item[to]].span.start) {
+        let listed = self.select_list(select);
+        let items = listed.split(|&at| self.words.tokens[at].token_type == TokenType::Comma);
+        items.map(|item| self.expression(item, &aliases)).collect()
+    }
+
+    /// The places of the first and the last character of the expression of an item of a select list,
+    /// whose tokens at the list's depth are `item`: from its first to its last, but an alias at its
+    /// end, one of those that start at `aliases`, with the `AS` before it, or, in T-SQL, an alias
+    /// and the `=` after it at its start. None where the item is a `*` or ends with one, or is
+    /// empty.
+    pub fn expression(&self, item: &[usize], aliases: &[usize]) -> Option<(Place, Place)> {
+        let words = &self.words;
+        let (mut from, mut to) = (0, item.len().checked_sub(1)?);
+        if aliases.contains(&words.tokens[item[to]].span.start) {
+            to = to.saturating_sub(1);
+            if words.word(item[to]) == "AS" {
                 to = to.saturating_sub(1);
-                if words.word(item[to]) == "AS" {
-                    to = to.saturating_sub(1);
-                }
-            } else if words.word(item[1.min(to)]) == "=" {
-                from = 2;
             }
-            let (first, last) = (words.tokens[item[from]].span.start, words.tokens[item[to]].span.end - 1);
-            let star = [0, 2, item.len() - 1].map(|at| words.tokens[item[at.min(item.len() - 1)]].token_type);
-            (!star.contains(&TokenType::Star)).then(|| (self.place(first), self.place(last)))
-        });
-        bounds.collect()
+        } else if words.word(item[1.min(to)]) == "=" {
+            from = 2;
+        }
+        let (first, last) = (words.tokens[item[from]].span.start, words.tokens[item[to]].span.end - 1);
+        let star = [0, 2, item.len() - 1].map(|at| words.tokens[item[at.min(item.len() - 1)]].token_type);
+        (!star.contains(&TokenType::Star)).then(|| (self.place(first), self.place(last)))
     }
 
     /// The tokens at its depth of the select list of `select`, a `SELECT`, from its first item on:

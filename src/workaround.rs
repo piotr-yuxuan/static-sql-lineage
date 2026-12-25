@@ -735,28 +735,22 @@ pub fn view_columns(
     sql: &str,
     dialect: Dialect,
 ) -> Result<Option<Vec<Name>>, Refusal> {
-    let refused = |detail: String| Refusal { reason: RefusalReason::Invalid, detail };
     if columns.is_empty() {
         return Ok(None);
     }
-    let tokens = dialect.tokens(sql).map_err(|error| refused(error.to_string()))?;
-    let chars: Vec<char> = sql.chars().collect();
-    let after = view.name.span.map_or(0, |span| span.end);
-    let (mut depth, mut opens, mut names) = (0, false, Vec::new());
-    for token in tokens.iter().filter(|token| token.span.start >= after) {
-        depth += nesting(token);
-        if depth == 0 && token.token_type == TokenType::RParen {
-            break;
-        }
-        if opens && nesting(token) == 0 {
-            let quoted = token.token_type == TokenType::QuotedIdentifier;
-            let span = Some(token.span);
-            let identifier = Identifier { name: token.text.clone(), quoted, trailing_comments: Vec::new(), span };
-            names.push(Name::of(&identifier, &chars, dialect).ok_or_else(|| refused(token.text.clone()))?);
-        }
-        opens = depth == 1 && matches!(token.token_type, TokenType::LParen | TokenType::Comma);
-    }
-    Ok(Some(names))
+    let (words, chars) = (Words::read(sql, dialect), sql.chars().collect::<Vec<char>>());
+    let named = view.name.span.map_or(0, |span| words.at(span.end));
+    let Some(open) = (named..words.tokens.len()).find(|&at| words.word(at) == "(") else { return Ok(Some(Vec::new())) };
+    let closed = words.closing(open).unwrap_or(words.tokens.len());
+    let opens =
+        |at: &usize| *at == open + 1 || words.word(at - 1) == "," && words.depth(at - 1) == words.depth(open) + 1;
+    let names = (open + 1..closed).filter(opens).map(|at| {
+        let Token { text, span, token_type, .. } = &words.tokens[at];
+        let (name, quoted, span) = (text.clone(), *token_type == TokenType::QuotedIdentifier, Some(*span));
+        let identifier = Identifier { name, quoted, trailing_comments: Vec::new(), span };
+        Name::of(&identifier, &chars, dialect).ok_or_else(|| Refusal::of(RefusalReason::Invalid, text.clone()))
+    });
+    names.collect::<Result<_, _>>().map(Some)
 }
 
 /// T-SQL's rule for case, that of SQL Server's default collation, under which a name ignores

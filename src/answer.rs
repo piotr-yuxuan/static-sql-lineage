@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use polyglot_sql::expressions::Expression;
-use polyglot_sql::validation::{SchemaValidationOptions, validate_with_schema};
-use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationSeverity, analyze_query};
+use polyglot_sql::validation::{SchemaValidationOptions, ValidationSchema, validate_with_schema};
+use polyglot_sql::{AnalyzeQueryOptions, QueryAnalysis, ValidationError, ValidationSeverity, analyze_query};
 use serde::Serialize;
 
 use crate::catalog::Catalog;
@@ -139,6 +139,26 @@ pub struct Refusal {
     pub detail: String,
 }
 
+impl Refusal {
+    /// A refusal for `reason`.
+    pub fn of(reason: RefusalReason, detail: impl Into<String>) -> Refusal {
+        Refusal { reason, detail: detail.into() }
+    }
+
+    /// The refusal of `query`, a write's, as the engine's check of it, `checked`, finds it invalid;
+    /// none where it does not. A relation that nobody describes, `E200`, and a column that a
+    /// relation lacks, `E201`, are gaps, which their references give, but in a write that holds a
+    /// derived table's column list.
+    pub fn invalid(checked: &[ValidationError], query: &Expression) -> Option<Refusal> {
+        let errors: Vec<String> = (checked.iter())
+            .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
+            .map(|error| error.message.clone())
+            .chain(workaround::unlisted(checked, query))
+            .collect();
+        (!errors.is_empty()).then(|| Refusal::of(RefusalReason::Invalid, errors.join("; ")))
+    }
+}
+
 impl fmt::Display for Refusal {
     /// Its reason, then its detail on one line.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -267,28 +287,16 @@ impl Answer {
         let reach = Reach::of(&sql, &query, tree, location.is_some());
         let answer = Answer { steps: reach.steps.clone().unwrap_or_default(), ..answer };
         let relations = &reach.relations;
-        let known: Vec<_> = relations.iter().filter(|relation| catalog.get(relation).is_some()).collect();
         let lacked = workaround::keys_a_side_lacks(&query, &sql);
         let mut gaps: Vec<Gap> = Gap::unknown(relations, catalog).chain(lacked).collect();
         let schema = catalog.schema(relations);
-        let text = dialect.polyglot_text(&piece.text);
-        let checked = tracing::trace_span!("validate_with_schema")
-            .in_scope(|| validate_with_schema(&text, dialect.polyglot(), &schema, &SchemaValidationOptions::default()));
-        let checked = workaround::without_function_columns(checked.errors, &query, &sql);
+        let checked = Answer::checked(&piece.text, &schema, &query, &sql);
         gaps.extend(workaround::unread_functions(tree.unwrap_or((piece.text.as_str(), &query)), dialect));
         let (keys, natural) = (workaround::folded_keys(&query, &sql), workaround::folded_natural(&query, &sql));
         let through = workaround::folded_through_pivots(&query, &sql);
         let folded = [workaround::folded(&checked, &query, &sql), keys, natural, through].concat();
-        let unlisted = workaround::unlisted(&checked, &query);
-        // A column that a relation lacks, `E201`, is a gap, which its reference gives, but in a
-        // write that holds a derived table's column list.
-        let errors: Vec<String> = (checked.iter())
-            .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
-            .map(|error| error.message.clone())
-            .chain(unlisted)
-            .collect();
-        if !errors.is_empty() {
-            return answer.refused(Refusal { reason: RefusalReason::Invalid, detail: errors.join("; ") });
+        if let Some(refusal) = Refusal::invalid(&checked, &query) {
+            return answer.refused(refusal);
         }
         let outputs = match Write::outputs(&sql, &query, piece.columns.as_deref()) {
             Ok(Outputs::Named(outputs)) => outputs,
@@ -299,31 +307,12 @@ impl Answer {
             Err(refusal) => return answer.refused(refusal),
         };
         let answer = Answer { columns: Some(outputs.clone()), ..answer };
-        let untraced: Vec<Gap> = workaround::ambiguous_relations(&known)
-            .chain(workaround::taken_for_ctes(&query, &sql))
-            // A write whose pivot the engine misreads is not traced, its columns kept.
-            .chain(workaround::unread_pivots(&query))
-            .chain(workaround::misnamed_pivots(&query))
-            .chain(workaround::listed_tables(&query))
-            .chain(workaround::folded_pivot_columns(&query, &sql))
-            .collect();
-        if !untraced.is_empty() {
-            return answer.ended(gaps.into_iter().chain(untraced).collect());
-        }
-        let options =
-            AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
-        let analysis = match tracing::trace_span!("analyze_query").in_scope(|| analyze_query(&text, options)) {
-            Ok(analysis) => analysis,
-            Err(error) => {
-                gaps.push(Gap::of(GapReason::AnalysisFailed, None, error.to_string()));
+        let (analysis, order) = match Answer::analyzed(piece, &query, &sql, relations, &schema, &outputs) {
+            Ok(analyzed) => analyzed,
+            Err(untraced) => {
+                gaps.extend(untraced);
                 return answer.ended(gaps);
             }
-        };
-        let order = workaround::unswapped(Answer::order(&outputs, piece, &analysis), piece, &sql, &query, &analysis);
-        let order = workaround::unswapped_by_derived_tables(order, &query, dialect);
-        let Some(order) = workaround::order_without_cte_lists(order, &query, dialect) else {
-            gaps.push(Gap::of(GapReason::AnalysisFailed, None, "the analysis names other output columns"));
-            return answer.ended(gaps);
         };
         gaps.extend(workaround::wildcard_arguments(&query, &analysis, &piece.text));
         gaps.extend(workaround::dropped_through_pivots(&checked, &query, &sql, &analysis, &order, &outputs));
@@ -333,6 +322,51 @@ impl Answer {
         let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, own, &folded);
         gaps.extend(found);
         Answer { edges, ..answer }.with_location(location, piece, &query, &reach, uses).ended(gaps)
+    }
+
+    /// What the engine's check of `text`, a piece's, whose query is `query`, against `schema`, that of
+    /// its relations, says of it, but for the columns of a table function, which it does not know.
+    pub fn checked(text: &str, schema: &ValidationSchema, query: &Expression, sql: &Sql) -> Vec<ValidationError> {
+        let (text, options) = (sql.dialect.polyglot_text(text), SchemaValidationOptions::default());
+        let checked = tracing::trace_span!("validate_with_schema")
+            .in_scope(|| validate_with_schema(&text, sql.dialect.polyglot(), schema, &options));
+        workaround::without_function_columns(checked.errors, query, sql)
+    }
+
+    /// The engine's analysis of `piece`, whose query, `query`, reads `relations`, against `schema`,
+    /// that of the known ones, with the place of
+    /// the projection that gives each of `outputs`, its output columns; or the gaps that say why
+    /// there is none: those of a query that the engine misreads, which is not analyzed, its columns
+    /// kept, or that of an analysis that fails.
+    pub fn analyzed(
+        piece: &Piece,
+        query: &Expression,
+        sql: &Sql,
+        relations: &[RelationName],
+        schema: &ValidationSchema,
+        outputs: &[Name],
+    ) -> Result<(QueryAnalysis, Vec<usize>), Vec<Gap>> {
+        let known: Vec<_> = relations.iter().filter(|relation| sql.catalog.get(relation).is_some()).collect();
+        let misread: Vec<Gap> = workaround::ambiguous_relations(&known)
+            .chain(workaround::taken_for_ctes(query, sql))
+            .chain(workaround::unread_pivots(query))
+            .chain(workaround::misnamed_pivots(query))
+            .chain(workaround::listed_tables(query))
+            .chain(workaround::folded_pivot_columns(query, sql))
+            .collect();
+        if !misread.is_empty() {
+            return Err(misread);
+        }
+        let (text, dialect) = (sql.dialect.polyglot_text(&piece.text), sql.dialect);
+        let options =
+            AnalyzeQueryOptions { dialect: dialect.polyglot(), schema: Some(schema.clone()), complexity_guard: None };
+        let failed = |detail: String| vec![Gap::of(GapReason::AnalysisFailed, None, detail)];
+        let analysis = tracing::trace_span!("analyze_query").in_scope(|| analyze_query(&text, options));
+        let analysis = analysis.map_err(|error| failed(error.to_string()))?;
+        let order = workaround::unswapped(Answer::order(outputs, piece, &analysis), piece, sql, query, &analysis);
+        let order = workaround::unswapped_by_derived_tables(order, query, dialect);
+        let order = workaround::order_without_cte_lists(order, query, dialect);
+        Ok((analysis, order.ok_or_else(|| failed("the analysis names other output columns".to_string()))?))
     }
 
     /// This answer, to `piece`, whose query is `query`, with what `location`, its write's location

@@ -10,7 +10,7 @@ use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 use super::{Mode, known_by};
 use crate::answer::{Refusal, RefusalReason};
 use crate::dialect::Dialect;
-use crate::relation::{Name, RelationName};
+use crate::relation::{Name, RelationName, repeated};
 use crate::workaround;
 
 /// The columns of a piece as its statement names them: a replace write's column list,
@@ -19,6 +19,36 @@ use crate::workaround;
 pub enum Columns {
     Named(Result<Option<Vec<Name>>, Refusal>),
     Listed(Vec<Identifier>),
+}
+
+impl Columns {
+    /// The columns themselves: as a replace write names them; for a contribute write's list,
+    /// parsed from `sql`, the target's columns that it names, as `known`, the target's columns,
+    /// spells them, or as `sql` does when the target is unknown or lacks one; or, for no
+    /// identifier, every column of the target, unknown with it. Refused when one does not read as a
+    /// name, or is named twice.
+    pub fn of_target(
+        self,
+        known: Option<&[Name]>,
+        sql: &[char],
+        dialect: Dialect,
+    ) -> Result<Option<Vec<Name>>, Refusal> {
+        let identifiers = match self {
+            Columns::Named(columns) => return columns,
+            Columns::Listed(identifiers) => identifiers,
+        };
+        let unread = || Refusal::of(RefusalReason::Invalid, "a column of its list does not read as a name");
+        let named: Option<Vec<Name>> = identifiers.iter().map(|named| Name::of(named, sql, dialect)).collect();
+        let named = named.ok_or_else(unread)?;
+        if let Some(name) = repeated(&named) {
+            return Err(Refusal::of(RefusalReason::Invalid, format!("the statement names {name} twice")));
+        }
+        if named.is_empty() {
+            return Ok(known.map(<[Name]>::to_vec));
+        }
+        let spelled = |name| known.into_iter().flatten().find(|column| **column == name).cloned().unwrap_or(name);
+        Ok(Some(named.into_iter().map(spelled).collect()))
+    }
 }
 
 /// A write's statement read without the catalog: the table that it names as its target,
@@ -50,7 +80,7 @@ impl<'a> Reading<'a> {
         };
         let other = || given.map_or("a relation that reads".to_string(), ToString::to_string);
         let detail = || format!("the statement does not write {}", other());
-        found.ok_or_else(|| Refusal { reason: RefusalReason::OtherTarget, detail: detail() })
+        found.ok_or_else(|| Refusal::of(RefusalReason::OtherTarget, detail()))
     }
     /// The query that `actions`, those of an `ALTER VIEW`, give the view; none where none does.
     pub fn altered(actions: &[AlterViewAction]) -> Option<&Expression> {
@@ -192,7 +222,7 @@ impl<'a> Reading<'a> {
             [_, Expression::Tuple(values)] => (values.expressions.clone(), Columns::Listed(Vec::new())),
             _ => {
                 let detail = "a MERGE action of a form that the tool does not read".to_string();
-                (nulls.to_vec(), Columns::Named(Err(Refusal { reason: RefusalReason::NotAQuery, detail })))
+                (nulls.to_vec(), Columns::Named(Err(Refusal::of(RefusalReason::NotAQuery, detail))))
             }
         };
         Some(read)

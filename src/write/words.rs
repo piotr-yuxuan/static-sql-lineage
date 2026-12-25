@@ -39,6 +39,11 @@ impl Words {
         self.upper.get(at).map_or("", String::as_str)
     }
 
+    /// The word before the token at `at`, `""` for the first of the text that starts at `start`.
+    pub fn before(&self, start: usize, at: usize) -> &str {
+        if at == start { "" } else { self.word(at - 1) }
+    }
+
     /// The depth of the token at `at`.
     pub fn depth(&self, at: usize) -> i32 {
         self.depths[at]

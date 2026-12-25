@@ -28,7 +28,7 @@ mod words;
 pub use location::{Clause, Location, SETS};
 pub(crate) use naming::*;
 pub use reach::{Reach, Reaching};
-pub use reading::{Columns, Reading};
+pub use reading::Reading;
 pub use routes::{Routes, Used};
 pub use scoped::{ScopeKind, ScopePath, Scoped};
 pub use words::{Place, Words, nesting, word};
@@ -276,7 +276,7 @@ impl Write {
         let tree = tracing::trace_span!("parse_one").in_scope(|| parse_one(&read, dialect.polyglot()));
         match tree {
             Ok(tree) => Ok((tree, read)),
-            Err(error) => Err(Refusal { reason: RefusalReason::Unparsed, detail: error.to_string() }),
+            Err(error) => Err(Refusal::of(RefusalReason::Unparsed, error.to_string())),
         }
     }
 
@@ -293,10 +293,7 @@ impl Write {
         let found = reading.target(Some(&self.target), &sql, dialect, &self.defaults)?;
         let mut pieces = Vec::new();
         for (index, (tree, named)) in reading.pieces.into_iter().enumerate() {
-            let columns = match named {
-                Columns::Named(columns) => columns?,
-                Columns::Listed(identifiers) => columns(&identifiers, known, &sql, dialect)?,
-            };
+            let columns = named.of_target(known, &sql, dialect)?;
             if reading.mode == Mode::Contribute && columns.is_none() {
                 continue;
             }
@@ -330,7 +327,7 @@ impl Write {
             query => Reading::of_query(query),
         };
         let detail = "not a write that the tool reads".to_string();
-        read.ok_or(Refusal { reason: RefusalReason::NotAQuery, detail })
+        read.ok_or(Refusal::of(RefusalReason::NotAQuery, detail))
     }
 
     /// The mode of a statement that does not parse, whose words are `words`, by its words
@@ -367,21 +364,21 @@ impl Write {
     /// when it does not generate.
     pub fn text(tree: Option<&Expression>, sql: &str, dialect: Dialect) -> Result<String, Refusal> {
         let text = tree.map_or_else(|| Ok(sql.to_string()), |tree| generate(tree, dialect.polyglot()));
-        text.map_err(|error| Refusal { reason: RefusalReason::Unparsed, detail: error.to_string() })
+        text.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
     }
 
     /// The query that `sql` holds, the outermost one when it is parenthesized, as the
     /// engine reads it; refused when it is not one statement, or not a query.
     pub fn query(sql: &str, dialect: Dialect) -> Result<Expression, Refusal> {
         let parsed = (tracing::trace_span!("parse_one").in_scope(|| parse_one(sql, dialect.polyglot())))
-            .map_err(|error| Refusal { reason: RefusalReason::Unparsed, detail: error.to_string() })?;
+            .map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))?;
         match parsed {
             Expression::Subquery(subquery) if subquery.alias.is_none() => Ok(subquery.this),
             query @ (Expression::Select(_)
             | Expression::Union(_)
             | Expression::Intersect(_)
             | Expression::Except(_)) => Ok(query),
-            _ => Err(Refusal { reason: RefusalReason::NotAQuery, detail: "a statement, not a query".to_string() }),
+            _ => Err(Refusal::of(RefusalReason::NotAQuery, "a statement, not a query")),
         }
     }
 
@@ -410,18 +407,18 @@ impl Write {
             Some(columns) if columns.len() == names.len() => columns.iter().cloned().map(Some).collect(),
             Some(columns) => {
                 let detail = format!("{} output columns for {} columns", names.len(), columns.len());
-                return Err(Refusal { reason: RefusalReason::Invalid, detail });
+                return Err(Refusal::of(RefusalReason::Invalid, detail));
             }
             None => names,
         };
         if let Some(place) = names.iter().position(Option::is_none) {
             let detail = format!("output column {} has no name", place + 1);
-            return Err(Refusal { reason: RefusalReason::UnnamedColumn, detail });
+            return Err(Refusal::of(RefusalReason::UnnamedColumn, detail));
         }
         let names: Vec<Name> = names.into_iter().flatten().collect();
         if let Some(name) = repeated(&names) {
             let detail = format!("two output columns are named {name}");
-            return Err(Refusal { reason: RefusalReason::DuplicateColumn, detail });
+            return Err(Refusal::of(RefusalReason::DuplicateColumn, detail));
         }
         Ok(Outputs::Named(names))
     }
@@ -532,29 +529,4 @@ pub fn filters(set: &Scope, branch: usize) -> bool {
 /// their names, two set operations by their branches'.
 fn same(one: &Expression, other: &Expression) -> bool {
     one == other && one.dfs().zip(other.dfs()).all(|(one, other)| first_name(one) == first_name(other))
-}
-
-/// The target's columns that `identifiers`, parsed from `sql`, name, as `known`, the
-/// target's columns, spells them, or as `sql` does when the target is unknown or lacks
-/// one; or, for no identifier, every column of the target, unknown with it. Refused when
-/// one does not read as a name, or is named twice.
-fn columns<'a>(
-    identifiers: impl IntoIterator<Item = &'a Identifier>,
-    known: Option<&[Name]>,
-    sql: &[char],
-    dialect: Dialect,
-) -> Result<Option<Vec<Name>>, Refusal> {
-    let refused = |detail: String| Refusal { reason: RefusalReason::Invalid, detail };
-    let named = identifiers.into_iter().map(|identifier| Name::of(identifier, sql, dialect));
-    let unread = || refused("a column of its list does not read as a name".to_string());
-    let named = named.collect::<Option<Vec<Name>>>().ok_or_else(unread)?;
-    if let Some(name) = repeated(&named) {
-        return Err(refused(format!("the statement names {name} twice")));
-    }
-    if named.is_empty() {
-        return Ok(known.map(<[Name]>::to_vec));
-    }
-    let Some(known) = known else { return Ok(Some(named)) };
-    let found = named.into_iter().map(|name| known.iter().find(|column| **column == name).cloned().unwrap_or(name));
-    Ok(Some(found.collect()))
 }

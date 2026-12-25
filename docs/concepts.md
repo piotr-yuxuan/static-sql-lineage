@@ -156,12 +156,14 @@ have. A reject scenario names an answer that must not be given.
   - `Reading::altered`: the query that an `ALTER VIEW` gives its view.
   - `Reading::set`: the columns that the assignments of a `SET` set, and their values.
   - `Reading::action`: the values and the columns of a `MERGE`'s `WHEN` clause.
+  - `Columns::of_target`: the columns that a piece's statement names, spelled as the target's.
   - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, and its target as the statement names it.
   - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
   - `Write::mode_by_words`: the mode of a statement that does not parse, by its words outside parentheses; none where it is no write.
   - `Write::target_by_words`: the target of a replace statement that does not parse, where its name reads.
   - `Words::read`: the tokens of a text of SQL, each with its word in upper case and its depth of parentheses.
   - `Words::word`: the word of a token, none for a quoted name, a string or a place past the last.
+  - `Words::before`: the word before a token, none for the first of a text.
   - `Words::depth`: the depth of a token outside its own parentheses.
   - `Words::follow`: whether the words from a token on are the given ones.
   - `Words::outside`: the first token outside parentheses whose word is one of the given ones.
@@ -224,12 +226,15 @@ have. A reject scenario names an answer that must not be given.
   - `Location::of`: the location part of a write: its clauses, those of each of its texts that hold a query, the whole and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.
   - `Location::bounds`: the clauses of one such text, each with the places of its first and its last character.
   - `Location::opened`: the words and the first token of each clause that one such text opens, outside its parentheses and `CASE`; `FROM` after `DISTINCT` and `EXCEPT` after `*` open none.
+  - `Location::opens`: the first token of the clause whose last word is a token.
+  - `Location::join`: the first word of the join whose last is a token.
   - `Location::closer`: the first word of a clause, at its depth, that ends it and opens no clause, as `OFFSET` or `FETCH` before a number, `FETCH FIRST`, T-SQL's `OPTION (`, PostgreSQL's `FOR UPDATE` or a view's `WITH CHECK OPTION`.
   - `Location::outermost`: the first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query.
   - `Location::onwards`: the clauses of the text that holds a clause, from that clause on.
   - `Location::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Location::by_join` finds it.
   - `Location::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
-  - `Location::expressions`: where each output column's expression starts and ends, without its alias; none where an item of the select list starts with `*` or has one third or last, or where the list has no item.
+  - `Location::expressions`: where each output column's expression starts and ends; none where one of them is not read, or where the list has no item.
+  - `Location::expression`: where the expression of an item of the select list starts and ends, without its alias; none where the item starts with `*` or has one third or last.
   - `Location::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
   - `Reach::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
   - `Reach::opening`: the first clause of a scope of a write's query, among its location part's clauses.
@@ -300,6 +305,7 @@ have. A reject scenario names an answer that must not be given.
   - `End::of_reference`: the end that a reference of the engine reads.
   - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis.
+  - `Edge::ends`: an edge's ends, the one that a walk comes from first.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
   - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
@@ -396,6 +402,10 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::unread`: the answer to a write that is refused as it is read.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
+  - `Answer::checked`: what the engine's check of a piece against its relations' columns says of it.
+  - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
+  - `Refusal::of`: a refusal for a reason, with its detail.
+  - `Refusal::invalid`: the refusal of a query that the engine's check finds invalid.
   - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
   - `Answer::merged`: a contribute write's answer from its pieces', or the first refused one.
@@ -564,6 +574,9 @@ The derived term *migration order*:
   - `Graph::readers`: the writes that read what each write fills, itself among them where it reads its target.
   - `Graph::order`: the migration order by those dependencies, each cycle's writes together.
   - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
+  - `Graph::cycles`: the cycles of that order, each with its writes and their targets.
+  - `Graph::replaced_twice`: the relations with more than one replace write.
+  - `Search::cycles`: the components of nodes that are cycles, of writes or of columns.
   - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.
   - `Graph::drawing`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labeled with its id, each other line a note.
 
@@ -579,6 +592,8 @@ The derived term *lineage*:
   - `Walk::found`: the findings of one kind that a walk's JSON gives.
   - `Walk::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with the gaps and the refusal of every answer, then whether it lists a refusal and the caller asks to fail on one.
+  - `Start::write`: the write that an argument names before its last `/`.
+  - `Start::parts`: the two sides of the last dot of an argument, outside its quoted names.
   - `Lineage::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
 
 ## Context
@@ -596,6 +611,7 @@ The derived term *lineage*:
 The context term *request*:
 
 - operations:
+  - `Protocol::of`: the protocol of a request, one that this build reads, or why it is refused.
   - `Asked::read`: a write as the request gives it, read before it is answered, or its refusal, and whether it hides its target's columns.
   - `Asked::answers`: the answers to the writes of a request, in its order.
 
@@ -632,6 +648,11 @@ The context term *script*:
 The context term *command*:
 
 - operations:
+  - `Cli::given`: the command line that the program is given, or the end of the process where it is misused.
+  - `Cli::log`: the log asked for, by `-v` or by a variable.
+  - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
+  - `Command::files`: the files that a path names, a directory's sorted.
+  - `Command::entries`: the paths that a directory holds, a link to a directory being none.
   - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
   - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
@@ -674,7 +695,7 @@ why. Only the owner adds a line, through a plan.
 - `tests/protocol/main.rs`'s `outline`, the `Display` of `Edge` and `Gap`, and
   `Answer::fmt`: the tests take their expectations from the protocol, and cannot link
   the binary.
-- `tests/concepts.rs`'s `repository` and `Command::run`'s walk of a directory: a test's
+- `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.
 - `Gap`'s column and `Way::hides`'s reading of it: the gap keeps the spelling, by
   which protocol 1 orders and deduplicates gaps; the walk reads it back as a name.
@@ -685,7 +706,7 @@ why. Only the owner adds a line, through a plan.
 - The edges of `Walk::printed`'s JSON and the serialization of `Edge`: the walk names an
   edge's three fields beside its writes and depth, a line shorter than the edge
   serialized with two fields set.
-- The matches of `named`, `with` and `Reach::of` on a query's kinds: polyglot-sql's
+- The matches of `ctes_and_left`, `with` and `Reach::limited` on a query's kinds: polyglot-sql's
   `Union`, `Intersect` and `Except` are three types, and each match reads another field
   beside the `WITH`: the left branch, the limit, the `WITH` to set.
 - The patterns of a query in `Write::read` and `Write::query`: one pattern each, where a
