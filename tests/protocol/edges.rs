@@ -5,7 +5,7 @@
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{outline, request, request_in, respond, trace, trace_in, traces, traces_in};
+use super::{answer_in, outline, request, respond, trace, trace_in, traces, traces_in};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -142,7 +142,7 @@ cases! {
             "derived_table x 1:39", "derived_table y 1:55",
         ]);
         let applied = "create view t as select v.x from s cross apply (values (s.a), (s.b)) as v (x)";
-        let step = &respond(&request_in("tsql", &[("s", &["a", "b"])], &[("t", applied)]))[0]["steps"];
+        let step = &answer_in("tsql", &[("s", &["a", "b"])], applied)["steps"];
         assert_eq!(step, &json!([{"kind": "derived_table", "name": "v", "place": "1:49"}]));
     };
     twin_subqueries_of_two_columns_are_two_steps: assert_eq!(
@@ -200,7 +200,7 @@ fn twin_ctes_of_two_scopes_are_two_steps() {
     // Each derived table reads its own CTE `a`: `d`'s is the first step and `e`'s the third.
     let sql = "select d.id + e.id as id from (with a as (select id from s) select id from a) d, \
         (with a as (select id from s) select id from a) e";
-    let answer = &respond(&request(&[("s", &["id"])], &[("t", &format!("create view t as {sql}"))]))[0];
+    let answer = answer_in("snowflake", &[("s", &["id"])], &format!("create view t as {sql}"));
     let hop = |step| json!({"step": step, "column": "id", "kind": "copy"});
     assert_eq!(answer["edges"][0]["paths"], json!([[hop(0), hop(1)], [hop(2), hop(3)]]));
 }

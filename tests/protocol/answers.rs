@@ -7,8 +7,8 @@
 use serde_json::json;
 
 use super::{
-    answered, clauses_and_expressions, lacks, outline, outlines, refused, request, request_in, respond, trace,
-    trace_in, traces, traces_in,
+    answer_in, answered, clauses_and_expressions, lacks, outline, outlines, refused, request, request_in, respond,
+    trace, trace_in, traces, traces_in,
 };
 
 cases! {
@@ -325,10 +325,9 @@ fn tsql_a_view_read_by_another_spelling_is_known() {
 #[test]
 fn tsql_a_cte_named_in_another_case_is_read() {
     let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
-    let literal =
-        &respond(&request_in("tsql", catalog, &[("t", "with [Été] as (select 1 as x) select x from été")]))[0];
+    let literal = answer_in("tsql", catalog, "with [Été] as (select 1 as x) select x from été");
     assert_eq!(literal["columns"], json!(["x"]));
-    assert!(outline(literal).is_empty(), "{literal}");
+    assert!(outline(&literal).is_empty(), "{literal}");
     let starred = "with [Été] as (select a from s) select [été].* from [Été]";
     assert_eq!(trace_in("tsql", catalog, starred), ["s.a -> t.a copy"]);
     let filtered = "with [Été] as (select a from s where b > 0) select a from été";

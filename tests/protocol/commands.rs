@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 
 use super::scenarios::DECLARED;
 use super::{
-    all_of, assert_refused, assert_usage_error, command, fed, lacks, lines, printed_json, read, stdout, traced, walked,
+    all_of, assert_refused, assert_says, assert_usage_error, command, fed, lacks, lines, printed_json, read, stdout,
+    traced, walked,
 };
 
 /// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its
@@ -780,8 +781,7 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
         let (id, (step, column)) = (format!("{HOPS}:{line}:1"), start.split_once('.').expect("a step's column"));
         let output = command(&["trace", "--dialect", "snowflake", &format!("{id}/{start}"), HOPS]);
         let message = format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}");
-        assert_refused(&output, &message);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {message}\n"));
+        assert_says(&output, &message);
     }
 }
 
@@ -846,8 +846,7 @@ fn outline_of_a_refused_statement_prints_its_refusal() {
         let id = format!("{declared}/{place}");
         let finding = found.iter().find(|line| line.starts_with(&format!("refused: {id} "))).expect("graph lists it");
         let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
-        assert_refused(&output, finding);
-        assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {finding}\n"));
+        assert_says(&output, finding);
     }
     // An id where `graph` lists a finding that is no refusal, `declared_twice`: the message of an
     // id that no write has, as the protocol gives it.

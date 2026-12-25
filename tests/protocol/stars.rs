@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, request, request_in, respond, trace_in, traces, traces_in};
+use super::{answer_in, answered, outline, request, respond, trace_in, traces, traces_in};
 
 /// Two relations with the columns `k` and `a` in common, and `w2` with `w`'s columns in
 /// another order.
@@ -12,7 +12,7 @@ const COMMON: &[(&str, &[&str])] = &[("s", &["k", "a", "b"]), ("w", &["k", "a", 
 
 /// The output columns of the answer to `sql` against `COMMON` in `dialect`.
 fn columns_in(dialect: &str, sql: &str) -> Value {
-    respond(&request_in(dialect, COMMON, &[("t", sql)]))[0]["columns"].clone()
+    answer_in(dialect, COMMON, sql)["columns"].clone()
 }
 
 cases! {

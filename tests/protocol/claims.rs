@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 
 use super::commands::scratch;
 use super::{
-    all_of, assert_usage_error, command, lines, outline, printed_json, refused, request, request_in, respond, traced,
+    all_of, answer_in, assert_usage_error, command, lines, outline, printed_json, refused, request, request_in,
+    respond, trace, traced,
 };
 
 /// `items` in every order.
@@ -103,10 +104,7 @@ fn a_dialect_that_ignores_case_answers_any_case_alike() {
             words.collect::<Vec<_>>().join(" ")
         };
         for dialect in IGNORE_CASE {
-            let answer = |sql: &str| {
-                let answers = respond(&request_in(dialect, catalog, &[("t", sql)]));
-                answers[0].to_string().to_lowercase()
-            };
+            let answer = |sql: &str| answer_in(dialect, catalog, sql).to_string().to_lowercase();
             let plain = answer(sql);
             assert!(plain.contains("\"kind\":\"copy\"") && plain.contains("\"gaps\":[]"), "{dialect}: {sql}: {plain}");
             for from in [0, 1] {
@@ -286,8 +284,8 @@ fn a_refused_write_has_no_edge_and_no_gap() {
         ("select a, b as a from s", "duplicate_column"),
     ];
     for (sql, reason) in refused {
-        let answer = &respond(&request(&[("s", &["a", "b"]), ("t", &["a"])], &[("t", sql)]))[0];
-        assert_eq!(outline(answer), [format!("refused {reason}")], "{sql}");
+        let answer = answer_in("snowflake", &[("s", &["a", "b"]), ("t", &["a"])], sql);
+        assert_eq!(outline(&answer), [format!("refused {reason}")], "{sql}");
         assert_eq!(answer["write"], "t", "{sql}");
         for part in ["edges", "gaps", "steps", "clauses"] {
             assert_eq!(answer[part], json!([]), "{sql}: {part}");
@@ -309,7 +307,7 @@ fn each_relation_that_nobody_describes_has_its_gap() {
             let chosen = known.iter().enumerate().filter(move |(at, _)| (unknown >> at & 1 == 0) == told);
             chosen.map(|(_, relation)| *relation).collect::<Vec<_>>()
         };
-        let answer = &respond(&request(&described(true), &[("t", sql)]))[0];
+        let answer = answer_in("snowflake", &described(true), sql);
         let told = |gap: &Value| gap["reason"].as_str() == Some("unknown_relation");
         let gaps: Vec<&str> =
             all_of(&answer["gaps"]).filter(|gap| told(gap)).filter_map(|gap| gap["relation"].as_str()).collect();
@@ -327,7 +325,7 @@ fn the_first_kind_is_kept_whatever_the_order() {
             "merge into t using s on t.k = {on} when matched then update set x = {updated} \
              when not matched then insert (x) values ({inserted})"
         );
-        outline(&respond(&request(&[("s", &["a", "b"]), ("t", &["k", "x"])], &[("t", &sql)]))[0])
+        trace(&[("s", &["a", "b"]), ("t", &["k", "x"])], &sql)
     };
     let cases = [("s.a", "s.a + 1", "copy"), ("s.a", "s.b", "copy"), ("s.a + 1", "s.b", "derive")];
     for (one, other, kind) in cases {

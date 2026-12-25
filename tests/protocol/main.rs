@@ -104,25 +104,36 @@ fn request(catalog: &[(&str, &[&str])], writes: &[(&str, &str)]) -> Value {
     request_in("snowflake", catalog, writes)
 }
 
+/// The answer to `sql` against `catalog` in `dialect`, its target `t`.
+fn answer_in(dialect: &str, catalog: &[(&str, &[&str])], sql: &str) -> Value {
+    respond(&request_in(dialect, catalog, &[("t", sql)])).remove(0)
+}
+
+/// `value` as text, `-` for none.
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or("-").to_string()
+}
+
+/// `end`, a relation's column, as `<relation>.<column>`.
+fn end(end: &Value) -> String {
+    format!("{}.{}", text(&end["relation"]), text(&end["column"]))
+}
+
 /// An answer in short: each edge as `parent -> child kind`, each gap as
 /// `gap reason relation column`, `-` for none, and its refusal as `refused reason`.
 fn outline(answer: &Value) -> Vec<String> {
-    let text = |value: &Value| value.as_str().unwrap_or("-").to_string();
-    let end = |end: &Value| format!("{}.{}", text(&end["relation"]), text(&end["column"]));
-    let all = |field: &str| answer[field].as_array().cloned().unwrap_or_default();
-    let edges = all("edges")
-        .into_iter()
+    let edges = all_of(&answer["edges"])
         .map(|edge| format!("{} -> {} {}", end(&edge["parent"]), end(&edge["child"]), text(&edge["kind"])));
-    let gaps = (all("gaps").into_iter())
+    let gaps = all_of(&answer["gaps"])
         .map(|gap| format!("gap {} {} {}", text(&gap["reason"]), text(&gap["relation"]), text(&gap["column"])));
     let refusal = answer["refusal"]["reason"].as_str().map(|reason| format!("refused {reason}"));
     // Each clause's reads, by relation then column, each once, each the parent of an edge, and
     // each parent of a `rows` edge among them (the Answer entry's part clauses).
     let parent = |end: &Value| (text(&end["relation"]), text(&end["column"]));
     let reads: Vec<Vec<_>> =
-        all("clauses").iter().map(|clause| all_of(&clause["reads"]).map(parent).collect()).collect();
-    let parents: BTreeSet<_> = all("edges").iter().map(|edge| parent(&edge["parent"])).collect();
-    let rows = all("edges").into_iter().filter(|edge| edge["kind"] == "rows").map(|edge| parent(&edge["parent"]));
+        all_of(&answer["clauses"]).map(|clause| all_of(&clause["reads"]).map(parent).collect()).collect();
+    let parents: BTreeSet<_> = all_of(&answer["edges"]).map(|edge| parent(&edge["parent"])).collect();
+    let rows = all_of(&answer["edges"]).filter(|edge| edge["kind"] == "rows").map(|edge| parent(&edge["parent"]));
     assert!(reads.iter().all(|reads| reads.windows(2).all(|pair| pair[0] < pair[1])), "{answer}");
     assert!(reads.iter().flatten().all(|read| parents.contains(read)), "{answer}");
     assert!(rows.collect::<BTreeSet<_>>().iter().all(|row| reads.iter().flatten().any(|read| read == row)), "{answer}");
@@ -140,11 +151,9 @@ fn all_of(value: &Value) -> impl Iterator<Item = &Value> {
 /// `<place> <end>`, or `-` for none.
 #[track_caller]
 fn clauses_and_expressions(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, expected: &[&str]) {
-    let answer = &respond(&request_in(dialect, catalog, &[("t", sql)]))[0];
-    let text = |value: &Value| value.as_str().unwrap_or("-").to_string();
-    let read = |read: &Value| format!("{}.{}", text(&read["relation"]), text(&read["column"]));
+    let answer = answer_in(dialect, catalog, sql);
     let clauses = all_of(&answer["clauses"]).map(|clause| {
-        let reads = all_of(&clause["reads"]).map(read).collect::<Vec<_>>().join(", ");
+        let reads = all_of(&clause["reads"]).map(end).collect::<Vec<_>>().join(", ");
         format!("{} {} {} {reads}", text(&clause["keyword"]), text(&clause["place"]), text(&clause["end"]))
     });
     let pairs = all_of(&answer["expressions"]).map(|pair| format!("{} {}", text(&pair[0]), text(&pair[1])));
@@ -159,7 +168,7 @@ fn outlines(request: &Value) -> Vec<Vec<String>> {
 
 /// The outline of the answer to `sql` against `catalog` in `dialect`, its target `t`.
 fn trace_in(dialect: &str, catalog: &[(&str, &[&str])], sql: &str) -> Vec<String> {
-    outline(&respond(&request_in(dialect, catalog, &[("t", sql)]))[0])
+    outline(&answer_in(dialect, catalog, sql))
 }
 
 /// The outline of the answer to `sql` against `catalog` in Snowflake, its target `t`.
@@ -185,9 +194,9 @@ fn traces(catalog: &[(&str, &[&str])], sql: &str, expected: &[&str]) {
 /// the columns `columns` and the outline `expected`.
 #[track_caller]
 fn answered(catalog: &[(&str, &[&str])], sql: &str, columns: Value, expected: &[&str]) {
-    let answer = &respond(&request(catalog, &[("t", sql)]))[0];
+    let answer = answer_in("snowflake", catalog, sql);
     assert_eq!(answer["columns"], columns, "{sql}");
-    assert_eq!(outline(answer), expected, "{sql}");
+    assert_eq!(outline(&answer), expected, "{sql}");
 }
 
 /// Asserts that no line of the outline `found` is `unwanted`, as a reject scenario says.
@@ -233,6 +242,13 @@ fn assert_refused(output: &Output, naming: &str) {
     assert!(output.stdout.is_empty(), "stdout: {}", String::from_utf8_lossy(&output.stdout));
     assert_eq!(stderr.lines().count(), 1, "stderr: {stderr}");
     assert!(stderr.contains(naming), "stderr does not name {naming}: {stderr}");
+}
+
+/// A command's refusal, whose one line on standard error says `message` alone.
+#[track_caller]
+fn assert_says(output: &Output, message: &str) {
+    assert_refused(output, message);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: {message}\n"));
 }
 
 /// Whether the binary refuses `request` as a whole, naming `naming`.

@@ -6,8 +6,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    answers, clauses_and_expressions, lacks, lines, outline, outlines, refused, request, request_in, respond, trace,
-    trace_in, traced, traces, traces_in,
+    answer_in, answers, clauses_and_expressions, lacks, lines, outline, outlines, refused, request, request_in,
+    respond, trace, trace_in, traced, traces, traces_in,
 };
 
 const CTE: &str = "with orders as (select id from raw.orders) select id from orders";
@@ -140,7 +140,7 @@ const CTES: &str = "with a as (select id, flag from s), b as (select id from a w
 /// between two, each its hops `<step>.<column> <kind>` from the parent, the step by its
 /// name or else its index, `-` for null.
 pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<String>> {
-    let answer = &respond(&request(catalog, &[("t", &format!("create view t as {query}"))]))[0];
+    let answer = answer_in("snowflake", catalog, &format!("create view t as {query}"));
     let text = |value: &Value| value.as_str().map_or_else(|| value.to_string().replace("null", "-"), str::to_string);
     let all = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let steps = all(&answer["steps"]);
@@ -156,7 +156,7 @@ pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<Strin
     };
     let listed =
         steps.iter().map(|step| format!("{} {} {}", text(&step["kind"]), text(&step["name"]), text(&step["place"])));
-    vec![listed.collect(), outline(answer), all(&answer["edges"]).iter().map(paths).collect()]
+    vec![listed.collect(), outline(&answer), all(&answer["edges"]).iter().map(paths).collect()]
 }
 
 cases! {
@@ -164,8 +164,8 @@ cases! {
     relation_cte_is_an_end: lacks(&trace(&[("raw.orders", &["id"])], CTE), |line| line.starts_with("orders."));
     column_declared_bare: traces(&[("s", &["amount"])], "select AMOUNT as a from s", &["s.amount -> t.a copy"]);
     column_declared_quoted: {
-        let answer = &respond(&request(&[("s", &["\"Amount\""])], &[("t", "select amount as a from s")]))[0];
-        assert_eq!(outline(answer), ["gap unresolved_reference - a"]);
+        let answer = answer_in("snowflake", &[("s", &["\"Amount\""])], "select amount as a from s");
+        assert_eq!(outline(&answer), ["gap unresolved_reference - a"]);
         assert!(answer["gaps"][0]["detail"].as_str().is_some_and(|detail| detail.contains("amount")));
     };
     column_folded_by_hand: lacks(&trace(&[("s", &["\"Amount\""])], "select amount as a from s"),
@@ -197,7 +197,7 @@ cases! {
         traces(&[("s", &["a"])], "create view t as select a + 1 as b from s", &["s.a -> t.b derive"]);
     };
     write_condition_ends_placed: {
-        let answer = &respond(&request_in("snowflake", FILTERED.0, &[("t", FILTERED.1)]))[0];
+        let answer = answer_in("snowflake", FILTERED.0, FILTERED.1);
         let words = |clause: &Value| ["keyword", "place", "end"].map(|key| clause[key].as_str().unwrap_or("-")).join(" ");
         let listed: Vec<String> = answer["clauses"].as_array().into_iter().flatten().map(words).collect();
         assert!(["ON 1:49 1:63", "WHERE 1:65 1:78"].iter().all(|clause| listed.contains(&clause.to_string())), "{listed:?}");
@@ -208,7 +208,7 @@ cases! {
             &["ON 1:49 1:63 c.id, o.cid", "WHERE 1:65 1:78 o.id", "1:25 1:28"]);
     };
     answer_clauses_only_from_rows: {
-        let answer = &respond(&request_in("snowflake", FILTERED.0, &[("t", FILTERED.1)]))[0];
+        let answer = answer_in("snowflake", FILTERED.0, FILTERED.1);
         let reads = answer["clauses"].as_array().into_iter().flatten().filter_map(|clause| clause["reads"].as_array());
         assert!(reads.flatten().any(|read| *read == json!({"relation": "o", "column": "id"})), "{answer}");
     };
