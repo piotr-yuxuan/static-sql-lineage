@@ -9,7 +9,6 @@ use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use crate::answer::{Refusal, RefusalReason};
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::naming::{ctes_in_scope, named, query_of, relations_of};
@@ -61,6 +60,32 @@ const WRITES: [(&[TokenType], &[TokenType], Option<Mode>); 15] = [
 pub enum Mode {
     Replace,
     Contribute,
+}
+
+/// Why a statement is not read as a write, and nothing of it is known.
+#[derive(Debug)]
+pub struct Unread {
+    pub reason: UnreadReason,
+    pub detail: String,
+}
+
+impl Unread {
+    /// What is not read for `reason`.
+    pub fn of(reason: UnreadReason, detail: impl Into<String>) -> Unread {
+        Unread { reason, detail: detail.into() }
+    }
+}
+
+/// The reasons for which a statement is not read.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnreadReason {
+    Unparsed,
+    NotAQuery,
+    OtherTarget,
+    Invalid,
+    UnnamedColumn,
+    DuplicateColumn,
 }
 
 /// A write, from a request or a script: its id; its target, as the request or its statement
@@ -175,7 +200,7 @@ impl Write {
     /// of its pieces reads; its rank left to whoever gives it. Its target is the one that the
     /// statement names, which must be `given` where a request gives one, or, for a query, `given`.
     /// Refused when the statement is not a write that the tool reads, or names another target.
-    pub fn of(id: String, tree: &Expression, sql: &Sql, given: Option<&RelationName>) -> Result<Write, Refusal> {
+    pub fn of(id: String, tree: &Expression, sql: &Sql, given: Option<&RelationName>) -> Result<Write, Unread> {
         let read = Write::read(tree, sql, 0)?;
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
@@ -196,12 +221,12 @@ impl Write {
     /// The tree of `sql`, a request's statement, and its text as the engine reads it, without
     /// its comments, a view's first branch without its parentheses, and what bears on no
     /// lineage; refused when it does not parse.
-    pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String), Refusal> {
+    pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String), Unread> {
         let (words, mut chars) = workaround::given(sql, dialect);
         workaround::uncommented(&mut chars, &words.tokens);
         let read = String::from_iter(chars);
         let tree = tracing::trace_span!("parse_one").in_scope(|| dialect.parse(&read));
-        tree.map(|tree| (tree, read)).map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
+        tree.map(|tree| (tree, read)).map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
     }
 
     /// The pieces that the write's statement is read into, and its target as the statement
@@ -209,7 +234,7 @@ impl Write {
     /// target's columns, as `catalog` knows them, or, the target unknown, onto those that the
     /// statement names; a piece that would need the target's columns is left out. Refused as
     /// [`Write::of`] refuses it, or when it names a column that the target lacks.
-    pub fn pieces(&self, catalog: &dyn Known, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Refusal> {
+    pub fn pieces(&self, catalog: &dyn Known, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Unread> {
         let (statement, text) = Write::parsed(&self.sql, dialect)?;
         let sql = Sql::of(&text, dialect, &self.defaults, Some(catalog));
         let known = sql.columns(&self.target).map(|(_, columns)| columns);
@@ -231,7 +256,7 @@ impl Write {
     /// The target, the mode and the pieces of `statement`, parsed from `sql`, before their
     /// columns are mapped onto the target's, a target of `width` columns, as [`Reading`] reads
     /// each kind of statement. Refused when it is not a write that the tool reads.
-    pub fn read<'a>(statement: &'a Expression, sql: &Sql, width: usize) -> Result<Reading<'a>, Refusal> {
+    pub fn read<'a>(statement: &'a Expression, sql: &Sql, width: usize) -> Result<Reading<'a>, Unread> {
         let read = match statement {
             Expression::CreateView(view) => Some(Reading::of_view(&view.name, &view.columns, &view.query, sql)),
             Expression::AlterView(view) => {
@@ -245,7 +270,7 @@ impl Write {
             query => Reading::of_query(query),
         };
         let detail = "not a write that the tool reads".to_string();
-        read.ok_or(Refusal::of(RefusalReason::NotAQuery, detail))
+        read.ok_or(Unread::of(UnreadReason::NotAQuery, detail))
     }
 
     /// The mode of a statement that does not parse, whose words are `words`, by its words
@@ -280,16 +305,16 @@ impl Write {
     /// The text of a piece of the statement `sql`, whose tree [`Write::read`] gives: the
     /// statement's own text for none, else the tree generated under the dialect; refused
     /// when it does not generate.
-    pub fn text(tree: Option<&Expression>, sql: &Sql) -> Result<String, Refusal> {
+    pub fn text(tree: Option<&Expression>, sql: &Sql) -> Result<String, Unread> {
         let text = tree.map_or_else(|| Ok(sql.text.to_string()), |tree| sql.dialect.generated(tree));
-        text.map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))
+        text.map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
     }
 
     /// The query that `sql` holds, as [`Grammar::query`] reads it; refused when it is not one
     /// statement, or not a query.
-    pub fn query(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Refusal> {
-        let query = dialect.query(sql).map_err(|error| Refusal::of(RefusalReason::Unparsed, error.to_string()))?;
-        query.ok_or_else(|| Refusal::of(RefusalReason::NotAQuery, "a statement, not a query"))
+    pub fn query(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Unread> {
+        let query = dialect.query(sql).map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))?;
+        query.ok_or_else(|| Unread::of(UnreadReason::NotAQuery, "a statement, not a query"))
     }
 
     /// The relations that `query`, parsed from `sql`, whose scopes `all` lists, reads: its
@@ -308,7 +333,7 @@ impl Write {
     /// The names of the output columns of `query`, parsed from `sql`, as [`named`] gives
     /// them, or `columns` onto which they map by position; refused when they are not as
     /// many as `columns`, or when one is unnamed, or two are named alike.
-    pub fn outputs(sql: &Sql, query: &Expression, columns: Option<&[Name]>) -> Result<Outputs, Refusal> {
+    pub fn outputs(sql: &Sql, query: &Expression, columns: Option<&[Name]>) -> Result<Outputs, Unread> {
         let names = match named(query, &[], sql) {
             Ok(names) => names,
             Err(relation) => return Ok(Outputs::Unknown(relation)),
@@ -317,18 +342,18 @@ impl Write {
             Some(columns) if columns.len() == names.len() => columns.iter().cloned().map(Some).collect(),
             Some(columns) => {
                 let detail = format!("{} output columns for {} columns", names.len(), columns.len());
-                return Err(Refusal::of(RefusalReason::Invalid, detail));
+                return Err(Unread::of(UnreadReason::Invalid, detail));
             }
             None => names,
         };
         if let Some(index) = names.iter().position(Option::is_none) {
             let detail = format!("output column {} has no name", index + 1);
-            return Err(Refusal::of(RefusalReason::UnnamedColumn, detail));
+            return Err(Unread::of(UnreadReason::UnnamedColumn, detail));
         }
         let names: Vec<Name> = names.into_iter().flatten().collect();
         if let Some(name) = repeated(&names) {
             let detail = format!("two output columns are named {name}");
-            return Err(Refusal::of(RefusalReason::DuplicateColumn, detail));
+            return Err(Unread::of(UnreadReason::DuplicateColumn, detail));
         }
         Ok(Outputs::Named(names))
     }

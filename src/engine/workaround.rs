@@ -16,7 +16,7 @@ use polyglot_sql::{
     TokenType, ValidationError, lineage_at_with_schema,
 };
 
-use crate::answer::{Gap, GapReason, Refusal, RefusalReason};
+use crate::answer::{Gap, GapReason};
 use crate::edge::Kind;
 use crate::engine::grammar::Grammar;
 use crate::engine::naming::{
@@ -743,7 +743,7 @@ pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, toke
 /// `sql` that follow its name, since the parser keeps neither their spans nor their
 /// quotes: the token that opens each item of the list; none for no list (row
 /// `view_column_list`).
-pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Result<Option<Vec<Name>>, Refusal> {
+pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Result<Option<Vec<Name>>, String> {
     if columns.is_empty() {
         return Ok(None);
     }
@@ -757,7 +757,7 @@ pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Resul
         let Token { text, span, token_type, .. } = &words.tokens[at];
         let (name, quoted, span) = (text.clone(), *token_type == TokenType::QuotedIdentifier, Some(*span));
         let identifier = Identifier { name, quoted, trailing_comments: Vec::new(), span };
-        sql.name(&identifier).ok_or_else(|| Refusal::of(RefusalReason::Invalid, text.clone()))
+        sql.name(&identifier).ok_or_else(|| text.clone())
     });
     names.collect::<Result<_, _>>().map(Some)
 }

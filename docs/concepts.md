@@ -141,9 +141,10 @@ have. A reject scenario names an answer that must not be given.
   no relation: `INSERT ... VALUES`, `TRUNCATE`, or `CREATE TABLE` with a column list.
 - avoid: query, which a write contains; statement, since most statements are not
   writes; model, view, producer, definition, transformation, job.
-- home: `Write`, `Mode`, `Outputs`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `ClauseUse`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
+- home: `Write`, `Mode`, `Unread`, `UnreadReason`, `Outputs`, `Holder`, `Key`, `Reach`, `Reaching`, `Routes`, `Read`, `ClauseUse`, `Piece`, `Columns`, `Reading`, `Words`, `Place`, `Location`, `Clause`, `Step`, `ScopeKind`, `ScopePath`, `Scoped`, `Sql`.
 - operations:
   - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
+  - `Unread::of`: why a statement is not read, by its reason and its detail.
   - `Write::parsed`: the tree of a request's statement and its text as the engine reads it.
   - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
   - `Reading::of_view`: a view's statement read into its one piece, its query.
@@ -404,7 +405,7 @@ have. A reject scenario names an answer that must not be given.
   refusal. Unknown is not none.
 - avoid: result, report, output; response, which carries all the answers to one
   request.
-- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `RefusalReason`, `ClauseReads`.
+- home: `Answer`, `Gap`, `GapReason`, `Refusal`, `ClauseReads`.
 - operations:
   - `Answer::of`: the answer to one write against the catalog.
   - `Answer::unread`: the answer to a write that is refused as it is read.
@@ -412,7 +413,6 @@ have. A reject scenario names an answer that must not be given.
   - `Answer::logged`: the answer to a write as it is made, its numbers and its time told in the log.
   - `Answer::of_piece`: the answer to one piece of a write, merged into the write's.
   - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
-  - `Refusal::of`: a refusal for a reason, with its detail.
   - `Refusal::invalid`: the refusal of a query that the engine's check finds invalid.
   - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
   - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.

@@ -186,7 +186,7 @@ impl<'w> Lineage<'w> {
         let named = answer.steps.iter().any(|known| known.name.as_ref() == Some(step));
         let unknown = answer.edges.iter().filter(|edge| edge.paths.is_none()).count();
         let why = match (&answer.refusal, named) {
-            (Some(refusal), _) => format!("the write is refused, {}", spelled(&refusal.reason)),
+            (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
             (None, false) => "the write has no such step".to_string(),
             (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
             (None, true) => "the step lacks the column, or the column reaches no column of the target".to_string(),
@@ -389,8 +389,7 @@ impl Printed for Walk<'_> {
             .iter()
             .map(|(edge, writes, depth)| format!("{}{edge} {}", "  ".repeat(depth - 1), listing(*writes)));
         let gaps = self.gaps.iter().map(|(write, gap)| format!("gap: {write} {gap}"));
-        let refusals =
-            self.refusals.iter().map(|(write, refusal)| format!("refused: {write} {}", spelled(&refusal.reason)));
+        let refusals = self.refusals.iter().map(|(write, refusal)| format!("refused: {write} {}", refusal.reason));
         let findings = self.findings.iter().map(ToString::to_string);
         let cycles = self.cycles.iter().map(|cycle| format!("cycle: {}", listing(cycle)));
         edges.chain(gaps).chain(refusals).chain(findings).chain(cycles).chain(self.skipped.lines()).collect()

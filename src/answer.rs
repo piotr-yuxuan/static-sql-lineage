@@ -19,7 +19,7 @@ use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{listing, one_line, spelled};
-use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Step, Write};
+use crate::write::{Clause, Location, Mode, Outputs, Piece, Place, Reach, Step, Unread, Write};
 
 /// The answer to one write.
 #[derive(Default, Serialize)]
@@ -140,16 +140,19 @@ pub enum GapReason {
 /// Why nothing of a write is traced.
 #[derive(Debug, Serialize)]
 pub struct Refusal {
-    pub reason: RefusalReason,
+    /// The reason, one word, as protocol 1 spells it.
+    pub reason: String,
     pub detail: String,
 }
 
-impl Refusal {
-    /// A refusal for `reason`.
-    pub fn of(reason: RefusalReason, detail: impl Into<String>) -> Refusal {
-        Refusal { reason, detail: detail.into() }
+impl From<Unread> for Refusal {
+    /// The refusal of a write whose statement is not read, for the same reason.
+    fn from(unread: Unread) -> Refusal {
+        Refusal { reason: spelled(&unread.reason), detail: unread.detail }
     }
+}
 
+impl Refusal {
     /// The refusal of `query`, a write's, as the engine's check of it, `checked`, finds it invalid;
     /// none where it does not. A relation that nobody describes, `E200`, and a column that a
     /// relation lacks, `E201`, are gaps, which their references give, but in a write that holds a
@@ -160,27 +163,15 @@ impl Refusal {
             .map(|error| error.message.clone())
             .chain(workaround::unlisted(checked, query))
             .collect();
-        (!errors.is_empty()).then(|| Refusal::of(RefusalReason::Invalid, errors.join("; ")))
+        (!errors.is_empty()).then(|| Refusal { reason: "invalid".to_string(), detail: errors.join("; ") })
     }
 }
 
 impl fmt::Display for Refusal {
     /// Its reason, then its detail on one line.
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {}", spelled(&self.reason), one_line(&self.detail))
+        write!(formatter, "{} {}", self.reason, one_line(&self.detail))
     }
-}
-
-/// The reasons of a refusal.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RefusalReason {
-    Unparsed,
-    NotAQuery,
-    OtherTarget,
-    Invalid,
-    UnnamedColumn,
-    DuplicateColumn,
 }
 
 impl Answer {
@@ -190,7 +181,7 @@ impl Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let (found, pieces) = match write.pieces(catalog, dialect) {
             Ok(read) => read,
-            Err(refusal) => return answer.refused(refusal),
+            Err(unread) => return answer.refused(unread.into()),
         };
         tracing::debug!(pieces = pieces.len(), "read");
         let (target, location) = (&write.target, full.then(|| Location::of(&write.sql, dialect)));
@@ -293,7 +284,7 @@ impl Answer {
         let answer = Answer { write: write.id.clone(), ..Answer::default() };
         let query = match Write::query(&piece.text, dialect) {
             Ok(query) => query,
-            Err(refusal) => return answer.refused(refusal),
+            Err(unread) => return answer.refused(unread.into()),
         };
         let tree = piece.tree.as_ref().map(|tree| (write.sql.as_str(), tree));
         let sql = Sql::of(&piece.text, dialect, &write.defaults, Some(catalog));
@@ -318,7 +309,7 @@ impl Answer {
                 gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
                 return answer.ended(gaps);
             }
-            Err(refusal) => return answer.refused(refusal),
+            Err(unread) => return answer.refused(unread.into()),
         };
         let answer = Answer { columns: Some(outputs.clone()), ..answer };
         let (analysis, order) = match Answer::analyzed(piece, &query, &sql, relations, &schema, &outputs) {

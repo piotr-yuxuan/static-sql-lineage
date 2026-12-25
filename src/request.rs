@@ -7,7 +7,7 @@ use std::io::Read;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::answer::{Answer, Refusal, RefusalReason};
+use crate::answer::Answer;
 use crate::catalog::{Catalog, Declared};
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::grammar::Grammar;
@@ -16,7 +16,7 @@ use crate::engine::words::Words;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
-use crate::write::{Mode, Write};
+use crate::write::{Mode, Unread, UnreadReason, Write};
 
 /// The number of the request's and the response's format.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,14 +53,14 @@ impl Asked {
         target: &RelationName,
         dialect: &dyn Grammar,
         defaults: &[Name],
-    ) -> Result<Write, (Refusal, bool)> {
+    ) -> Result<Write, (Unread, bool)> {
         let read = Write::parsed(&self.sql, dialect).and_then(|(tree, text)| {
             Write::of(self.id.clone(), &tree, &Sql::of(&text, dialect, defaults, None), Some(target))
         });
-        read.map(|write| Write { sql: self.sql.clone(), ..write }).map_err(|refusal| {
+        read.map(|write| Write { sql: self.sql.clone(), ..write }).map_err(|unread| {
             let mode = Write::mode_by_words(&Words::read(&self.sql, dialect));
-            let hides = matches!(refusal.reason, RefusalReason::Unparsed) && mode != Some(Mode::Contribute);
-            (refusal, hides)
+            let hides = unread.reason == UnreadReason::Unparsed && mode != Some(Mode::Contribute);
+            (unread, hides)
         })
     }
 
@@ -84,7 +84,7 @@ impl Asked {
         let mut answered = catalog.answers(&read.iter().flatten().collect::<Vec<_>>(), dialect, true).into_iter();
         let answers = read.into_iter().zip(asked).map(|(read, (asked, _))| match read {
             Ok(_) => answered.next().expect("an answer to each write that is read"),
-            Err((refusal, _)) => Answer::unread(asked.id.clone(), refusal),
+            Err((unread, _)) => Answer::unread(asked.id.clone(), unread.into()),
         });
         answers.collect()
     }

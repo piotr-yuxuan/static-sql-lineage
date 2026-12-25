@@ -7,19 +7,18 @@ use polyglot_sql::expressions::{
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
-use crate::answer::{Refusal, RefusalReason};
 use crate::engine::naming::known_by;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::repeated;
-use crate::write::Mode;
+use crate::write::{Mode, Unread, UnreadReason};
 
 /// The columns of a piece as its statement names them: a replace write's column list,
 /// none where its query names them, or why the list is refused; or the identifiers of a
 /// contribute write's list, which name columns of the target, every column for none.
 pub enum Columns {
-    Named(Result<Option<Vec<Name>>, Refusal>),
+    Named(Result<Option<Vec<Name>>, Unread>),
     Listed(Vec<Identifier>),
 }
 
@@ -29,16 +28,16 @@ impl Columns {
     /// spells them, or as `sql` does when the target is unknown or lacks one; or, for no
     /// identifier, every column of the target, unknown with it. Refused when one does not read as a
     /// name, or is named twice.
-    pub fn of_target(self, known: Option<&[Name]>, sql: &Sql) -> Result<Option<Vec<Name>>, Refusal> {
+    pub fn of_target(self, known: Option<&[Name]>, sql: &Sql) -> Result<Option<Vec<Name>>, Unread> {
         let identifiers = match self {
             Columns::Named(columns) => return columns,
             Columns::Listed(identifiers) => identifiers,
         };
-        let unread = || Refusal::of(RefusalReason::Invalid, "a column of its list does not read as a name");
+        let unread = || Unread::of(UnreadReason::Invalid, "a column of its list does not read as a name");
         let named: Option<Vec<Name>> = identifiers.iter().map(|named| sql.name(named)).collect();
         let named = named.ok_or_else(unread)?;
         if let Some(name) = repeated(&named) {
-            return Err(Refusal::of(RefusalReason::Invalid, format!("the statement names {name} twice")));
+            return Err(Unread::of(UnreadReason::Invalid, format!("the statement names {name} twice")));
         }
         if named.is_empty() {
             return Ok(known.map(<[Name]>::to_vec));
@@ -62,14 +61,14 @@ impl<'a> Reading<'a> {
     /// The target as the statement, parsed from `sql`, names it, or, for a query, `given`, a
     /// request's; refused when there is neither, or when the statement names another relation than
     /// `given`.
-    pub fn target(&self, given: Option<&RelationName>, sql: &Sql) -> Result<RelationName, Refusal> {
+    pub fn target(&self, given: Option<&RelationName>, sql: &Sql) -> Result<RelationName, Unread> {
         let found = match self.table {
             None => given.cloned(),
             Some(table) => sql.relation(table).filter(|found| given.is_none_or(|given| given == found)),
         };
         let other = || given.map_or("a relation that reads".to_string(), ToString::to_string);
         let detail = || format!("the statement does not write {}", other());
-        found.ok_or_else(|| Refusal::of(RefusalReason::OtherTarget, detail()))
+        found.ok_or_else(|| Unread::of(UnreadReason::OtherTarget, detail()))
     }
     /// The query that `actions`, those of an `ALTER VIEW`, give the view; none where none does.
     pub fn altered(actions: &[AlterViewAction]) -> Option<&Expression> {
@@ -82,8 +81,14 @@ impl<'a> Reading<'a> {
     /// The reading of a `CREATE VIEW` or an `ALTER VIEW` of the table `name`, parsed from `sql`:
     /// one piece, its `query`, onto its list, `columns`, if any.
     pub fn of_view(name: &'a TableRef, columns: &[ViewColumn], query: &Expression, sql: &Sql) -> Reading<'a> {
-        let columns = Columns::Named(workaround::view_columns(columns, name, sql));
-        Reading { table: Some(name), mode: Mode::Replace, own: false, pieces: vec![(Some(query.clone()), columns)] }
+        let columns =
+            workaround::view_columns(columns, name, sql).map_err(|text| Unread::of(UnreadReason::Invalid, text));
+        Reading {
+            table: Some(name),
+            mode: Mode::Replace,
+            own: false,
+            pieces: vec![(Some(query.clone()), Columns::Named(columns))],
+        }
     }
 
     /// The reading of `create`, a `CREATE TABLE ... AS` parsed from `sql`: one piece, its query,
@@ -203,7 +208,7 @@ impl<'a> Reading<'a> {
             [_, Expression::Tuple(values)] => (values.expressions.clone(), Columns::Listed(Vec::new())),
             _ => {
                 let detail = "a MERGE action of a form that the tool does not read".to_string();
-                (nulls.to_vec(), Columns::Named(Err(Refusal::of(RefusalReason::NotAQuery, detail))))
+                (nulls.to_vec(), Columns::Named(Err(Unread::of(UnreadReason::NotAQuery, detail))))
             }
         };
         Some(read)
