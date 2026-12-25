@@ -227,8 +227,9 @@ have. A reject scenario names an answer that must not be given.
   - `Read::column_of`: the position of a column read, where it is one of a scope.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Place::at`: the line and the column of an offset in a text of SQL.
-  - `Step::alias`: the name of a derived table, a step, told from an equal twin's by their order.
-  - `Step::alias_identifier`: the identifier of a derived table's alias, a step's, with its offset in the SQL.
+  - `alias_of`: the identifier of a derived table's alias, a step's, told from an equal twin's by their order.
+  - `first_name`: the offset of the first name that a query writes in its own scope.
+  - `same`: whether two queries of the engine's scopes are one, by their names' places too.
   - `Step::of_scopes`: the steps of a query, from its scopes, each with its place and its columns.
   - `Clause::holds`: whether a clause's text holds an offset after its first character.
   - `Location::of`: the location part of a write: its clauses, those of each of its texts that hold a query, the whole and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.

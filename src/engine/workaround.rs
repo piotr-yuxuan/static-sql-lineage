@@ -22,9 +22,9 @@ use crate::dialect::Dialect;
 use crate::edge::{End, Kind};
 use crate::relation::{Name, RelationName, of_one_part};
 use crate::write::{
-    Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Sql, Step, Words, added_columns, ctes_in_scope, expressed,
-    filters, first_at, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of, source_columns,
-    sources,
+    Holder, Key, Piece, SETS, ScopeKind, ScopePath, Scoped, Sql, Words, added_columns, alias_of, ctes_in_scope,
+    expressed, filters, first_at, known_by, merges_keys, name, named, natural, nesting, query_of, relations_of,
+    source_columns, sources,
 };
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -634,7 +634,7 @@ pub fn unplaced_values(scopes: &[Scoped], path: &ScopePath, tokens: &[Token]) ->
     let (parent, ScopeKind::DerivedTable, at) = path.steps().next_back()? else { return None };
     let parent = scopes.iter().find(|other| other.path == parent)?.scope;
     let Expression::Values(_) = &parent.derived_table_scopes.get(at)?.expression else { return None };
-    let alias = Step::alias_identifier(parent, at)?.span?.start;
+    let alias = alias_of(parent, at)?.span?.start;
     let before = &tokens[..first_at(tokens, alias)];
     before.iter().rfind(|token| token.token_type == TokenType::Values).map(|token| token.span.start)
 }

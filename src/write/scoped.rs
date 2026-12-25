@@ -3,11 +3,12 @@
 
 use std::fmt;
 
-use polyglot_sql::expressions::Expression;
-use polyglot_sql::scope::Scope;
+use polyglot_sql::expressions::{Expression, Identifier};
+use polyglot_sql::scope::{Scope, walk_in_scope};
+use polyglot_sql::traversal::ExpressionWalk;
 use serde::Serialize;
 
-use super::{Step, first_name, query_of};
+use super::query_of;
 use crate::dialect::Dialect;
 use crate::relation::Name;
 
@@ -146,7 +147,9 @@ impl<'a> Scoped<'a> {
                 pending.extend(kind.held(scoped.scope).iter().enumerate().map(|(at, scope)| {
                     let owner = match (kind, &scope.expression) {
                         (ScopeKind::Cte, Expression::Cte(cte)) => Name::of(&cte.alias, sql, dialect),
-                        (ScopeKind::DerivedTable, _) => Step::alias(scoped.scope, at, sql, dialect),
+                        (ScopeKind::DerivedTable, _) => {
+                            alias_of(scoped.scope, at).and_then(|alias| Name::of(alias, sql, dialect))
+                        }
                         (ScopeKind::Branch, _) => scoped.owner.clone(),
                         _ => None,
                     };
@@ -157,4 +160,41 @@ impl<'a> Scoped<'a> {
         }
         found
     }
+}
+
+/// The identifier of the alias of the derived table at `at` among those of `scope`, with its offset
+/// in the SQL: that of the source that holds its query. Its scope keeps that query and the places
+/// of its names, which tell apart two equal queries; two that write none are told apart by their
+/// order, their aliases' as their scopes'.
+pub fn alias_of(scope: &Scope, at: usize) -> Option<&Identifier> {
+    let query = &scope.derived_table_scopes[at].expression;
+    let twins = scope.derived_table_scopes[..at].iter().filter(|other| same(&other.expression, query));
+    let named = scope.sources.values().filter_map(|source| match &source.expression {
+        Expression::Subquery(subquery) if same(&subquery.this, query) => subquery.alias.as_ref(),
+        _ => None,
+    });
+    let mut named: Vec<_> = named.collect();
+    named.sort_by_key(|alias| alias.span.map(|span| span.start));
+    named.get(twins.count()).copied()
+}
+
+/// The offset of the first name, a column, a relation or an alias, a CTE's own included,
+/// that `query` writes in its own scope; none where it writes none.
+pub fn first_name(query: &Expression) -> Option<usize> {
+    let names = walk_in_scope(query, false).filter_map(|node| match node {
+        Expression::Cte(cte) => cte.alias.span,
+        Expression::Column(column) => column.span.or(column.name.span),
+        Expression::Table(table) => table.name.span,
+        Expression::Alias(alias) => alias.alias.span,
+        _ => None,
+    });
+    names.map(|span| span.start).min()
+}
+
+/// Whether the queries `one` and `other`, of the engine's scopes, are one: equal, an
+/// equality that leaves out where names are written, and with the first name of each of
+/// their nodes at one place, which tells apart two queries written alike: two CTEs by
+/// their names, two set operations by their branches'.
+pub fn same(one: &Expression, other: &Expression) -> bool {
+    one == other && one.dfs().zip(other.dfs()).all(|(one, other)| first_name(one) == first_name(other))
 }
