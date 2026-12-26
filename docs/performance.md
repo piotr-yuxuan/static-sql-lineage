@@ -49,7 +49,7 @@ as its catalog. The last write is `last`, with a column `a`.
 | `graph` | `graph --json` over the scripts |
 | `lineage` | `lineage` over the scripts |
 | `trace`, `uses` | of `last.a` |
-| `outline` | of `last`, `writes.sql:<line>:1`, at its line |
+| `whole` | `trace` of `last`, by its write's id, `writes.sql:<line>:1` |
 
 ## Figures
 
@@ -94,7 +94,7 @@ is the ratio of the two times.
   `target/bench/corpora/sql-server-samples`: 368 `.sql` files, 1.2 MB, never the CSV
   data beside them. A fetch that fails, or whose `HEAD` is not that commit, ends the run.
   Read in `tsql`, each of its scripts given by its path under `samples`: `graph`; `trace` and `uses` of
-  `Website.Customers.CustomerID`; `outline` of
+  `Website.Customers.CustomerID`; `whole` of
   `samples/databases/wide-world-importers/wwi-ssdt/wwi-ssdt/Website/Views/Customers.sql:1:1`.
 - TPC-DS, offline, from the `tpcds` extension built into duckdb: with
   `autoinstall_known_extensions` and `autoload_known_extensions` off, once
@@ -103,7 +103,7 @@ is the ratio of the two times.
   `tpcds_queries()`, each wrapped as `create view qNN as ...`, under
   `target/bench/corpora/tpcds`. Read in `duckdb` through `protocol1`, the tables as the
   catalog; and as scripts, `tables.sql` then `queries.sql`: `graph`; `trace` and `uses`
-  of `q01.c_customer_id`; `outline` of `q01`, `queries.sql:1:1`.
+  of `q01.c_customer_id`; `whole` of `q01`, `queries.sql:1:1`.
 
 Neither is committed or redistributed (R5).
 
@@ -124,5 +124,5 @@ pre-merge summary gives, for each shape, the change of the medians of `protocol1
 ## The limit
 
 R22 of `docs/decisions.md` sets it. It reads the `protocol1` and `trace` rows of every
-shape at 6,000 writes, their growth from 1,000 writes, and the `outline` and `graph`
+shape at 6,000 writes, their growth from 1,000 writes, and the `whole` and `graph`
 rows of `fan`.
