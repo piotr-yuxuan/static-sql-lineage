@@ -41,9 +41,11 @@ read for what they say of the relations.
   onto the target's by an `INSERT` column list, by position, by `SET`, or by the clauses of a `MERGE`.
 - order (writes): the writes are told one after another. Each write comes after the writes of what it reads. A
   contribute write comes after those that define its target. Where a write reads its own target, that does not count.
-  Only what this leaves open is told in the order of the files, which changes nothing else. Writes that read each other
-  are a cycle, told as one, with the relations that they write. A relation that more than one write replaces is told too,
-  with those writes, since a database holds one definition at a time.
+  Only what this leaves open is told in the order of the files. Writes that read each other are a cycle, told as one,
+  with the relations that they write. Among them these rules give way: they are told in the order of the files, and
+  none of them knows the columns that a later one gives. The order of the files changes nothing else, but which
+  spelling of a name is shown. A relation that more than one write replaces is told too, with those writes, since a
+  database holds one definition at a time, and the files do not say which.
 
 ## Words to use
 
