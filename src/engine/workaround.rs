@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use polyglot_sql::expressions::{
-    Alias, Expression, Function, Identifier, Join, Literal, Select, Subquery, TableRef, ViewColumn,
+    Alias, Expression, Function, Identifier, Join, Literal, NamedWindow, Over, Select, Subquery, TableRef, ViewColumn,
 };
 use polyglot_sql::schema::MappingSchema;
 use polyglot_sql::scope::SourceKind;
@@ -22,7 +22,7 @@ use crate::answer::{Gap, GapReason, Holder, Key, Kind, filters};
 use crate::engine::grammar::{Grammar, branches, held};
 use crate::engine::naming::{
     added_columns, ctes_in_scope, known_by, merges_keys, name, named, natural, projected_as, query_of, relations_of,
-    source_columns, sources, tables_of_one_part,
+    source_columns, sources, tables_of_one_part, windows_named,
 };
 use crate::engine::scoped::{ScopeKind, ScopePath, Scoped, alias_of, in_scope};
 use crate::engine::sql::Sql;
@@ -110,9 +110,9 @@ fn branch(words: &Words, open: usize, close: usize) -> bool {
 }
 
 /// The tree under `dialect` of `text`, what [`given`] gives for a statement, whose words are `words`,
-/// as [`paired`] and [`subqueried`] have it read; and, for a query that polyglot-sql would read
-/// otherwise from `text`, the text from which it reads that tree: `text` with the pairs of the
-/// first, or, for the second, what it writes for the tree.
+/// as [`paired`], [`subqueried`] and [`windowed`] have it read; and, for a query that polyglot-sql
+/// would read otherwise from `text`, the text from which it reads that tree: `text` with the pairs
+/// of the first, or, for the others, what it writes for the tree.
 pub fn parsed(
     text: &str,
     words: &Words,
@@ -120,8 +120,9 @@ pub fn parsed(
 ) -> Result<(Expression, Option<String>), polyglot_sql::Error> {
     let (tokens, paired) = paired(text, words, dialect).unzip();
     let read = tokens.map_or_else(|| dialect.parse(text), |tokens| dialect.parse_tokens(tokens, text));
-    let (tree, rewritten) = subqueried(read?);
-    let query = if rewritten { held(tree.clone()) } else { None };
+    let (tree, subqueried) = subqueried(read?);
+    let (tree, windowed) = windowed(tree);
+    let query = if subqueried || windowed { held(tree.clone()) } else { None };
     let generated = query.map(|query| dialect.generated(&query));
     Ok((tree, generated.transpose()?.or(paired)))
 }
@@ -227,6 +228,61 @@ fn twice(query: &mut Expression) -> Option<Subquery> {
             Some(pair)
         }
         _ => None,
+    }
+}
+
+/// `tree`, a statement's, with each window that a function names in the `WINDOW` clause of its
+/// `SELECT` written out in its `OVER`, as [`written_out`] gives it; and whether it holds one that
+/// needs it, as [`misses_a_window`] says.
+fn windowed(tree: Expression) -> (Expression, bool) {
+    if !tree.dfs().any(misses_a_window) {
+        return (tree, false);
+    }
+    let written = transform_all(tree.clone(), &|node| {
+        let Expression::Select(select) = &node else { return Ok(node) };
+        let Some(windows) = select.windows.clone() else { return Ok(node) };
+        transform_all(node, &|node| match node {
+            Expression::WindowFunction(mut function) => {
+                function.over = written_out(&function.over, &windows);
+                Ok(Expression::WindowFunction(function))
+            }
+            node => Ok(node),
+        })
+    });
+    (written.unwrap_or(tree), true)
+}
+
+/// Whether `node` is a `SELECT` with a function of its own, not of a query that it holds, over a
+/// named window whose columns polyglot-sql's analysis does not give where the function stands, in
+/// every dialect: it gives them for one in the select list alone (row
+/// `window_named_outside_the_select_list`), and never those of the window that this one names, as
+/// [`written_out`] says.
+fn misses_a_window(node: &Expression) -> bool {
+    let Expression::Select(select) = node else { return false };
+    let Some(windows) = &select.windows else { return false };
+    let named = |node: &Expression| match node {
+        Expression::WindowFunction(function) => windows_named(&function.over, windows).count() - 1,
+        _ => 0,
+    };
+    let read = select.expressions.iter().flat_map(in_scope).filter(|node| named(node) == 1).count();
+    let distinct = select.distinct_on.iter().flatten().flat_map(in_scope);
+    in_scope(node).chain(distinct).filter(|node| named(node) > 0).count() > read
+}
+
+/// `over` with its own keys and frame, else those of the first window that has some among those
+/// that it names in `windows`, as [`windows_named`] gives them; it still names the one that
+/// `windows` lacks, if any. polyglot-sql reads those of the first alone (row
+/// `window_that_names_another`).
+fn written_out(over: &Over, windows: &[NamedWindow]) -> Over {
+    let overs: Vec<&Over> = windows_named(over, windows).collect();
+    let partition = overs.iter().map(|over| &over.partition_by).find(|keys| !keys.is_empty());
+    let order = overs.iter().map(|over| &over.order_by).find(|keys| !keys.is_empty());
+    Over {
+        window_name: overs.last().and_then(|over| over.window_name.clone()),
+        partition_by: partition.cloned().unwrap_or_default(),
+        order_by: order.cloned().unwrap_or_default(),
+        frame: overs.iter().find_map(|over| over.frame.clone()),
+        alias: over.alias.clone(),
     }
 }
 

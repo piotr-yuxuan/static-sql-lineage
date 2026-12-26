@@ -37,10 +37,57 @@ cases! {
     a_window_derives_from_its_partition_order_and_frame: traces(&[("s", &["a", "b", "c"])],
         "select sum(a) over (partition by b order by c rows between 1 preceding and current row) as x from s",
         &["s.a -> t.x derive", "s.b -> t.x derive", "s.c -> t.x derive"]);
+    // A window takes what it does not say from the one that it names (PostgreSQL's *SELECT*, *WINDOW
+    // Clause*); in T-SQL, from a later one too, and a partition as well as an order (SQL Server's
+    // *WINDOW*).
+    a_window_derives_from_the_windows_that_it_names: {
+        let all = ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"].as_slice();
+        for (dialects, over, windows) in [
+            (all, "w", "v as (partition by b order by c), w as (v)"),
+            (all, "w", "v as (partition by b), w as (v order by c)"),
+            (all, "w", "v as (partition by b), x as (v order by c), w as (x rows 1 preceding)"),
+            (all, "(w order by c)", "v as (partition by b), w as (v)"),
+            (all, "W", "V as (partition by b order by c), w as (v)"),
+            (&["tsql"], "w", "w as (v order by c), v as (partition by b)"),
+            (&["tsql"], "w", "v as (order by c), w as (v partition by b)"),
+        ] {
+            let query = format!("select sum(a) over {over} as x from s window {windows}");
+            for dialect in dialects {
+                for sql in [query.clone(), format!("create view t as {query}"), format!("with d as ({query}) select x from d")] {
+                    traces_in(dialect, &[("s", &["a", "b", "c"])], &sql, &["s.a -> t.x derive", "s.b -> t.x derive", "s.c -> t.x derive"]);
+                }
+            }
+        }
+    };
+    // Each query has the windows of its own `WINDOW` clause, and two that name each other end.
+    a_window_is_one_of_its_own_query: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "c"])];
+        traces(catalog, "select sum(x) over w as x from (select sum(a) over w as x, c from s window v as (partition by b), w as (v)) as d \
+             window v as (partition by c), w as (v)",
+            &["s.a -> t.x derive", "s.b -> t.x derive", "s.c -> t.x derive"]);
+        traces(catalog, "select sum(a) over w as x, c from s window v as (w order by b), w as (v)",
+            &["s.a -> t.x derive", "s.b -> t.x derive", "s.c -> t.c copy"]);
+    };
     a_path_into_a_semi_structured_value_derives:
         traces(&[("s", &["payload"])], "select payload:a.b::string as x from s", &["s.payload -> t.x derive"]);
     a_where_decides_rows:
         traces(&[("s", &["a", "b"])], "select a from s where b > 0", &["s.a -> t.a copy", "s.b -> t.a rows"]);
+    // The functions of a `QUALIFY` and of an `ORDER BY` name the windows of a `WINDOW` clause as
+    // those of the select list do (DuckDB's *Window Functions*).
+    a_window_named_by_a_clause_decides_rows: for windows in
+        ["w as (partition by b order by c)", "v as (partition by b), w as (v order by c)"]
+    {
+        let expected = ["s.a -> t.a copy", "s.b -> t.a rows", "s.c -> t.a rows"];
+        for sql in [
+            format!("select a from s window {windows} qualify row_number() over w = 1"),
+            format!("select a from s qualify row_number() over w = 1 window {windows}"),
+            format!("select a from s window {windows} order by row_number() over w limit 3"),
+            format!("select distinct on (row_number() over w) a from s window {windows}"),
+            format!("create view t as select a from s window {windows} qualify row_number() over w = 1"),
+        ] {
+            traces_in("duckdb", &[("s", &["a", "b", "c"])], &sql, &expected);
+        }
+    };
     a_join_condition_decides_rows: traces(&[("s", &["k", "a"]), ("u", &["k", "c"])],
         "select s.a, u.c from s join u on s.k = u.k", &[
         "s.a -> t.a copy",
@@ -469,6 +516,19 @@ fn twin_ctes_of_two_scopes_are_two_steps() {
     let answer = answer_in("snowflake", &[("s", &["id"])], &format!("create view t as {sql}"));
     let hop = |step| json!({"step": step, "column": "id", "kind": "copy"});
     assert_eq!(answer["edges"][0]["paths"], json!([[hop(0), hop(1)], [hop(2), hop(3)]]));
+}
+
+#[test]
+fn windows_named_alike_in_two_queries_are_read_as_written() {
+    // Each function names a window of its own query, and no path is known from the keys of one that
+    // a function of the select list names (`docs/differences.md`), whatever a query beside it names.
+    let sql = "with c as (select sum(a) over w as n, k from s window w as (partition by b)) \
+        select sum(n) over w as m from c window w as (partition by k)";
+    let answer = answer_in("duckdb", &[("s", &["k", "a", "b"])], &format!("create view t as {sql}"));
+    let edges = answer["edges"].as_array().expect("the edges").iter();
+    let paths: Vec<_> = edges.map(|edge| json!([edge["parent"]["column"], edge["paths"]])).collect();
+    let through = json!([{"step": 0, "column": "n", "kind": "derive"}]);
+    assert_eq!(paths, [json!(["a", [through]]), json!(["b", null]), json!(["k", null])]);
 }
 
 #[test]

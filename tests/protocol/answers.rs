@@ -380,6 +380,9 @@ cases! {
         let grouped = "select a, count(*) as n from s group by a having max(b) > 0 qualify row_number() over (order by c) = 1";
         let clauses = ["GROUP BY 1:32 1:41 s.a", "HAVING 1:43 1:59 s.b", "QUALIFY 1:61 1:102 s.c", "1:8 1:8", "1:11 1:18"];
         clauses_and_expressions("snowflake", catalog, grouped, &clauses);
+        // The clause that names a window holds what it reads.
+        let windowed = "select a, sum(b) over w as n from s window w as (partition by c) qualify row_number() over w = 1";
+        clauses_and_expressions("snowflake", catalog, windowed, &["QUALIFY 1:66 1:96 s.c", "1:8 1:8", "1:11 1:23"]);
         clauses_and_expressions("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
         clauses_and_expressions("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
     };

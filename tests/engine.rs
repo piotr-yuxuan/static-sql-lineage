@@ -939,10 +939,30 @@ cases! {
     };
     // A window that names another takes its PARTITION BY and its ORDER BY (PostgreSQL's *SELECT*,
     // *WINDOW Clause*): a sum over `w` is computed over `v`'s partitions too. Not filed.
-    #[ignore = "nowhere yet: no edge from the columns of the window named (docs/differences.md)"]
+    #[ignore = "workaround::written_out"]
     window_that_names_another: {
         let sql = "select sum(k) over w as n from s.t window v as (partition by a), w as (v)";
         assert_eq!(upstream(&analysis(PostgreSQL, TU, sql), 0), ["s.t.a", "s.t.k"]);
+    };
+    // The windows of a WINDOW clause are for the functions of its SELECT's ORDER BY as for those of
+    // its list (PostgreSQL's *SELECT*, *WINDOW Clause*), and for those of its QUALIFY (DuckDB's
+    // *Window Functions*): each clause reads `a`, as it does by the window in its OVER. Not filed.
+    #[ignore = "workaround::windowed"]
+    window_named_outside_the_select_list: for (dialect, sql) in [
+        (PostgreSQL, "select k from s.t window w as (partition by a) order by row_number() over w limit 3"),
+        (DuckDB, "select k from s.t window w as (partition by a) qualify row_number() over w = 1"),
+    ] {
+        let found = analysis(dialect, TU, sql);
+        let clauses = [ColumnUseContext::Order, ColumnUseContext::Qualify];
+        let clause = found.column_uses.iter().filter(|u| clauses.contains(&u.context));
+        assert_eq!(named(clause.flat_map(|u| &u.references).map(|used| &used.reference)), ["s.t.a"], "{sql}");
+    };
+    // The keys of a window that a function names are those of its OVER (PostgreSQL's *SELECT*,
+    // *WINDOW Clause*), a subquery among them. Not filed.
+    #[ignore = "nowhere yet: no edge from what the subquery reads (docs/differences.md)"]
+    subquery_of_a_named_window: {
+        let sql = "select sum(k) over w as n from s.t window w as (partition by (select max(x) from s.u))";
+        assert_eq!(upstream(&analysis(PostgreSQL, TU, sql), 0), ["s.t.k", "s.u.x"]);
     };
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): `c` reads `s.t`. The
