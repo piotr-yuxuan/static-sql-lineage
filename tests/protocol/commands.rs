@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::scenarios::DECLARED;
 use super::{
-    all_of, assert_refused, assert_says, assert_usage_error, command, fed, lacks, lines, printed_json, read, stdout,
-    traced, walked,
+    all_of, assert_refused, assert_says, assert_usage_error, command, lacks, lines, printed_json, read, stdout, traced,
+    walked,
 };
 
 /// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its
@@ -407,23 +407,14 @@ fn graph_counts_skipped_statements_by_their_keywords() {
     let keywords = "- 1, ALTER TABLE 1, CREATE INDEX 1, CREATE PROCEDURE 1, DBO 1, DROP TABLE 1, IF 1, PRINT 1, SELECT 1, SET 1, WITH 1";
     assert_eq!(tsql(&[SKIPPED[0]])[0], format!("skipped: 11 ({keywords})"));
     // A parenthesized union is a `SELECT`; `CREATE OR REPLACE FUNCTION`, a `CREATE FUNCTION`.
-    let snowflake = |format: &str| lines(&["graph", "--dialect", "snowflake", "--format", format, SKIPPED[1]]);
+    let snowflake = ["graph", "--dialect", "snowflake", SKIPPED[1]];
     let counts =
         [("ALTER TABLE", 1), ("CREATE FUNCTION", 1), ("DROP TABLE", 1), ("GRANT", 1), ("SELECT", 2), ("WITH", 1)];
     let listed = counts.map(|(keyword, count)| format!("{keyword} {count}")).join(", ");
-    assert_eq!(snowflake("text")[0], format!("skipped: 7 ({listed})"));
+    assert_eq!(lines(&snowflake)[0], format!("skipped: 7 ({listed})"));
     let by = counts.map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
-    let json: Value = serde_json::from_str(&snowflake("json").join("\n")).expect("the output is JSON");
+    let json = printed_json(&[&snowflake[..], &["--json"]].concat());
     assert_eq!(json, json!({"findings": [], "skipped": 7, "skipped_by": by, "writes": []}));
-    // JSON Lines and CSV: the number, then an item per keyword, in the keywords' order.
-    let items = [json!({"skipped": 7})].into_iter().chain(by.map(|item| json!({"skipped_by": item})));
-    let jsonl = snowflake("jsonl")
-        .iter()
-        .map(|line| serde_json::from_str(line).expect("a line of JSON"))
-        .collect::<Vec<Value>>();
-    assert_eq!(jsonl, items.collect::<Vec<_>>());
-    let records = counts.map(|(keyword, count)| format!("skipped_by,,,,,,,,,,{keyword},{count},"));
-    assert_eq!(snowflake("csv")[1..], [&["skipped,,,,,,,,,,,,7".to_string()], records.as_slice()].concat());
 }
 
 #[test]
@@ -853,9 +844,7 @@ fn walks_tell_a_declaration_that_is_refused() {
         let told: Vec<&Value> = all_of(&json["refusals"]).map(|refusal| &refusal["place"]).collect();
         assert_eq!(told, places.each_ref().map(|place| json!(place)).each_ref(), "{name}");
     }
-    let output = command(&["lineage", "--dialect", "snowflake", "--fail-on-refusal", &path]);
-    let found: Vec<String> = String::from_utf8_lossy(&output.stdout).lines().map(str::to_string).collect();
-    assert_eq!((output.status.code(), refused(&found)), (Some(1), places.to_vec()));
+    assert_eq!(refused(&lines(&["lineage", "--dialect", "snowflake", &path])), places);
 }
 
 #[test]
@@ -1124,102 +1113,12 @@ fn commands_give_json_on_request() {
     assert_eq!(outline, expected);
 }
 
-/// The items of a command's JSON, as *The commands' formats* of `docs/protocol.md` lists
-/// them: each element of each field that holds a list, and the value of each other field
-/// that is not `null`, the fields in the order of their names, each as `{"<name>": <value>}`,
-/// its name the field's less a final `s`.
-fn items(json: &serde_json::Value) -> Vec<serde_json::Value> {
-    let mut fields: Vec<_> = json.as_object().expect("a command's JSON is an object").iter().collect();
-    fields.sort_by_key(|(name, _)| name.as_str());
-    let mut found = Vec::new();
-    for (name, field) in fields.into_iter().filter(|(_, field)| !field.is_null()) {
-        let name = name.strip_suffix('s').unwrap_or(name);
-        let elements = field.as_array().cloned().unwrap_or_else(|| vec![field.clone()]);
-        found.extend(elements.into_iter().map(|element| json!({ name: element })));
-    }
-    found
-}
-
-/// The headings of a walk's CSV, as *The commands' formats* gives them.
-const WALK_HEADINGS: &str = "item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,keyword,count,value";
-
-/// A script of tables alone: no write, so that `lineage` lists what was skipped, four
-/// statements, and nothing else.
-const TABLES: &str = "tests/scripts/tsql/01-tables.sql";
-
 #[test]
-fn json_is_a_format() {
-    let (vtop, id) = (["--dialect", "tsql", "dbo.vTop.Total"], view(5));
-    let commands: [&[&str]; 5] = [
-        &["graph", "--dialect", "tsql"],
-        &[&["trace"], &vtop[..]].concat(),
-        &[&["uses"], &vtop[..]].concat(),
-        &["outline", "--dialect", "tsql", &id],
-        &["lineage", "--dialect", "tsql"],
-    ];
-    for arguments in commands {
-        let given = |format: &[&str]| stdout(&[arguments, format, &[LINEAGE]].concat());
-        assert_eq!(given(&["--json"]), given(&["--format", "json"]), "{arguments:?}");
-        assert_usage_error(&command(&[arguments, &["--json", "--format", "json", LINEAGE]].concat()), "--format");
-    }
-}
-
-#[test]
-fn json_lines_are_the_items_of_the_json() {
-    // The walk's `column` comes first; `graph`'s count skipped, with no finding here, first too.
-    let (trace, graph) = (["trace", "--dialect", "tsql", "dbo.vTop.Total"], ["graph", "--dialect", "tsql"]);
-    for (arguments, first) in [(&trace[..], "column"), (&graph[..], "skipped")] {
-        let given = |format: &str| stdout(&[arguments, &["--format", format, LINEAGE]].concat());
-        let json: serde_json::Value = serde_json::from_str(&given("json")).expect("the output is JSON");
-        let printed = given("jsonl");
-        assert!(printed.ends_with('\n') && !printed.ends_with("\n\n"), "{printed:?}");
-        let found: Vec<serde_json::Value> =
-            (printed.lines()).map(|line| serde_json::from_str(line).expect("a line of JSON")).collect();
-        assert_eq!(found, items(&json), "{arguments:?}");
-        assert_eq!(found[0], json!({ first: json[first] }));
-    }
-    let skipped = [("ALTER TABLE", 1), ("EXEC", 1), ("SET", 2)]
-        .map(|(keyword, count)| json!({"skipped_by": {"keyword": keyword, "count": count}}).to_string());
-    let expected = [&[json!({"skipped": 4}).to_string()], &skipped[..]].concat();
-    assert_eq!(lines(&["lineage", "--dialect", "tsql", "--format", "jsonl", TABLES]), expected);
-}
-
-#[test]
-fn csv_has_the_protocols_headings() {
-    let graph = stdout(&["graph", "--dialect", "tsql", "--format", "csv", LINEAGE]);
-    assert_eq!(
-        graph.lines().next(),
-        Some("item,id,target,reads,kind,place,detail,relation,writes,relations,keyword,count,value")
-    );
-    // The ids of a write, a JSON list, in quotes, each `"` doubled.
-    prints("trace-lineage-vTop-Total-csv");
-    let empty = ",".repeat(15);
-    let skipped = [("ALTER TABLE", 1), ("EXEC", 1), ("SET", 2)]
-        .map(|(keyword, count)| format!("skipped_by{empty}{keyword},{count},"));
-    let expected = [&[WALK_HEADINGS.to_string(), format!("skipped{empty},,4")], &skipped[..]].concat();
-    assert_eq!(lines(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), expected);
-    // A refused write's detail, as its text gives it, holds `,`: in quotes, as RFC 4180 says.
-    let path = "tests/scripts/tsql/23-refused-reader.sql";
-    let text = lines(&["lineage", "--dialect", "tsql", path]);
-    let detail = text[0].strip_prefix(&format!("refused: {path}:2:1 ")).expect("the refused write's line");
-    let csv = stdout(&["lineage", "--dialect", "tsql", "--format", "csv", path]);
-    let record = format!(r#"refusal{}{path}:2:1,"{}",,,"#, ",".repeat(13), detail.replace("\"", "\"\""));
-    assert!(detail.contains(',') && csv.lines().any(|line| line == record), "{csv}");
-    // A finding and a write of graph-duckdb-declared.txt, by graph's headings.
-    let declared = "tests/scripts/duckdb/declared";
-    let graph = lines(&["graph", "--dialect", "duckdb", "--format", "csv", declared]);
-    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,,,");
-    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""S""]",,,,,,,,,"#);
-    assert!(graph.contains(&finding) && graph.contains(&write), "{graph:?}");
-}
-
-#[test]
-fn outline_prints_text_or_json() {
-    for format in ["jsonl", "csv", "mermaid", "dot"] {
-        let output = command(&["outline", "--dialect", "tsql", "--format", format, &view(5), LINEAGE]);
-        assert_refused(&output, "outline prints text or json");
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "static-sql-lineage: outline prints text or json\n");
-    }
+fn a_command_prints_json_or_draws() {
+    let output = command(&["graph", "--dialect", "tsql", "--json", "--mermaid", LINEAGE]);
+    assert_usage_error(&output, "--mermaid");
+    let output = command(&["outline", "--dialect", "tsql", "--mermaid", &view(5), LINEAGE]);
+    assert_refused(&output, "outline draws nothing");
 }
 
 #[test]
@@ -1250,23 +1149,6 @@ fn lineage_json_is_a_walk_from_every_child() {
         json!([{"write": t, "reason": "unresolved_reference", "relation": null, "column": "nope"}])
     );
     assert_eq!(walk["refusals"], json!([{"write": r, "reason": "unnamed_column"}]));
-}
-
-#[test]
-fn lineage_fails_on_refusal_on_request() {
-    let cases = [
-        ("tsql", LINEAGE, 1),
-        ("tsql", "tests/scripts/tsql/23-refused-reader.sql", 1),
-        ("snowflake", "tests/scripts/snowflake/05-steps.sql", 0),
-        // A finding not read, dynamic SQL, is no refusal.
-        ("tsql", "tests/scripts/tsql/24-dynamic-writer.sql", 0),
-    ];
-    for (dialect, path, status) in cases {
-        let plain = command(&["lineage", "--dialect", dialect, path]);
-        let asked = command(&["lineage", "--dialect", dialect, "--fail-on-refusal", path]);
-        assert_eq!((plain.status.code(), asked.status.code()), (Some(0), Some(status)), "{path}");
-        assert_eq!((&asked.stdout, &*asked.stderr), (&plain.stdout, &b""[..]), "{path}");
-    }
 }
 
 #[test]
@@ -1353,17 +1235,13 @@ fn readme_shows_what_the_binary_prints() {
 
 #[test]
 fn drawings_as_the_protocol_gives() {
-    // D6: each drawing of *The commands' formats* after the command that prints it, two in
-    // Mermaid and two in DOT.
+    // D6: each drawing of *The commands' formats* after the command that prints it.
     let protocol = read("docs/protocol.md");
     let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
     for (command, _, drawn) in &drawings {
         assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");
     }
-    assert_eq!(
-        drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(),
-        ["mermaid", "dot", "mermaid", "dot"]
-    );
+    assert_eq!(drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), ["mermaid", "mermaid"]);
 }
 
 #[test]
@@ -1371,7 +1249,7 @@ fn drawings_show_every_line() {
     // D2: each edge of a walk's text, and each relation that a write of `graph` reads, is an
     // arrow; each other line of the text is a note that holds it as the text prints it, in the
     // text's order, a line break in a name included. D4: an edge's arrow is marked by its kind,
-    // in Mermaid and in DOT, and `graph`'s is plain, labeled with its write's id.
+    // and `graph`'s is plain, labeled with its write's id.
     let odd = scratch("every-line.sql", ODD);
     let cases: [&[&str]; 8] = [
         &["graph", "--dialect", "duckdb", "examples/tpch"],
@@ -1389,11 +1267,11 @@ fn drawings_show_every_line() {
     let text = |value: &Value| value.as_str().expect("a string").to_string();
     let listed = |list: &Value| all_of(list).map(text).collect::<Vec<_>>().join(", ");
     let end = |end: &Value| format!("{}.{}", text(&end["relation"]), text(&end["column"]));
-    // Each kind's arrow in Mermaid and its style in DOT, as D4 gives them.
-    let marks = [("copy", "==>", "bold"), ("derive", "-->", "solid"), ("rows", "-.->", "dotted")];
+    // Each kind's arrow, as D4 gives them.
+    let marks = [("copy", "==>"), ("derive", "-->"), ("rows", "-.->")];
     for arguments in cases {
         let json = printed_json(&[arguments, &["--json"]].concat());
-        let drawn = stdout(&[arguments, &["--format", "mermaid"]].concat());
+        let drawn = stdout(&[arguments, &["--mermaid"]].concat());
         let notes = drawn.lines().filter_map(|line| line.strip_prefix('m')?.split_once(">\"")?.1.strip_suffix("\"]"));
         let mut notes =
             notes.map(|note| codes.iter().fold(note.to_string(), |note, (code, read)| note.replace(code, read)));
@@ -1411,27 +1289,19 @@ fn drawings_show_every_line() {
             edges.chain(writes).map(|line| line.unwrap_or_else(|| notes.next().expect("a note"))).collect();
         found.extend(notes);
         assert_eq!(format!("{}\n", found.join("\n")), stdout(arguments), "{arguments:?}");
-        // Each arrow, between its nodes in Mermaid and after them in DOT, in the text's order.
+        // Each arrow, between its nodes, in the text's order.
         let kinds = all_of(&json["edges"]).map(|edge| {
             let kind = text(&edge["kind"]);
-            let (_, arrow, style) = marks.iter().find(|(name, ..)| *name == kind).expect("a kind");
-            (format!("{arrow}|\"{kind}\"|"), format!("label=\"{kind}\", style={style}];"))
+            let (_, arrow) = marks.iter().find(|(name, _)| *name == kind).expect("a kind");
+            format!("{arrow}|\"{kind}\"|")
         });
         let ids = all_of(&json["writes"]).flat_map(|write| {
             let id = text(&write["id"]);
-            all_of(&write["reads"]).map(move |_| (format!("-->|\"{id}\"|"), format!("label=\"{id}\"];")))
+            all_of(&write["reads"]).map(move |_| format!("-->|\"{id}\"|"))
         });
-        let (mermaid, dot): (Vec<String>, Vec<String>) = kinds.chain(ids).unzip();
         let arrows = drawn.lines().filter(|line| line.contains("|\""));
         let arrows: Vec<&str> = arrows.filter_map(|line| Some(line.split_once(' ')?.1.rsplit_once(' ')?.0)).collect();
-        assert_eq!(arrows, mermaid, "{arguments:?}");
-        let dotted = stdout(&[arguments, &["--format", "dot"]].concat());
-        let arrows: Vec<&str> = dotted
-            .lines()
-            .filter(|line| line.contains(" -> "))
-            .filter_map(|line| Some(line.split_once(" [")?.1))
-            .collect();
-        assert_eq!(arrows, dot, "{arguments:?}");
+        assert_eq!(arrows, kinds.chain(ids).collect::<Vec<String>>(), "{arguments:?}");
     }
 }
 
@@ -1439,51 +1309,27 @@ fn drawings_show_every_line() {
 fn drawings_join_spellings() {
     // D2: `dbo.Fact.[Id]`, met first, `dbo.Fact.[Amount]` and `[dbo].[Fact].[Amount]` name
     // columns of one relation in T-SQL, the last two one column: one cluster, one node.
-    for (format, node) in [("mermaid", r#"["[Amount]"]"#), ("dot", r#"[label="[Amount]"]"#)] {
-        let drawn = stdout(&["lineage", "--dialect", "tsql", "--format", format, LINEAGE]);
-        let count = |part: &str| drawn.lines().filter(|line| line.contains(part)).count();
-        assert_eq!((count("\"dbo.Fact\""), count("[dbo].[Fact]"), count(node)), (1, 0, 1), "{drawn}");
-    }
+    let drawn = stdout(&["lineage", "--dialect", "tsql", "--mermaid", LINEAGE]);
+    let count = |part: &str| drawn.lines().filter(|line| line.contains(part)).count();
+    let node = r#"["[Amount]"]"#;
+    assert_eq!((count("\"dbo.Fact\""), count("[dbo].[Fact]"), count(node)), (1, 0, 1), "{drawn}");
 }
 
 #[test]
 fn drawings_keep_names_exact() {
     // D4: a name as its SQL spells it, brackets and backticks included; in a label, a character
-    // that Mermaid reads written as its code, and `"` and `\` after a `\` in DOT.
+    // that Mermaid reads written as its code.
     let odd = scratch("exact.sql", ODD);
-    let cases: [(&[&str], &str, &str); 3] = [
-        (
-            &["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE],
-            r#"subgraph c1["[dbo].[Fact]"]"#,
-            r#"label="[dbo].[Fact]";"#,
-        ),
+    let cases: [(&[&str], &str); 3] = [
+        (&["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE], r#"subgraph c1["[dbo].[Fact]"]"#),
         (
             &["trace", "--dialect", "databricks", "w.b", "tests/scripts/databricks/01-dollar.sql"],
             r##"n1["#96;B#96;"]"##,
-            "n1 [label=\"`B`\"];",
         ),
-        (
-            &["lineage", "--dialect", "duckdb", &odd],
-            r##"subgraph c2["#34;Odd#60;b#62;x#34;"]"##,
-            r#"label="\"Odd<b>x\"";"#,
-        ),
+        (&["lineage", "--dialect", "duckdb", &odd], r##"subgraph c2["#34;Odd#60;b#62;x#34;"]"##),
     ];
-    for (arguments, mermaid, dot) in cases {
-        let drawn = |format: &str| stdout(&[arguments, &["--format", format]].concat());
-        assert!(drawn("mermaid").lines().any(|line| line == mermaid), "{mermaid}");
-        assert!(drawn("dot").lines().any(|line| line == dot), "{dot}");
-    }
-}
-
-#[test]
-fn graphviz_reads_the_dot() {
-    // D7: `dot`, which the development shell gives, reads the DOT of each command that draws;
-    // the test fails, rather than skips, where `dot` cannot run.
-    for arguments in
-        [&["graph"][..], &["trace", "order_revenue.revenue"], &["uses", "lineitem.l_discount"], &["lineage"]]
-    {
-        let printed = stdout(&[arguments, &["--dialect", "duckdb", "--format", "dot", "examples/tpch"]].concat());
-        let output = fed(std::process::Command::new("dot").arg("-Tsvg"), printed.as_bytes());
-        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+    for (arguments, mermaid) in cases {
+        let drawn = stdout(&[arguments, &["--mermaid"]].concat());
+        assert!(drawn.lines().any(|line| line == mermaid), "{mermaid}");
     }
 }

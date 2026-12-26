@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
@@ -64,12 +63,12 @@ pub struct Options {
     /// the dialect's usual one.
     #[arg(long)]
     schema: Option<String>,
-    /// Print as text, json, jsonl (JSON Lines), csv, mermaid or dot; outline prints text or json.
-    #[arg(long, value_enum, default_value_t = Format::Text)]
-    format: Format,
-    /// As --format json.
-    #[arg(long, conflicts_with = "format")]
+    /// Print JSON, for a program.
+    #[arg(long)]
     json: bool,
+    /// Print a drawing, in Mermaid; not for outline.
+    #[arg(long, conflicts_with = "json")]
+    mermaid: bool,
     /// A file, or a directory whose files ending `.sql` are read, sorted by path.
     #[arg(required = true)]
     paths: Vec<PathBuf>,
@@ -135,17 +134,10 @@ pub enum Verb {
     #[command(after_help = examples!(
         "What does the tool refuse, and what does it miss, in `reports.sql` read alone?",
         "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql",
-        "Every edge of a T-SQL estate, as CSV for a spreadsheet:",
-        "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
+        "Every edge of a T-SQL estate, as a drawing:",
+        "$ static-sql-lineage lineage --dialect tsql --mermaid examples/legacy-estate"
     ))]
-    Lineage {
-        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused
-        /// statement.
-        #[arg(long)]
-        fail_on_refusal: bool,
-        #[command(flatten)]
-        options: Options,
-    },
+    Lineage(Options),
     /// A request of protocol 1 on standard input, read even from a terminal.
     #[command(name = "-")]
     Request,
@@ -155,7 +147,7 @@ impl Verb {
     /// The command's argument, empty for `graph` and `lineage`, and its options.
     fn parts(&self) -> (&str, &Options) {
         match self {
-            Verb::Graph(options) | Verb::Lineage { options, .. } => ("", options),
+            Verb::Graph(options) | Verb::Lineage(options) => ("", options),
             Verb::Trace(given) | Verb::Uses(given) | Verb::Outline(given) => (&given.argument, &given.options),
             Verb::Request => unreachable!("main reads a request"),
         }
@@ -174,42 +166,43 @@ pub struct Command {
 impl Command {
     /// The command that `verb` gives: `--dialect`, a dialect of the build; `--database` and
     /// `--schema`, the defaults, a database without a schema taking the dialect's usual one.
-    /// `--format`, or JSON for `--json`. Refused for a default that is not one identifier,
-    /// and for `outline` in any format but text and JSON.
+    /// JSON for `--json`, a drawing for `--mermaid`, else text. Refused for a default that is not
+    /// one identifier, and for `outline` drawn.
     pub fn read(verb: Verb) -> Result<Command, String> {
         let (_, options) = verb.parts();
         let dialect = options.dialect;
-        let format = if options.json { Format::Json } else { options.format };
-        if matches!(verb, Verb::Outline(_)) && !matches!(format, Format::Text | Format::Json) {
-            return Err("outline prints text or json".to_string());
+        let format = match (options.json, options.mermaid) {
+            (true, _) => Format::Json,
+            (_, true) => Format::Mermaid,
+            _ => Format::Text,
+        };
+        if matches!(verb, Verb::Outline(_)) && format == Format::Mermaid {
+            return Err("outline draws nothing".to_string());
         }
         let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect).read(dialect)?;
         Ok(Command { verb, dialect, defaults, format })
     }
 
-    /// What the command prints and its status, or why it cannot run: a path that does not
-    /// read, or an argument that names no column or write of the scripts. The scripts that
-    /// [`Command::scripts`] reads give the
-    /// graph of their writes and the catalog of their declarations; then `graph` prints the
-    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its
-    /// status 1 where `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk
+    /// What the command prints, or why it cannot run: a path that does not read, or an argument that
+    /// names no column or write of the scripts. The scripts that [`Command::scripts`] reads give the
+    /// graph of their writes and the catalog of their declarations; then `graph` prints the graph as
+    /// [`Command::graph`] spells it, `lineage` the whole lineage of every write, `trace` and `uses` the walk
     /// from the argument's column, upstream or downstream, over the lineage of the writes, and
     /// `outline` the argument's write in brief.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
-    pub fn run(&self) -> Result<(String, ExitCode), String> {
+    pub fn run(&self) -> Result<String, String> {
         let (argument, _) = self.verb.parts();
         let scripts = self.scripts()?;
         tracing::Span::current().record("files", scripts.len());
         let (graph, catalog) = graph_and_catalog(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
-            Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
-            Verb::Lineage { fail_on_refusal, .. } => {
+            Verb::Graph(_) => Ok(self.graph(graph, catalog)),
+            Verb::Lineage(_) => {
                 let gathered = Gathered::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
                 let lineage = gathered.lineage();
                 let whole = Followed { from: Value::Null, walk: lineage.whole(), skipped: &graph.skipped };
-                let refused = fail_on_refusal && whole.refused();
-                Ok((whole.printed(self.format), ExitCode::from(u8::from(refused))))
+                Ok(whole.printed(self.format))
             }
             Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
@@ -301,7 +294,7 @@ impl Command {
     /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
     /// column's relation, or the step's write's target, and, for `uses`, those that read it
     /// and every write that reads what one of them fills, transitively.
-    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
+    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let from = Start::read(argument, &graph.writes, &self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
         let relation = match &from {
@@ -318,7 +311,7 @@ impl Command {
         let origin = gathered.origin(&from, &mut lineage)?;
         let walk = lineage.walk(&origin, upstream);
         let followed = Followed { from: json!(from), walk, skipped: &graph.skipped };
-        Ok((followed.printed(self.format), ExitCode::SUCCESS))
+        Ok(followed.printed(self.format))
     }
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
@@ -327,7 +320,7 @@ impl Command {
     /// column's expression starts and ends, then the words and the place of each of its
     /// clauses, with where it ends and what it reads where the answer lists it, as
     /// [`Command::in_file`] places them. Why not: [`Command::no_write`].
-    pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
+    pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<String, String> {
         let Some(at) = graph.writes.iter().position(|scripted| scripted.write.id == argument) else {
             return Err(Command::no_write(graph, argument));
         };
@@ -344,7 +337,7 @@ impl Command {
             let value = json!({
                 "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
             });
-            return Ok((value.to_string(), ExitCode::SUCCESS));
+            return Ok(value.to_string());
         }
         let fields = [
             format!("id: {}", write.id),
@@ -361,7 +354,7 @@ impl Command {
             format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
         });
         let lines = fields.into_iter().chain(expressions).chain(clauses);
-        Ok((lines.collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
+        Ok(lines.collect::<Vec<_>>().join("\n"))
     }
 
     /// `answer`, to the write that stands at `position` in its file, and the clauses of `location`,

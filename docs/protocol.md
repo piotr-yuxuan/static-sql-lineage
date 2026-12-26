@@ -15,11 +15,10 @@ or refusal, in the terms that `docs/concepts.md` leads to.
 | `static-sql-lineage`, standard input a terminal | 2 | nothing | a usage error |
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
-| `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
-| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
+| `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, as JSON or drawn in Mermaid | nothing |
+| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, as JSON or drawn in Mermaid | nothing |
 | `static-sql-lineage outline`, its options, a write's id and paths | 0 | the write in brief, as text or JSON | nothing |
-| `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
-| the same, with `--fail-on-refusal`, a refusal listed | 1 | the same | nothing |
+| `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, as JSON or drawn in Mermaid | nothing |
 | any of these commands, unable to run | 2 | nothing | one line, naming the reason |
 | any other argument | 2 | nothing | a usage error |
 
@@ -293,7 +292,7 @@ Redshift and Databricks write them, in the order to migrate them in. Which relat
 write reads needs no catalog.
 
 ```
-static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <path>...
+static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <path>...
 ```
 
 - `--dialect`: required; one of this build's, as `--help` spells them.
@@ -301,8 +300,8 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   as a request's `defaults` do; a database given without a schema takes the dialect's
   usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in
   PostgreSQL and Redshift, `default` in Databricks.
-- `--format`: `text`, by default, `json`, `jsonl`, `csv`, `mermaid` or `dot`, as *The
-  commands' formats* says; `--json` is `--format json`, and the two together a usage error.
+- `--json` prints JSON, for a program, and `--mermaid` a drawing, as *The commands'
+  formats* says; the two together are a usage error.
 - a path: a file, whatever its name, or a directory, whose files ending `.sql`, in any
   case and at any depth, are read sorted by path; at least one, read in the order given.
 
@@ -431,9 +430,9 @@ A column's edges, followed upstream through the writes that fill its relation to
 that no write fills, or downstream through the writes that read it.
 
 ```
-static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <relation>.<column> <path>...
-static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <relation>.<column> <path>...
-static-sql-lineage trace --dialect <name> [--format <format>] [--json] <write id>/<step>.<column> <path>...
+static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <relation>.<column> <path>...
+static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <relation>.<column> <path>...
+static-sql-lineage trace --dialect <name> [--json | --mermaid] <write id>/<step>.<column> <path>...
 ```
 
 - The options and the paths are `graph`'s, and the scripts are read as `graph` reads them.
@@ -543,7 +542,7 @@ write with their number, `[{"write": "views.sql:3:1", "count": 2}]`, or nothing:
 ## `lineage`
 
 ```
-static-sql-lineage lineage --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] [--fail-on-refusal] <path>...
+static-sql-lineage lineage --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <path>...
 ```
 
 Every write of the scripts is answered, in migration order, as `trace` answers a write.
@@ -554,8 +553,7 @@ answer's refusal, each with its write's id; every refused statement of the scrip
 place and detail; every finding not read; every relation replaced twice; every cycle of
 columns; and the count of the statements skipped. Its text and JSON are a
 walk's, its JSON's `column` `null`. A refusal is an element of `refusals`: an answer's
-refusal or a script's refused statement. With `--fail-on-refusal`, the status is 1 when it
-lists one, and standard output is the same.
+refusal or a script's refused statement.
 
 Its edges come in this order: the children in the order of their first edge, the answers in
 migration order and each answer's edges in its own order; each child's edges in that same
@@ -587,12 +585,11 @@ One write in brief: its target, its mode, its place, its answer, where its outpu
 expressions start and end, and the places of its clauses.
 
 ```
-static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <id> <path>...
+static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--json] <id> <path>...
 ```
 
 - The options and the paths are `graph`'s; `<id>`, a write's id as `graph` prints it.
-- `--format` takes `text` or `json`; with `jsonl`, `csv`, `mermaid` or `dot`, it cannot run:
-  "outline prints text or json".
+- It draws nothing: with `--mermaid`, it cannot run: "outline draws nothing".
 - The answer is the write's, as `trace` answers it: the write and every write that it
   depends on, transitively, are answered in migration order.
 - A clause is placed at its first word, among the words outside parentheses and `CASE ...
@@ -668,70 +665,14 @@ in the file:
 
 ## The commands' formats
 
-How the commands print; protocol 1's response is JSON alone. `--format` takes `text`, by
-default, `json`, `jsonl`, `csv`, `mermaid` or `dot`; `outline`, `text` or `json`. `--json` is
-`--format json`. A command's text and JSON are as its section gives them.
+How the commands print; protocol 1's response is JSON alone. Each command prints text for a
+reader, or JSON with `--json`, each as its section gives it; all but `outline` draw their
+text with `--mermaid`. Every line ends with LF. A `lineage` that finds nothing prints its
+count of statements skipped, `skipped: 0`.
 
-JSON Lines and CSV list the items of the command's JSON: each element of each field that
-holds a list, and the value of each other field that is not `null`, the fields in the order
-of their names. An item is named after its field, less a final `s`: `cycle`, `edge`, `gap`,
-`refusal`, `finding`, `write`; `column`, `not_read`, `paths_unknown`, `replaced_twice`,
-`skipped` and `skipped_by` keep theirs. JSON Lines: a line per item, `{"<name>": <value>}`.
-
-CSV, quoted as RFC 4180 says: a line of headings, then a record per item. The first
-heading, `item`, holds the item's name; each other names the field that it reads in the
-item's value, a field within a field joined by `_`, as `parent_relation`; `value` reads a
-value that is no JSON object, as `skipped`'s count or a cycle's list. A cell holds a
-string's text; nothing for `null` or a field that the value lacks; else its JSON, as a list
-of ids. A walk's headings, for `trace`, `uses` and `lineage`: `item`, `parent_relation`,
-`parent_column`, `child_relation`, `child_column`, `kind`, `writes`, `depth`, `write`,
-`step`, `relation`, `column`, `reason`, `place`, `detail`, `keyword`, `count`, `value`. `graph`'s: `item`, `id`,
-`target`, `reads`, `kind`, `place`, `detail`, `relation`, `writes`, `relations`, `keyword`,
-`count`, `value`.
-
-Every line ends with LF. In JSON Lines and CSV, a walk lists its `column` first, then its
-cycles, edges, gaps, findings not read, edges of unknown paths, refusals, relations
-replaced twice, count of
-statements skipped and keywords with their counts, and `lineage`, whose `column` is `null`,
-the same without it; `graph` lists its findings, then its count of statements
-skipped, then each keyword with its count, then its writes. A `lineage` that finds nothing prints its count of
-statements skipped, `skipped: 0`.
-
-The walk of the example of `trace` and `uses`, with `--format jsonl`:
-
-```
-{"column":{"column":"Total","relation":"dbo.vBase"}}
-{"cycle":[{"column":"Id","relation":"dbo.Loop1"},{"column":"Id","relation":"dbo.Loop2"}]}
-{"edge":{"child":{"column":"Total","relation":"dbo.vBase"},"depth":1,"kind":"copy","parent":{"column":"[Amount]","relation":"[dbo].[Fact]"},"writes":["views.sql:3:1"]}}
-{"gap":{"column":null,"reason":"unknown_relation","relation":"dbo.Missing","write":"views.sql:5:1"}}
-{"not_read":{"detail":"dynamic SQL","place":"load.sql:6:1"}}
-{"refusal":{"reason":"invalid","write":"load.sql:4:1"}}
-{"refusal":{"detail":"Unexpected token: Create, at 10:1","place":"views.sql:9:1"}}
-{"replaced_twice":{"relation":"[dbo].[Fact]","writes":["views.sql:12:1","redefine.sql:1:1"]}}
-{"skipped":1}
-{"skipped_by":{"count":1,"keyword":"DROP TABLE"}}
-```
-
-and with `--format csv`:
-
-```
-item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,keyword,count,value
-column,,,,,,,,,,dbo.vBase,Total,,,,,,
-cycle,,,,,,,,,,,,,,,,,"[{""column"":""Id"",""relation"":""dbo.Loop1""},{""column"":""Id"",""relation"":""dbo.Loop2""}]"
-edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""views.sql:3:1""]",1,,,,,,,,,,
-gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,,,
-not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,,,
-refusal,,,,,,,,load.sql:4:1,,,,invalid,,,,,
-refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",,,
-replaced_twice,,,,,,"[""views.sql:12:1"",""redefine.sql:1:1""]",,,,[dbo].[Fact],,,,,,,
-skipped,,,,,,,,,,,,,,,,,1
-skipped_by,,,,,,,,,,,,,,,DROP TABLE,1,
-```
-
-Mermaid and DOT draw the text of `graph`, `trace`, `uses` and `lineage`: Mermaid to read, as
-GitHub and most viewers of Markdown draw it, and DOT for size. Mermaid's renderers refuse a
-diagram past a size by default, as the lineage of an estate is, which Graphviz's `dot` lays
-out. A drawing shows each line of the text:
+Mermaid draws the text of `graph`, `trace`, `uses` and `lineage`, as GitHub and most viewers
+of Markdown show it; its renderers refuse a diagram past a size by default. A drawing shows
+each line of the text:
 
 - each edge of a walk, as an arrow from its parent to its child, labeled with its kind and
   drawn by it, `copy` thick, `derive` plain and `rows` dotted, without its writes' ids or its
@@ -748,29 +689,23 @@ Two ends, or two relations, that name the same under the dialect are one node, h
 are spelled, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
 the text does not print, is not drawn apart. Every line of a drawing is unindented, in this
 order: the header; each cluster with its nodes; the nodes in no cluster; the arrows, in the
-order of the text's edges or writes; the notes, in the text's order; the footer. Clusters and
+order of the text's edges or writes; the notes, in the text's order. Clusters and
 nodes come in the order of their first appearance, an arrow's parent before its child; nodes,
 clusters and notes are numbered from 1 in their order, as `n1`, `c1` and `m1`.
 
 - Mermaid: the header `flowchart LR`; a cluster `subgraph c1["<label>"]`, its nodes, then
   `end`; a node `n1["<label>"]`; a note `m1>"<line>"]`; the arrows `n1 ==>|"copy"| n2`,
-  `n1 -->|"derive"| n2`, `n1 -.->|"rows"| n2` and, for `graph`, `n1 -->|"<id>"| n2`; no
-  footer. In a label, each of these characters is written as Mermaid's code for it: `"` as
+  `n1 -->|"derive"| n2`, `n1 -.->|"rows"| n2` and, for `graph`, `n1 -->|"<id>"| n2`. In
+  a label, each of these characters is written as Mermaid's code for it: `"` as
   `#34;`, `#` as `#35;`, `&` as `#38;`, `<` as `#60;`, `>` as `#62;`, a backtick as `#96;`
   and a line break as `#10;`.
-- DOT: the header `digraph lineage {` then `rankdir=LR;`; a cluster `subgraph cluster_1 {`,
-  `label="<label>";`, its nodes, then `}`; a node `n1 [label="<label>"];`; a note
-  `m1 [label="<line>", shape=note];`; the arrows `n1 -> n2 [label="copy", style=bold];`, with
-  `style=solid` for `derive` and `style=dotted` for `rows`, and, for `graph`,
-  `n1 -> n2 [label="<id>"];`; the footer `}`. In a label, `"` and `\` are written after a `\`.
-
 The walk of `trace` from `dbo.vBase.Total` in the scripts of `tests/scripts/tsql/lineage`, whose
 text is three edges, each a copy, `[dbo].[Fact].[Amount] -> dbo.vBase.Total`, then
 `dbo.Stage.Amount -> dbo.Fact.[Amount]` and `dbo.Stage2.Amount -> dbo.Fact.[Amount]`, and the
 line `refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid`, in Mermaid:
 
 ```console
-$ static-sql-lineage trace --dialect tsql --format mermaid dbo.vBase.Total tests/scripts/tsql/lineage
+$ static-sql-lineage trace --dialect tsql --mermaid dbo.vBase.Total tests/scripts/tsql/lineage
 ```
 
 ```mermaid
@@ -794,45 +729,12 @@ m1>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
 m2>"skipped: 0"]
 ```
 
-and in DOT:
-
-```console
-$ static-sql-lineage trace --dialect tsql --format dot dbo.vBase.Total tests/scripts/tsql/lineage
-```
-
-```dot
-digraph lineage {
-rankdir=LR;
-subgraph cluster_1 {
-label="[dbo].[Fact]";
-n1 [label="[Amount]"];
-}
-subgraph cluster_2 {
-label="dbo.vBase";
-n2 [label="Total"];
-}
-subgraph cluster_3 {
-label="dbo.Stage";
-n3 [label="Amount"];
-}
-subgraph cluster_4 {
-label="dbo.Stage2";
-n4 [label="Amount"];
-}
-n1 -> n2 [label="copy", style=bold];
-n3 -> n1 [label="copy", style=bold];
-n4 -> n1 [label="copy", style=bold];
-m1 [label="refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid", shape=note];
-m2 [label="skipped: 0", shape=note];
-}
-```
-
 `graph` of a `MERGE` in Databricks, whose text is four lines, after the path
 `tests/scripts/databricks/04-merge.sql`: `:3:1 s <-`, the view `s`, which reads nothing;
 `:2:1 t <- s, t`, the `MERGE`; `:1:1 v_top <- t`; and `skipped: 0`, in Mermaid:
 
 ```console
-$ static-sql-lineage graph --dialect databricks --format mermaid tests/scripts/databricks/04-merge.sql
+$ static-sql-lineage graph --dialect databricks --mermaid tests/scripts/databricks/04-merge.sql
 ```
 
 ```mermaid
@@ -845,24 +747,4 @@ n2 -->|"tests/scripts/databricks/04-merge.sql:2:1"| n2
 n2 -->|"tests/scripts/databricks/04-merge.sql:1:1"| n3
 m1>"tests/scripts/databricks/04-merge.sql:3:1 s #60;-"]
 m2>"skipped: 0"]
-```
-
-and in DOT:
-
-```console
-$ static-sql-lineage graph --dialect databricks --format dot tests/scripts/databricks/04-merge.sql
-```
-
-```dot
-digraph lineage {
-rankdir=LR;
-n1 [label="s"];
-n2 [label="t"];
-n3 [label="v_top"];
-n1 -> n2 [label="tests/scripts/databricks/04-merge.sql:2:1"];
-n2 -> n2 [label="tests/scripts/databricks/04-merge.sql:2:1"];
-n2 -> n3 [label="tests/scripts/databricks/04-merge.sql:1:1"];
-m1 [label="tests/scripts/databricks/04-merge.sql:3:1 s <-", shape=note];
-m2 [label="skipped: 0", shape=note];
-}
 ```

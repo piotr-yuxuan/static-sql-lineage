@@ -8,7 +8,7 @@ use crate::format::{Drawing, Printed};
 use crate::lineage::Walk;
 use crate::shared::text::{listing, spelled};
 use crate::syncs::column_is_followed::Hiding;
-use crate::write::{Finding, Skipped};
+use crate::write::Skipped;
 
 /// A walk as `trace`, `uses` and `lineage` print it: the column or the step's column that it is
 /// from, `null` for the whole lineage; the walk; and the statements of the scripts skipped.
@@ -19,13 +19,6 @@ pub struct Followed<'l> {
 }
 
 impl Followed<'_> {
-    /// Whether the walk lists a refusal, a write's or a script's refused statement.
-    pub fn refused(&self) -> bool {
-        let refuses =
-            |hiding: &&Hiding| matches!(hiding, Hiding::Refusal(..) | Hiding::Finding(Finding::Refused { .. }));
-        self.walk.hiding.iter().any(refuses)
-    }
-
     /// The findings of `kind` as JSON, each as `graph` gives it, less its kind.
     pub fn found(&self, kind: &str) -> Vec<Value> {
         let found = self.walk.hiding.iter().filter_map(|hiding| {
@@ -38,29 +31,6 @@ impl Followed<'_> {
 }
 
 impl Printed for Followed<'_> {
-    /// An edge's fields, its ends' within them, a gap's, a refusal's, a finding's,
-    /// those of the column or step that the walk is from, a keyword's with its count, and `value`,
-    /// a cycle's list or the count of statements skipped.
-    const HEADINGS: &'static [&'static str] = &[
-        "/parent/relation",
-        "/parent/column",
-        "/child/relation",
-        "/child/column",
-        "/kind",
-        "/writes",
-        "/depth",
-        "/write",
-        "/step",
-        "/relation",
-        "/column",
-        "/reason",
-        "/place",
-        "/detail",
-        "/keyword",
-        "/count",
-        "/value",
-    ];
-
     /// The column or step that the walk is from, its edges, its gaps, its refusals, its findings,
     /// each kind under its name, its cycles and, from a step, its write's edges of unknown paths,
     /// with the fields of [`Skipped::told_in`].
@@ -105,7 +75,7 @@ impl Printed for Followed<'_> {
             match self.walk.edges.get(at) {
                 Some((edge, _)) => {
                     let ends = [edge.parent, edge.child].map(|end| (&end.relation, Some(&end.column)));
-                    // The arrows of `Marks` are in the order of the kinds.
+                    // The arrows are in the order of the kinds.
                     drawing.arrow(ends, spelled(&edge.kind), edge.kind as usize);
                 }
                 None => drawing.note(line),

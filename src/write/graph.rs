@@ -8,7 +8,7 @@ use std::collections::{BinaryHeap, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::format::{Drawing, Marks, Printed};
+use crate::format::{Drawing, PLAIN, Printed};
 use crate::shared::name::RelationName;
 use crate::shared::search::Search;
 use crate::shared::text::{listing, unrepeated};
@@ -177,23 +177,6 @@ impl Graph {
 }
 
 impl Printed for Graph {
-    /// A write's fields, a finding's, a keyword's with its count, and `value`,
-    /// the count of statements skipped.
-    const HEADINGS: &'static [&'static str] = &[
-        "/id",
-        "/target",
-        "/reads",
-        "/kind",
-        "/place",
-        "/detail",
-        "/relation",
-        "/writes",
-        "/relations",
-        "/keyword",
-        "/count",
-        "/value",
-    ];
-
     /// The fields of the graph, with those of [`Skipped::told_in`].
     fn json(&self) -> Value {
         self.skipped.told_in(serde_json::to_value(self).expect("a graph serializes"))
@@ -207,7 +190,7 @@ impl Printed for Graph {
             match self.writes.get(at).map(|scripted| &scripted.write).filter(|write| !write.reads.is_empty()) {
                 Some(write) => {
                     for read in &write.reads {
-                        drawing.arrow([(read, None), (&write.target, None)], write.id.clone(), Marks::PLAIN);
+                        drawing.arrow([(read, None), (&write.target, None)], write.id.clone(), PLAIN);
                     }
                 }
                 None => drawing.note(line),

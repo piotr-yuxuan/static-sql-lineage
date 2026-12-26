@@ -34,13 +34,13 @@ fn main() -> ExitCode {
     let output = match cli {
         Cli { verb: None | Some(Verb::Request), .. } => Request::read(std::io::stdin().lock(), LIMIT)
             .and_then(Request::respond)
-            .map(|response| (serde_json::to_string(&response).expect("a response serializes"), ExitCode::SUCCESS)),
+            .map(|response| serde_json::to_string(&response).expect("a response serializes")),
         Cli { verb: Some(verb), .. } => Command::read(verb).and_then(|command| command.run()),
     };
     match output {
-        Ok((output, code)) => {
+        Ok(output) => {
             println!("{output}");
-            code
+            ExitCode::SUCCESS
         }
         Err(reason) => {
             eprintln!("{}: {reason}", env!("CARGO_PKG_NAME"));

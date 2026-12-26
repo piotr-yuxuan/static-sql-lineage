@@ -40,11 +40,9 @@ another tool column lineage over JSON.
 - **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
   a write that does not parse is refused; dynamic SQL, or a file that is not text, is
   `not_read`; any other statement is counted as skipped; and `graph` tells each cycle of
-  writes. With `--fail-on-refusal`, `lineage` exits with status 1 where something is
-  refused.
-- **Output for people and for programs**: short text by default; JSON, JSON Lines or
-  CSV with `--format`; or a drawing, in Mermaid, which GitHub draws, or in DOT, for
-  Graphviz. `outline` prints text or JSON only.
+  writes.
+- **Output for people and for programs**: short text by default; JSON with `--json`; or,
+  but for `outline`, a drawing with `--mermaid`, which GitHub draws.
 - **A protocol for other tools**: one JSON request on standard input, one JSON
   response on standard output.
 - **Offline and deterministic**: no network, and the same input gives the same output.
@@ -100,7 +98,7 @@ skipped: 0
 <details><summary>Mermaid output</summary>
 
 ```console
-$ static-sql-lineage graph --format mermaid --dialect duckdb examples/tpch
+$ static-sql-lineage graph --mermaid --dialect duckdb examples/tpch
 ```
 
 ```mermaid
@@ -196,7 +194,7 @@ Each table or view is a box of its columns. A thick arrow copies, a plain one de
 and a dotted one only decides the rows.
 
 ```console
-$ static-sql-lineage trace --dialect duckdb --format mermaid order_revenue.revenue examples/tpch
+$ static-sql-lineage trace --dialect duckdb --mermaid order_revenue.revenue examples/tpch
 ```
 
 ```mermaid
@@ -284,7 +282,7 @@ refusal of a write on the way, a statement that was not read, a view defined twi
 <details><summary>Mermaid output</summary>
 
 ```console
-$ static-sql-lineage uses --format mermaid --dialect duckdb lineitem.l_discount examples/tpch
+$ static-sql-lineage uses --mermaid --dialect duckdb lineitem.l_discount examples/tpch
 ```
 
 ```mermaid
@@ -401,7 +399,7 @@ skipped: 0
 <details><summary>Mermaid output</summary>
 
 ```console
-$ static-sql-lineage lineage --format mermaid --dialect duckdb examples/tpch/reports.sql
+$ static-sql-lineage lineage --mermaid --dialect duckdb examples/tpch/reports.sql
 ```
 
 ```mermaid

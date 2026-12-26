@@ -564,13 +564,12 @@ is written.
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed` |
-| format | how a command prints what it finds: as text, as JSON, JSON Lines or CSV, or drawn, in Mermaid or DOT | `Format`, `Printed`, `Drawing`, `Marks` |
+| format | how a command prints what it finds: as text, as JSON, or drawn in Mermaid | `Format`, `Printed`, `Drawing` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |
 | outline | a short form of one write's answer, with its locations, text or JSON | |
 | base relation | a relation that no write of those given together has as its target; its columns come from the lists | |
 
 - operations:
-  - `Followed::refused`: whether a walk lists a refusal, a write's or a script's.
   - `Followed::found`: the findings of one kind that a walk's JSON gives.
   - `Followed::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
   - `Protocol::of`: the protocol of a request, one that this build reads, or why it is refused.
@@ -580,14 +579,12 @@ is written.
   - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
   - `Command::files`: the files that a path names, a directory's sorted.
   - `Command::entries`: the paths that a directory holds, a link to a directory being none.
-  - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
-  - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
-  - `Printed::printed`: what a command finds in a format: its drawing, its lines, or its JSON as the format renders it.
+  - `Printed::printed`: what a command finds in a format: its lines, its JSON or its drawing.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
   - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
-  - `Drawing::printed`: a drawing spelled with a format's marks, in the order and the numbering of `docs/protocol.md`.
-  - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
+  - `Drawing::printed`: a drawing in Mermaid, in the order and the numbering of `docs/protocol.md`.
+  - `Drawing::escaped`: a label with each character that Mermaid reads written as its code, one character at a time.
   - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
   - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
   - `Command::in_file`: a write's answer and its location part's clauses, with each place in the script's file, the steps', the clauses' and the expressions'.
@@ -651,8 +648,6 @@ why. Only the owner adds a line, through a plan.
   `IDENTIFIER` and `TABLE` out, takes `OPENJSON` and keeps the alias; the first goes
   once polyglot-sql places `IDENTIFIER`'s parts, the second once it resolves a table
   function (R26).
-- `tests/protocol/commands.rs`'s `items` and `Format::rendered`: the tests take a
-  command's items from the protocol, and cannot link the binary.
 - `workaround::folded_keys` and `workaround::keys_a_side_lacks`: both walk the items of
   a `SELECT`'s `FROM` and joins (`sources`) with the keys of each join's `USING`, but
   the first finds the columns, apart from a key by case alone, to which polyglot-sql
