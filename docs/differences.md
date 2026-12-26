@@ -409,6 +409,11 @@ code, a defect of the definition, an aspiration or an intended gap.
   window w as (partition by a)`, has `null` paths, where the path names the steps between its
   ends, unless `workaround::windowed` writes the windows out: a route is searched in the select
   list alone. Class: an aspiration.
+- A column in the frame of a window of the select list, as `c` in `sum(a) over (order by b rows
+  between c preceding and current row)`, gives no edge, where the Answer entry gives a `derive`
+  edge from what the frame reads: polyglot-sql's analysis reads no frame. No row of
+  `tests/engine.rs` states it: no dialect's documentation was found to say that a column may stand
+  there. Class: a defect of the code.
 - An `ORDER BY` without a limit in a step whose rows another query numbers or takes in that order
   by another function than `ROW_NUMBER`, as `ntile(4) over ()`, `first_value(a) over ()` or
   `array_agg(a)`, gives nothing, where the Answer entry gives a gap for a clause whose reach the
