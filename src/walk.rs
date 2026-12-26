@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::answer::{Gap, Kind};
 use crate::format::{Drawing, Line, Part, Printed};
-use crate::lineage::{Joined, Walk};
+use crate::lineage::{Further, Joined, Walk};
 use crate::names::Names;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
@@ -36,12 +36,15 @@ pub struct Followed<'l> {
 /// The edges of a walk as its text tells them: those that bear a value, each with how many of them
 /// lie between its far end and where the walk is from, itself included; those by which the ends of
 /// these have their rows decided, or decide rows; and the others, to which only such rows lead, each
-/// with its depth.
+/// with its depth. Then the columns of each relation that any edge reaches, and those among them that
+/// each column reaches.
 #[derive(Default)]
 pub struct Sorted<'l> {
     values: Vec<(usize, &'l Met<'l>)>,
     rows: Vec<&'l Met<'l>>,
     behind: Vec<(usize, &'l Met<'l>)>,
+    reached: HashMap<&'l RelationName, HashSet<&'l Name>>,
+    reaching: HashMap<(&'l End, &'l RelationName), Vec<&'l Name>>,
 }
 
 impl<'l> Sorted<'l> {
@@ -49,6 +52,9 @@ impl<'l> Sorted<'l> {
     pub fn of(walk: &'l Walk<'l, Kind, Hiding<'l>>, upstream: bool) -> Sorted<'l> {
         let (away, mut sorted) = (Sorted::away(walk, upstream), Sorted::default());
         for (edge, depth) in &walk.edges {
+            let (relation, column) = (&edge.child.relation, &edge.child.column);
+            sorted.reached.entry(relation).or_default().insert(column);
+            sorted.reaching.entry((edge.parent, relation)).or_default().push(column);
             match away.get(edge.ends(upstream).0) {
                 Some(_) if edge.kind == Kind::Rows => sorted.rows.push(edge),
                 Some(away) => sorted.values.push((away + 1, edge)),
@@ -57,6 +63,13 @@ impl<'l> Sorted<'l> {
         }
         sorted.values.sort_by_key(|(away, _)| *away);
         sorted
+    }
+
+    /// The columns of `relation` whose rows `parent` decides, or whose value it bears; none where these
+    /// are all that the walk reaches.
+    pub fn some(&self, parent: &'l End, relation: &'l RelationName) -> Vec<&'l Name> {
+        let some = &self.reaching[&(parent, relation)];
+        if some.len() == self.reached[relation].len() { Vec::new() } else { some.clone() }
     }
 
     /// Each column that the first edges of `walk` leave, or that edges which bear values join to one,
@@ -89,14 +102,23 @@ impl Followed<'_> {
             let none = ["its value is known to reach nothing", "no value is known to reach it"];
             opening.push(Line::from(none[usize::from(self.upstream)].to_string()));
         }
-        let (edges, further) = &self.walk.further;
-        let line = || Line::from(format!("further on, {edges} more edges (--depth)"));
-        let named = further.iter().map(|relation| self.names.short(relation));
-        let further = (*edges > 0).then(|| line().with(", which bring in ", named));
-        let left = self.behind(&sorted).into_iter().chain(further).collect();
-        let (values, rows) = (self.pairs(&sorted.values), self.rows(&sorted.rows));
+        let mut left = if self.all { self.all_behind(&sorted) } else { self.behind(&sorted).into_iter().collect() };
+        left.extend(self.further());
+        let (values, rows) = (self.pairs(&sorted.values), self.rows(&sorted, &sorted.rows));
         let parts = [(opening, "writes"), (values, "pairs"), (rows, "relations"), (left, "pairs")];
         parts.into_iter().map(|(lines, noun)| Part { lines, noun }).collect()
+    }
+
+    /// What the walk leaves out as it stops at a depth: how many edges, how many things that may hide
+    /// one, and the relations that only these edges join; none where it leaves out nothing.
+    pub fn further(&self) -> Option<Line> {
+        let Further { edges, hiding, relations } = &self.walk.further;
+        let left = [(edges, "edges"), (hiding, "gaps, refusals or findings")].into_iter();
+        let left = left.filter(|(count, _)| **count > 0).map(|(count, noun)| format!("{count} more {noun}"));
+        let left = left.collect::<Vec<_>>().join(" and ");
+        let relations = relations.iter().map(|relation| self.names.short(relation));
+        let line = || Line::from(format!("further on, {left} (--depth)")).with(", which bring in ", relations);
+        (!left.is_empty()).then(line)
     }
 
     /// Where the walk is from, with the writes that fill its relation, those that contribute told.
@@ -118,14 +140,16 @@ impl Followed<'_> {
     }
 
     /// A line for each pair of relations that `edges`, which bear values, join at one distance: the
-    /// distance, the pair in the direction of the walk, then the columns copied and those derived.
+    /// distance, but for the whole lineage, the pair in the direction of the walk, then the columns
+    /// copied and those derived.
     pub fn pairs(&self, edges: &[(usize, &Met)]) -> Vec<Line> {
         let pairs = grouped(edges, |(away, edge)| (*away, &edge.child.relation, &edge.parent.relation)).into_iter();
         let lines = pairs.map(|((away, child, parent), edges)| {
             let (child, parent) = (self.names.short(child), self.names.short(parent));
             let pair = if self.upstream { format!("{child} <- {parent}") } else { format!("{parent} -> {child}") };
+            let pair = if self.from.is_some() { format!("{away} {pair}:") } else { format!("{pair}:") };
             let edges: Vec<&Met> = edges.into_iter().map(|(_, edge)| *edge).collect();
-            self.derived(self.copied(Line::from(format!("{away} {pair}:")), &edges), &edges)
+            self.derived(self.copied(Line::from(pair), &edges), &edges)
         });
         lines.collect()
     }
@@ -153,41 +177,63 @@ impl Followed<'_> {
         })
     }
 
-    /// A line for each relation whose rows `edges` decide, with the columns that do, by relation.
-    pub fn rows(&self, edges: &[&Met]) -> Vec<Line> {
-        let line = |(child, edges): (&RelationName, Vec<&&Met>)| {
-            let parents = unrepeated(edges.into_iter().map(|edge| edge.parent));
-            let line = Line::from(format!("rows of {} by", self.names.short(child)));
-            grouped(parents, |parent| &parent.relation).into_iter().fold(line, |line, (relation, ends)| {
-                let label = format!("{}:", self.names.short(relation));
-                line.under(&label, ends.into_iter().map(|end| self.names.plain(&end.column)))
-            })
-        };
-        grouped(edges, |edge| &edge.child.relation).into_iter().map(line).collect()
+    /// The lines of the rows that `edges`, some of `sorted`, decide: for each relation, the columns that
+    /// decide those of all its columns that the walk reaches, by relation; then those that decide the
+    /// rows of some alone, which they name, as a subquery of one output column does.
+    pub fn rows(&self, sorted: &Sorted, edges: &[&Met]) -> Vec<Line> {
+        let decided = unrepeated(edges.iter().map(|edge| (&edge.child.relation, edge.parent)));
+        let decided = grouped(decided, |(child, _)| *child).into_iter();
+        let decided = decided.flat_map(|(child, pairs)| {
+            let pairs = grouped(pairs, |(child, parent)| sorted.some(parent, child));
+            pairs.into_iter().map(move |(some, pairs)| (child, some, pairs))
+        });
+        let lines = decided.map(|(child, some, pairs)| {
+            let some = listing(some.into_iter().map(|column| self.names.plain(column)));
+            let some = if some.is_empty() { some } else { format!(" ({some})") };
+            let line = Line::from(format!("rows of {}{some} by", self.names.short(child)));
+            self.listed(line, pairs.into_iter().map(|(_, parent)| parent))
+        });
+        lines.collect()
     }
 
-    /// The lines of the edges of `sorted` that lie behind rows alone: with `--all`, as the others are
-    /// told; else how many they are, with the relations that only they join.
-    pub fn behind(&self, sorted: &Sorted) -> Vec<Line> {
-        if sorted.behind.is_empty() {
-            return Vec::new();
-        }
-        if self.all {
-            let (rows, values): (Vec<_>, Vec<_>) = sorted.behind.iter().partition(|(_, edge)| edge.kind == Kind::Rows);
-            let rows: Vec<&Met> = rows.into_iter().map(|(_, edge)| edge).collect();
-            let head = Line::from("behind these rows alone:".to_string());
-            return std::iter::once(head).chain(self.pairs(&values)).chain(self.rows(&rows)).collect();
-        }
+    /// `line`, then `ends`, by relation.
+    pub fn listed<'a>(&self, line: Line, ends: impl Iterator<Item = &'a End>) -> Line {
+        grouped(ends, |end| &end.relation).into_iter().fold(line, |line, (relation, ends)| {
+            let label = format!("{}:", self.names.short(relation));
+            line.under(&label, ends.into_iter().map(|end| self.names.plain(&end.column)))
+        })
+    }
+
+    /// How many edges of `sorted` lie behind rows alone, with the relations that only they join; none
+    /// where there are none.
+    pub fn behind(&self, sorted: &Sorted) -> Option<Line> {
         let told = sorted.values.iter().map(|(_, edge)| *edge).chain(sorted.rows.iter().copied());
         let told: HashSet<&RelationName> = told.flat_map(Met::relations).collect();
         let behind = unrepeated(sorted.behind.iter().flat_map(|(_, edge)| edge.relations()));
         let behind = behind.filter(|relation| !told.contains(relation)).map(|relation| self.names.short(relation));
         let head = format!("behind these rows alone, {} more edges (--all)", sorted.behind.len());
-        vec![Line::from(head).with(", which bring in ", behind)]
+        (!sorted.behind.is_empty()).then(|| Line::from(head).with(", which bring in ", behind))
     }
 
-    /// The part that tells the whole lineage: a line for each relation that writes fill, with how many
-    /// edges of each kind come from each other relation.
+    /// The lines of these edges, as the others are told, but for the rows told with those.
+    pub fn all_behind(&self, sorted: &Sorted) -> Vec<Line> {
+        let (rows, values): (Vec<_>, Vec<_>) = sorted.behind.iter().partition(|(_, edge)| edge.kind == Kind::Rows);
+        let told: HashSet<_> = sorted.rows.iter().map(|edge| (&edge.child.relation, edge.parent)).collect();
+        let rows = rows.into_iter().map(|(_, edge)| edge);
+        let rows: Vec<&Met> = rows.filter(|edge| !told.contains(&(&edge.child.relation, edge.parent))).collect();
+        let head = (!sorted.behind.is_empty()).then(|| Line::from("behind these rows alone:".to_string()));
+        head.into_iter().chain(self.pairs(&values)).chain(self.rows(sorted, &rows)).collect()
+    }
+
+    /// The part that tells every edge of the whole lineage, as a walk's are told.
+    pub fn every(&self) -> Part {
+        let sorted = Sorted::of(&self.walk, self.upstream);
+        let (values, rows) = (self.pairs(&sorted.values), self.rows(&sorted, &sorted.rows));
+        Part { lines: values.into_iter().chain(rows).collect(), noun: "pairs" }
+    }
+
+    /// The part that tells the whole lineage in numbers: a line for each relation that writes fill, with
+    /// how many edges of each kind come from each other one.
     pub fn whole(&self) -> Part {
         let edges = self.walk.edges.iter().map(|(edge, _)| *edge);
         let line = |(child, edges): (&RelationName, Vec<&Met>)| {
@@ -278,29 +324,33 @@ impl Followed<'_> {
             Hiding::Gap(id, gap) => Some((*id, *gap)),
             _ => None,
         });
-        let alone = Graph::alone(&self.graph.writes).into_iter();
-        let alone: HashMap<&str, &RelationName> = alone.map(|(target, write)| (write.id.as_str(), target)).collect();
+        let alone = Graph::alone(&self.graph.writes);
         let gaps = grouped(gaps, |(_, gap)| (gap.reason, gap.relation.as_deref())).into_iter();
         let lines = gaps.map(|((reason, relation), gaps)| {
             let of = relation.map(|relation| format!(" {}", self.names.shortened(relation))).unwrap_or_default();
             let writes = grouped(gaps, |(id, _)| *id);
-            let one = writes.len() == 1;
-            let writes = writes.into_iter().map(|(id, gaps)| self.gapped(id, alone.get(id).copied(), &gaps, one));
+            let named = self.all || writes.len() == 1;
+            let writes = writes.into_iter().map(|(id, gaps)| self.gapped(self.called(id, &alone), &gaps, named));
             Line::from(format!("gap: {}{of} in", spelled(&reason))).with(" ", writes)
         });
         lines.collect()
     }
 
-    /// The write `id`, by its target where it is `alone` in filling it, with the columns that `gaps`,
-    /// its own of one reason and relation, are of: their names where there is `one` such write or one
-    /// column, else their number.
-    pub fn gapped(&self, id: &str, alone: Option<&RelationName>, gaps: &[(&str, &Gap)], one: bool) -> String {
-        let write = alone.map_or_else(|| id.to_string(), |target| self.names.short(target));
+    /// The write `id`, by its target where it is among those that `alone` fill theirs.
+    pub fn called(&self, id: &str, alone: &HashMap<&RelationName, &Write>) -> String {
+        let target = Graph::by_id(&self.graph.writes, id).map(|write| &write.target);
+        let target = target.filter(|target| alone.contains_key(target));
+        target.map_or_else(|| id.to_string(), |target| self.names.short(target))
+    }
+
+    /// `write`, as a text calls it, with the columns that `gaps`, its own of one reason and relation, are
+    /// of: their names where they are to be `named` or there is one alone, else their number.
+    pub fn gapped(&self, write: String, gaps: &[(&str, &Gap)], named: bool) -> String {
         let columns = unrepeated(gaps.iter().filter_map(|(_, gap)| gap.column.as_ref()));
         let columns: Vec<String> = columns.map(|column| self.names.plain(column)).collect();
         match columns.len() {
             0 => write,
-            count if count > 1 && !one => format!("{write} ({count} columns)"),
+            count if count > 1 && !named => format!("{write} ({count} columns)"),
             _ => format!("{write} ({})", listing(columns)),
         }
     }
@@ -338,9 +388,14 @@ impl Followed<'_> {
 impl Printed for Followed<'_> {
     /// The parts of a walk: from a column, a step or a relation, its edges as [`Followed::followed`]
     /// tells them, and of a relation what [`Followed::described`] does; the whole lineage as
-    /// [`Followed::whole`] does; then, for each, what [`Followed::hidden`] tells.
+    /// [`Followed::every`] does with `--all`, else [`Followed::whole`]; then, for each, what
+    /// [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
-        let edges = self.from.map_or_else(|| vec![self.whole()], |start| self.followed(start));
+        let edges = match self.from {
+            Some(start) => self.followed(start),
+            None if self.all => vec![self.every()],
+            None => vec![self.whole()],
+        };
         let described = match self.from {
             Some(Start::Relation { relation }) => Some(self.described(relation)),
             _ => None,
@@ -351,7 +406,7 @@ impl Printed for Followed<'_> {
     /// The column, relation or step that the walk is from, `null` for the whole lineage; its edges,
     /// its gaps, its refusals, its findings, each kind under its name; its cycles; from a step, its
     /// write's edges of unknown paths; from a relation, the writes that fill it, with their answers;
-    /// up to a depth, the relations further on; and the fields of [`Skipped::told_in`].
+    /// up to a depth, what it leaves out; and the fields of [`Skipped::told_in`].
     fn json(&self) -> Value {
         let edges = self.walk.edges.iter().map(|(edge, depth)| {
             let (parent, child, kind, writes) = (edge.parent, edge.child, edge.kind, &edge.writes);
@@ -378,7 +433,8 @@ impl Printed for Followed<'_> {
             _ => {}
         }
         if self.depth.is_some() {
-            value["further"] = json!(self.walk.further.1);
+            let Further { edges, hiding, relations } = &self.walk.further;
+            value["further"] = json!({"edges": edges, "hiding": hiding, "relations": relations});
         }
         self.graph.skipped.told_in(value)
     }

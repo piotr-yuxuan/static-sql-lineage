@@ -218,6 +218,7 @@ a step and a place are, and in which order writes are told.
   - `Graph::cycles`: the cycles of that order, each with its writes and their targets.
   - `Graph::replaced_twice`: the relations with more than one replace write.
   - `Graph::around`: the writes that a walk from a relation comes from.
+  - `Graph::by_id`: the write that an id names.
   - `Graph::alone`: the relations that one write alone fills, by which name such a write may be called.
   - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.
   - `Position::start`: the place of a statement in its file, that of the `EXEC` for the one that `sp_executesql` runs.
@@ -419,13 +420,14 @@ tests, which are its home (`decisions.md`, R7).
 Its entry, in [`src/lineage/`](../src/lineage/), also says what a trace, the uses of a
 column and a walk are.
 
-- home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Way`.
+- home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Further`, `Way`.
 - operations:
   - `Lineage::join`: an edge of a write joined to the lineage, one kept for each pair of columns, of the first kind, with every write that gives it.
   - `Lineage::hide`: what may hide an edge, kept with the walks that it bears on.
   - `Lineage::joins`: whether a column is an end of an edge.
   - `Lineage::walk`: the walk from a column, or from a column of a step, with what may hide an edge of it.
   - `Lineage::begun`: the columns from which a walk goes on, and the edges that it takes first.
+  - `Lineage::hiding_of`: what may hide an edge of a walk, by the way that it takes.
   - `Walk::up_to`: a walk as it stops at a depth, with what it leaves out.
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with all that may hide an edge.
   - `Way::of`: the columns that a walk meets, their relations, and the write of the step that it is from.
@@ -485,6 +487,8 @@ that one of them decides.
   - `RelationName::apart_by_case`: whether two relations differ under the dialect although the engine, folding case, takes them for one.
   - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
   - `listing`: names, or ends of names, as text separated by `, `.
+  - `briefly`: the same, of the first ten, with the number of the others.
+  - `grouped`: things in runs of one key, in their order.
   - `one_line`: a text, such as polyglot-sql's message in a refusal or a finding, on one line.
   - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.
   - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.
@@ -581,6 +585,7 @@ is written.
 - operations:
   - `Followed::found`: the findings of one kind that a walk's JSON gives.
   - `Sorted::of`: a walk's edges as its text tells them: those that bear a value; those that decide the rows of what these reach; and those behind such rows alone.
+  - `Sorted::some`: the columns of a relation that one column reaches, where these are not all that the walk reaches.
   - `Sorted::away`: how many edges that bear a value lie between a walk's start and each column.
   - `Followed::followed`: the text of a walk's edges, from its start to what it leaves out.
   - `Followed::opening`: where a walk starts, with the writes that fill its relation.
@@ -588,13 +593,18 @@ is written.
   - `Followed::copied`: the columns copied between two relations.
   - `Followed::derived`: the columns derived between two relations, those of the same parents together.
   - `Followed::rows`: a line for each relation whose rows edges decide.
-  - `Followed::behind`: what a walk reaches through rows alone, whole or counted.
+  - `Followed::listed`: the columns of several relations as text, by relation.
+  - `Followed::behind`: what a walk reaches through rows alone, counted.
+  - `Followed::all_behind`: the same, whole.
+  - `Followed::further`: what a walk leaves out as it stops at a depth.
+  - `Followed::every`: the text of the whole lineage, edge by edge.
   - `Followed::whole`: the text of the whole lineage, in numbers of edges.
   - `Followed::described`: what else the walk of a whole relation tells.
   - `Followed::steps`: the steps of the writes that fill a relation, as text.
   - `Followed::apart`: the columns of a relation that no edge of its walk joins.
   - `Followed::hidden`: the text of what may hide an edge of a walk.
   - `Followed::gaps`: the gaps among these, once for each reason and relation.
+  - `Followed::called`: a write as a gap's line calls it, by its target where it alone fills it.
   - `Followed::gapped`: a write that has a gap, with the columns that it is of.
   - `Followed::unread`: what may hide an edge of a walk, as its JSON gives it.
   - `Followed::drawing`: a walk drawn, each edge an arrow between its ends' nodes, marked by its kind, what may hide one a note.

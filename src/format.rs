@@ -104,24 +104,24 @@ impl Line {
         self.with(&before, items)
     }
 
-    /// The line's text, in `width` characters at most, but for its first item, which is always told:
-    /// whole where it holds; else the items that do, and the number of the others, or its head cut.
+    /// The line's text, in `width` characters at most: whole where it holds; else its head and the items
+    /// that do, one at least, with the number of the others; or, where these do not hold, cut anywhere.
     pub fn text(&self, width: usize) -> String {
         let texts: Vec<&str> = std::iter::once(&self.head).chain(&self.items).map(String::as_str).collect();
         let sizes: Vec<usize> = texts.iter().map(|text| text.chars().count()).collect();
         if sizes.iter().sum::<usize>() <= width {
             return texts.concat();
         }
-        if texts.len() < 3 {
-            return texts.concat().chars().take(width.saturating_sub(3)).chain("...".chars()).collect();
-        }
         let mut end = COUNT;
         let holds = |size: &&usize| {
             end += **size;
             end <= width
         };
-        let held = sizes.iter().take_while(holds).count().max(2);
-        format!("{}, +{} more (--all)", texts[..held].concat(), texts.len() - held)
+        let held = sizes.iter().take_while(holds).count();
+        if held > 1 {
+            return format!("{}, +{} more (--all)", texts[..held].concat(), texts.len() - held);
+        }
+        texts.concat().chars().take(width.saturating_sub(COUNT)).chain("... (--all)".chars()).collect()
     }
 }
 
@@ -145,7 +145,7 @@ impl Part {
     /// width that leaves room for the others, then the number of those left out.
     pub fn cut(&self, sizes: &[usize], room: usize) -> Vec<String> {
         let mut room = room.saturating_sub(COUNT);
-        let width = level(sizes, room).max(WIDTH.min(room));
+        let width = level(sizes, room).max(WIDTH.min(room)).saturating_sub(1);
         let mut lines = Vec::new();
         for line in &self.lines {
             let text = line.text(width);

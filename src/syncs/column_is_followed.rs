@@ -12,7 +12,7 @@ use crate::lineage::{Filling, Hides, Joined, Lineage, Origin};
 use crate::names::Names;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{listing, spelled, unrepeated};
+use crate::shared::text::{briefly, listing, spelled, unrepeated};
 use crate::syncs::write_is_answered::Answered;
 use crate::write::{Finding, Graph, Scripted, Write};
 
@@ -122,7 +122,7 @@ impl<'w> Gathered<'w> {
     /// them so; nothing where none does.
     pub fn untold(&self, relation: &RelationName) -> String {
         let untold = self.filling(relation).filter(|(_, told)| told.answer.columns.is_none());
-        let untold = listing(untold.map(|(write, _)| &write.id));
+        let untold = briefly(untold.map(|(write, _)| &write.id));
         if untold.is_empty() { untold } else { format!("; the columns of {relation} are unknown: {untold}") }
     }
 
@@ -211,8 +211,8 @@ pub enum Start<'w> {
 impl<'w> Start<'w> {
     /// The start that `argument` names under `dialect`, relations as `names` reads them under
     /// `defaults`: `<write>/<step>.<column>`, the write by its id, or by its target where it alone
-    /// fills it; a write's id, for its target; `<relation>.<column>`; or `<relation>`. The first that
-    /// the scripts name. Why not: none of these.
+    /// fills it; a write's id, for its target; else `<relation>.<column>` or `<relation>`. Why not: none
+    /// of these, or both of the last two.
     pub fn read(
         argument: &str,
         writes: &'w [Scripted],
@@ -224,14 +224,17 @@ impl<'w> Start<'w> {
         if let Some((write, named)) = Start::write(argument, writes, names, defaults) {
             return Start::step(write, named, dialect);
         }
-        if let Some(scripted) = writes.iter().find(|scripted| scripted.write.id == argument) {
-            return Ok(Start::Relation { relation: scripted.write.target.clone() });
+        if let Some(write) = Graph::by_id(writes, argument) {
+            return Ok(Start::Relation { relation: write.target.clone() });
         }
-        if let Some(end) = Start::column(argument, names, dialect, defaults)? {
-            return Ok(Start::Column(end));
+        match (Start::column(argument, names, dialect, defaults)?, names.named(argument, defaults)?) {
+            (Some(end), None) => Ok(Start::Column(end)),
+            (None, Some(relation)) => Ok(Start::Relation { relation }),
+            (Some(End { relation: of, .. }), Some(relation)) => {
+                Err(format!("{argument} may be a column of {of}, or the relation {relation}: give more of its name"))
+            }
+            (None, None) => Err(unnamed()),
         }
-        let relation = names.named(argument, defaults)?.ok_or_else(unnamed)?;
-        Ok(Start::Relation { relation })
     }
 
     /// The step's column that `named`, `<step>.<column>`, gives of `write`; or why it gives none, its
@@ -264,8 +267,8 @@ impl<'w> Start<'w> {
         defaults: &[Name],
     ) -> Option<(&'w Write, &'a str)> {
         let (given, named) = argument.rsplit_once('/')?;
-        if let Some(scripted) = writes.iter().find(|scripted| scripted.write.id == given) {
-            return Some((&scripted.write, named));
+        if let Some(write) = Graph::by_id(writes, given) {
+            return Some((write, named));
         }
         let relation = names.named(given, defaults).ok()??;
         Graph::alone(writes).get(&relation).map(|write| (*write, named))

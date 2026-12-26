@@ -973,7 +973,7 @@ fn a_walk_is_told_by_pairs_of_relations() {
         "behind these rows alone:",
         "2 w <- v: derive d from c",
         "3 f <- s: copy k",
-        "rows of w by f: k; v: key",
+        "rows of w by v: key",
         "rows of f by s: flag",
         "skipped: 0",
     ];
@@ -1013,10 +1013,47 @@ fn a_whole_relation_is_told_up_to_an_edge_away() {
     let gap = &scratch("told-gap.sql", "create view g as select a, x.b, 1 as c from x join y on true;\n");
     let told = lines(&["trace", "g", "--dialect", "duckdb", gap]);
     assert!(told.iter().any(|line| line.starts_with("from no known column: a")), "{told:?}");
-    // JSON gives the relations further on, for a depth, and the depth alone bounds the edges.
+    // JSON gives what is further on, for a depth, and the depth alone bounds the edges.
     let json = |depth: &str| printed_json(&["trace", "v", "--json", "--depth", depth, "--dialect", "duckdb", path]);
-    assert_eq!((&json("1")["further"], &json("2")["further"]), (&json!(["s"]), &json!([])));
+    let further = |edges: usize, relations: &[&str]| json!({"edges": edges, "hiding": 0, "relations": relations});
+    assert_eq!((&json("1")["further"], &json("2")["further"]), (&further(2, &["s"]), &further(0, &[])));
     assert!(all_of(&json("1")["edges"]).all(|edge| edge["depth"] == 1));
+}
+
+#[test]
+fn a_gap_past_the_depth_is_counted() {
+    // `a` of the second view is of `v1` or of `u`: no edge tells it, and a gap does, one write away.
+    let sql = "create table t (a int);\ncreate table u (a int);\ncreate view v1 as select a from t;\n\
+               create view v2 as select a from v1, u;\n";
+    let path = &scratch("told-further.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let near = ["t, which no write fills", "1 t -> v1: copy a"];
+    let counted = "further on, 1 more gaps, refusals or findings (--depth)";
+    assert_eq!(told(&["uses", "t"]), [&near[..], &[counted, "skipped: 0"]].concat());
+    let whole = [&near[..], &["gap: unresolved_reference in v2 (a)", "skipped: 0"]].concat();
+    assert_eq!(told(&["uses", "t", "--depth", "2"]), whole);
+    let json = printed_json(&["uses", "t", "--json", "--dialect", "duckdb", path]);
+    assert_eq!(json["further"], json!({"edges": 0, "hiding": 1, "relations": []}));
+    // A walk goes an edge away at least.
+    assert_usage_error(&command(&["uses", "t", "--depth", "0", "--dialect", "duckdb", path]), "--depth");
+}
+
+#[test]
+fn all_tells_every_edge_and_every_gap() {
+    // A subquery decides the rows of one output column alone; two names of each view are unresolved.
+    let sql = "create table t1 (k int, b int);\ncreate table t2 (k int, x int);\n\
+               create view v as select (select max(x) from t2 where t2.k = t1.k) as a, t1.b from t1;\n\
+               create view g as select k, k as j from t1, t2;\ncreate view h as select k, k as j from t2, t1;\n";
+    let path = &scratch("told-all.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let rows = "rows of v (a) by t1: k; t2: k";
+    let (values, gaps) = (["v <- t2: derive a from x", "v <- t1: copy b"], "gap: unresolved_reference in");
+    let trace = told(&["trace", "v"]);
+    assert_eq!(trace[1..4], [format!("1 {}", values[0]), format!("1 {}", values[1]), rows.to_string()], "{trace:?}");
+    let whole = [values[0], values[1], rows, &format!("{gaps} g (j, k), h (j, k)"), "skipped: 0"].map(String::from);
+    assert_eq!(told(&["lineage", "--all"]), whole);
+    let counted = ["v <- t1: 1 copy, 1 rows; t2: 1 derive, 1 rows", &format!("{gaps} g (2 columns), h (2 columns)")];
+    assert_eq!(told(&["lineage"])[..2], counted.map(String::from));
 }
 
 #[test]
@@ -1038,6 +1075,20 @@ fn a_relation_is_named_by_its_last_parts() {
     let found = told("V");
     assert_eq!(found[1], "1 V <- t: copy \"X y\", k as \"k\"", "{found:?}");
     assert_eq!(told("v.\"X y\"")[1], "1 V <- t: copy \"X y\"");
+    // A name that is a relation's, and another's then its column's, is neither: a text gives more of it.
+    let sql = "create table x (amount int);\ncreate table s.x.amount (z int);\ncreate table s.y.amount (z int);\n\
+               create view v as select z from s.x.amount;\n";
+    let path = &scratch("told-both.sql", sql);
+    let ask = |argument: &str| command(&["uses", "--dialect", "duckdb", argument, path]);
+    assert_says(&ask("x.amount"), "x.amount may be a column of x, or the relation s.x.amount: give more of its name");
+    assert_eq!(lines(&["trace", "v", "--dialect", "duckdb", path])[1], "1 v <- s.x.amount: copy z");
+    assert_succeeded(&ask("s.x.amount"));
+    // An error, which no option prints whole, names ten.
+    let many: String = (10..40).map(|at| format!("create table s{at}.t (a int);\n")).collect();
+    let path = &scratch("told-many.sql", &many);
+    let ten = (10..20).map(|at| format!("s{at}.t")).collect::<Vec<_>>().join(", ");
+    let told = format!("t may be any of {ten}, and 20 more");
+    assert_says(&command(&["uses", "t", "--dialect", "duckdb", path]), &told);
 }
 
 #[test]
@@ -1080,8 +1131,23 @@ fn a_text_holds_4000_characters_and_counts_the_rest() {
         let told: usize = short.lines().map(|line| count(line).unwrap_or(1)).sum();
         let behind = all.lines().skip_while(|line| !line.starts_with("behind these rows alone"));
         let behind = behind.take_while(|line| !line.starts_with("gap: ")).count();
-        assert_eq!(told, all.lines().count() - behind.saturating_sub(1), "{command:?}: {short}");
+        // The whole lineage has a line for each of the 59 views, where `--all` tells their edges.
+        let hidden = all.lines().skip_while(|line| !line.starts_with("gap: ")).count();
+        let lines = if command[0] == "lineage" { 59 + hidden } else { all.lines().count() };
+        assert_eq!(told, lines - behind.saturating_sub(1), "{command:?}: {short}");
     }
+}
+
+#[test]
+fn a_line_too_long_is_cut_and_never_left_out() {
+    // One gap of four hundred columns, whose list alone is longer than its share.
+    let columns = (0..400).map(|at| format!("column_{at}")).collect::<Vec<_>>();
+    let table = |name: &str| format!("create table {name} ({} int);\n", columns.join(" int, "));
+    let sql = format!("create view v as select {} from p, q;\n{}{}", columns.join(", "), table("p"), table("q"));
+    let told = stdout(&["trace", "v", "--dialect", "duckdb", &scratch("told-wide.sql", &sql)]);
+    assert!(told.chars().count() <= 4_000, "{}", told.chars().count());
+    let gap = told.lines().find(|line| line.starts_with("gap: unresolved_reference in v (column_0, "));
+    assert!(gap.is_some_and(|gap| gap.ends_with("... (--all)")), "{told}");
 }
 
 /// The script of the scenarios' CTEs, `write.steps-of-ctes`, its view at 2:1.
@@ -1284,6 +1350,7 @@ fn commands_give_json_on_request() {
     assert_eq!(json(&["trace", "--dialect", "tsql", "dbo.vOther.Id"])["gaps"], json!([gap]));
     // From a relation, up to an edge away: the writes that fill it, each with its answer.
     let whole = json(&["trace", "--dialect", "tsql", "vOther"]);
+    let nothing = json!({"edges": 0, "hiding": 0, "relations": []});
     let answer = json!({
         "write": view(5),
         "columns": ["Id"],
@@ -1294,7 +1361,7 @@ fn commands_give_json_on_request() {
         "gaps": [{"reason": "unknown_relation", "relation": "dbo.Missing", "column": null, "detail": "unknown to the catalog"}],
         "refusal": null,
     });
-    assert_eq!((&whole["column"], &whole["further"]), (&json!({"relation": "dbo.vOther"}), &json!([])));
+    assert_eq!((&whole["column"], &whole["further"]), (&json!({"relation": "dbo.vOther"}), &nothing));
     let writes = json!([{"id": view(5), "target": "dbo.vOther", "mode": "replace", "answer": answer}]);
     assert_eq!(whole["writes"], writes);
 }

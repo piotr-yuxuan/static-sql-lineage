@@ -435,8 +435,7 @@ static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [
 ```
 
 - The options and the paths are `graph`'s, and the scripts are read as `graph` reads them.
-- `<start>` is the first of these that the scripts name, each name read under the dialect, as
-  a request's names are:
+- `<start>` is one of these, each name read under the dialect, as a request's names are:
   - `<write>/<step>.<column>`, the column of a CTE or a derived table of a write that has a
     name, the write by its id, as `graph` prints it, or by its target where it alone fills it.
     The walk takes at depth 1 the edges of that write whose paths have a hop at that column, of
@@ -447,9 +446,11 @@ static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [
     `[dbo].[vFact].[Amount]`; in Snowflake, `t.b` names `t."B"`, and `t."b"` another column;
   - `<relation>`, for all its columns.
 - A relation is the one that its parts name, completed by the defaults, or else the only one
-  whose name ends with them. Where several do, the command is unable to run: `<name> may be any
-  of <relation>, ...`.
-- `--depth <n>` stops the walk after `n` edges, and counts those further on. Without it, a walk from a whole relation stops after one, and any
+  whose name ends with them. Where several do, or where `<start>` may be a relation as well as a
+  column of another, the command is unable to run, and says which: `<name> may be any of
+  <relation>, ...`, ten at most, then the number of the others.
+- `--depth <n>` stops the walk after `n` edges, 1 at least, and counts those further on, and what
+  may hide one there. Without it, a walk from a whole relation stops after one, and any
   other goes to its end.
 
 The writes that the walk needs are answered in migration order, each as protocol 1
@@ -506,18 +507,22 @@ The text, by default, as *The commands' texts* says, in this order:
   <child>:` for `uses`, the columns copied, `<parent> as <child>` where the two differ, then
   the columns derived, those of the same parents together;
 - `rows of <relation> by <relation>: <column>, ...; ...`, for each relation told so far whose
-  rows a column decides: the edges of `rows`, once for all the columns that they reach;
+  rows a column decides: the edges of `rows`, once for all the columns of the first that the
+  walk reaches, those that the line of a pair joins to the same column apart. Where a column
+  reaches only some of them, a line of its own names these: `rows of <relation> (<column>, ...) by`;
 - `behind these rows alone, <n> more edges (--all), which bring in <relation>, ...`: those that
   the walk reaches through an edge of `rows` alone, and the relations that no other edge of it
-  joins. With `--all`, their lines, as above;
-- `further on, <n> more edges (--depth), which bring in <relation>, ...`: those past the walk's
-  depth, and the relations that only they join;
+  joins. With `--all`, their lines, as above, but for the rows already told;
+- `further on, <n> more edges and <m> more gaps, refusals or findings (--depth), which bring in
+  <relation>, ...`: the edges past the walk's depth, the gaps, refusals and findings that bear on
+  them, and the relations that only they join; none of these where it is 0;
 - from a whole relation, for `trace`, `steps:` with the steps of each write that fills it, each
   with its place, and `from no column:` with its columns that no edge of `copy` or `derive`
   reaches, or `from no known column:` where a gap or a refusal may hide one; for `uses`, `no edge
   leads on from:` with its columns that no edge leaves;
 - `gap: <reason> <relation> in <write> (<column>, ...), ...`, once for each reason and relation,
-  a write by its target where it alone fills it, by its id else;
+  a write by its target where it alone fills it, by its id else; without `--all`, where several
+  writes have it, `(<n> columns)` in place of the names of more than one;
 - `refused: <id> <reason>` for each refusal of the writes met, and, from a step whose write has
   edges of unknown paths, `paths_unknown: <id> <n>`;
 - the findings, as `graph` prints them; `cycle: <relation>.<column>, ...` for each cycle; and the
@@ -546,7 +551,8 @@ order, each end a `relation` and a `column`, spelled as an edge of protocol 1 sp
 `paths_unknown` lists its write with their number, `[{"write": "views.sql:3:1", "count": 2}]`,
 or nothing. From a relation, `writes` lists those that fill it, each with its `id`, its
 `target`, its `mode`, and its `answer` as protocol 1 gives it, every place of its steps,
-clauses and expressions in the file. Up to a depth, `further` lists the relations that only the edges further on join:
+clauses and expressions in the file. Up to a depth, `further` gives what the walk leaves out: the number of its `edges`, of the
+things that may be `hiding` one, and the `relations` that only these edges join:
 
 ```json
 {
@@ -582,7 +588,8 @@ Its JSON is a walk's, its `column` `null`. Its edges come in this order: the chi
 order of their first edge, the answers in migration order and each answer's edges in its own
 order; each child's edges in that same order. Its text gives a line for each relation that has
 edges, in that order, `<child> <- <parent>: <n> <kind>, ...; ...`, the number of its edges of
-each kind from each parent, then what `trace` prints after a walk's edges.
+each kind from each parent, or, with `--all`, the lines that `trace` gives its edges, without
+their distance; then what `trace` prints after a walk's edges.
 
 ```console
 $ static-sql-lineage lineage --dialect tsql tests/scripts/tsql/lineage
@@ -601,12 +608,12 @@ A command prints text for a reader, JSON with `--json`, or a drawing with `--mer
 line ends with LF.
 
 A text holds 4,000 characters at most, unless `--all` is given: where it would hold more, each
-of its parts gets a fair share, a line that does not fit ends with `, +<n> more (--all)`, and a
-part whose lines do not all fit with `+<n> more <lines> (--all)`. JSON and a drawing leave out
-nothing.
+of its parts gets a fair share, a line that does not fit ends with `, +<n> more (--all)`, or with
+`... (--all)` where it is cut within one of its items, and a part whose lines do not all fit with
+`+<n> more <lines> (--all)`. JSON and a drawing leave out nothing.
 
 A text gives a relation by the fewest of its last parts that no other relation of the scripts
-ends with, and a name without its quotes where the dialect reads the same name so. An argument
+ends with, and that are not those of another and a column, and a name without its quotes where the dialect reads the same name so. An argument
 is read back alike. JSON and a drawing give every name in full, as an edge of protocol 1 spells
 it.
 

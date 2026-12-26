@@ -138,6 +138,11 @@ impl Graph {
         if upstream { around.collect() } else { Graph::transitive(&self.writes, around, false) }
     }
 
+    /// The write of `writes` whose id is `id`.
+    pub fn by_id<'w>(writes: &'w [Scripted], id: &str) -> Option<&'w Write> {
+        writes.iter().map(|scripted| &scripted.write).find(|write| write.id == id)
+    }
+
     /// The relations that one write of `writes` alone fills, each with it.
     pub fn alone(writes: &[Scripted]) -> HashMap<&RelationName, &Write> {
         let by_target = grouped(writes.iter().map(|scripted| &scripted.write), |write| &write.target).into_iter();

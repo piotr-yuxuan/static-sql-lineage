@@ -20,12 +20,12 @@ pub fn unrepeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> im
 }
 
 /// `items` in runs, each with its key, that of its first item, in the order of these.
-pub fn grouped<T, K: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<(K, Vec<T>)> {
+pub fn grouped<T, K: Eq + Hash + Clone>(items: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<(K, Vec<T>)> {
     let mut groups: Vec<(K, Vec<T>)> = Vec::new();
     let mut found = HashMap::new();
     for item in items {
         let key = key(&item);
-        let at = *found.entry(key).or_insert(groups.len());
+        let at = *found.entry(key.clone()).or_insert(groups.len());
         if at == groups.len() {
             groups.push((key, Vec::new()));
         }
@@ -37,6 +37,15 @@ pub fn grouped<T, K: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>, key: 
 /// The text of `items`, such as names, each as it displays, separated by `, `.
 pub fn listing(items: impl IntoIterator<Item = impl fmt::Display>) -> String {
     items.into_iter().map(|item| item.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// The text of `items` as [`listing`] gives it, but only of the first ten, then how many others there
+/// are, for a message that no option prints whole.
+pub fn briefly(items: impl IntoIterator<Item = impl fmt::Display>) -> String {
+    let items: Vec<String> = items.into_iter().map(|item| item.to_string()).collect();
+    let others = items.len().saturating_sub(10);
+    let first = listing(items.iter().take(10));
+    if others == 0 { first } else { format!("{first}, and {others} more") }
 }
 
 /// `text`, such as polyglot-sql's message, on one line, each run of white space one space.

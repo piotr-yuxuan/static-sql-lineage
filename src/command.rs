@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::IsTerminal;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -94,10 +95,10 @@ pub struct Argument {
     /// enough, where no other relation has the same.
     #[arg(value_name = "START")]
     argument: String,
-    /// Stop after this many edges, and name the relations further on; without it, a walk from a whole
-    /// relation stops after 1, and any other goes to the end.
+    /// Stop after this many edges, 1 at least, and count those further on; without it, a walk from a
+    /// whole relation stops after 1, and any other goes to the end.
     #[arg(long)]
-    depth: Option<usize>,
+    depth: Option<NonZeroUsize>,
     #[command(flatten)]
     options: Options,
 }
@@ -326,12 +327,11 @@ impl Command {
             |why| graph.skipped.advice().map_or_else(|| String::clone(&why), |advice| format!("{why}; {advice}"));
         let from =
             Start::read(&given.argument, &graph.writes, names, &self.dialect, &self.defaults).map_err(advised)?;
+        let depth = given.depth.map(NonZeroUsize::get);
         let (relation, depth, full) = match &from {
-            Start::Column(end) => (&end.relation, given.depth, false),
-            Start::Relation { relation } => {
-                (relation, given.depth.or(Some(1)), upstream || self.format == Format::Json)
-            }
-            Start::Step { target, .. } => (*target, given.depth, true),
+            Start::Column(end) => (&end.relation, depth, false),
+            Start::Relation { relation } => (relation, depth.or(Some(1)), upstream || self.format == Format::Json),
+            Start::Step { target, .. } => (*target, depth, true),
         };
         let gathered = Gathered::of(graph, graph.around(relation, upstream), catalog, &self.dialect, full);
         let mut lineage = gathered.lineage();

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::engine::grammar::Grammar;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName, dotted};
-use crate::shared::text::listing;
+use crate::shared::text::briefly;
 
 /// The relations that scripts name, and how many of them end with each run of last parts.
 pub struct Names<'n> {
@@ -32,11 +32,14 @@ impl<'n> Names<'n> {
         name.unquoted().filter(same).map_or_else(|| name.to_string(), str::to_string)
     }
 
-    /// `relation` by the fewest of its last parts with which no other relation ends, each as
-    /// [`Names::plain`] gives it; by all where another ends with all of them.
+    /// `relation` by the fewest of its last parts with which no other relation ends, and which are not
+    /// those of another then a column, each as [`Names::plain`] gives it; by all where there are none.
     pub fn short(&self, relation: &RelationName) -> String {
         let parts = relation.parts();
-        let alone = |from: &usize| self.endings.get(&parts[*from..]).is_none_or(|count| *count == 1);
+        let alone = |from: &usize| {
+            let column_of = self.endings.contains_key(&parts[*from..parts.len() - 1]);
+            self.endings.get(&parts[*from..]).is_none_or(|count| *count == 1) && !column_of
+        };
         let from = (0..parts.len()).rev().find(alone).unwrap_or(0);
         dotted(parts[from..].iter().map(|part| self.plain(part)).collect::<Vec<_>>().iter().map(String::as_str))
     }
@@ -65,7 +68,7 @@ impl<'n> Names<'n> {
         match found[..] {
             [] => Ok(None),
             [one] => Ok(Some(one.clone())),
-            _ => Err(format!("{text} may be any of {}", listing(found))),
+            _ => Err(format!("{text} may be any of {}", briefly(found))),
         }
     }
 }
