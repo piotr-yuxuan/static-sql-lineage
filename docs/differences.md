@@ -460,3 +460,10 @@ code, a defect of the definition, an aspiration or an intended gap.
   statement holds no `WITH` there, and its analysis takes the CTE for a table (row
   `ctes_before_a_parenthesized_query_with_a_tail` of `tests/engine.rs`). Class: a defect
   of the code.
+- A name in the select list, a window's keys among them, that is both a column of the
+  `FROM` and the alias of an earlier output column is taken for the alias: `select a as
+  b, b as c from s` gives `c` an edge from `a`, and `select null as b, upper(b) as c
+  from s` gives it none, and no gap tells it, where the Answer entry gives `c` its edge
+  from `b`: polyglot-sql's analysis reads the alias before the column, which every
+  dialect reads first (row `alias_named_as_a_column` of `tests/engine.rs`). Class: a
+  defect of the code.

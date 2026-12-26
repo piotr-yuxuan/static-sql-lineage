@@ -969,4 +969,13 @@ cases! {
     // engine's tree holds no WITH there, in DuckDB and Snowflake too. Not filed.
     #[ignore = "nowhere yet: an unknown_relation gap (docs/differences.md)"]
     ctes_before_a_parenthesized_query_with_a_tail: assert_eq!(upstream(&analysis(PostgreSQL, &[("s.t", &["a", "b"])], "with c as (select a, b from s.t) (select a from c where b > 0) offset 1"), 0), ["s.t.a"]);
+    // A name in the select list is a column of the FROM before it is the alias of another output
+    // column (Databricks's *Name resolution*, Snowflake's *Object name resolution*, Redshift's
+    // *SELECT list*; DuckDB runs it so, and PostgreSQL and T-SQL give an alias no such use): `b` is
+    // `s.t.b`, whatever `a as b` says. Not filed.
+    #[ignore = "nowhere yet: the edge comes from the alias's column (docs/differences.md)"]
+    alias_named_as_a_column: for dialect in [PostgreSQL, TSQL, DuckDB, Snowflake, Databricks, Redshift] {
+        let found = analysis(dialect, &[("s.t", &["a", "b"])], "select a as b, b as c from s.t");
+        assert_eq!(upstream(&found, 1), ["s.t.b"], "{dialect:?}");
+    };
 }
