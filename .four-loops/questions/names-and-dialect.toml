@@ -24,3 +24,4 @@ because = "Nobody does anything with a relation but read its name, and when two 
 [answer]
 on = 2026-12-24
 choice = "1"
+followed = 2026-12-26

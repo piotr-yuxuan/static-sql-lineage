@@ -175,9 +175,9 @@ in the owner's words what it means: read it before you write there.
 
 The concepts, each with its folder:
 
-- **Answer** (`src/answer/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
-- **Catalog** (`src/catalog/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
-- **Dialect** (`src/dialect/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
-- **Lineage** (`src/lineage/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
-- **Write** (`src/write/`): only proposed. Its text waits for the owner in `CONCEPT.proposed.md`.
+- **Answer** (`src/answer/`): say of one write which columns reach which, and how, and what could not be told, so that whoever is about to rely on a column, or to change it, never takes what is unknown for nothing. Avoid: result (say answer), report (say answer), link (say edge), flow (say edge), mapping (say edge). Done only there: deciding, within one write, which column reaches which and with which kind, and what is told when an edge may be missing.
+- **Catalog** (`src/catalog/`): keep what the lists and the queries given say of the columns of each relation, so that a `*` or a bare name of a column is never guessed. Avoid: metadata (say catalog). Done only there: deciding which columns a relation has, from the lists and the queries that say it.
+- **Dialect** (`src/dialect/`): read SQL by the rules of the product that it was written for, so that no name and no clause is taken for what it would mean elsewhere. Avoid: flavor (say dialect), adapter (say dialect), object (say relation), dataset (say relation), field (say column), attribute (say column). Done only there: saying what sets one product's SQL apart from another's, so that one dialect more changes no other concept; and deciding whether two spellings are one name.
+- **Lineage** (`src/lineage/`): follow a column back to where it comes from, or on to what it reaches, so that whoever doubts a figure, or is about to change a column, need not read every script on the way. Done only there: joining the edges of several writes, and following a column from one write to the next.
+- **Write** (`src/write/`): say of each statement that fills a table from a query which table it fills, and from which others, so that whoever asks how the tables relate need not read every script. Avoid: producer (say write), transformation (say write), job (say write). Done only there: reading from a statement what it fills, whether it replaces it, and what its query reads; finding the writes of a script, and telling what was not read in it; and deciding which write comes before which.
 <!-- /four-loops:page -->

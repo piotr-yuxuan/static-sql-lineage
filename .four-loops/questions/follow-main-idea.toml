@@ -26,3 +26,4 @@ on = 2026-12-23
 choice = "1"
 words = "Yes, following a column is main idea (but not the only feature), be it within one single dbt project or across nexted dbt projects."
 relayed = true
+followed = 2026-12-26
