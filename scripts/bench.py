@@ -308,7 +308,7 @@ def report(rows: list[dict], path: Path) -> None:
 
 def run(sizes: list[int]) -> None:
     """Time each way in over the estates of each of `sizes`."""
-    version = json.loads(call(BINARY, "--describe"))["version"]
+    version = call(BINARY, "--version").decode().split()[1]
     rows = []
     for size in sizes:
         for shape in SHAPES:
@@ -326,7 +326,7 @@ def run(sizes: list[int]) -> None:
 
 def corpora() -> None:
     """Write TPC-DS and fetch sql-server-samples, then time each way in over each."""
-    version = json.loads(call(BINARY, "--describe"))["version"]
+    version = call(BINARY, "--version").decode().split()[1]
     root = BENCH / "corpora"
     if call("duckdb", "-jsonlines", "-c", OFFLINE + LOADED).strip() != b'{"loaded":true}':
         raise commands.ScriptError("this duckdb has no tpcds built in")

@@ -32,8 +32,6 @@ fn placement() {
     assert_usage_error(&command(&[&["-v"], &graph[..]].concat()), "'graph'");
     // Refused before standard input is read, so none is given.
     assert_usage_error(&command(&["-v", "-"]), "'-'");
-    assert_usage_error(&command(&["--describe", "-v"]), "-v");
-    assert_usage_error(&command(&["-v", "--describe"]), "-v");
 }
 
 #[test]

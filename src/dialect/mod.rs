@@ -21,7 +21,7 @@ pub enum Dialect {
     Databricks,
 }
 
-/// What sets a dialect apart: its name, as `--describe` spells it; polyglot-sql's name for
+/// What sets a dialect apart: its name, as `--help` spells it; polyglot-sql's name for
 /// it; its rule for the case of names, quoted or not; the schema of a database given without one;
 /// whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first; whether a
 /// script holds batches; and whether the columns of a pivot are told.
@@ -79,12 +79,12 @@ impl Dialect {
         }
     }
 
-    /// The dialect's name, as `--describe` spells it.
+    /// The dialect's name, as `--help` spells it.
     pub fn name(self) -> &'static str {
         self.rules().name
     }
 
-    /// The dialect of this build that `--describe` spells `name`, or why there is none.
+    /// The dialect of this build that `--help` spells `name`, or why there is none.
     pub fn named(name: &str) -> Result<Dialect, String> {
         let named = Dialect::built().into_iter().find(|dialect| dialect.name() == name);
         named.ok_or_else(|| format!("the dialect {name:?} is not one of this build's: {:?}", Dialect::built()))

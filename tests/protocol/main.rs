@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The binary run as a caller runs it, as `docs/protocol.md` gives its uses: here
-//! `--describe`, help, the version and usage errors, and the helpers of the modules.
+//! help, the version and usage errors, and the helpers of the modules.
 
 #[macro_use]
 mod rows;
@@ -216,17 +216,6 @@ fn example(section: &str) -> Value {
     serde_json::from_str(text.expect("an example")).expect("the example is JSON")
 }
 
-/// The paths of every key in `value`, such as `engine.name`.
-fn keys(value: &Value, prefix: &str, into: &mut BTreeSet<String>) {
-    if let Value::Object(fields) = value {
-        for (key, field) in fields {
-            let path = format!("{prefix}{key}");
-            keys(field, &format!("{path}."), into);
-            into.insert(path);
-        }
-    }
-}
-
 /// A use that succeeds: status 0, and nothing on standard error.
 #[track_caller]
 fn assert_succeeded(output: &Output) {
@@ -268,41 +257,8 @@ fn assert_usage_error(output: &Output, naming: &str) {
     assert!(stderr.contains(naming), "stderr does not name {naming}: {stderr}");
 }
 
-#[test]
-fn describe_names_the_build() {
-    let description = printed_json(&["--describe"]);
-    assert_eq!(description["tool"], "static-sql-lineage");
-    assert_eq!(description["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(description["protocols"], json!([1]));
-    assert_eq!(description["engine"]["name"], "polyglot-sql");
-    // Cargo.toml pins the engine at =0.14.6.
-    assert_eq!(description["engine"]["version"], "0.14.6");
-    // Both verbatim, as the engine's own entry in Cargo.lock gives them.
-    let lock = read("Cargo.lock");
-    let entry = lock.split("[[package]]").find(|package| package.contains("name = \"polyglot-sql\"\n"));
-    let entry = entry.expect("Cargo.lock has an entry for polyglot-sql");
-    assert!(entry.contains(&format!("version = {}\n", description["engine"]["version"])), "{entry}");
-    assert!(entry.contains(&format!("source = {}\n", description["engine"]["source"])), "{entry}");
-    assert_eq!(description["dialects"], json!(["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"]));
-}
-
-#[test]
-fn describe_gives_the_documentation_of_its_version() {
-    let address = format!("https://github.com/piotr-yuxuan/static-sql-lineage/tree/{}", env!("CARGO_PKG_VERSION"));
-    assert_eq!(printed_json(&["--describe"])["documentation"], address);
-}
-
-#[test]
-fn describe_follows_the_protocol_document() {
-    let (mut documented, mut described) = (BTreeSet::new(), BTreeSet::new());
-    keys(&example("## `--describe`"), "", &mut documented);
-    keys(&printed_json(&["--describe"]), "", &mut described);
-    assert_eq!(documented, described);
-}
-
 cases! {
-    refuses_an_argument_other_than_describe: assert_usage_error(&command(&["--explain"]), "--explain");
-    refuses_describe_with_another_argument: assert_usage_error(&command(&["--describe", "--explain"]), "--explain");
+    refuses_an_unknown_option: assert_usage_error(&command(&["--explain"]), "--explain");
     #[cfg(unix)]
     refuses_an_argument_that_is_not_unicode: {
         use std::os::unix::ffi::OsStrExt;
@@ -317,10 +273,7 @@ cases! {
         assert_succeeded(&output);
         assert_eq!(output.stdout, answers(request.as_bytes()).stdout);
     };
-    refuses_dash_with_another_argument: assert_usage_error(&command(&["-", "--describe"]), "--describe");
-    refuses_describe_with_a_command:
-        assert_usage_error(&command(&["--describe", "graph", "--dialect", "duckdb", "examples/tpch"]), "'graph'");
-    refuses_describe_with_dash: assert_usage_error(&command(&["--describe", "-"]), "'-'");
+    refuses_dash_with_another_argument: assert_usage_error(&command(&["-", "--explain"]), "--explain");
     version_names_the_tool: for flag in ["--version", "-V"] {
         assert_eq!(stdout(&[flag]), format!("static-sql-lineage {}\n", env!("CARGO_PKG_VERSION")));
     };

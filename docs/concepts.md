@@ -43,7 +43,7 @@ are, and when two spellings are one name.
 - home: `Dialect`, `Rules`, `Defaults`.
 - operations:
   - `Dialect::built`: the dialects that the build includes.
-  - `Dialect::name`: the dialect's name, as `--describe` spells it.
+  - `Dialect::name`: the dialect's name, as `--help` spells it.
   - `Dialect::named`: a dialect of the build by its name.
   - `Dialect::name_spelled`: reads one identifier, alone, as SQL text under the dialect.
   - `Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells it, or, in T-SQL, of a string read as a name, as the dialect quotes an identifier.
@@ -563,7 +563,6 @@ is written.
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
-| describe | what the build is: its version, protocols, engine, dialects and the address of its documentation | `Description`, `Engine` |
 | command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed` |
 | format | how a command prints what it finds: as text, as JSON, JSON Lines or CSV, or drawn, in Mermaid or DOT | `Format`, `Printed`, `Drawing`, `Marks` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |
@@ -655,9 +654,6 @@ why. Only the owner adds a line, through a plan.
   function (R26).
 - `tests/protocol/commands.rs`'s `items` and `Format::rendered`: the tests take a
   command's items from the protocol, and cannot link the binary.
-- `tests/protocol/main.rs`'s `describe_names_the_build` and `Description::of_build`: the
-  test reads the engine's entry of `Cargo.lock` itself, as the protocol asks of
-  `--describe`, and cannot link the binary.
 - `workaround::folded_keys` and `workaround::keys_a_side_lacks`: both walk the items of
   a `SELECT`'s `FROM` and joins (`sources`) with the keys of each join's `USING`, but
   the first finds the columns, apart from a key by case alone, to which polyglot-sql

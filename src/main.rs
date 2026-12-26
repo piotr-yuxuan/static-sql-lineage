@@ -5,7 +5,6 @@
 mod answer;
 mod catalog;
 mod command;
-mod describe;
 mod dialect;
 mod engine;
 mod format;
@@ -19,7 +18,6 @@ mod write;
 use std::process::ExitCode;
 
 use command::{Cli, Command, Verb};
-use describe::Description;
 use request::Request;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::FmtSpan;
@@ -34,11 +32,6 @@ fn main() -> ExitCode {
     let subscriber = tracing_subscriber::fmt().with_writer(std::io::stderr).with_timer(()).with_env_filter(filter);
     subscriber.with_span_events(FmtSpan::CLOSE).init();
     let output = match cli {
-        Cli { describe: true, .. } => Ok((
-            serde_json::to_string(&Description::of_build(include_str!("../Cargo.lock")))
-                .expect("a description serializes"),
-            ExitCode::SUCCESS,
-        )),
         Cli { verb: None | Some(Verb::Request), .. } => Request::read(std::io::stdin().lock(), LIMIT)
             .and_then(Request::respond)
             .map(|response| (serde_json::to_string(&response).expect("a response serializes"), ExitCode::SUCCESS)),

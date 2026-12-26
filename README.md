@@ -46,8 +46,7 @@ another tool column lineage over JSON.
   CSV with `--format`; or a drawing, in Mermaid, which GitHub draws, or in DOT, for
   Graphviz. `outline` prints text or JSON only.
 - **A protocol for other tools**: one JSON request on standard input, one JSON
-  response on standard output; `--describe` gives a build's version, protocols and
-  dialects.
+  response on standard output.
 - **Offline and deterministic**: no network, and the same input gives the same output.
 
 ## Install

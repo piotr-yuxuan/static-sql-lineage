@@ -13,7 +13,6 @@ or refusal, in the terms that `docs/concepts.md` leads to.
 | `static-sql-lineage -`, a request on standard input, read even from a terminal | 0 | the response, as JSON | nothing |
 | either, a request refused as a whole | 2 | nothing | one line, naming the reason |
 | `static-sql-lineage`, standard input a terminal | 2 | nothing | a usage error |
-| `static-sql-lineage --describe` | 0 | the description, as JSON | nothing |
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
 | `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
@@ -28,15 +27,14 @@ Each "nothing" on standard error holds unless a log is asked for, as *Logging* s
 
 A usage error is one that the command line's parser, clap, finds: an unknown command or
 option; an option without its value; a missing argument or path; a value that is not
-one of an option's possible values, such as a dialect that the build lacks; `--describe`
-with any other argument, `-` with any other argument but `-v` after it, and `-v` before
-a command or `-`. Its form is clap's (R18): a first line `error: ` and the
-reason, then, as clap chooses for each kind of error, the possible values, a tip and a
-usage, then a line that points to `--help`. An argument other than a path
-that is not UTF-8 is one too.
+one of an option's possible values, such as a dialect that the build lacks; `-` with any
+other argument but `-v` after it, and `-v` before a command or `-`. Its form is clap's
+(R18): a first line `error: ` and the reason, then, as clap chooses for each kind of
+error, the possible values, a tip and a usage, then a line that points to `--help`. An
+argument other than a path that is not UTF-8 is one too.
 `-h` and `--help` print the help, and `-V` and `--version` the version, with status 0,
-before a command or beside `--describe`, which they win over; after a command, `-h` and
-`--help` print that command's help, and `-V` and `--version` are an unknown option.
+before a command; after a command, `-h` and `--help` print that command's help, and `-V`
+and `--version` are an unknown option.
 `--` ends the options: what follows it is an argument or a path, even if it starts with
 `-`. The help lists the commands, the options and the build's dialects. The help of `graph`, `trace`, `uses`, `outline` and `lineage` ends with two or three
 examples, after the line `Examples, from the root of a clone of the repository:`, each a
@@ -52,8 +50,7 @@ past. Standard output and the status never change with logging.
 
 `-v` asks for a log at info, `-vv` at debug, and `-vvv` or more at trace; it has no long
 form. It is read after a command, as in `graph -v`, after `-`, as in `- -v`, and alone
-before a request on standard input; before a command or `-`, or beside `--describe`, it
-is a usage error.
+before a request on standard input; before a command or `-`, it is a usage error.
 
 | Level | What it says |
 |---|---|
@@ -98,7 +95,7 @@ One JSON object, of which every object refuses a field that it does not name:
 ```
 
 - `protocol`: 1, read before any other field. Required.
-- `dialect`: one of this build's, as `--describe` spells them. Required.
+- `dialect`: one of this build's, as `--help` spells them after a command. Required.
 - `defaults`: optional; a `database` and a `schema`, each optional and one
   identifier, but a database needs a schema. Every name of a relation, in the catalog,
   a target or a write's SQL, that has fewer than three parts is completed with them: a
@@ -309,7 +306,7 @@ write reads needs no catalog.
 static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--format <format>] [--json] <path>...
 ```
 
-- `--dialect`: required; one of this build's, as `--describe` spells them.
+- `--dialect`: required; one of this build's, as `--help` spells them.
 - `--database`, `--schema`: the defaults that complete a name of fewer than three parts,
   as a request's `defaults` do; a database given without a schema takes the dialect's
   usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in
@@ -879,32 +876,3 @@ m1 [label="tests/scripts/databricks/04-merge.sql:3:1 s <-", shape=note];
 m2 [label="skipped: 0", shape=note];
 }
 ```
-
-## `--describe`
-
-What this build is:
-
-```json
-{
-  "tool": "static-sql-lineage",
-  "version": "0.1.0",
-  "protocols": [1],
-  "engine": {
-    "name": "polyglot-sql",
-    "version": "0.14.6",
-    "source": "registry+https://github.com/rust-lang/crates.io-index"
-  },
-  "dialects": ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"],
-  "documentation": "https://github.com/piotr-yuxuan/static-sql-lineage/tree/0.1.0"
-}
-```
-
-- `version`: the version of `static-sql-lineage`, which each release raises, as
-  `docs/release-pipeline.md` says.
-- `protocols`: the versions of the request that this build reads.
-- `engine`: the SQL engine, with its version and source as `Cargo.lock` pins them. The
-  source is given verbatim, so a fork would show its commit.
-- `dialects`: the dialects of this build, in this order; a request may name no other.
-  A build may leave some out, by its Cargo features.
-- `documentation`: the address of this version's documentation, the repository's tree at
-  the version's release tag, `https://github.com/piotr-yuxuan/static-sql-lineage/tree/<version>`.

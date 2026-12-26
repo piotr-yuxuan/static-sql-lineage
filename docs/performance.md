@@ -76,7 +76,7 @@ Each object of the output has these fields:
 | `median_seconds` | the median wall time of its runs |
 | `peak_kib` | the largest peak of its runs |
 | `floor_kib` | the runner's largest anonymous resident memory at a fork of its runs; none without `/proc` |
-| `version` | the binary's, from `--describe` |
+| `version` | the binary's, from `--version` |
 | `writes`, `refusals`, `gaps` | for `protocol1`, from the response; gaps by reason |
 | `writes`, `findings`, `skipped` | for `graph`, from its JSON; findings by kind |
 | `crashes` | of a corpus, the status of each script that the binary crashed on |

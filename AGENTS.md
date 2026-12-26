@@ -118,7 +118,7 @@ src/syncs/           what ties the concepts together, a file for each tie: a scr
 src/shared/          names, ends, texts and lists, which decide nothing that a concept decides
 src/command.rs       the command line; format.rs beside it, the formats and the drawings;
                      walk.rs, how a walk prints
-src/request.rs       protocol 1: a request read and answered; describe.rs beside it, --describe
+src/request.rs       protocol 1: a request read and answered
 src/engine/          polyglot-sql: every text that it is given to read, whose trees the other
                      folders read too; the words of a text of SQL, and the columns that a query
                      names through the engine's scopes
@@ -129,7 +129,7 @@ src/engine/workaround.rs
 tests/concepts.rs    the concept check
 tests/engine.rs      the engine's suite: one row per fault of polyglot-sql that bears on
                      the answers, filed or not, calling the engine, never the binary
-tests/protocol/      the binary run as a caller runs it: --describe and the uses it
+tests/protocol/      the binary run as a caller runs it: help and the uses it
                      refuses, requests, scenarios, claims (of the concepts' entries),
                      answers, edges, stars, catalogue (of clauses), cases (Snowflake's),
                      agreement (with dbt's lineage),

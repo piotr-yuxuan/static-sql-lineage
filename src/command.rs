@@ -25,14 +25,11 @@ use crate::syncs::write_is_answered::Answered;
 use crate::walk::Followed;
 use crate::write::{Clause, Finding, Graph, Location, Mode, Position, Script, Scripted, Write};
 
-/// The command line: `--describe`, or a command; with neither, a request on standard input.
+/// The command line: a command or, without one, a request on standard input.
 #[derive(Parser)]
 #[command(version, about, args_conflicts_with_subcommands = true)]
 #[command(after_help = "With no argument, a request of protocol 1 on standard input, unless it is a terminal.")]
 pub struct Cli {
-    /// Print what this build is, as JSON.
-    #[arg(long, conflicts_with = "verbose")]
-    pub describe: bool,
     /// Log on standard error: -v info, -vv debug, -vvv trace.
     #[arg(short, action = ArgAction::Count, global = true)]
     pub verbose: u8,
@@ -45,7 +42,7 @@ impl Cli {
     /// unasked among them, help and the version are clap's to print, and end the process.
     pub fn given() -> Cli {
         let cli = Cli::parse();
-        if !cli.describe && cli.verb.is_none() && std::io::stdin().is_terminal() {
+        if cli.verb.is_none() && std::io::stdin().is_terminal() {
             let reason = "standard input is a terminal: give a request on it, `-` to read one from it, or a command";
             Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
         }
