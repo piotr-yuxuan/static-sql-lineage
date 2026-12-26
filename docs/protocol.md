@@ -16,7 +16,6 @@ or refusal, in the terms that `docs/concepts.md` leads to.
 | `static-sql-lineage --describe` | 0 | the description, as JSON | nothing |
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
-| `static-sql-lineage completions bash`, `zsh` or `fish` | 0 | the shell's completion script | nothing |
 | `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
 | `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, JSON, JSON Lines, CSV, Mermaid or DOT | nothing |
 | `static-sql-lineage outline`, its options, a write's id and paths | 0 | the write in brief, as text or JSON | nothing |
@@ -39,8 +38,7 @@ that is not UTF-8 is one too.
 before a command or beside `--describe`, which they win over; after a command, `-h` and
 `--help` print that command's help, and `-V` and `--version` are an unknown option.
 `--` ends the options: what follows it is an argument or a path, even if it starts with
-`-`. The help and the completion scripts list the commands, the options and the build's
-dialects. The help of `graph`, `trace`, `uses`, `outline` and `lineage` ends with two or three
+`-`. The help lists the commands, the options and the build's dialects. The help of `graph`, `trace`, `uses`, `outline` and `lineage` ends with two or three
 examples, after the line `Examples, from the root of a clone of the repository:`, each a
 question and, on the next line, the command that answers it, `$ static-sql-lineage ...`;
 each runs from the root of a clone of the repository, on `examples/`, and succeeds.

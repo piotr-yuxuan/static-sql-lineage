@@ -49,7 +49,6 @@ another tool column lineage over JSON.
   response on standard output; `--describe` gives a build's version, protocols and
   dialects.
 - **Offline and deterministic**: no network, and the same input gives the same output.
-- **Shell completion** for bash, zsh and fish.
 
 ## Install
 
@@ -65,14 +64,7 @@ which does not see the SDK's `libiconv`: set
 `CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/cc`.
 
 `static-sql-lineage --help` lists the commands, and `static-sql-lineage help trace`
-gives one in full, with examples. To complete the command line, load the script that
-`completions` prints:
-
-```sh
-source <(static-sql-lineage completions bash)    # in ~/.bashrc
-source <(static-sql-lineage completions zsh)     # in ~/.zshrc, after compinit
-static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
-```
+gives one in full, with examples.
 
 ## Examples
 

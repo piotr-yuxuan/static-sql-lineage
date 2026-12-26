@@ -9,7 +9,6 @@ use std::process::ExitCode;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
-use clap_complete::Shell;
 use serde_json::{Value, json};
 use tracing::field::Empty;
 
@@ -105,7 +104,7 @@ macro_rules! examples {
 }
 
 /// What follows `static-sql-lineage`: a command, with its argument, its options and its
-/// paths; `completions` and its shell; or `-`.
+/// paths; or `-`.
 #[derive(Subcommand)]
 pub enum Verb {
     /// The writes of the scripts, in the order to migrate them in.
@@ -158,11 +157,6 @@ pub enum Verb {
         #[command(flatten)]
         options: Options,
     },
-    /// A script that completes the command line in a shell.
-    Completions {
-        #[arg(value_parser = PossibleValuesParser::new(["bash", "zsh", "fish"]).try_map(|name: String| name.parse::<Shell>()))]
-        shell: Shell,
-    },
     /// A request of protocol 1 on standard input, read even from a terminal.
     #[command(name = "-")]
     Request,
@@ -174,7 +168,7 @@ impl Verb {
         match self {
             Verb::Graph(options) | Verb::Lineage { options, .. } => ("", options),
             Verb::Trace(given) | Verb::Uses(given) | Verb::Outline(given) => (&given.argument, &given.options),
-            Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
+            Verb::Request => unreachable!("main reads a request"),
         }
     }
 }
@@ -230,7 +224,7 @@ impl Command {
             }
             Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
-            Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
+            Verb::Request => unreachable!("main reads a request"),
         }
     }
 

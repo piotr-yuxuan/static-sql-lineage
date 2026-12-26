@@ -192,10 +192,9 @@ code, a defect of the definition, an aspiration or an intended gap.
   `using_key_that_a_side_lacks`).
   Class: a defect of the code.
 - The command line has uses that are not commands of lineage, where the term command of
-  `docs/concepts.md` names `graph`, `trace`, `uses`, `outline` and `lineage` only:
-  `completions`, which prints a shell's completion script, and `-`, which reads a
-  request on standard input, both of which `Verb` holds with the five; and clap's own
-  `help`. Class: an intended gap.
+  `docs/concepts.md` names `graph`, `trace`, `uses`, `outline` and `lineage` only: `-`,
+  which reads a request on standard input, which `Verb` holds with the five; and clap's
+  own `help`. Class: an intended gap.
 - A step whose own scope writes no name, as `(select 1)`, but a derived table of `VALUES`
   with an alias, placed at its `VALUES`, has no place, `null`: it is known by neither its
   name nor its place, only by its kind and its index among its answer's steps, where the
