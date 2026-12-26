@@ -148,14 +148,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   write gives an `ambiguous_relation` gap and is not traced, and `graph` does not list
   the quoted relation among its reads, where the Write entry reads it. Class: a defect of
   the code.
-- Where writes read each other in a cycle, the one given first is answered first, and only
-  what it reads of the others is unknown, so that the order of the files says on which of
-  them the gap falls, where the Write entry says that this order changes nothing but the
-  order in which writes are told. Class: a defect of the definition.
-- A replace statement whose own target is not its write's, refused `other_target`, leaves
-  the write's target as the other writes give it, as `docs/protocol.md` says, where the
-  Catalog entry makes unknown the target of any replace write that is refused: it says
-  nothing of that target. Class: a defect of the definition.
 - A user's default schema other than the dialect's usual one is known from `--schema`
   alone: `--database` without `--schema`, and a `USE` of a database, take `dbo`,
   `PUBLIC`, `main`, `public` or `default`, and PostgreSQL's and Redshift's `SET
