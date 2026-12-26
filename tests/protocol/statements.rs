@@ -216,6 +216,28 @@ cases! {
         let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
         assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["T.b -> w.b copy"], "{sql}");
     };
+    // Nor does it say anything of the relation that it names.
+    a_statement_for_another_target_says_nothing_of_the_one_it_names: {
+        let named = [("t", "create view v as select a from s"), ("v", "select b from s"), ("w", "select * from v")];
+        let found = outlines(&request(&[("s", &["a", "b"])], &named));
+        assert_eq!(found[..], [["refused other_target"], ["s.b -> v.b copy"], ["v.b -> w.b copy"]]);
+    };
+    // `docs/protocol.md`, *What the catalog knows*, as the next row: the write given first is answered
+    // first, and what it reads of the others is unknown but for the lists.
+    a_cycle_is_answered_in_the_order_given: {
+        let (named, star) = (("a", "select x from b"), ("b", "select * from a"));
+        let unknown = ["gap unknown_relation a -", "gap wildcard a -"];
+        assert_eq!(outlines(&request(&[], &[named, star])), [["gap unknown_relation b -"], ["a.x -> b.x copy"]]);
+        assert_eq!(outlines(&request(&[], &[star, named])), [&unknown[..], &["gap unknown_relation b -"]]);
+        let listed = outlines(&request(&[("a", &["x"])], &[star, named]));
+        assert_eq!(listed, [["a.x -> b.x copy"], ["b.x -> a.x copy"]]);
+    };
+    a_query_of_its_own_target_finds_there_the_lists_alone: {
+        let writes = [("t", "select b from s"), ("T", "select * from t")];
+        let unknown = outlines(&request(&[("s", &["b"])], &writes));
+        assert_eq!(unknown[1], ["gap unknown_relation t -", "gap wildcard t -"]);
+        assert_eq!(outlines(&request(&[("s", &["b"]), ("t", &["b"])], &writes))[1], ["t.b -> T.b copy"]);
+    };
     a_broken_replace_statement_makes_its_target_unknown: for sql in [
         "select from where",
         "with c as (select a from s) select from where",
