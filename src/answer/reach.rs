@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! Where a write's clauses reach: [`Reach`], with the kinds and the paths of the write's edges.
 
-use polyglot_sql::expressions::{Cte, Expression, JoinKind, Over, TableRef};
+use polyglot_sql::expressions::{Cte, Expression, JoinKind, TableRef};
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::ExpressionWalk;
 use polyglot_sql::validation::ValidationSchema;
@@ -10,7 +10,9 @@ use polyglot_sql::{ColumnReferenceFact, ColumnUseContext, LineageNode, QueryAnal
 use crate::answer::{Gap, GapReason, Kind, Query};
 use crate::engine::grammar::tail;
 use crate::engine::known::Known;
-use crate::engine::naming::{ctes_and_left, joined, merges_keys, parenthesized, query_of, tables_of_one_part};
+use crate::engine::naming::{
+    ctes_and_left, joined, merges_keys, parenthesized, query_of, tables_of_one_part, windows_named,
+};
 use crate::engine::scoped::{ClauseUse, ScopeKind, ScopePath, Scoped, in_scope, same};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
@@ -175,15 +177,10 @@ impl<'q> Reach<'q> {
     pub fn numbered(query: &Expression) -> bool {
         let Expression::Select(select) = query else { return false };
         let windows = select.windows.as_deref().unwrap_or_default();
-        let named = |over: &&Over| {
-            let name = &over.window_name.as_ref()?.name;
-            windows.iter().find(|window| window.name.name.eq_ignore_ascii_case(name)).map(|window| &window.spec)
-        };
         in_scope(query).any(|node| {
             let Expression::WindowFunction(window) = node else { return false };
-            // No more windows than there are, lest two that name each other never end.
-            let overs = std::iter::successors(Some(&window.over), named).take(windows.len() + 1);
-            let mut keys = overs.flat_map(|over| &over.order_by).flat_map(|key| in_scope(&key.this));
+            let orders = windows_named(&window.over, windows).flat_map(|over| &over.order_by);
+            let mut keys = orders.flat_map(|key| in_scope(&key.this));
             matches!(window.this, Expression::RowNumber(_)) && !keys.any(|node| matches!(node, Expression::Column(_)))
         })
     }

@@ -529,6 +529,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Scoped::first_name`: the offset of the first name that a scope's query writes.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `parenthesized`: a query, then the one that it holds in parentheses, and so on.
+  - `windows_named`: a window, then the one that it names in the `WINDOW` clause of its `SELECT`, and so on.
   - `alias_of`: the identifier of a derived table's alias, a step's, told from an equal twin's by their order.
   - `first_name`: the offset of the first name that a query writes in its own scope.
   - `in_scope`: the nodes of an expression in its own scope.

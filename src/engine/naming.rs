@@ -2,7 +2,9 @@
 //! The columns that a query names through the engine's scopes.
 
 use polyglot_sql::ProjectionFact;
-use polyglot_sql::expressions::{Cte, Expression, Identifier, Join, JoinKind, Select, Star, TableRef};
+use polyglot_sql::expressions::{
+    Cte, Expression, Identifier, Join, JoinKind, NamedWindow, Over, Select, Star, TableRef,
+};
 use polyglot_sql::scope::{Scope, SourceKind};
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
@@ -305,6 +307,17 @@ pub fn parenthesized(query: &Expression) -> impl Iterator<Item = &Expression> {
         Expression::Paren(held) => Some(&held.this),
         _ => None,
     })
+}
+
+/// `over`, then the window that it names among `windows`, those of its `SELECT`, and so on through
+/// those that this one names: no more windows than there are, lest two that name each other never
+/// end.
+pub fn windows_named<'a>(over: &'a Over, windows: &'a [NamedWindow]) -> impl Iterator<Item = &'a Over> {
+    let named = |over: &&Over| {
+        let name = &over.window_name.as_ref()?.name;
+        windows.iter().find(|window| window.name.name.eq_ignore_ascii_case(name)).map(|window| &window.spec)
+    };
+    std::iter::successors(Some(over), named).take(windows.len() + 1)
 }
 
 /// Whether `join` merges keys, by its `USING` or as `NATURAL`.
