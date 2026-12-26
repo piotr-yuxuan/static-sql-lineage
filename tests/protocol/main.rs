@@ -56,10 +56,62 @@ fn printed_json(arguments: &[&str]) -> Value {
     serde_json::from_str(&lines(arguments).join("\n")).expect("the output is JSON")
 }
 
-/// The lines that the command `name` prints for `argument`, a column or a write, in the
-/// scripts at `paths` in `dialect`.
+/// What the command line `arguments` finds, `graph`, `trace`, `uses` or `lineage`, a line for each
+/// thing, from its JSON, whose fields `docs/protocol.md` gives: each edge as `<parent> -> <child>
+/// <kind> <ids>`, indented by its depth, or each write as `<id> <target> <- <reads>`; then each gap,
+/// refusal, finding and cycle, after its kind and a colon; then the statements skipped.
+fn finds(arguments: &[&str]) -> Vec<String> {
+    let json = printed_json(&[arguments, &["--json"]].concat());
+    let listed = |value: &Value| all_of(value).map(text).collect::<Vec<_>>().join(", ");
+    let one_line = |value: &Value| text(value).split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut lines = Vec::new();
+    for edge in all_of(&json["edges"]) {
+        let indent = "  ".repeat(edge["depth"].as_u64().expect("a depth") as usize - 1);
+        let (parent, child, kind) = (end(&edge["parent"]), end(&edge["child"]), text(&edge["kind"]));
+        lines.push(format!("{indent}{parent} -> {child} {kind} {}", listed(&edge["writes"])));
+    }
+    for write in all_of(&json["writes"]) {
+        let line = format!("{} {} <- {}", text(&write["id"]), text(&write["target"]), listed(&write["reads"]));
+        lines.push(line.trim_end().to_string());
+    }
+    for gap in all_of(&json["gaps"]) {
+        let gap = ["write", "reason", "relation", "column"].map(|field| text(&gap[field]));
+        lines.push(format!("gap: {}", gap.join(" ")));
+    }
+    let refused = |refusal: &Value| format!("refused: {} {}", text(&refusal["place"]), one_line(&refusal["detail"]));
+    let (writes, statements): (Vec<&Value>, _) =
+        all_of(&json["refusals"]).partition(|refusal| refusal["write"].is_string());
+    lines.extend(
+        writes.iter().map(|refusal| format!("refused: {} {}", text(&refusal["write"]), text(&refusal["reason"]))),
+    );
+    lines.extend(
+        all_of(&json["paths_unknown"]).map(|told| format!("paths_unknown: {} {}", text(&told["write"]), told["count"])),
+    );
+    lines.extend(statements.into_iter().map(refused));
+    let not_read = |found: &Value| format!("not_read: {} {}", text(&found["place"]), one_line(&found["detail"]));
+    let twice = |found: &Value| format!("replaced_twice: {} ({})", text(&found["relation"]), listed(&found["writes"]));
+    lines.extend(all_of(&json["not_read"]).map(not_read));
+    lines.extend(all_of(&json["replaced_twice"]).map(twice));
+    let cycle = |cycle: &Value| format!("cycle: {}", all_of(cycle).map(end).collect::<Vec<_>>().join(", "));
+    lines.extend(all_of(&json["cycles"]).map(cycle));
+    lines.extend(all_of(&json["findings"]).map(|found| match &*text(&found["kind"]) {
+        "refused" => refused(found),
+        "not_read" => not_read(found),
+        "replaced_twice" => twice(found),
+        "declared_twice" => format!("declared_twice: {} {}", text(&found["place"]), text(&found["relation"])),
+        _ => format!("cycle: {} ({})", listed(&found["writes"]), listed(&found["relations"])),
+    }));
+    let by = all_of(&json["skipped_by"]).map(|by| format!("{} {}", text(&by["keyword"]), by["count"]));
+    let by = by.collect::<Vec<_>>().join(", ");
+    let by = if by.is_empty() { by } else { format!(" ({by})") };
+    lines.push(format!("skipped: {}{by}", json["skipped"]));
+    lines
+}
+
+/// What the command `name` finds for `argument`, a column, in the scripts at `paths` in `dialect`, as
+/// [`finds`] gives it.
 fn walked(name: &str, dialect: &str, argument: &str, paths: &[&str]) -> Vec<String> {
-    lines(&[&[name, "--dialect", dialect, argument], paths].concat())
+    finds(&[&[name, "--dialect", dialect, argument], paths].concat())
 }
 
 /// What the command `name` gives for `column` in the scripts at `paths` in `dialect`, as

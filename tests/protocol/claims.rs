@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::commands::scratch;
 use super::{
-    all_of, answer_in, assert_usage_error, command, lines, outline, printed_json, refused, request, request_in,
+    all_of, answer_in, assert_usage_error, command, finds, outline, printed_json, refused, request, request_in,
     respond, text, trace, traced,
 };
 
@@ -33,7 +33,7 @@ fn in_every_order(name: &str, test: &str, statements: &[&str]) -> Vec<Vec<String
     let files: Vec<String> = statements.iter().enumerate().map(file).collect();
     let printed = |files: Vec<String>| {
         let files: Vec<&str> = files.iter().map(String::as_str).collect();
-        lines(&[&[name, "--dialect", "snowflake"], &files[..]].concat())
+        finds(&[&[name, "--dialect", "snowflake"], &files[..]].concat())
     };
     orders(&files).into_iter().map(printed).collect()
 }
@@ -205,7 +205,7 @@ fn a_statement_that_fills_is_a_write_whether_it_defines_or_not() {
     for (at, (dialect, sql)) in statements.into_iter().enumerate() {
         let batch = if dialect == "tsql" { "go\n" } else { "" };
         let path = scratch(&format!("filling-{at}.sql"), &format!("create table s (a int);\n{batch}{sql};\n"));
-        let edges = lines(&["lineage", "--dialect", dialect, &path]);
+        let edges = finds(&["lineage", "--dialect", dialect, &path]);
         assert!(edges.iter().any(|line| line.starts_with("s.a -> t.a copy ")), "{sql}: {edges:?}");
     }
 }
@@ -258,7 +258,7 @@ fn each_statement_is_read_or_told_as_not_read() {
                create view w as select from from;\ngo\ncreate table x (;\ngo\nexec('insert into v select 1');\n\
                drop table y;\ngrant select on v to bob;\nupdate s set a = 1 where a = 2;\n";
     let path = scratch("nothing-in-silence.sql", sql);
-    let printed = lines(&["graph", "--dialect", "tsql", &path]);
+    let printed = finds(&["graph", "--dialect", "tsql", &path]);
     let heads = [
         // The view reads the table that the update changes: it comes after it.
         format!("{path}:13:1 s <- s"),

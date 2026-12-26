@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use super::{
-    answer_in, answers, clauses_and_expressions, lacks, lines, outline, outlines, refused, request, request_in,
+    answer_in, answers, clauses_and_expressions, finds, lacks, outline, outlines, refused, request, request_in,
     respond, trace, trace_in, traced, traces, traces_in,
 };
 
@@ -382,7 +382,7 @@ fn catalog_declared_by_create_table() {
 
 #[test]
 fn catalog_declaration_as_a_write() {
-    let targets = lines(&["graph", "--dialect", "snowflake", DECLARED]);
+    let targets = finds(&["graph", "--dialect", "snowflake", DECLARED]);
     assert!(!targets.iter().any(|line| line.split(' ').nth(1) == Some("s")), "{targets:?}");
     let gaps = traced("trace", "snowflake", "t.a", &[DECLARED])["gaps"].clone();
     let unknown = |gap: &Value| gap["reason"] == "unknown_relation" && gap["relation"] == "s";
