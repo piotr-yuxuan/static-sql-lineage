@@ -274,7 +274,7 @@ impl Write {
     pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<(Expression, String, Option<String>), Unread> {
         let (words, chars) = workaround::given(sql, dialect);
         let read = String::from_iter(chars);
-        let parsed = tracing::trace_span!("parse_one").in_scope(|| workaround::parsed(&read, &words, dialect));
+        let parsed = workaround::parsed(&read, &words, dialect);
         let (tree, other) = parsed.map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))?;
         Ok((tree, read, other))
     }

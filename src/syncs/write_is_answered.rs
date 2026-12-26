@@ -120,7 +120,6 @@ impl Answered {
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
         let (found, pieces) = write.pieces(catalog, dialect)?;
-        tracing::debug!(target: "static_sql_lineage::answer", pieces = pieces.len(), "read");
         let mut answers =
             pieces.iter().map(|piece| Answered::of_piece(write, &found, piece, catalog, dialect, location));
         if write.mode == Mode::Replace {
@@ -216,13 +215,13 @@ impl Answered {
 
     /// The answer that `answered` makes to the write `id`, logged: its mode, `mode`, unless it is
     /// refused, its numbers of edges and of gaps, and whether it is refused.
-    #[tracing::instrument(target = "static_sql_lineage::answer", level = "debug", name = "answer", skip_all, fields(id = %id))]
+    #[tracing::instrument(target = "static_sql_lineage::answer", level = "info", name = "answer", skip_all, fields(id = %id))]
     pub fn logged(id: &str, mode: Option<Mode>, answered: impl FnOnce() -> Answered) -> Answered {
         let answered = answered();
         let answer = &answered.answer;
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
         let replaces = mode.filter(|_| !refused).map(|mode| mode == Mode::Replace);
-        tracing::debug!(target: "static_sql_lineage::answer", replaces, edges, gaps, refused, "answered");
+        tracing::info!(target: "static_sql_lineage::answer", replaces, edges, gaps, refused, "answered");
         answered
     }
 

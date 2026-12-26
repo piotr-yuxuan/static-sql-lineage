@@ -48,28 +48,18 @@ it does and how long each part takes. It states no fact of lineage that the answ
 lacks: gaps and refusals are in the answer, which a log may repeat but never guesses
 past. Standard output and the status never change with logging.
 
-`-v` asks for a log at info, `-vv` at debug, and `-vvv` or more at trace; it has no long
-form. It is read after a command, as in `graph -v`, after `-`, as in `- -v`, and alone
-before a request on standard input; before a command or `-`, it is a usage error.
+`-v` asks for a log; it has no long form. It is read after a command, as in `graph -v`,
+after `-`, as in `- -v`, and alone before a request on standard input; before a command
+or `-`, it is a usage error. Without it, nothing is logged, whatever the environment says.
 
-| Level | What it says |
-|---|---|
-| info | a request's dialect and number of writes, or a command's dialect and numbers of files and writes, and the time of each |
-| debug | each write answered, by its id: its mode unless it is refused, its numbers of edges and gaps, whether it is refused, the number of pieces its statement is read into, and its time |
-| trace | each call into the engine that answers a write, named after the engine's function, and its time: for an answer that gives paths and whose query has a step, also `qualify_tables`, `qualify_columns` and `expand_cte_stars`, which prepare the query, after one `parse_one` more in T-SQL, Redshift and Databricks where no other call parses the lowered text |
+The log says a request's dialect and number of writes, or a command's dialect and
+numbers of files and writes, and the time that it took; and each write answered, by its
+id: its mode unless it is refused, its numbers of edges and gaps, whether it is refused,
+and its time.
 
 A command answers only the writes that its question needs, as its section says, and
-answers in parallel writes of which none depends on another, whose debug and trace lines
-may then come in any order.
-
-Without `-v`, either of two environment variables asks for a log, in the filter syntax
-of `tracing-subscriber`: a level, such as `debug`, or a level per module, such as
-`static_sql_lineage::write=trace`. Which wins: `-v` when given, the variables then
-ignored; else `STATIC_SQL_LINEAGE_LOG` when set, even empty, which logs nothing; else
-`RUST_LOG`; else nothing. A `RUST_LOG` set for another program therefore makes standard
-error speak, which `STATIC_SQL_LINEAGE_LOG=off`, or `STATIC_SQL_LINEAGE_LOG=` set empty,
-silences. A directive that the filter cannot read is reported on standard error by the
-filter itself.
+answers in parallel writes of which none depends on another, whose lines may then come
+in any order.
 
 Each line is for a person: it names its level and its module, such as
 `static_sql_lineage::answer`; the rest of its layout is not promised. A part's last line

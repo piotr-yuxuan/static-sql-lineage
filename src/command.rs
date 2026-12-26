@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
-use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use serde_json::{Value, json};
 use tracing::field::Empty;
 
@@ -30,9 +30,9 @@ use crate::write::{Clause, Finding, Graph, Location, Mode, Position, Script, Scr
 #[command(version, about, args_conflicts_with_subcommands = true)]
 #[command(after_help = "With no argument, a request of protocol 1 on standard input, unless it is a terminal.")]
 pub struct Cli {
-    /// Log on standard error: -v info, -vv debug, -vvv trace.
-    #[arg(short, action = ArgAction::Count, global = true)]
-    pub verbose: u8,
+    /// Log on standard error what is read and answered, and the time that it takes.
+    #[arg(short, global = true)]
+    pub verbose: bool,
     #[command(subcommand)]
     pub verb: Option<Verb>,
 }
@@ -47,14 +47,6 @@ impl Cli {
             Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
         }
         cli
-    }
-
-    /// The log asked for: by `-v` when given, else by the first variable set, else none.
-    pub fn log(&self) -> String {
-        let level = [None, Some("info"), Some("debug"), Some("trace")][usize::from(self.verbose.min(3))];
-        let variable = |name| std::env::var(name).ok();
-        let asked = level.map(String::from).or_else(|| variable("STATIC_SQL_LINEAGE_LOG"));
-        asked.or_else(|| variable("RUST_LOG")).unwrap_or_else(|| "off".to_string())
     }
 }
 

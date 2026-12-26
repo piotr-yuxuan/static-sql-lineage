@@ -577,7 +577,6 @@ is written.
   - `Declared::catalog`: the catalog that the request declares.
   - `Asked::read`: a write as the request gives it, read before it is answered, or why it is not read, and whether it hides its target's columns.
   - `Cli::given`: the command line that the program is given, or the end of the process where it is misused.
-  - `Cli::log`: the log asked for, by `-v` or by a variable.
   - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
   - `Command::files`: the files that a path names, a directory's sorted.
   - `Command::entries`: the paths that a directory holds, a link to a directory being none.

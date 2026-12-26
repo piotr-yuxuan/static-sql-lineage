@@ -134,7 +134,7 @@ tests/protocol/      the binary run as a caller runs it: help and the uses it
                      answers, edges, stars, catalogue (of clauses), cases (Snowflake's),
                      agreement (with dbt's lineage),
                      statements (replace and contribute), commands (graph on scripts,
-                     and the README's examples), logging (-v and the variables); rows,
+                     and the README's examples), logging (-v); rows,
                      the macro of rows, which tests/concepts.rs and tests/engine.rs load
                      too
 tests/scripts/       synthetic scripts as SQL Server's tools and the other dialects write
