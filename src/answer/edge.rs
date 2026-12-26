@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! Edges: how a column of a relation that a write reads reaches a column of its target.
 
-use std::fmt;
-
 use polyglot_sql::expressions::{Expression, JoinKind};
 use polyglot_sql::{QueryAnalysis, TransformKind};
 use serde::Serialize;
@@ -12,7 +10,6 @@ use crate::engine::known::Known;
 use crate::engine::scoped::ClauseUse;
 use crate::shared::end::End;
 use crate::shared::name::Name;
-use crate::shared::text::spelled;
 
 /// How a parent column reaches a child column, in the order in which one is kept when
 /// several apply.
@@ -83,18 +80,7 @@ pub struct Hop {
     pub kind: Kind,
 }
 
-impl fmt::Display for Edge {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str(&Edge::text(&self.parent, &self.child, self.kind))
-    }
-}
-
 impl Edge {
-    /// The text of an edge of `kind` from `parent` to `child`: `<parent> -> <child> <kind>`.
-    pub fn text(parent: &End, child: &End, kind: Kind) -> String {
-        format!("{parent} -> {child} {}", spelled(&kind))
-    }
-
     /// The edge that `found`, a reference that `reach` gives, makes to `child`, the end of the
     /// output column that it reaches, from the end that [`Reach::end_of`] gives, of the kind
     /// with which `reach` says that it does, its paths not known yet. None where it makes none, as

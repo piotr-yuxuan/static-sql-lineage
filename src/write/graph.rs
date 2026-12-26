@@ -6,12 +6,10 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use serde::Serialize;
-use serde_json::Value;
 
-use crate::format::{Drawing, PLAIN, Printed};
 use crate::shared::name::RelationName;
 use crate::shared::search::Search;
-use crate::shared::text::{listing, unrepeated};
+use crate::shared::text::{grouped, unrepeated};
 use crate::write::{Finding, Mode, Script, Scripted, Skipped, Write};
 
 /// The writes of scripts in migration order; what their reading and their order find; and
@@ -132,6 +130,20 @@ impl Graph {
         by_target
     }
 
+    /// The writes, by index, that a walk from `relation` comes from: those that fill it; and, not
+    /// `upstream`, those that read it and every write that reads what one of them fills, transitively.
+    pub fn around(&self, relation: &RelationName, upstream: bool) -> Vec<usize> {
+        let fills = |write: &Write| write.target == *relation || !upstream && write.reads.contains(relation);
+        let around = (0..self.writes.len()).filter(|&at| fills(&self.writes[at].write));
+        if upstream { around.collect() } else { Graph::transitive(&self.writes, around, false) }
+    }
+
+    /// The relations that one write of `writes` alone fills, each with it.
+    pub fn alone(writes: &[Scripted]) -> HashMap<&RelationName, &Write> {
+        let by_target = grouped(writes.iter().map(|scripted| &scripted.write), |write| &write.target).into_iter();
+        by_target.filter(|(_, writes)| writes.len() == 1).map(|(target, writes)| (target, writes[0])).collect()
+    }
+
     /// The dependencies of `writes`, each by its index: a write depends on every write of each
     /// relation that it reads, other than its own target; and a contribute write on the replace
     /// writes of its target.
@@ -173,38 +185,5 @@ impl Graph {
             }
         }
         (0..writes.len()).filter(|&at| found[at]).collect()
-    }
-}
-
-impl Printed for Graph {
-    /// The fields of the graph, with those of [`Skipped::told_in`].
-    fn json(&self) -> Value {
-        self.skipped.told_in(serde_json::to_value(self).expect("a graph serializes"))
-    }
-
-    /// The drawing of the graph's text: each write that reads relations a plain arrow from each
-    /// relation that it reads to its target, labeled with its id, each other line a note.
-    fn drawing(&self) -> Drawing<'_> {
-        let mut drawing = Drawing::default();
-        for (at, line) in self.lines().into_iter().enumerate() {
-            match self.writes.get(at).map(|scripted| &scripted.write).filter(|write| !write.reads.is_empty()) {
-                Some(write) => {
-                    for read in &write.reads {
-                        drawing.arrow([(read, None), (&write.target, None)], write.id.clone(), PLAIN);
-                    }
-                }
-                None => drawing.note(line),
-            }
-        }
-        drawing
-    }
-
-    /// The lines of the graph's text: one per write in migration order,
-    /// `<id> <target> <- <relation>, ...`; one per finding; then [`Skipped::lines`].
-    fn lines(&self) -> Vec<String> {
-        let writes = (self.writes.iter()).map(|Scripted { write, .. }| {
-            format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
-        });
-        writes.chain(self.findings.iter().map(ToString::to_string)).chain(self.skipped.lines()).collect()
     }
 }

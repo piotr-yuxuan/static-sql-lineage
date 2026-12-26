@@ -192,8 +192,8 @@ code, a defect of the definition, an aspiration or an intended gap.
   `using_key_that_a_side_lacks`).
   Class: a defect of the code.
 - The command line has uses that are not commands of lineage, where the term command of
-  `docs/concepts.md` names `graph`, `trace`, `uses`, `outline` and `lineage` only: `-`,
-  which reads a request on standard input, which `Verb` holds with the five; and clap's
+  `docs/concepts.md` names `graph`, `trace`, `uses` and `lineage` only: `-`,
+  which reads a request on standard input, which `Verb` holds with the four; and clap's
   own `help`. Class: an intended gap.
 - A step whose own scope writes no name, as `(select 1)`, but a derived table of `VALUES`
   with an alias, placed at its `VALUES`, has no place, `null`: it is known by neither its
@@ -226,7 +226,7 @@ code, a defect of the definition, an aspiration or an intended gap.
   hold its own `ORDER BY`, `LIMIT`, `OFFSET`, `FETCH`, `TOP` or `WITH` is refused
   `unparsed`, where the Write entry reads it: polyglot-sql takes the parenthesized first
   branch after a view's `AS` for its whole query. Class: a defect of the code.
-- A `Gathered`, which `outline`, `trace` and `uses` build, holds the answers of the writes
+- A `Gathered`, which `trace` and `uses` build, holds the answers of the writes
   that the command needs, and its `Lineage` their edges, where the lineage is the edges of
   all the answers; every edge of the lineage that the command reads, or that its walk can reach,
   is among them. Class: an intended gap.
@@ -347,8 +347,7 @@ code, a defect of the definition, an aspiration or an intended gap.
 - A select list with `DISTINCT ON (...)`, of DuckDB or PostgreSQL, gives none of its
   output columns where its expression starts and ends, and the location part takes its
   `ON` for a clause, where the Write entry places each output column's expression and
-  clauses alone: `Location::opened` reads that `ON` as a join's, as `outline` listed it
-  before 038, so that the select list ends before it. Class: a defect of the code.
+  clauses alone: `Location::opened` reads that `ON` as a join's, so that the select list ends before it. Class: a defect of the code.
 - A set operation whose first branch is in parentheses, as `(select a from s) union
   select a from u` or `(select a from s) union (select a from u)`, gives none of its
   output columns where its expression starts and ends, where the Write entry's location
@@ -370,7 +369,7 @@ code, a defect of the definition, an aspiration or an intended gap.
   Snowflake, and the `FROM` of T-SQL's `FOR SYSTEM_TIME FROM ... TO ...`, are taken for
   clauses, where the Write entry's location part places clauses alone: `Location::opened`
   reads the words of SQL outside parentheses and `CASE`, not their grammar, so that the
-  clause before such a word ends before it, `outline` lists it, and a select list that
+  clause before such a word ends before it, and a select list that
   holds it places none of its output columns' expressions. Class: a defect of the code.
 - An `OFFSET` or a `FETCH` whose count is no number, as `offset (5)`, T-SQL's `offset @n
   rows` or `fetch :n rows only`, is taken for part of the clause before it, where the

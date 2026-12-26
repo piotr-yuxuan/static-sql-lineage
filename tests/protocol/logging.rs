@@ -64,8 +64,8 @@ fn a_command_answers_only_the_writes_that_its_question_needs() {
     let [v1, v2, w, x] = [3, 4, 5, 6].map(|line| format!("{path}:{line}:1"));
     let views = [v1.as_str(), &v2, &w, &x];
     let needed: [(&[&str], &[&str]); 8] = [
-        (&["outline", &w], &[&w]),
-        (&["outline", &v2], &[&v1, &v2]),
+        (&["trace", &w], &[&w]),
+        (&["trace", "v2"], &[&v1, &v2]),
         (&["trace", "x.a"], &views),
         (&["trace", "v1.a"], &[&v1]),
         (&["trace", "s.a"], &[]),
@@ -87,8 +87,7 @@ fn a_command_answers_only_the_writes_that_its_question_needs() {
 #[test]
 fn stdout_unchanged() {
     let tpch = ["--dialect", "duckdb", "--json", "examples/tpch"];
-    let outline = ["outline", "examples/tpch/reports.sql:8:1"];
-    let uses = [&["graph"][..], &["trace", "order_revenue.revenue"], &["uses", "lineitem.l_discount"], &outline];
+    let uses = [&["graph"][..], &["trace", "order_revenue.revenue"], &["uses", "lineitem.l_discount"], &["lineage"]];
     let mut pairs: Vec<_> =
         uses.map(|verb| (command(&[verb, &tpch].concat()), command(&[verb, &["-v"], &tpch].concat()))).into();
     pairs.push((logged(&[]), logged(&["-v"])));

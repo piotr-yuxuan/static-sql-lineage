@@ -9,6 +9,8 @@ mod dialect;
 mod engine;
 mod format;
 mod lineage;
+mod names;
+mod order;
 mod request;
 mod shared;
 mod syncs;

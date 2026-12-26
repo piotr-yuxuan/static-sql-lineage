@@ -21,6 +21,11 @@ impl Name {
         Name { spelling, text, normalized }
     }
 
+    /// Its text without the quotes, where it is spelled with some.
+    pub fn unquoted(&self) -> Option<&str> {
+        (self.spelling != self.text).then_some(&self.text)
+    }
+
     /// Whether the engine's text for a name, which drops quotes, is this name's: the one
     /// rule that ignores case, for the engine's reports alone.
     pub fn reported_as(&self, text: &str) -> bool {

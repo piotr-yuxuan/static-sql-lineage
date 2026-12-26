@@ -71,7 +71,7 @@ const CLOSING: [[&str; 2]; 14] = [
 const HEADS: &str = "where_clause:WHERE,group_by:GROUP BY,having:HAVING,qualify:QUALIFY,order_by:ORDER BY,\
                      from:FROM,lateral_views:FROM,expressions:SELECT,distinct_on:SELECT";
 
-/// A clause of a statement: its words, as `outline` names it; the places of its first and its last
+/// A clause of a statement: its words; the places of its first and its last
 /// character; and the offset of the first character of the text that holds it, the statement's or
 /// that inside the parentheses of a query.
 #[derive(Clone, Serialize)]

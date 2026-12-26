@@ -217,8 +217,9 @@ a step and a place are, and in which order writes are told.
   - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
   - `Graph::cycles`: the cycles of that order, each with its writes and their targets.
   - `Graph::replaced_twice`: the relations with more than one replace write.
+  - `Graph::around`: the writes that a walk from a relation comes from.
+  - `Graph::alone`: the relations that one write alone fills, by which name such a write may be called.
   - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.
-  - `Graph::drawing`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labeled with its id, each other line a note.
   - `Position::start`: the place of a statement in its file, that of the `EXEC` for the one that `sp_executesql` runs.
   - `Position::at`: the place in the file of a character of a statement.
   - `Position::run`: the position of the statement that `sp_executesql` runs, by the offsets of its characters in the string that holds it.
@@ -318,7 +319,6 @@ tests, which are its home (`decisions.md`, R7).
   - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
   - `Reach::end`: the end that the engine's names of a relation and of its column resolve to.
   - `Reach::end_of`: the end that a reference of the engine reads.
-  - `Edge::text`: an edge as text, from its ends and its kind.
   - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
   - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis, with each use from which it keeps an edge.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
@@ -425,11 +425,14 @@ column and a walk are.
   - `Lineage::hide`: what may hide an edge, kept with the walks that it bears on.
   - `Lineage::joins`: whether a column is an end of an edge.
   - `Lineage::walk`: the walk from a column, or from a column of a step, with what may hide an edge of it.
+  - `Lineage::begun`: the columns from which a walk goes on, and the edges that it takes first.
+  - `Walk::up_to`: a walk as it stops at a depth, with what it leaves out.
   - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with all that may hide an edge.
   - `Way::of`: the columns that a walk meets, their relations, and the write of the step that it is from.
   - `Way::meets`: whether a walk meets a write.
   - `Way::hidden_by`: whether a thing may hide an edge of a walk.
   - `Joined::ends`: an edge's ends, the one that a walk comes from first.
+  - `Joined::relations`: the relations of an edge's ends.
 
 ## What ties the concepts
 
@@ -448,7 +451,7 @@ gives to the next.
   - `Answered::by_list`: a replace write's answer with the edges that the list of its target's columns tells.
   - `Answered::unread`: the answer to a write that is refused as it is read.
   - `Answered::logged`: the answer to a write as it is made, its numbers and its time told in the log.
-  - `Answered::fmt`: the answer as `outline` prints it: a line of its columns, `-` for unknown, then a line for each step, each edge and each of its paths, `via: unknown` where they are unknown, each gap, and its refusal.
+  - `Answered::place_in`: the places of an answer's steps, clauses and expressions, in the script's file.
   - `graph_and_catalog`: the graph of scripts, and the catalog that their declarations give.
   - `Gathered::lineage`: the lineage of the answers to writes, with their gaps, their refusals and what the scripts leave out.
   - `Hiding::of_findings`: what the scripts' findings may hide.
@@ -457,6 +460,12 @@ gives to the next.
   - `Gathered::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
   - `Gathered::untold`: which writes leave a relation's columns unknown.
   - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
+  - `Gathered::columns`: the columns of a relation that a declaration or an answer names.
+  - `Gathered::filling`: the writes that fill a relation, each with its answer.
+  - `Gathered::whole`: whether their answers leave nothing out.
+  - `Start::read`: what an argument names: a step's column, a write's target, a relation's column or a whole relation.
+  - `Start::step`: the column of a step that an argument names.
+  - `Start::column`: the column of a relation that an argument names.
   - `Start::write`: the write that an argument names before its last `/`.
 
 ## Names and other shared values
@@ -563,15 +572,39 @@ is written.
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
-| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed` |
-| format | how a command prints what it finds: as text, as JSON, or drawn in Mermaid | `Format`, `Printed`, `Drawing` |
+| command | `graph`, `trace`, `uses` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed`, `Met`, `Sorted`, `Ordered` |
+| format | how a command prints what it finds: as text, its parts cut to 4,000 characters, as JSON, or drawn in Mermaid | `Format`, `Printed`, `Part`, `Line`, `Drawing` |
+| short name | the fewest last parts of a relation's name with which no other relation of the scripts ends, each without its quotes where the dialect reads the same name so | `Names` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |
-| outline | a short form of one write's answer, with its locations, text or JSON | |
 | base relation | a relation that no write of those given together has as its target; its columns come from the lists | |
 
 - operations:
   - `Followed::found`: the findings of one kind that a walk's JSON gives.
-  - `Followed::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
+  - `Sorted::of`: a walk's edges as its text tells them: those that bear a value; those that decide the rows of what these reach; and those behind such rows alone.
+  - `Sorted::away`: how many edges that bear a value lie between a walk's start and each column.
+  - `Followed::followed`: the text of a walk's edges, from its start to what it leaves out.
+  - `Followed::opening`: where a walk starts, with the writes that fill its relation.
+  - `Followed::pairs`: a line for each two relations that edges bearing values join at one distance.
+  - `Followed::copied`: the columns copied between two relations.
+  - `Followed::derived`: the columns derived between two relations, those of the same parents together.
+  - `Followed::rows`: a line for each relation whose rows edges decide.
+  - `Followed::behind`: what a walk reaches through rows alone, whole or counted.
+  - `Followed::whole`: the text of the whole lineage, in numbers of edges.
+  - `Followed::described`: what else the walk of a whole relation tells.
+  - `Followed::steps`: the steps of the writes that fill a relation, as text.
+  - `Followed::apart`: the columns of a relation that no edge of its walk joins.
+  - `Followed::hidden`: the text of what may hide an edge of a walk.
+  - `Followed::gaps`: the gaps among these, once for each reason and relation.
+  - `Followed::gapped`: a write that has a gap, with the columns that it is of.
+  - `Followed::unread`: what may hide an edge of a walk, as its JSON gives it.
+  - `Followed::drawing`: a walk drawn, each edge an arrow between its ends' nodes, marked by its kind, what may hide one a note.
+  - `Ordered::line`: a write of `graph` as its text gives it.
+  - `Ordered::found`: the text of what the reading of scripts and their order find.
+  - `Names::plain`: a name without its quotes, where the dialect reads the same one so.
+  - `Names::short`: a relation's short name.
+  - `Names::shortened`: the same from a relation's spelling.
+  - `Names::end`: a column as `<relation>.<column>`, both short.
+  - `Names::named`: the relation that a text names, whole or by its last parts.
   - `Protocol::of`: the protocol of a request, one that this build reads, or why it is refused.
   - `Declared::catalog`: the catalog that the request declares.
   - `Asked::read`: a write as the request gives it, read before it is answered, or why it is not read, and whether it hides its target's columns.
@@ -579,15 +612,20 @@ is written.
   - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
   - `Command::files`: the files that a path names, a directory's sorted.
   - `Command::entries`: the paths that a directory holds, a link to a directory being none.
-  - `Printed::printed`: what a command finds in a format: its lines, its JSON or its drawing.
+  - `Printed::printed`: what a command finds in a format: its text, its JSON or its drawing.
+  - `Part::fitted`: the lines of a text's parts, each part cut to a fair share of the characters that the text may hold.
+  - `Part::cut`: a part's first lines in a room, then how many it leaves out.
+  - `Line::of_finding`: the line of a finding.
+  - `Line::with`: a line, then items, each of which may be left out and counted.
+  - `Line::under`: the same, under a label.
+  - `Line::text`: a line cut to a width.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
   - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
   - `Drawing::printed`: a drawing in Mermaid, in the order and the numbering of `docs/protocol.md`.
   - `Drawing::escaped`: a label with each character that Mermaid reads written as its code, one character at a time.
-  - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
-  - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
-  - `Command::in_file`: a write's answer and its location part's clauses, with each place in the script's file, the steps', the clauses' and the expressions'.
+  - `Command::spell`: each relation that a write reads, spelled as its last replace write spells it, else as its last declaration does, else as the write names it.
+  - `Command::walked`: the walk that `trace` or `uses` prints, over the writes that it needs.
 
 ## Kept apart
 
@@ -608,13 +646,12 @@ why. Only the owner adds a line, through a plan.
   that a count may name, and for the four kinds whose body runs to the end of its batch.
 - `Search::cycles` and `Graph::cycles`: columns that reach each other in a walk, and writes
   that depend on each other.
-- `Catalog::define` and `Command::graph`: both spell a relation as its last statement does,
+- `Catalog::define` and `Command::spell`: both spell a relation as its last statement does,
   but the catalog's counts only the statements that give its columns, where `graph` also
   spells a relation whose columns are unknown.
-- The `refused:` lines of `Followed::lines`, `Answered::fmt` and `Finding::fmt`: a met
-  write's refusal, one write's refusal with its detail, and a refused statement by its
-  place; three facts, one word.
-- The `cycle:` lines of `Followed::lines` and `Finding::fmt`: columns that reach each
+- The `refused:` lines of `Followed::hidden` and `Line::of_finding`: a met write's refusal,
+  and a refused statement by its place; two facts, one word.
+- The `cycle:` lines of `Followed::hidden` and `Line::of_finding`: columns that reach each
   other, and writes that depend on each other.
 - `CUTS` in `src/write/script.rs`, `WRITES` in `src/write/mod.rs`, `CLAUSES` in
   `src/write/location.rs`, and `HELD` in `src/engine/workaround.rs`: where a T-SQL window may
@@ -622,9 +659,6 @@ why. Only the owner adds a line, through a plan.
   parenthesized branch of a set operation means the same without its parentheses.
 - The column lists of `Write::read` and of a declaration in `Script::declared`: one field
   of the engine, two facts, a write's renamed outputs and a relation's columns.
-- `tests/protocol/main.rs`'s `outline`, the `Display` of `Edge` and `Gap`, and
-  `Answered::fmt`: the tests take their expectations from the protocol, and cannot link
-  the binary.
 - `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the

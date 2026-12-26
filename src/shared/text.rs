@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What lists and texts have in common, whatever they hold.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 
@@ -17,6 +17,21 @@ pub fn repeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> Opti
 pub fn unrepeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
     let mut seen = HashSet::new();
     items.into_iter().filter(move |item| seen.insert(*item))
+}
+
+/// `items` in runs, each with its key, that of its first item, in the order of these.
+pub fn grouped<T, K: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<(K, Vec<T>)> {
+    let mut groups: Vec<(K, Vec<T>)> = Vec::new();
+    let mut found = HashMap::new();
+    for item in items {
+        let key = key(&item);
+        let at = *found.entry(key).or_insert(groups.len());
+        if at == groups.len() {
+            groups.push((key, Vec::new()));
+        }
+        groups[at].1.push(item);
+    }
+    groups
 }
 
 /// The text of `items`, such as names, each as it displays, separated by `, `.

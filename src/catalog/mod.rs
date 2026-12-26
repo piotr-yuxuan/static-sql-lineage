@@ -76,6 +76,11 @@ impl Catalog {
         }
     }
 
+    /// The relations of which it knows the columns.
+    pub fn relations(&self) -> impl Iterator<Item = &RelationName> {
+        self.relations.keys()
+    }
+
     /// Records that a replace write of each of `relations` does not parse, so that its columns
     /// are those of its lists alone.
     pub fn untold(&mut self, relations: impl IntoIterator<Item = RelationName>) {

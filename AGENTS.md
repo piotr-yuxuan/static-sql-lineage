@@ -116,8 +116,9 @@ src/lineage/         the edges of several writes joined, and the walk over them
 src/syncs/           what ties the concepts together, a file for each tie: a script is read, a
                      write is answered, a column is followed
 src/shared/          names, ends, texts and lists, which decide nothing that a concept decides
-src/command.rs       the command line; format.rs beside it, the formats and the drawings;
-                     walk.rs, how a walk prints
+src/command.rs       the command line; format.rs beside it, the formats, the cut of a text and
+                     the drawings; walk.rs, how a walk prints; order.rs, how `graph` does; names.rs,
+                     the short names of relations
 src/request.rs       protocol 1: a request read and answered
 src/engine/          polyglot-sql: every text that it is given to read, whose trees the other
                      folders read too; the words of a text of SQL, and the columns that a query

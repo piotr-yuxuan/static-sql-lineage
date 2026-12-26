@@ -2,7 +2,6 @@
 //! What is said of one write: its output columns, its edges, its gaps and its refusal.
 
 use std::collections::HashSet;
-use std::fmt;
 
 use polyglot_sql::expressions::Expression;
 use polyglot_sql::validation::ValidationSchema;
@@ -16,7 +15,6 @@ use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{one_line, spelled};
 
 mod edge;
 mod reach;
@@ -115,16 +113,8 @@ impl Gap {
     }
 }
 
-impl fmt::Display for Gap {
-    /// Its reason, its relation and its output column, `-` for none.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let (reason, relation, column) = (spelled(&self.reason), spelled(&self.relation), spelled(&self.column));
-        write!(formatter, "{reason} {relation} {column}")
-    }
-}
-
 /// Why an edge may be missing; in the order of their names, by which gaps are ordered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GapReason {
     AmbiguousRelation,
@@ -155,13 +145,6 @@ impl Refusal {
             .chain(workaround::unlisted(checked, query))
             .collect();
         (!errors.is_empty()).then(|| Refusal { reason: "invalid".to_string(), detail: errors.join("; ") })
-    }
-}
-
-impl fmt::Display for Refusal {
-    /// Its reason, then its detail on one line.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {}", self.reason, one_line(&self.detail))
     }
 }
 

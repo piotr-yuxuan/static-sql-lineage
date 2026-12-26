@@ -40,6 +40,11 @@ impl<K> Joined<'_, K> {
     pub fn ends(&self, upstream: bool) -> (&End, &End) {
         if upstream { (self.child, self.parent) } else { (self.parent, self.child) }
     }
+
+    /// The relations of its ends, the child's first.
+    pub fn relations(&self) -> [&RelationName; 2] {
+        [&self.child.relation, &self.parent.relation]
+    }
 }
 
 /// The walks of which a thing may hide an edge.
@@ -53,42 +58,63 @@ pub enum Hides<'w> {
     Every,
 }
 
-/// Where a walk begins: at a column of a relation, or at a column of a step of the write at this
-/// index, by the edges of that write whose paths go through it.
+/// Where a walk begins: at a column of a relation; at every column of a relation, those that edges
+/// join; or at a column of a step of the write at this index, by the edges of that write whose paths
+/// go through it.
 pub enum Origin<'w, K> {
     Column(&'w End),
+    Relation(&'w RelationName),
     Step(usize, Vec<Joined<'w, K>>),
 }
 
 /// A walk over a lineage: each edge that it follows, with the depth of its first reaching; the
-/// cycles among the columns that it meets; and what may hide an edge of it.
+/// cycles among the columns that it meets; what may hide an edge of it; and, of one that stops at a
+/// depth, how many edges it would follow further on, and the relations that only these join.
 pub struct Walk<'l, K, H> {
     pub edges: Vec<(&'l Joined<'l, K>, usize)>,
     pub cycles: Vec<Vec<&'l End>>,
     pub hiding: Vec<&'l H>,
+    pub further: (usize, Vec<&'l RelationName>),
 }
 
-/// The way of a walk, `upstream` or not: the columns that it meets, the first one included;
-/// their relations, which are on the way; and the write of the step that it is from, if any.
+impl<'l, K, H> Walk<'l, K, H> {
+    /// The walk as it stops at `depth`, from `columns`, those that it meets, each with its depth.
+    pub fn up_to(mut self, depth: usize, columns: &[(&'l End, usize)]) -> Walk<'l, K, H> {
+        let edges = self.edges.len();
+        self.edges.retain(|(_, at)| *at <= depth);
+        let near: HashSet<&End> = columns.iter().filter(|(_, at)| *at <= depth).map(|(end, _)| *end).collect();
+        self.cycles.retain(|cycle| cycle.iter().any(|end| near.contains(end)));
+        let known: HashSet<&RelationName> = near.iter().map(|end| &end.relation).collect();
+        let further = unrepeated(columns.iter().map(|(end, _)| &end.relation));
+        self.further = (edges - self.edges.len(), further.filter(|relation| !known.contains(relation)).collect());
+        self
+    }
+}
+
+/// The way of a walk, `upstream` or not: the columns that it goes on from, the first one included;
+/// their relations, which are on the way; the relation all of whose columns it is from, if any; and
+/// the write of the step that it is from, if any.
 pub struct Way<'l> {
     columns: HashSet<(&'l RelationName, &'l Name)>,
     relations: HashSet<&'l RelationName>,
+    whole: Option<&'l RelationName>,
     step: Option<usize>,
     upstream: bool,
 }
 
 impl<'l> Way<'l> {
-    /// The way of a walk from `origin` that meets `columns`, `upstream` or not. The children of
+    /// The way of a walk from `origin` that goes on from `columns`, `upstream` or not. The children of
     /// the edges that a step gives are met with its write, without their relation, that write's
     /// target, being on the way upstream.
     pub fn of<K>(columns: Vec<&'l End>, origin: &'l Origin<K>, upstream: bool) -> Way<'l> {
-        let relations = columns.iter().map(|column| &column.relation).collect();
-        let (step, first) = match origin {
-            Origin::Step(write, first) => (Some(*write), first.as_slice()),
-            Origin::Column(_) => (None, [].as_slice()),
+        let (whole, step, first) = match origin {
+            Origin::Column(_) => (None, None, [].as_slice()),
+            Origin::Relation(relation) => (Some(*relation), None, [].as_slice()),
+            Origin::Step(write, first) => (None, Some(*write), first.as_slice()),
         };
+        let relations = columns.iter().map(|column| &column.relation).chain(whole).collect();
         let columns = columns.into_iter().chain(first.iter().map(|edge| edge.child));
-        Way { columns: columns.map(|end| (&end.relation, &end.column)).collect(), relations, step, upstream }
+        Way { columns: columns.map(|end| (&end.relation, &end.column)).collect(), relations, whole, step, upstream }
     }
 
     /// Whether `write`, the one at `at`, is met: it fills a relation on the way, or, downstream,
@@ -100,14 +126,15 @@ impl<'l> Way<'l> {
 
     /// Whether a thing that bears on the walks of `hides` may hide an edge of this one, which meets
     /// the writes that `met` gives, each by its target: anything of such a write downstream, since
-    /// the column that it leaves out may be read there; upstream, what concerns the whole write or
-    /// a column that the walk meets.
+    /// the column that it leaves out may be read there; upstream, what concerns the whole write, a
+    /// column that the walk goes on from, or any column of the relation that the walk is from.
     pub fn hidden_by(&self, hides: &Hides, met: &[Option<&RelationName>]) -> bool {
         match hides {
             Hides::Every => true,
             Hides::Relation(relation) => self.relations.contains(relation),
             Hides::Write(at, column) => met[*at].is_some_and(|target| {
-                !self.upstream || column.is_none_or(|column| self.columns.contains(&(target, column)))
+                let all = !self.upstream || self.whole == Some(target);
+                all || column.is_none_or(|column| self.columns.contains(&(target, column)))
             }),
         }
     }
@@ -142,25 +169,44 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
     }
 
     /// The walk from `origin`, upstream, from children to parents, or downstream: each column
-    /// once, breadth first, each edge at the depth of its first reaching, with what may hide an
-    /// edge of it, as [`Way::hidden_by`] says. From a step's column, the walk takes at depth 1 the
-    /// edges that go through it, then goes on from their parents upstream, or their children
-    /// downstream.
-    pub fn walk<'l>(&'l self, origin: &'l Origin<'l, K>, upstream: bool) -> Walk<'l, K, H> {
-        let (first, start) = match origin {
-            Origin::Column(end) => ([].as_slice(), vec![(*end, 0)]),
-            Origin::Step(_, first) => {
-                let ends = unrepeated(first.iter().map(|edge| edge.ends(upstream).1));
-                (first.as_slice(), ends.map(|end| (end, 1)).collect())
-            }
-        };
+    /// once, breadth first, each edge at the depth of its first reaching, up to `depth` if any, with
+    /// what may hide an edge of it, as [`Way::hidden_by`] says. From a step's column, the walk takes at
+    /// depth 1 the edges that go through it, then goes on from their parents upstream, or their
+    /// children downstream.
+    pub fn walk<'l>(&'l self, origin: &'l Origin<'l, K>, upstream: bool, depth: Option<usize>) -> Walk<'l, K, H> {
+        let (first, start) = self.begun(origin, upstream);
         let (mut walk, columns) = self.search(start, upstream);
-        let way = Way::of(columns, origin, upstream);
         walk.edges.splice(0..0, first.iter().map(|edge| (edge, 1)));
+        // Up to a depth, the walk goes on from the columns before it, and meets those at it.
+        let depth = depth.unwrap_or(usize::MAX);
+        let walk = walk.up_to(depth, &columns);
+        let columns = columns.into_iter().filter(|(_, at)| *at < depth).map(|(end, _)| end).collect();
+        let way = Way::of(columns, origin, upstream);
         let writes = self.writes.iter().enumerate();
         let met: Vec<_> = writes.map(|(at, write)| way.meets(at, write).then_some(write.target)).collect();
         let hiding = self.hiding.iter().filter(|(hides, _)| way.hidden_by(hides, &met));
         Walk { hiding: hiding.map(|(_, what)| what).collect(), ..walk }
+    }
+
+    /// Where a walk from `origin` begins: the edges that it takes first, those of a step; and the
+    /// columns that it goes on from, each with its depth.
+    pub fn begun<'l>(
+        &'l self,
+        origin: &'l Origin<'l, K>,
+        upstream: bool,
+    ) -> (&'l [Joined<'l, K>], Vec<(&'l End, usize)>) {
+        match origin {
+            Origin::Column(end) => (&[], vec![(*end, 0)]),
+            Origin::Relation(relation) => {
+                let ends = self.edges.iter().map(|edge| edge.ends(upstream).0);
+                let ends = unrepeated(ends.filter(|end| end.relation == **relation));
+                (&[], ends.map(|end| (end, 0)).collect())
+            }
+            Origin::Step(_, first) => {
+                let ends = unrepeated(first.iter().map(|edge| edge.ends(upstream).1));
+                (first, ends.map(|end| (end, 1)).collect())
+            }
+        }
     }
 
     /// The whole lineage as a walk from every child of its edges, upstream, each edge at depth 1,
@@ -173,8 +219,8 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
 
     /// The walk that goes on from `start`, columns with their depths, as [`Lineage::walk`] goes,
     /// with nothing yet of what may hide an edge; and the columns that it meets, those of `start`
-    /// first.
-    fn search<'l>(&'l self, start: Vec<(&'l End, usize)>, upstream: bool) -> (Walk<'l, K, H>, Vec<&'l End>) {
+    /// first, each with its depth.
+    fn search<'l>(&'l self, start: Vec<(&'l End, usize)>, upstream: bool) -> (Walk<'l, K, H>, Vec<(&'l End, usize)>) {
         let mut next: HashMap<&End, Vec<usize>> = HashMap::new();
         for (at, edge) in self.edges.iter().enumerate() {
             next.entry(edge.ends(upstream).0).or_default().push(at);
@@ -198,9 +244,8 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
             }
             at += 1;
         }
-        let columns: Vec<&End> = columns.into_iter().map(|(column, _)| column).collect();
         let cycles = Search::cycles(&reaches).into_iter();
-        let cycles = cycles.map(|members| members.into_iter().map(|at| columns[at]).collect()).collect();
-        (Walk { edges, cycles, hiding: Vec::new() }, columns)
+        let cycles = cycles.map(|members| members.into_iter().map(|at| columns[at].0).collect()).collect();
+        (Walk { edges, cycles, hiding: Vec::new(), further: (0, Vec::new()) }, columns)
     }
 }

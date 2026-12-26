@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: EUPL-1.2
+//! The names of the relations of scripts, short as the commands print them, and read back.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::engine::grammar::Grammar;
+use crate::shared::end::End;
+use crate::shared::name::{Name, RelationName, dotted};
+use crate::shared::text::listing;
+
+/// The relations that scripts name, and how many of them end with each run of last parts.
+pub struct Names<'n> {
+    dialect: &'n dyn Grammar,
+    relations: HashSet<&'n RelationName>,
+    endings: HashMap<&'n [Name], usize>,
+}
+
+impl<'n> Names<'n> {
+    /// The names of `relations`, those that scripts name, in `dialect`.
+    pub fn of(relations: impl IntoIterator<Item = &'n RelationName>, dialect: &'n dyn Grammar) -> Names<'n> {
+        let relations: HashSet<&RelationName> = relations.into_iter().collect();
+        let mut endings: HashMap<&[Name], usize> = HashMap::new();
+        for parts in relations.iter().map(|relation| relation.parts()) {
+            (0..parts.len()).for_each(|from| *endings.entry(&parts[from..]).or_default() += 1);
+        }
+        Names { dialect, relations, endings }
+    }
+
+    /// `name` without its quotes, where the dialect reads the same name so; else as it is spelled.
+    pub fn plain(&self, name: &Name) -> String {
+        let same = |text: &&str| self.dialect.name_spelled(text).is_ok_and(|read| read == *name);
+        name.unquoted().filter(same).map_or_else(|| name.to_string(), str::to_string)
+    }
+
+    /// `relation` by the fewest of its last parts with which no other relation ends, each as
+    /// [`Names::plain`] gives it; by all where another ends with all of them.
+    pub fn short(&self, relation: &RelationName) -> String {
+        let parts = relation.parts();
+        let alone = |from: &usize| self.endings.get(&parts[*from..]).is_none_or(|count| *count == 1);
+        let from = (0..parts.len()).rev().find(alone).unwrap_or(0);
+        dotted(parts[from..].iter().map(|part| self.plain(part)).collect::<Vec<_>>().iter().map(String::as_str))
+    }
+
+    /// `text`, the spelling of a relation, as [`Names::short`] gives it.
+    pub fn shortened(&self, text: &str) -> String {
+        self.dialect.relation_spelled(text, &[]).map_or_else(|_| text.to_string(), |relation| self.short(&relation))
+    }
+
+    /// `end` as `<relation>.<column>`, each short.
+    pub fn end(&self, end: &End) -> String {
+        format!("{}.{}", self.short(&end.relation), self.plain(&end.column))
+    }
+
+    /// The relation that `text` names: under `defaults`, or by its last parts where they are those of
+    /// one relation alone; none where no script names it. Why not: several end with these parts.
+    pub fn named(&self, text: &str, defaults: &[Name]) -> Result<Option<RelationName>, String> {
+        let read = |defaults| self.dialect.relation_spelled(text, defaults).ok();
+        let (Some(whole), Some(last)) = (read(defaults), read(&[])) else { return Ok(None) };
+        if self.relations.contains(&whole) {
+            return Ok(Some(whole));
+        }
+        let found = self.relations.iter().filter(|relation| relation.parts().ends_with(last.parts()));
+        let mut found: Vec<&RelationName> = found.copied().collect();
+        found.sort_by_cached_key(|relation| relation.to_string());
+        match found[..] {
+            [] => Ok(None),
+            [one] => Ok(Some(one.clone())),
+            _ => Err(format!("{text} may be any of {}", listing(found))),
+        }
+    }
+}

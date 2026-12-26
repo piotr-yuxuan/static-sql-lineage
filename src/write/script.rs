@@ -3,7 +3,6 @@
 //! DuckDB write them, and what its reader finds in it.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -17,7 +16,7 @@ use crate::engine::sql::Sql;
 use crate::engine::words::{Words, covered, nesting, word};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{listing, one_line};
+use crate::shared::text::listing;
 use crate::write::{Place, QUERIES, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
@@ -92,24 +91,6 @@ pub enum Finding {
     ReplacedTwice { relation: RelationName, writes: Vec<String> },
 }
 
-impl fmt::Display for Finding {
-    /// Its kind and a colon, then its place and its detail on one line, its place and its
-    /// relation, its writes and their relations, or its relation and its writes.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Finding::Refused { place, detail } => write!(formatter, "refused: {place} {}", one_line(detail)),
-            Finding::NotRead { place, detail } => write!(formatter, "not_read: {place} {}", one_line(detail)),
-            Finding::DeclaredTwice { place, relation } => write!(formatter, "declared_twice: {place} {relation}"),
-            Finding::Cycle { writes, relations } => {
-                write!(formatter, "cycle: {} ({})", listing(writes), listing(relations))
-            }
-            Finding::ReplacedTwice { relation, writes } => {
-                write!(formatter, "replaced_twice: {relation} ({})", listing(writes))
-            }
-        }
-    }
-}
-
 /// The statements of scripts that are neither a write, a declaration nor a `USE`, and are not
 /// told as findings: how many there are under each keyword, as [`Script::skip`] gives it, the
 /// keywords in their byte order.
@@ -136,15 +117,21 @@ impl Skipped {
     }
 
     /// The lines that these statements give a command's text: their number, with the count of
-    /// each keyword, and, where `SELECT` or `WITH` is among them, a line on those queries without
-    /// a target.
+    /// each keyword, and what [`Skipped::advice`] says.
     pub fn lines(&self) -> Vec<String> {
         let listed = listing(self.counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
         let listed = (!listed.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
         let skipped = format!("skipped: {}{listed}", self.counts.values().sum::<usize>());
+        std::iter::once(skipped).chain(self.advice()).collect()
+    }
+
+    /// What to do with the queries among these statements, those that begin with `SELECT` or `WITH`,
+    /// which fill nothing; none where there is none.
+    pub fn advice(&self) -> Option<String> {
         let queries: usize = QUERIES.iter().filter_map(|keyword| self.counts.get(*keyword)).sum();
-        let advice = format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
-        std::iter::once(skipped).chain((queries > 0).then_some(advice)).collect()
+        let advice = "neither they nor the names of their files say which relation they fill, so give each as `create \
+                      view <relation> as <query>;`; `static-sql-lineage --help` does it for a dbt project";
+        (queries > 0).then(|| format!("queries without a target: {queries}; {advice}"))
     }
 }
 

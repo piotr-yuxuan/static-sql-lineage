@@ -16,8 +16,7 @@ or refusal, in the terms that `docs/concepts.md` leads to.
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
 | `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, as JSON or drawn in Mermaid | nothing |
-| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column and paths | 0 | the column's edges upstream or downstream, as text, as JSON or drawn in Mermaid | nothing |
-| `static-sql-lineage outline`, its options, a write's id and paths | 0 | the write in brief, as text or JSON | nothing |
+| `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column, a relation or a step's column, and paths | 0 | its edges upstream or downstream, as text, as JSON or drawn in Mermaid | nothing |
 | `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, as JSON or drawn in Mermaid | nothing |
 | any of these commands, unable to run | 2 | nothing | one line, naming the reason |
 | any other argument | 2 | nothing | a usage error |
@@ -35,7 +34,7 @@ argument other than a path that is not UTF-8 is one too.
 before a command; after a command, `-h` and `--help` print that command's help, and `-V`
 and `--version` are an unknown option.
 `--` ends the options: what follows it is an argument or a path, even if it starts with
-`-`. The help lists the commands, the options and the build's dialects. The help of `graph`, `trace`, `uses`, `outline` and `lineage` ends with two or three
+`-`. The help lists the commands, the options and the build's dialects. The help of `graph`, `trace`, `uses` and `lineage` ends with two or three
 examples, after the line `Examples, from the root of a clone of the repository:`, each a
 question and, on the next line, the command that answers it, `$ static-sql-lineage ...`;
 each runs from the root of a clone of the repository, on `examples/`, and succeeds.
@@ -223,7 +222,7 @@ response to the request above:
   ```
 - `clauses`: each clause of the write that holds a use from which an edge of `rows` comes,
   whatever the kind of the edge that its pair of columns keeps, in the order of their
-  places, its steps' included: its `keyword`, its words as `outline` names a clause; its
+  places, its steps' included: its `keyword`, the words that open it; its
   `place` and its `end`, `<line>:<column>` in the write's `sql`, the end the place of its
   last character; and its `reads`, each a `relation` and a `column` spelled as an edge's
   `parent`, ordered by relation then column, each once: the parents of the answer's edges
@@ -355,8 +354,7 @@ Each file is a script, read in order:
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
   when its first words make it a write or a declaration, an `ALTER VIEW` with `AS` among
   them, and has no place in the order; any other statement is skipped,
-  and counted under its keyword. A statement's keyword, a term of this count named as
-  `outline` names a clause's opening words, and not always a keyword of SQL, is its first
+  and counted under its keyword. A statement's keyword, not always a keyword of SQL, is its first
   word past any `(`, in upper case; after `CREATE`, `ALTER` or
   `DROP`, also the first word after it that is none of `OR`, `REPLACE`, `ALTER`, `UNIQUE`,
   `CLUSTERED` and `NONCLUSTERED`: `CREATE PROCEDURE` for `CREATE OR ALTER PROCEDURE`,
@@ -373,28 +371,25 @@ depend on each other in a cycle come together, at the turn of the earliest, in r
 order, and are a finding, `cycle`, with the relations that they write. A relation with
 more than one replace write is a finding, `replaced_twice`.
 
-The text, by default: one line per write, in migration order, its id, its target as its
-statement names it, then the relations that it reads, without repeats, each spelled as the
-last of its replace writes in reading order spells it, whether or not that write's answer
-would know its columns, else as the last of its declarations does, else as the write names
-it, a replace write's own target by its declarations alone; one line per finding, after its kind
-and a colon; then the number of statements skipped, `skipped: <n>`, and, when it is above 0,
-the count of each keyword, `(<keyword> <count>, ...)`, the keywords in their byte order; when
-`SELECT` or `WITH` is among them, a line after it, `queries without a target: <k>; create
-view <target> as <query> makes each a write`, `<k>` the two counts together:
+The text, by default, as *The commands' texts* says: one line per write, in migration order,
+its id, its target, then the relations that it reads, without repeats; one line per finding,
+after its kind and a colon; then the number of statements skipped, `skipped: <n>`, and, when
+it is above 0, the count of each keyword, `(<keyword> <count>, ...)`, the keywords in their
+byte order; when `SELECT` or `WITH` is among them, a line after it, `queries without a
+target: <k>; `, `<k>` the two counts together, with what makes a write of each:
 
 ```
-load.sql:1:1 dbo.Fact <- dbo.Stage
-load.sql:5:1 dbo.Loop1 <- dbo.Loop2
-load.sql:6:1 dbo.Loop2 <- dbo.Loop1
-views.sql:3:1 [dbo].[vA] <- dbo.Fact
+load.sql:1:1 Fact <- Stage
+load.sql:5:1 Loop1 <- Loop2
+load.sql:6:1 Loop2 <- Loop1
+views.sql:3:1 vA <- Fact
 refused: load.sql:2:1 Expected Into, got Var ('dbo') near [INSERT dbo.Fact (], at 2:8
 not_read: legacy.sql not UTF-8, nor UTF-16 after a byte order mark
-declared_twice: tables.sql:7:1 [dbo].[Stage]
-cycle: load.sql:5:1, load.sql:6:1 (dbo.Loop1, dbo.Loop2)
-replaced_twice: [dbo].[vA] (views.sql:3:1, redefine.sql:1:1)
+declared_twice: tables.sql:7:1 Stage
+cycle: load.sql:5:1, load.sql:6:1 of Loop1, Loop2
+replaced_twice: vA by views.sql:3:1, redefine.sql:1:1
 skipped: 3 (EXEC 1, SELECT 1, SET 1)
-queries without a target: 1; create view <target> as <query> makes each a write
+queries without a target: 1; neither they nor the names of their files say which relation they fill, ...
 ```
 
 With `--json`, the same as one object, the keys of each object in it, at every depth, in the
@@ -423,45 +418,52 @@ in the keywords' order:
   later declaration names it.
 - The findings of the reading come first, in reading order; then the cycles, in
   migration order; then the relations replaced twice, by their first replace write.
+- A relation that a write reads is spelled as the last of its replace writes in reading
+  order spells it, whether or not that write's answer would know its columns, else as the
+  last of its declarations does, else as the write names it, a replace write's own target by
+  its declarations alone.
 
 ## `trace` and `uses`
 
-A column's edges, followed upstream through the writes that fill its relation to relations
-that no write fills, or downstream through the writes that read it.
+The edges of a column, or of a whole relation, followed upstream through the writes that
+fill its relation to relations that no write fills, or downstream through the writes that
+read it.
 
 ```
-static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <relation>.<column> <path>...
-static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <relation>.<column> <path>...
-static-sql-lineage trace --dialect <name> [--json | --mermaid] <write id>/<step>.<column> <path>...
+static-sql-lineage trace --dialect <name> [--database <name>] [--schema <name>] [--depth <n>] [--all | --json | --mermaid] <start> <path>...
+static-sql-lineage uses --dialect <name> [--database <name>] [--schema <name>] [--depth <n>] [--all | --json | --mermaid] <start> <path>...
 ```
 
 - The options and the paths are `graph`'s, and the scripts are read as `graph` reads them.
-- `<relation>.<column>`: its last part is the column, the rest the relation, each read under
-  the dialect, as a request's names are, the relation completed by the defaults: in T-SQL,
-  `dbo.vfact.amount` names `[dbo].[vFact].[Amount]`; in Snowflake, `t.b` names `t."B"`, and
-  `t."b"` another column.
-- `<write id>/<step>.<column>`: after the last `/`, where what precedes it is a write's id
-  as `graph` prints it, the column of a CTE or a derived table of that write that has a
-  name, both read under the dialect. The walk takes at depth 1 the edges of that write
-  whose paths have a hop at that column, of each step where several of the write have that
-  name, in its answer's order, then goes on from their
-  parents, for `trace`, or their children, for `uses`, as from a column. Its JSON's
-  `column` is `{"write", "step", "column"}`. A walk prints no path.
+- `<start>` is the first of these that the scripts name, each name read under the dialect, as
+  a request's names are:
+  - `<write>/<step>.<column>`, the column of a CTE or a derived table of a write that has a
+    name, the write by its id, as `graph` prints it, or by its target where it alone fills it.
+    The walk takes at depth 1 the edges of that write whose paths have a hop at that column, of
+    each step where several of the write have that name, in its answer's order, then goes on
+    from their parents, for `trace`, or their children, for `uses`, as from a column;
+  - a write's id, for the relation that it fills;
+  - `<relation>.<column>`, its last part the column: in T-SQL, `dbo.vfact.amount` names
+    `[dbo].[vFact].[Amount]`; in Snowflake, `t.b` names `t."B"`, and `t."b"` another column;
+  - `<relation>`, for all its columns.
+- A relation is the one that its parts name, completed by the defaults, or else the only one
+  whose name ends with them. Where several do, the command is unable to run: `<name> may be any
+  of <relation>, ...`.
+- `--depth <n>` stops the walk after `n` edges, and counts those further on. Without it, a walk from a whole relation stops after one, and any
+  other goes to its end.
 
 The writes that the walk needs are answered in migration order, each as protocol 1
 answers it, with its statement's text and the defaults in force there, against the
 catalog as the scripts' declarations and the writes before it give it: for
-`trace`, the writes that fill the column's relation, or, from a step, the writes that
-fill its write's target, and every write that one of them depends on, transitively; for
-`uses`, the writes that fill the column's relation and those that read it, or, from a
-step, the step's write and those that read its target, with every write that depends on
-one of them, transitively, and every write that one of all these writes depends on,
-transitively. No other write's answer could change what the walk prints. The walk follows
+`trace`, the writes that fill the relation of its start, or, from a step, its write's target,
+and every write that one of them depends on, transitively; for `uses`, those writes and
+those that read that relation, with every write that depends on one of them, transitively,
+and every write that one of all these writes depends on, transitively. No other write's answer could change what the walk prints. The walk follows
 the edges of these answers, one per pair of columns, where several writes give one pair
 the first of `copy`, `derive`, `rows` (R12), with the ids of those writes. Among these
 edges is every edge of the lineage that the walk can reach.
 
-The walk goes from the column, `trace` from children to parents and `uses` from parents to
+The walk goes from its start, `trace` from children to parents and `uses` from parents to
 children, breadth first: each column once, each edge once, at the depth of its first
 reaching, from 1. A cycle is a set of columns that the walk follows,
 each of which reaches the others, or one that reaches itself.
@@ -485,42 +487,66 @@ column of it, the first one included.
   statements skipped, as `graph` gives it. Any of them may read or write the column, or say
   which columns a relation on the way has, and the tool cannot tell which.
 
-A usage error, or unable to run, as `graph` is, without its argument too; and unable to
-run, on one line, for an argument that is not `<relation>.<column>`, a column that no
-declaration, edge or answer's output column names, with the ids of the writes that leave the
-columns of its relation unknown, or a step's column that no path of its write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
+A usage error, or unable to run, as `graph` is, without its start too; and unable to run, on
+one line, for a start that names nothing of the scripts, with what makes a write of each query
+without a target, if there are some; a column that no declaration, edge or answer's output column names, with the ids of the
+writes that leave the columns of its relation unknown; or a step's column that no path of its
+write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
 <step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
 has no such step`, `the paths of <n> of its edges are unknown`, and `the step lacks the
-column, or the column reaches no column of the target`.
+column, or the column reaches no column of the target`, with the reasons of the write's gaps,
+any of which may hide that it does.
 
-The text, by default: one line per edge, in the walk's order, indented by two spaces for
-each depth after the first, `<parent> -> <child> <kind> <id>, ...`, each end as
-`<relation>.<column>`, with the ids of its writes; then one line per gap and per refusal of
-the writes met, one per refused statement of the scripts, `refused: <place> <detail>`, its
-detail on one line, one per finding not read, `not_read: <place> <detail>`, one per relation
-on the way that is replaced twice, `replaced_twice: <relation> (<id>, ...)`, and one per
-cycle, after its kind and a colon; then the statements skipped, on the lines that `graph`
-gives them. From a step whose write has edges of unknown paths, `paths_unknown: <id> <n>`
-comes after the refusals of writes:
+The text, by default, as *The commands' texts* says, in this order:
+
+- where the walk starts, with the ids of the writes that fill its relation, or `which no write
+  fills`; then, where no edge of `copy` or `derive` leads on from there, a line that says it;
+- a line for each pair of relations that edges of `copy` or `derive` join, the nearest first:
+  how many of these edges lie from the start, `<child> <- <parent>:` for `trace` or `<parent> ->
+  <child>:` for `uses`, the columns copied, `<parent> as <child>` where the two differ, then
+  the columns derived, those of the same parents together;
+- `rows of <relation> by <relation>: <column>, ...; ...`, for each relation told so far whose
+  rows a column decides: the edges of `rows`, once for all the columns that they reach;
+- `behind these rows alone, <n> more edges (--all), which bring in <relation>, ...`: those that
+  the walk reaches through an edge of `rows` alone, and the relations that no other edge of it
+  joins. With `--all`, their lines, as above;
+- `further on, <n> more edges (--depth), which bring in <relation>, ...`: those past the walk's
+  depth, and the relations that only they join;
+- from a whole relation, for `trace`, `steps:` with the steps of each write that fills it, each
+  with its place, and `from no column:` with its columns that no edge of `copy` or `derive`
+  reaches, or `from no known column:` where a gap or a refusal may hide one; for `uses`, `no edge
+  leads on from:` with its columns that no edge leaves;
+- `gap: <reason> <relation> in <write> (<column>, ...), ...`, once for each reason and relation,
+  a write by its target where it alone fills it, by its id else;
+- `refused: <id> <reason>` for each refusal of the writes met, and, from a step whose write has
+  edges of unknown paths, `paths_unknown: <id> <n>`;
+- the findings, as `graph` prints them; `cycle: <relation>.<column>, ...` for each cycle; and the
+  statements skipped, on the lines that `graph` gives them.
 
 ```
-[dbo].[Fact].[Amount] -> dbo.vBase.Total copy views.sql:3:1
-  dbo.Stage.Amount -> dbo.Fact.[Amount] copy load.sql:1:1, load.sql:2:1
-gap: views.sql:5:1 unknown_relation dbo.Missing -
+vBase.Total, filled by views.sql:3:1
+1 vBase <- Fact: copy Amount as Total
+2 Fact <- Stage: copy Amount
+gap: unknown_relation Missing in vOther
 refused: load.sql:4:1 invalid
 refused: views.sql:9:1 Unexpected token: Create, at 10:1
 not_read: load.sql:6:1 dynamic SQL
-replaced_twice: [dbo].[Fact] (views.sql:12:1, redefine.sql:1:1)
-cycle: dbo.Loop1.Id, dbo.Loop2.Id
+replaced_twice: Fact by views.sql:12:1, redefine.sql:1:1
+cycle: Loop1.Id, Loop2.Id
 skipped: 1 (DROP TABLE 1)
 ```
 
-With `--json`, the same as one object, each end a `relation` and a `column`, spelled as an
-edge of protocol 1 spells them; a refused statement of the scripts is in `refusals` with its
-`place` and its `detail`, and no `write`; a finding not read is in `not_read`, with its
-`place` and its `detail`; a relation replaced twice is in `replaced_twice`, with its
-`writes`; `skipped` and `skipped_by` are `graph`'s. From a step, `paths_unknown` lists its
-write with their number, `[{"write": "views.sql:3:1", "count": 2}]`, or nothing:
+With `--json`, one object that leaves out nothing: `column`, the start, a `relation` and a
+`column`, a `relation`, or a `write`, a `step` and a `column`; each edge of the walk, in its
+order, each end a `relation` and a `column`, spelled as an edge of protocol 1 spells them, its
+`kind`, the ids of its writes and its `depth`; a refused statement of the scripts is in
+`refusals` with its `place` and its `detail`, and no `write`; a finding not read is in
+`not_read`, with its `place` and its `detail`; a relation replaced twice is in
+`replaced_twice`, with its `writes`; `skipped` and `skipped_by` are `graph`'s. From a step,
+`paths_unknown` lists its write with their number, `[{"write": "views.sql:3:1", "count": 2}]`,
+or nothing. From a relation, `writes` lists those that fill it, each with its `id`, its
+`target`, its `mode`, and its `answer` as protocol 1 gives it, every place of its steps,
+clauses and expressions in the file. Up to a depth, `further` lists the relations that only the edges further on join:
 
 ```json
 {
@@ -542,154 +568,68 @@ write with their number, `[{"write": "views.sql:3:1", "count": 2}]`, or nothing:
 ## `lineage`
 
 ```
-static-sql-lineage lineage --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <path>...
+static-sql-lineage lineage --dialect <name> [--database <name>] [--schema <name>] [--all | --json | --mermaid] <path>...
 ```
 
 Every write of the scripts is answered, in migration order, as `trace` answers a write.
 `lineage` prints the walk of the whole lineage, from every child of its edges, upstream:
 each edge once, at depth 1, with the ids of its writes, where several writes give one pair
 of columns the first of `copy`, `derive`, `rows` (R12); every gap of every write and every
-answer's refusal, each with its write's id; every refused statement of the scripts, with its
-place and detail; every finding not read; every relation replaced twice; every cycle of
-columns; and the count of the statements skipped. Its text and JSON are a
-walk's, its JSON's `column` `null`. A refusal is an element of `refusals`: an answer's
-refusal or a script's refused statement.
+answer's refusal; every refused statement of the scripts; every finding not read; every
+relation replaced twice; every cycle of columns; and the count of the statements skipped.
 
-Its edges come in this order: the children in the order of their first edge, the answers in
-migration order and each answer's edges in its own order; each child's edges in that same
-order. Two relations spelled alike that are not the same, as a name under `USE` and the same
-name without it, give edges that print alike, told apart by their writes' ids.
+Its JSON is a walk's, its `column` `null`. Its edges come in this order: the children in the
+order of their first edge, the answers in migration order and each answer's edges in its own
+order; each child's edges in that same order. Its text gives a line for each relation that has
+edges, in that order, `<child> <- <parent>: <n> <kind>, ...; ...`, the number of its edges of
+each kind from each parent, then what `trace` prints after a walk's edges.
 
 ```console
 $ static-sql-lineage lineage --dialect tsql tests/scripts/tsql/lineage
-dbo.Stage.Id -> dbo.Fact.[Id] copy tests/scripts/tsql/lineage/2-load.sql:1:1, tests/scripts/tsql/lineage/2-load.sql:2:1
-dbo.Stage2.Id -> dbo.Fact.[Id] copy tests/scripts/tsql/lineage/2-load.sql:3:1
-dbo.Stage.Amount -> dbo.Fact.[Amount] copy tests/scripts/tsql/lineage/2-load.sql:1:1, tests/scripts/tsql/lineage/2-load.sql:2:1
-dbo.Stage2.Amount -> dbo.Fact.[Amount] copy tests/scripts/tsql/lineage/2-load.sql:3:1
-[dbo].[Fact].[Id] -> dbo.vBase.id copy tests/scripts/tsql/lineage/3-views.sql:3:1
-[dbo].[Fact].[Amount] -> dbo.vBase.Total copy tests/scripts/tsql/lineage/3-views.sql:3:1
-dbo.vBase.Total -> dbo.vTop.Total copy tests/scripts/tsql/lineage/3-views.sql:1:1
-dbo.vBase.Total -> dbo.vBoth.Total copy tests/scripts/tsql/lineage/3-views.sql:7:1
-dbo.vBase.id -> dbo.vBoth.Total rows tests/scripts/tsql/lineage/3-views.sql:7:1
-dbo.vOther.Id -> dbo.vBoth.Total rows tests/scripts/tsql/lineage/3-views.sql:7:1
-dbo.vBase.id -> dbo.vBoth.Id rows tests/scripts/tsql/lineage/3-views.sql:7:1
-dbo.vOther.Id -> dbo.vBoth.Id copy tests/scripts/tsql/lineage/3-views.sql:7:1
-gap: tests/scripts/tsql/lineage/3-views.sql:5:1 unknown_relation dbo.Missing -
+Fact <- Stage: 2 copy; Stage2: 2 copy
+vBase <- Fact: 2 copy
+vTop <- vBase: 1 copy
+vBoth <- vBase: 1 copy, 2 rows; vOther: 1 copy, 1 rows
+gap: unknown_relation Missing in vOther
 refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
 skipped: 0
 ```
 
-## `outline`
+## The commands' texts
 
-One write in brief: its target, its mode, its place, its answer, where its output columns'
-expressions start and end, and the places of its clauses.
+A command prints text for a reader, JSON with `--json`, or a drawing with `--mermaid`. Every
+line ends with LF.
 
-```
-static-sql-lineage outline --dialect <name> [--database <name>] [--schema <name>] [--json] <id> <path>...
-```
+A text holds 4,000 characters at most, unless `--all` is given: where it would hold more, each
+of its parts gets a fair share, a line that does not fit ends with `, +<n> more (--all)`, and a
+part whose lines do not all fit with `+<n> more <lines> (--all)`. JSON and a drawing leave out
+nothing.
 
-- The options and the paths are `graph`'s; `<id>`, a write's id as `graph` prints it.
-- It draws nothing: with `--mermaid`, it cannot run: "outline draws nothing".
-- The answer is the write's, as `trace` answers it: the write and every write that it
-  depends on, transitively, are answered in migration order.
-- A clause is placed at its first word, among the words outside parentheses and `CASE ...
-  END` of the statement and of the text inside each pair of parentheses that opens with
-  `SELECT`, `WITH` or another `(`, as a CTE's, a derived table's or a subquery's: `WITH`, as
-  the statement's first word or after `AS`; `SELECT`, `INTO`, `FROM`, `WHERE`, `GROUP BY`,
-  `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT`, `UNION`, `EXCEPT`, `INTERSECT`, `SET`,
-  `VALUES`, `OUTPUT`, `WHEN`, `ON`, `USING`; `MINUS` in Snowflake, Redshift and Databricks,
-  whose documentation gives it as `EXCEPT`; and a join, from its first word, such as `LEFT
-  OUTER`, to its `JOIN` or `APPLY`. `FROM` after `DISTINCT`, as in `IS NOT DISTINCT FROM`,
-  and `EXCEPT` after `*`, as in Databricks's `* EXCEPT (...)`, are none. A word in a string
-  or a quoted name is none. A clause ends at its text's last token, but a `;`, before the
-  next clause of its text; a set operation's word, before the next one or its set
-  operation's `ORDER BY` or `LIMIT`; and either, before a word at its depth that ends it
-  and opens none: `OFFSET` or `FETCH` before a number, `FETCH FIRST` or `NEXT`, T-SQL's
-  `OPTION (` and `FOR XML`, `JSON` or `BROWSE`, PostgreSQL's locking `FOR`, and `WITH`
-  before a view's `CHECK OPTION` or `CASCADED CHECK OPTION`, PostgreSQL's `[NO] DATA` or
-  Redshift's `NO SCHEMA BINDING`; another word, as `RETURNING` or the `WITH` of
-  PostgreSQL's `WITH LOCAL CHECK OPTION`, is taken for part of the clause, as
-  `docs/differences.md` lists. A `WITH` also ends before the `(` after a `)` that opens its
-  query past its CTEs. For SSMS's existence check, the places are in the file, past the
-  string's `N'` and each doubled quote.
+A text gives a relation by the fewest of its last parts that no other relation of the scripts
+ends with, and a name without its quotes where the dialect reads the same name so. An argument
+is read back alike. JSON and a drawing give every name in full, as an edge of protocol 1 spells
+it.
 
-A usage error, or unable to run, as `graph` is, without its id too; and unable to run, on
-one line: for the id of a statement that `graph` lists as refused, a write or a
-declaration, that finding as `graph` prints it, `refused: <place> <detail>`; for any other
-id that no write of the scripts has, `no script has the write <id>`.
+## The commands' drawings
 
-The text, by default: one field per line, then the answer's steps, `step: <kind> <name>
-<place>`, its edges, `edge: <parent> -> <child> <kind>`, each followed by one line per path,
-`via: <hop>, ...`, a hop `<step>.<column> <kind>`, the step by its name, or, without one,
-`<kind>@<place>`, or one line `via: unknown` where its paths are unknown, which is no hop,
-so that the number of these lines is the number of edges whose paths are unknown, as
-JSON's `paths: null` gives them; its gaps, `gap: <reason> <relation> <column>`, `-` for none, and its
-refusal, `refused: <reason> <detail>`; then where each output column's expression starts
-and ends, as the answer's `expressions` gives them, `expression: <column> <place> to <end>`;
-then the clauses, `clause: <words> <place>`, each that the answer's `clauses` lists followed
-by ` to <end> reads <relation>.<column>`, with `, ` between two reads:
-
-```
-id: views.sql:3:1
-target: dbo.vBase
-mode: replace
-place: 3:1
-columns: id, Total
-edge: [dbo].[Fact].[Id] -> dbo.vBase.id copy
-edge: [dbo].[Fact].[Amount] -> dbo.vBase.Total copy
-expression: id 3:33 to 3:34
-expression: Total 3:37 to 3:42
-clause: SELECT 3:26
-clause: FROM 3:53
-```
-
-`columns` is `-` when the answer's columns are `null`, not all known or the write refused,
-and the line `columns: ` lists nothing when they are known and none (`[]`); a step's `name`
-and `place` are `-` when it has none. With `--json`, one object, whose `clauses` are every
-clause, each a `keyword` and a `place`, in the order of their places, and whose `answer` is
-the write's answer as protocol 1 gives it, every place of its steps, clauses and expressions
-in the file:
-
-```json
-{"id": "views.sql:3:1", "target": "dbo.vBase", "mode": "replace", "place": "3:1",
- "clauses": [{"keyword": "SELECT", "place": "3:26"}, {"keyword": "FROM", "place": "3:53"}],
- "answer": {"write": "views.sql:3:1", "columns": ["id", "Total"],
-            "expressions": [["3:33", "3:34"], ["3:37", "3:42"]],
-            "steps": [],
-            "edges": [{"parent": {"relation": "[dbo].[Fact]", "column": "[Id]"},
-                       "child": {"relation": "dbo.vBase", "column": "id"}, "kind": "copy", "paths": []},
-                      {"parent": {"relation": "[dbo].[Fact]", "column": "[Amount]"},
-                       "child": {"relation": "dbo.vBase", "column": "Total"}, "kind": "copy", "paths": []}],
-            "clauses": [], "gaps": [], "refusal": null}}
-```
-
-## The commands' formats
-
-How the commands print; protocol 1's response is JSON alone. Each command prints text for a
-reader, or JSON with `--json`, each as its section gives it; all but `outline` draw their
-text with `--mermaid`. Every line ends with LF. A `lineage` that finds nothing prints its
-count of statements skipped, `skipped: 0`.
-
-Mermaid draws the text of `graph`, `trace`, `uses` and `lineage`, as GitHub and most viewers
-of Markdown show it; its renderers refuse a diagram past a size by default. A drawing shows
-each line of the text:
+Mermaid draws `graph`, `trace`, `uses` and `lineage`, as GitHub and most viewers of Markdown
+show it; its renderers refuse a diagram past a size by default. A drawing shows:
 
 - each edge of a walk, as an arrow from its parent to its child, labeled with its kind and
   drawn by it, `copy` thick, `derive` plain and `rows` dotted, without its writes' ids or its
-  depth, which the text and JSON give; each end, as a node labeled with its column as first
-  met, in a cluster of its relation labeled with the relation as first met;
+  depth, which JSON gives; each end, as a node labeled with its column as first met, in a
+  cluster of its relation labeled with the relation as first met;
 - each write of `graph` that reads relations, as an arrow from each relation that it reads
   to its target, labeled with its id; each relation, as a node labeled as first met, in no
   cluster;
-- every other line, as a note that holds it as the text prints it: a gap, a refusal, a
-  refused statement, a finding, a cycle, the count of statements skipped, the line on queries
-  without a target, and a write that reads nothing.
+- as a note, each line of the text with `--all` that tells a gap, a refusal, a finding, a
+  cycle, the statements skipped, the queries without a target, or a write that reads nothing.
 
 Two ends, or two relations, that name the same under the dialect are one node, however they
-are spelled, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
-the text does not print, is not drawn apart. Every line of a drawing is unindented, in this
+are spelled, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start is
+not drawn apart. Every line of a drawing is unindented, in this
 order: the header; each cluster with its nodes; the nodes in no cluster; the arrows, in the
-order of the text's edges or writes; the notes, in the text's order. Clusters and
+order of JSON's edges or writes; the notes, in the text's order. Clusters and
 nodes come in the order of their first appearance, an arrow's parent before its child; nodes,
 clusters and notes are numbered from 1 in their order, as `n1`, `c1` and `m1`.
 
@@ -699,10 +639,8 @@ clusters and notes are numbered from 1 in their order, as `n1`, `c1` and `m1`.
   a label, each of these characters is written as Mermaid's code for it: `"` as
   `#34;`, `#` as `#35;`, `&` as `#38;`, `<` as `#60;`, `>` as `#62;`, a backtick as `#96;`
   and a line break as `#10;`.
-The walk of `trace` from `dbo.vBase.Total` in the scripts of `tests/scripts/tsql/lineage`, whose
-text is three edges, each a copy, `[dbo].[Fact].[Amount] -> dbo.vBase.Total`, then
-`dbo.Stage.Amount -> dbo.Fact.[Amount]` and `dbo.Stage2.Amount -> dbo.Fact.[Amount]`, and the
-line `refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid`, in Mermaid:
+
+A walk of three edges, each a copy, with a write refused:
 
 ```console
 $ static-sql-lineage trace --dialect tsql --mermaid dbo.vBase.Total tests/scripts/tsql/lineage
@@ -729,9 +667,7 @@ m1>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
 m2>"skipped: 0"]
 ```
 
-`graph` of a `MERGE` in Databricks, whose text is four lines, after the path
-`tests/scripts/databricks/04-merge.sql`: `:3:1 s <-`, the view `s`, which reads nothing;
-`:2:1 t <- s, t`, the `MERGE`; `:1:1 v_top <- t`; and `skipped: 0`, in Mermaid:
+A view `s`, which reads nothing, a `MERGE` into `t`, and a view over `t`:
 
 ```console
 $ static-sql-lineage graph --dialect databricks --mermaid tests/scripts/databricks/04-merge.sql

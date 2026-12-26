@@ -5,7 +5,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::names::Names;
 use crate::shared::name::{Name, RelationName};
+use crate::shared::text::one_line;
+use crate::write::Finding;
 
 /// How a command prints what it finds: as text; as JSON, one object; or as a drawing of its text, in
 /// Mermaid.
@@ -16,25 +19,162 @@ pub enum Format {
     Mermaid,
 }
 
+/// The most characters that a text holds, unless `--all` is given.
+pub const LIMIT: usize = 4_000;
+
+/// The least width to which a line is cut, so that it still says something.
+const WIDTH: usize = 200;
+
+/// The room of the line that counts those that a part leaves out.
+const COUNT: usize = 40;
+
 /// What a command finds, which prints in every format.
 pub trait Printed {
-    /// The lines of its text.
-    fn lines(&self) -> Vec<String>;
+    /// The parts of its text.
+    fn parts(&self) -> Vec<Part>;
 
-    /// The drawing of its text.
+    /// The drawing of what it finds.
     fn drawing(&self) -> Drawing<'_>;
 
     /// Its JSON object.
     fn json(&self) -> Value;
 
-    /// What it prints in `format`: its lines, its JSON object or its drawing.
-    fn printed(&self, format: Format) -> String {
+    /// What it prints in `format`: its text, of `limit` characters at most, if any, its JSON object
+    /// or its drawing.
+    fn printed(&self, format: Format, limit: Option<usize>) -> String {
         match format {
-            Format::Text => self.lines().join("\n"),
+            Format::Text => Part::fitted(&self.parts(), limit).join("\n"),
             Format::Json => self.json().to_string(),
             Format::Mermaid => self.drawing().printed(),
         }
     }
+}
+
+/// A part of a text: its lines, the most telling first, and what they are, as a count of those left
+/// out names them.
+pub struct Part {
+    pub lines: Vec<Line>,
+    pub noun: &'static str,
+}
+
+/// A line of a text: what opens it, then its items, each with what separates it from what is before.
+pub struct Line {
+    head: String,
+    items: Vec<String>,
+}
+
+impl From<String> for Line {
+    /// The line that is `head` alone.
+    fn from(head: String) -> Line {
+        Line { head, items: Vec::new() }
+    }
+}
+
+impl Line {
+    /// The line that tells `finding`: its kind and a colon, then its place, with its detail or its
+    /// relation; its writes, then their relations; or its relation, then its writes.
+    pub fn of_finding(finding: &Finding, names: &Names) -> Line {
+        match finding {
+            Finding::Refused { place, detail } => Line::from(format!("refused: {place} {}", one_line(detail))),
+            Finding::NotRead { place, detail } => Line::from(format!("not_read: {place} {}", one_line(detail))),
+            Finding::DeclaredTwice { place, relation } => {
+                Line::from(format!("declared_twice: {place} {}", names.short(relation)))
+            }
+            Finding::Cycle { writes, relations } => {
+                let relations = relations.iter().map(|relation| names.short(relation));
+                Line::from("cycle:".to_string()).with(" ", writes.iter().cloned()).with(" of ", relations)
+            }
+            Finding::ReplacedTwice { relation, writes } => {
+                Line::from(format!("replaced_twice: {} by", names.short(relation))).with(" ", writes.iter().cloned())
+            }
+        }
+    }
+
+    /// The line, then `items`, `before` before the first and `, ` before each other.
+    pub fn with(mut self, before: &str, items: impl IntoIterator<Item = String>) -> Line {
+        let items = items.into_iter().enumerate();
+        self.items
+            .extend(items.map(|(at, item)| if at == 0 { format!("{before}{item}") } else { format!(", {item}") }));
+        self
+    }
+
+    /// The line, then `items` under `label`, after `; ` where they are not its first.
+    pub fn under(self, label: &str, items: impl IntoIterator<Item = String>) -> Line {
+        let before = if self.items.is_empty() { format!(" {label} ") } else { format!("; {label} ") };
+        self.with(&before, items)
+    }
+
+    /// The line's text, in `width` characters at most, but for its first item, which is always told:
+    /// whole where it holds; else the items that do, and the number of the others, or its head cut.
+    pub fn text(&self, width: usize) -> String {
+        let texts: Vec<&str> = std::iter::once(&self.head).chain(&self.items).map(String::as_str).collect();
+        let sizes: Vec<usize> = texts.iter().map(|text| text.chars().count()).collect();
+        if sizes.iter().sum::<usize>() <= width {
+            return texts.concat();
+        }
+        if texts.len() < 3 {
+            return texts.concat().chars().take(width.saturating_sub(3)).chain("...".chars()).collect();
+        }
+        let mut end = COUNT;
+        let holds = |size: &&usize| {
+            end += **size;
+            end <= width
+        };
+        let held = sizes.iter().take_while(holds).count().max(2);
+        format!("{}, +{} more (--all)", texts[..held].concat(), texts.len() - held)
+    }
+}
+
+impl Part {
+    /// The lines of `parts`, all whole without a `limit`; else in as many characters at most: the
+    /// parts that hold in an equal share of it are whole, and the others share the rest.
+    pub fn fitted(parts: &[Part], limit: Option<usize>) -> Vec<String> {
+        let whole = |part: &Part| part.lines.iter().map(|line| line.text(usize::MAX)).collect::<Vec<_>>();
+        let size = |lines: &Vec<String>| lines.iter().map(|line| line.chars().count() + 1).collect::<Vec<_>>();
+        let all: Vec<Vec<String>> = parts.iter().map(whole).collect();
+        let Some(limit) = limit else { return all.concat() };
+        let share = level(&all.iter().map(|lines| size(lines).iter().sum()).collect::<Vec<_>>(), limit);
+        let fitted = parts.iter().zip(all).map(|(part, lines)| {
+            let sizes = size(&lines);
+            if sizes.iter().sum::<usize>() <= share { lines } else { part.cut(&sizes, share) }
+        });
+        fitted.collect::<Vec<_>>().concat()
+    }
+
+    /// The part's first lines, whose whole sizes are `sizes`, in `room` characters, each cut to a
+    /// width that leaves room for the others, then the number of those left out.
+    pub fn cut(&self, sizes: &[usize], room: usize) -> Vec<String> {
+        let mut room = room.saturating_sub(COUNT);
+        let width = level(sizes, room).max(WIDTH.min(room));
+        let mut lines = Vec::new();
+        for line in &self.lines {
+            let text = line.text(width);
+            let size = text.chars().count() + 1;
+            if size > room {
+                lines.push(format!("+{} more {} (--all)", self.lines.len() - lines.len(), self.noun));
+                break;
+            }
+            room -= size;
+            lines.push(text);
+        }
+        lines
+    }
+}
+
+/// The size to which each of `sizes` is cut, where it is greater, so that together they hold in
+/// `room`.
+fn level(sizes: &[usize], room: usize) -> usize {
+    let mut sorted = sizes.to_vec();
+    sorted.sort_unstable();
+    let mut left = room;
+    for (at, size) in sorted.iter().enumerate() {
+        let share = left / (sorted.len() - at);
+        if *size > share {
+            return share;
+        }
+        left -= size;
+    }
+    room
 }
 
 /// The arrows of a drawing, in Mermaid, up to their labels and after: those of `copy`, `derive` and

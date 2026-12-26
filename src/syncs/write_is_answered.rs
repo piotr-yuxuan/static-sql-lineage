@@ -2,12 +2,10 @@
 //! A write is answered: what is read of it, its queries, its steps and its places, is given to
 //! Answer, with what the catalog knows; and the answer comes back with the places of what it names.
 
-use std::fmt;
-
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::answer::{Answer, Hop, Query, Refusal};
+use crate::answer::{Answer, Query, Refusal};
 use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
@@ -16,8 +14,8 @@ use crate::engine::sql::Sql;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
-use crate::shared::text::{listing, spelled};
-use crate::write::{Clause, Graph, Location, Mode, Piece, Place, Step, Unread, Write};
+use crate::shared::text::spelled;
+use crate::write::{Clause, Graph, Location, Mode, Piece, Place, Position, Step, Unread, Write};
 
 /// A write of a request, read before it is answered: its id and its target; the write, or why it is
 /// not read; and whether it hides the columns of its target, so that nobody can tell them by the
@@ -236,6 +234,15 @@ impl Answered {
         Answered { write: id, steps: Vec::new(), expressions: None, answer, clauses: Vec::new() }
     }
 
+    /// Moves the places of the steps, the clauses and the expressions of the answer, to a write that
+    /// stands at `position` in its file, to where they are in that file.
+    pub fn place_in(&mut self, position: &Position) {
+        let steps = self.steps.iter_mut().filter_map(|step| step.place.as_mut());
+        let clauses = self.clauses.iter_mut().flat_map(|clause| [&mut clause.place, &mut clause.end]);
+        let expressions = self.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
+        steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
+    }
+
     /// The clauses that the answer lists, each with what it reads.
     pub fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
         self.clauses.iter().zip(&self.answer.clauses).map(|(clause, listed)| Listed { clause, reads: &listed.reads })
@@ -255,37 +262,5 @@ impl Serialize for Answered {
         told.serialize_field("gaps", &self.answer.gaps)?;
         told.serialize_field("refusal", &self.answer.refusal)?;
         told.end()
-    }
-}
-
-impl fmt::Display for Answered {
-    /// The answer, a line for each of its parts: its columns, `-` when they are unknown, none
-    /// listed when they are known and none; each step, its kind, its name and its place; each
-    /// edge, then each of its paths, a hop its step's name, or its kind and its place, its
-    /// column and its kind, or `via: unknown` where they are unknown; each gap; and its
-    /// refusal.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Answer { columns, edges, gaps, refusal, .. } = &self.answer;
-        let columns = format!("columns: {}", columns.as_ref().map_or_else(|| "-".to_string(), listing));
-        let place = |step: &Step| spelled(&step.place);
-        let steps = self
-            .steps
-            .iter()
-            .map(|step| format!("step: {} {} {}", spelled(&step.kind), spelled(&step.name), place(step)));
-        let hop = |hop: &Hop| {
-            let step = &self.steps[hop.step];
-            let named =
-                step.name.as_ref().map_or_else(|| format!("{}@{}", spelled(&step.kind), place(step)), Name::to_string);
-            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
-        };
-        let edges = edges.iter().flat_map(|edge| {
-            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
-            let unknown = edge.paths.is_none().then_some("via: unknown".to_string());
-            std::iter::once(format!("edge: {edge}")).chain(paths).chain(unknown)
-        });
-        let gaps = gaps.iter().map(|gap| format!("gap: {gap}"));
-        let refusal = refusal.iter().map(|refusal| format!("refused: {refusal}"));
-        let lines = std::iter::once(columns).chain(steps).chain(edges).chain(gaps).chain(refusal);
-        formatter.write_str(&lines.collect::<Vec<_>>().join("\n"))
     }
 }
