@@ -32,7 +32,7 @@ out of the figures, but for `wide`, in `tsql`. Every relation has the same W = 2
 | `ctes` | a chain of K = 4 CTEs over an earlier relation |
 | `unions` | a union of B = 4 branches, each over an earlier relation |
 | `mix` | shaped like a dbt project: the first two fifths, staging, each over one base relation, of a tenth as many as writes; the next two fifths, intermediate, each a join of two staging writes; the rest, marts, each a join of an intermediate write and any earlier one |
-| `refused` | a join of the one base relation to itself `USING` a key, with a subquery in its `WHERE`, which reads, in about one write in two but never in the last, a column that the relation lacks, which gives a gap since plan 023 and a refusal before |
+| `refused` | a join of the one base relation to itself `USING` a key, with a subquery in its `WHERE`, which reads, in about one write in two but never in the last, a column that the relation lacks, which gives a gap, and gave a refusal before 0.1.15 |
 | `wide` | a star join, as the views of a warehouse: a fact and eleven dimensions of 64 base relations, four through CTEs that filter by literals, under `DISTINCT`, with a `CASE` |
 
 An estate is three files: `tables.sql`, the base relations' `CREATE TABLE`, which
@@ -123,8 +123,6 @@ pre-merge summary gives, for each shape, the change of the medians of `protocol1
 
 ## The limit
 
-R22, as the owner ruled it: no absolute target yet. No plan worsens the time of a
-6,000-write estate, the `protocol1` and `trace` rows of every shape, by more than 10%
-without saying why in its pre-merge summary, and the growth from 1,000 to 6,000 writes
-stays below 8. An `outline` of the last write of a 6,000-write `fan` takes at most twice
-the time of `graph` over it.
+R22 of `docs/decisions.md` sets it. It reads the `protocol1` and `trace` rows of every
+shape at 6,000 writes, their growth from 1,000 writes, and the `outline` and `graph`
+rows of `fan`.

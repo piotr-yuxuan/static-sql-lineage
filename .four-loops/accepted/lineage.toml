@@ -1,0 +1,7 @@
+# What the owner accepted, written by `four-loops accept` at a terminal. An edit here accepts nothing.
+concept = "Lineage"
+on = 2026-12-26
+
+[files]
+"CONCEPT.als" = "sha256:066ee49b66182be28711366c89e37e97dda0673d6db0c4b1e0a4d580d58a3c50"
+"CONCEPT.md" = "sha256:91fc27489c10c67a4d74d90ee23ef3137cff4c7e70bad99e540a003686bdc336"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The clauses of the proof of concept's catalogue that its Snowflake cases leave out,
-//! as the Edge entry of `docs/concepts.md` and its `definition.md` give them: uses in
-//! subqueries, filtering branches, keys that a join merges, an aggregate's order; and
-//! the gaps or refusals of the clauses that polyglot does not trace.
+//! The clauses of the proof of concept's catalogue that its Snowflake cases leave out, as
+//! the Answer entry gives them: uses in subqueries, filtering branches, keys that a join
+//! merges, an aggregate's order; and the gaps or refusals of the clauses that polyglot does
+//! not trace. The catalogue is not tracked here (`docs/decisions.md`, *Provenance*).
 
 use serde_json::json;
 
@@ -273,26 +273,26 @@ cases! {
         "s.a -> t.v copy", "s.k -> t.v rows", "s.y -> t.v copy",
     ]);
     // A table function in a `FROM` or a join (SQL Server's `user_defined_function [ [ AS ] table_alias ]`,
-    // its OPENJSON, DuckDB's and PostgreSQL's functions) is a gap, `unknown_relation`, as for a relation
-    // that the catalog lacks, which names it as the write spells it (`docs/protocol.md`; Q12 (a) of
-    // 2026-12-01), each column that reads it unresolved, the other columns' edges kept; under `CROSS APPLY`
-    // its argument decides the rows, as the Edge entry gives a lateral table function's input, but
-    // OPENJSON's (`docs/differences.md`).
+    // its OPENJSON, DuckDB's and PostgreSQL's functions) is a gap, `unattributed_use`, since no list and no
+    // write could tell its columns (the Answer entry), which names it as the write spells it
+    // (`docs/protocol.md`), each column that reads it unresolved, the other columns' edges kept; under
+    // `CROSS APPLY` its argument decides the rows, as the Answer entry gives a lateral table
+    // function's input, but OPENJSON's (`docs/differences.md`).
     a_table_function_is_a_gap: {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"])];
         traces_in("tsql", catalog, "select s.k, f.k as v from s join [dbo].[udf](1) as f on f.k = s.k", &[
-            "s.k -> t.k copy", "s.k -> t.v rows", "gap unknown_relation [dbo].[udf] -",
+            "s.k -> t.k copy", "s.k -> t.v rows", "gap unattributed_use [dbo].[udf] -",
             "gap unresolved_reference - k", "gap unresolved_reference - v",
         ]);
         traces_in("tsql", catalog, "select s.k, f.v from s cross apply dbo.udf(s.x) as f", &[
-            "s.k -> t.k copy", "s.x -> t.k rows", "s.x -> t.v rows", "gap unknown_relation dbo.udf -",
+            "s.k -> t.k copy", "s.x -> t.k rows", "s.x -> t.v rows", "gap unattributed_use dbo.udf -",
             "gap unresolved_reference - v",
         ]);
         traces_in("tsql", catalog, "select s.k from s cross apply [dbo].[udf](s.x)",
-            &["s.k -> t.k copy", "s.x -> t.k rows", "gap unknown_relation [dbo].[udf] -"]);
+            &["s.k -> t.k copy", "s.x -> t.k rows", "gap unattributed_use [dbo].[udf] -"]);
         let openjson = "select s.k, l.id from s cross apply openjson(s.x) with (id int '$.id') as l";
         let found = trace_in("tsql", catalog, openjson);
-        assert!(found.contains(&"gap unknown_relation openjson -".into()), "{found:?}");
+        assert!(found.contains(&"gap unattributed_use openjson -".into()), "{found:?}");
         lacks(&found, |line| line.starts_with("refused "));
         for (dialect, sql, function, column) in [
             ("duckdb", "select s.k, r.range from s join range(3) r on r.range = s.k", "range", "range"),
@@ -302,18 +302,18 @@ cases! {
         ] {
             assert_eq!(trace_in(dialect, catalog, sql), [
                 "s.k -> t.k copy".to_string(), format!("s.k -> t.{column} rows"),
-                format!("gap unknown_relation {function} -"), "gap unresolved_reference - k".to_string(),
+                format!("gap unattributed_use {function} -"), "gap unresolved_reference - k".to_string(),
                 format!("gap unresolved_reference - {column}"),
             ], "{sql}");
         }
         traces_in("tsql", catalog,
             "select s.k from s cross apply dbo.udf(s.x) as a cross apply [dbo].[udf](a.k) as b", &[
-            "s.k -> t.k copy", "s.x -> t.k rows", "gap unknown_relation [dbo].[udf] -",
-            "gap unknown_relation dbo.udf -", "gap unresolved_reference - k",
+            "s.k -> t.k copy", "s.x -> t.k rows", "gap unattributed_use [dbo].[udf] -",
+            "gap unattributed_use dbo.udf -", "gap unresolved_reference - k",
         ]);
         traces_in("postgresql", catalog,
             "select GENERATE_SERIES(1, 2) as m, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k", &[
-            "s.k -> t.m rows", "s.k -> t.n rows", "gap unknown_relation generate_series -",
+            "s.k -> t.m rows", "s.k -> t.n rows", "gap unattributed_use generate_series -",
             "gap unresolved_reference - m", "gap unresolved_reference - n",
         ]);
         // SQL shows a function's alias to the query whose `FROM` holds the function, to its subqueries
@@ -439,13 +439,13 @@ cases! {
 const USERS: &[(&str, &[&str])] = &[("users", &["id", "name"])];
 
 /// Asserts that the answer to `sql` against `catalog` in `dialect`, its target `t`, gives
-/// the edges `required`, in their order, and a `wildcard` gap, and no other line but edges
-/// among `fed`, those that the Edge entry gives from the `*`.
+/// the edges `required`, in their order, and an `unattributed_use` gap, and no other line but edges
+/// among `fed`, those that the Answer entry gives from the `*`.
 #[track_caller]
 fn traces_a_gap_among(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, required: &[&str], fed: &[&str]) {
     let found = super::trace_in(dialect, catalog, sql);
     let rest: Vec<&str> = found.iter().map(String::as_str).filter(|line| !fed.contains(line)).collect();
-    assert_eq!(rest, [required, &["gap wildcard - -"]].concat(), "{sql}: {found:?}");
+    assert_eq!(rest, [required, &["gap unattributed_use - -"]].concat(), "{sql}: {found:?}");
 }
 
 /// For each join that merges `s` and `u` on `k`, the edges of `s.k` and `u.k` to the column
@@ -471,6 +471,18 @@ fn a_transformed_key_through_a_cte_derives() {
             assert_eq!(trace(KEYED, &sql), expected, "{sql}");
         }
     }
+}
+
+/// Parentheses around a key compute nothing: each side reaches the column as the key's does.
+#[test]
+fn a_key_in_parentheses_is_the_key() {
+    for join in ["inner", "left", "right", "full"] {
+        for key in ["(k)", "((k))"] {
+            let query = |key: &str| format!("select {key} as j from s {join} join u using (k)");
+            assert_eq!(trace(KEYED, &query(key)), trace(KEYED, &query("k")), "{join} {key}");
+        }
+    }
+    assert_eq!(trace(KEYED, "select (k) as j from s join u using (k)"), ["s.k -> t.j copy", "u.k -> t.j copy"]);
 }
 
 #[test]

@@ -10,15 +10,16 @@ for it.
 `static-sql-lineage` reads SQL that writes relations and answers, for each write,
 which columns of which relations reach which columns of its target, and how. It knows
 SQL and nothing of dbt, and it never connects to a database (see "Promises"). Its terms
-are those of `concepts.md`.
+are those of the concepts' entries, to which `concepts.md` leads.
 
 ## Use cases
 
 | Use case | Caller | Interface | Relies on |
 |---|---|---|---|
 | U1. Column lineage of a dbt project's compiled models: for dbt-oss users, who have no other, and compared with dbt's own where the proprietary build writes it | dbt-lsp-plus, and dbt-mode through it | one JSON request on standard input, one response on standard output; `--describe` | replace writes, the catalog, answers |
-| U2. Porting a legacy SQL Server estate to Snowflake: which relations each write reads, the order to migrate them in, a column's sources and readers, one write in brief | an agent, or a person | `graph`, `trace`, `uses`, `outline`: short text by default, JSON on request | every kind of write, routines (deferred), the derived terms; later, the linter's own concepts |
+| U2. Porting a legacy SQL Server estate to Snowflake: which relations each write reads, the order to migrate them in, a column's sources and readers, one write in brief | an agent, or a person | `graph`, `trace`, `uses`, `outline`, `lineage`: short text by default, JSON on request | every kind of write, routines (deferred), the derived terms; later, the linter's own concepts |
 | U3. Refactoring a dbt project: duplicated logic and conflicting rules, found by fingerprints of units of logic rooted through `copy` edges | the owner, or an agent | none before its own plan | edges, and concepts that its plan declares |
+| U4. Understanding and simplifying a dbt project from the SQL that it compiles to: how its relations relate, where a column comes from, what a change to it reaches, each surely and in few words | an agent | the commands of U2, on the compiled files, without dbt and without a database | every kind of write, the catalog, answers, lineage |
 
 ## Rulings
 
@@ -86,7 +87,7 @@ Taken with plan 007 under the owner's standing word, for the owner to see:
 
 - R14. T-SQL's names compare as SQL Server's default collation compares them, ignoring
   case, whether bare, bracketed or double-quoted: `[dbo].[Customer]` and
-  `dbo.customer` name one relation. A database with another collation is not modelled.
+  `dbo.customer` name one relation. A database with another collation is not modeled.
 
 Taken with plan 008 under the owner's standing word, for the owner to see: a database
 given without a schema, by `--database` or by `USE`, takes the dialect's usual schema,
@@ -115,7 +116,7 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
   with status 2, and `protocol.md` is amended for it; a refused request and a
   command that cannot run keep one line. `completions` is visible.
 - R19. Logging: off by default, on with `-v`; both `STATIC_SQL_LINEAGE_LOG` and
-  `RUST_LOG` are honoured.
+  `RUST_LOG` are honored.
 - R20. Formats: OpenLineage among them, and a `lineage` command. OpenLineage's
   namespace is an option, `--namespace <uri>`, by default
   `static-sql-lineage://<dialect>`.
@@ -127,7 +128,9 @@ Ruled by the owner on 2026-11-24, before the chain of plans 012 to 021:
 - R22. Performance: measured, optional in CI. No plan worsens the time of 6,000
   writes, through protocol 1 or `trace`, by more than 10% without saying why, and that
   time grows by a factor below 8 from 1,000 to 6,000 writes. An `outline` of the last
-  write of a 6,000-write `fan` takes at most twice the time of `graph` over it.
+  write of a 6,000-write `fan` takes at most twice the time of `graph` over it. Version
+  0.1.24 went beyond this limit (the owner, 2026-12-24): that cost is to come down, and
+  the work that lays the code out by concept is measured against 0.1.23.
 - R23. Size: lines are counted in the repository as formatted, by `tokei`'s count of
   code, in `make size`. A budget per plan stands beside the check of every three plans,
   both as `AGENTS.md` says.
@@ -142,26 +145,63 @@ Ruled by the owner on 2026-11-28, after the usability report on 0.1.11, and amen
 on 2026-12-01:
 
 - R26. The engine's faults are worked around first, so that the tool delivers more
-  and earlier, and no module but `src/workaround.rs` holds a workaround. A fault of
+  and earlier, and no module but `src/engine/workaround.rs` holds a workaround. A fault of
   polyglot-sql that bears on answers is worked around where a workaround is exact
   under the dialect, and gives a gap where it cannot be, each workaround a function of
-  `src/workaround.rs`. Where more than a workaround is needed, the fault is fixed,
+  `src/engine/workaround.rs`. Where more than a workaround is needed, the fault is fixed,
   narrowly, on the owner's fork of polyglot-sql, pinned by commit. Where a fix
   upstream is really needed, it starts with an issue, opened on the owner's word.
   `tests/engine.rs` lists every fault, each row saying where it is handled; a version
   of the engine that passes a row removes its workaround or its patch in that
-  version's plan. `make size` gives `src/workaround.rs` apart, and the check of every
+  version's plan. `make size` gives `src/engine/workaround.rs` apart, and the check of every
   three plans counts `src/` without it. This supersedes Q9 of the field report of
   2026-11-24 and the rulings of 2026-11-26 against workarounds and a fork; from
   2026-12-01, it also supersedes the workarounds that `AGENTS.md` let stay in place,
   Q5 and Q7 of the roadmap of 2026-11-29 where they keep one in place, the lane of
   pull requests upstream, and the owner's word of 2026-11-28 against issues.
 
+Ruled by the owner on 2026-11-29, and put off on 2026-12-24 until the code is laid out
+by concept:
+
+- R27. The commands keep a cache, so that a call over scripts already read costs what
+  changed since. It holds each script as read and each write's answer, under a stable
+  hash of all that decides it, the build's identity among it, and no fact that the
+  answers lack: every command prints byte for byte the same with it off, cold or warm.
+  One store per user, under `$XDG_CACHE_HOME/static-sql-lineage/`, readable by the user
+  alone, at most 250 MB by default, the least recently used out first; on by default,
+  `STATIC_SQL_LINEAGE_CACHE`, a size or `off`, sets it. Protocol 1 keeps none for now.
+
 Ruled by the owner on 2026-12-01, during the chain of that day:
 
 - R28. Complexity: a one-caller method on a type of a derived or context term is
-  allowed when it holds new behaviour, is at 10 or below, is named in its concept's
+  allowed when it holds new behavior, is at 10 or below, is named in its concept's
   operations, and the function that would otherwise hold it would exceed 10.
+
+Ruled by the owner on 2026-12-24:
+
+- R29. One definition: once the owner accepts a concept's entry, the `CONCEPT.md` of its
+  folder, it alone says what the concept means, in the place of `concepts.md` (R6).
+  That page becomes a guide that points to the entries; it keeps the scenarios, the
+  homes of the types, the lists for reuse and *Kept apart*.
+- R30. The program reads what is given together as one state, not as steps: the order in
+  which files or writes are given changes no answer, but as the Write entry says of a
+  cycle and of spellings. Two statements that give a relation different columns leave it
+  unknown, and a contribute write comes after the replace writes of its target wherever
+  it stands.
+- R31. A walk tells what may hide an edge of it, so that an empty one is never taken for a
+  column that nothing uses: for `uses`, every gap of each write on the way; for each walk,
+  the relations on the way that are replaced twice, and the count of the statements skipped,
+  always.
+- R32. Where a `*` over one relation alone gives a relation its listed columns, each comes
+  from the column of the same name, though nobody describes that relation: its gap stays.
+  Over two relations or more nobody can tell which, and only the gaps say so. An `INSERT`
+  maps its columns by their places, not by their names, so its `*` tells none.
+
+Ruled by the owner on 2026-12-25:
+
+- R33. A plan says which concepts it extends. One that needs another meaning proposes the
+  text of the entry, stops, and waits for the owner. This supersedes what R6 asks a plan to
+  declare; the concept check stays.
 
 ## Widening, in order
 
@@ -187,9 +227,6 @@ drafted at a time, and the owner may reorder for value.
    edges. Serves U3.
 8. A linter of migration traps and design smells: findings read from the syntax tree
    rather than from answers. Serves U2.
-9. A check of a translation against a warehouse: the only command that would connect
-   to a database, against the promise below, so its plan first decides whether it
-   belongs here. Serves U2.
 
 ## Conventions and quality
 
@@ -211,10 +248,8 @@ concept's yet.
   with a message on standard error, for a request refused as a whole, such as
   malformed JSON, an unknown field, another protocol, a dialect that the build lacks,
   or a relation's name that is not a bare name.
-- Writes come in dependency order, and each changes the catalog as `concepts.md`
-  says: a replace write's output columns become its target's for the writes after it;
-  a refused replace write, or a `*` that leaves its output unknown, makes its target
-  unknown; a contribute write, refused or not, leaves its target as it was.
+- Writes come in any order (R30), and the catalog is what they and the lists of columns
+  say together, as the entry of Catalog says.
 - Names are SQL text, settled by the dialect on both sides of the protocol. An edge
   spells a relation and its columns as the catalog or the write that made it known
   does.
@@ -222,8 +257,7 @@ concept's yet.
 - No dbt, no Jinja, no network, no warehouse. The same request gives the same
   response.
 
-These hold until a plan that the owner approves says otherwise; step 9 is the only one
-foreseen to ask.
+These hold until a plan that the owner approves says otherwise.
 
 ## Deferred
 
@@ -231,19 +265,20 @@ What waits, why, and what would bring it back. Deferred is not out of scope: eac
 returns through a plan that the owner approves, when needed.
 
 - Routines and the bodies of functions, formerly step 5 of "Widening": the facts that
-  `concepts.md` lists as not yet modelled. Q2 and Q6 stay open, parked until routines
+  `concepts.md` lists as not yet modeled. Q2 and Q6 stay open, parked until routines
   return, and R2's probe still comes first. They would serve U2.
 - BigQuery: one quoted identifier holds three parts, whose parts compare case
-  differently. It needs a ruling under R11 and the Relation entry of `concepts.md`.
+  differently. It needs a ruling under R11 and the Dialect entry.
 - ClickHouse: its names have two levels, a database and a table, and
   `CREATE MATERIALIZED VIEW ... TO` adds rows to another relation, a contribute write
-  where the Write entry of `concepts.md` calls a materialised view a replace write.
+  where `docs/protocol.md` calls a materialized view a replace statement.
+- OpenLineage's format, and its option `--namespace` (R20): put off, not forgotten.
 
 ## Out of scope
 
 - Rendering Jinja, and anything of dbt: nodes, manifests, compilation, which build
   compiled the SQL.
-- Translating between dialects, except as step 9 may decide.
+- Translating between dialects, and checking a translation against a database.
 - Validating SQL for its own sake: lineage validates only to decide what it may trace.
 - Column types, formatting, how fast the SQL read would run on a database, parity of
   data.

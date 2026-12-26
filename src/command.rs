@@ -2,23 +2,29 @@
 //! The commands, as the command line names them, and what they print.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
-use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use clap::error::ErrorKind;
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
 use serde_json::{Value, json};
 use tracing::field::Empty;
 
-use crate::answer::{Answer, Clause, spelled};
 use crate::catalog::Catalog;
-use crate::dialect::Dialect;
-use crate::graph::Graph;
-use crate::in_parallel;
-use crate::lineage::{Lineage, Start, Walk};
-use crate::relation::{Defaults, Name, RelationName, listing};
-use crate::script::{Finding, Script, Scripted};
+use crate::dialect::{Defaults, Dialect};
+use crate::engine::known::Known;
+use crate::format::{Format, Printed};
+use crate::shared::name::{Name, RelationName};
+use crate::shared::parallel::in_parallel;
+use crate::shared::text::{listing, spelled};
+use crate::syncs::column_is_followed::{Gathered, Start};
+use crate::syncs::script_is_read::graph_and_catalog;
+use crate::syncs::write_is_answered::Answered;
+use crate::walk::Followed;
+use crate::write::{Clause, Finding, Graph, Location, Mode, Position, Script, Scripted, Write};
 
 /// The command line: `--describe`, or a command; with neither, a request on standard input.
 #[derive(Parser)]
@@ -33,6 +39,27 @@ pub struct Cli {
     pub verbose: u8,
     #[command(subcommand)]
     pub verb: Option<Verb>,
+}
+
+impl Cli {
+    /// The command line that the program is given. A usage error, a request read from a terminal
+    /// unasked among them, help and the version are clap's to print, and end the process.
+    pub fn given() -> Cli {
+        let cli = Cli::parse();
+        if !cli.describe && cli.verb.is_none() && std::io::stdin().is_terminal() {
+            let reason = "standard input is a terminal: give a request on it, `-` to read one from it, or a command";
+            Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
+        }
+        cli
+    }
+
+    /// The log asked for: by `-v` when given, else by the first variable set, else none.
+    pub fn log(&self) -> String {
+        let level = [None, Some("info"), Some("debug"), Some("trace")][usize::from(self.verbose.min(3))];
+        let variable = |name| std::env::var(name).ok();
+        let asked = level.map(String::from).or_else(|| variable("STATIC_SQL_LINEAGE_LOG"));
+        asked.or_else(|| variable("RUST_LOG")).unwrap_or_else(|| "off".to_string())
+    }
 }
 
 /// The options that the commands share, and their paths.
@@ -58,252 +85,6 @@ pub struct Options {
     /// A file, or a directory whose files ending `.sql` are read, sorted by path.
     #[arg(required = true)]
     paths: Vec<PathBuf>,
-}
-
-/// How a command prints what it finds: text for a person; JSON, one object; JSON Lines, a
-/// line per item; CSV, a record per item; Mermaid and DOT, a drawing of its text.
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Format {
-    Text,
-    Json,
-    Jsonl,
-    Csv,
-    Mermaid,
-    Dot,
-}
-
-impl Format {
-    /// `value`, a command's JSON object, in this format, JSON Lines and CSV listing its
-    /// items: each element of each field that holds a list, and the value of each other
-    /// field that is not `null`, the fields in the order of their names, each item named
-    /// after its field less a final `s`; JSON Lines, a line per item, `{"<name>": <value>}`;
-    /// CSV, by [`Format::comma_separated`] under `pointers`.
-    pub fn rendered(self, value: Value, pointers: &[&str]) -> String {
-        let fields = value.as_object().into_iter().flatten().filter(|(_, field)| !field.is_null());
-        let items = fields.flat_map(|(name, field)| {
-            let name = name.strip_suffix('s').unwrap_or(name);
-            let elements = field.as_array().map_or(std::slice::from_ref(field), Vec::as_slice);
-            elements.iter().map(move |element| (name, element))
-        });
-        match self {
-            Format::Json => value.to_string(),
-            Format::Jsonl => {
-                items.map(|(name, element)| json!({ name: element }).to_string()).collect::<Vec<_>>().join("\n")
-            }
-            Format::Csv => Format::comma_separated(items.collect(), pointers),
-            Format::Text | Format::Mermaid | Format::Dot => unreachable!("each command prints its own text"),
-        }
-    }
-
-    /// The items that `Format::rendered` draws from a command's JSON, as CSV: a line of
-    /// headings, then a record per item, each cell read by its heading's JSON pointer,
-    /// nothing for `null`. Each heading after `item` is its pointer in `pointers` less its
-    /// first `/`, every other `/` read as `_`.
-    pub fn comma_separated(items: Vec<(&str, &Value)>, pointers: &[&str]) -> String {
-        // A cell as RFC 4180 quotes it.
-        let quoted = |text: String| {
-            if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
-        };
-        let names = pointers.iter().map(|pointer| pointer[1..].replace('/', "_"));
-        let names: Vec<String> = std::iter::once("item".to_string()).chain(names).collect();
-        let mut lines = vec![names.join(",")];
-        for (name, element) in items {
-            let element = if element.is_object() { element.clone() } else { json!({ "value": element }) };
-            let cell = |pointer: &str| {
-                let found = element.pointer(pointer).filter(|value| !value.is_null());
-                found.map_or(String::new(), |value| value.as_str().map_or_else(|| value.to_string(), str::to_string))
-            };
-            let cells = std::iter::once(name.to_string()).chain(pointers.iter().copied().map(cell));
-            lines.push(cells.map(quoted).collect::<Vec<_>>().join(","));
-        }
-        lines.join("\n")
-    }
-
-    /// The marks of this format's drawing, as `docs/protocol.md` gives them; none for a format
-    /// that does not draw.
-    pub fn marks(self) -> Option<Marks> {
-        match self {
-            Format::Mermaid => Some(Marks {
-                header: &["flowchart LR"],
-                footer: &[],
-                cluster: r#"subgraph c{id}["{label}"]"#,
-                end: "end",
-                node: r#"n{id}["{label}"]"#,
-                note: r#"m{id}>"{label}"]"#,
-                arrows: [
-                    r#"n{id} ==>|"{label}"| n{to}"#,
-                    r#"n{id} -->|"{label}"| n{to}"#,
-                    r#"n{id} -.->|"{label}"| n{to}"#,
-                    r#"n{id} -->|"{label}"| n{to}"#,
-                ],
-                escapes: &[
-                    ('"', "#34;"),
-                    ('#', "#35;"),
-                    ('&', "#38;"),
-                    ('<', "#60;"),
-                    ('>', "#62;"),
-                    ('`', "#96;"),
-                    ('\n', "#10;"),
-                ],
-            }),
-            Format::Dot => Some(Marks {
-                header: &["digraph lineage {", "rankdir=LR;"],
-                footer: &["}"],
-                cluster: "subgraph cluster_{id} {\nlabel=\"{label}\";",
-                end: "}",
-                node: r#"n{id} [label="{label}"];"#,
-                note: r#"m{id} [label="{label}", shape=note];"#,
-                arrows: [
-                    r#"n{id} -> n{to} [label="{label}", style=bold];"#,
-                    r#"n{id} -> n{to} [label="{label}", style=solid];"#,
-                    r#"n{id} -> n{to} [label="{label}", style=dotted];"#,
-                    r#"n{id} -> n{to} [label="{label}"];"#,
-                ],
-                escapes: &[('"', r#"\""#), ('\\', r"\\")],
-            }),
-            Format::Text | Format::Json | Format::Jsonl | Format::Csv => None,
-        }
-    }
-}
-
-/// The syntax of one drawing format: the lines of its header and of its footer; a cluster's
-/// opening, with `{id}` and `{label}`, and its end; a node and a note, with `{id}` and
-/// `{label}`; the arrows of `copy`, `derive` and `rows`, then a plain one, with `{id}`, the
-/// parent's, `{to}`, the child's, and `{label}`; and the escapes of a label, each a character
-/// and the text written for it.
-pub struct Marks {
-    header: &'static [&'static str],
-    footer: &'static [&'static str],
-    cluster: &'static str,
-    end: &'static str,
-    node: &'static str,
-    note: &'static str,
-    arrows: [&'static str; 4],
-    escapes: &'static [(char, &'static str)],
-}
-
-impl Marks {
-    /// `label`, each character that has an escape written as its escape, one character at a
-    /// time, so that no escape is escaped again.
-    pub fn escaped(&self, label: &str) -> String {
-        label.chars().fold(String::new(), |mut escaped, character| {
-            match self.escapes.iter().find(|(escapable, _)| *escapable == character) {
-                Some((_, text)) => escaped.push_str(text),
-                None => escaped.push(character),
-            }
-            escaped
-        })
-    }
-}
-
-/// A drawing of a command's text, as `docs/protocol.md` gives it: its clusters, each a label
-/// and its nodes, keyed by their relation; its nodes, each a label, keyed by their relation
-/// and column, those of a relation with no column in no cluster; its arrows, each from a node
-/// to a node, with its label and the index of its mark among a [`Marks`]'s arrows; its notes.
-#[derive(Default)]
-pub struct Drawing<'a> {
-    clusters: Vec<(String, Vec<usize>)>,
-    grouped: HashMap<&'a RelationName, usize>,
-    nodes: Vec<String>,
-    found: HashMap<(&'a RelationName, Option<&'a Name>), usize>,
-    apart: Vec<usize>,
-    arrows: Vec<(usize, usize, String, usize)>,
-    notes: Vec<String>,
-}
-
-impl<'a> Drawing<'a> {
-    /// The drawing of `walk`'s text: each edge an arrow from its parent's node to its child's,
-    /// labelled with its kind and marked by it, each other line a note.
-    pub fn of_walk(walk: &'a Walk<'_>) -> Drawing<'a> {
-        let mut drawing = Drawing::default();
-        for (at, line) in walk.lines().into_iter().enumerate() {
-            match walk.edges.get(at) {
-                Some(&(edge, ..)) => {
-                    let ends = [&edge.parent, &edge.child].map(|end| (&end.relation, Some(&end.column)));
-                    // The arrows of `Marks` are in the order of the kinds.
-                    drawing.arrow(ends, spelled(&edge.kind), edge.kind as usize);
-                }
-                None => drawing.note(line),
-            }
-        }
-        drawing
-    }
-
-    /// The drawing of `graph`'s text: each write that reads relations a plain arrow from each
-    /// relation that it reads to its target, labelled with its id, each other line a note.
-    pub fn of_graph(graph: &'a Graph) -> Drawing<'a> {
-        let mut drawing = Drawing::default();
-        for (at, line) in graph.lines().into_iter().enumerate() {
-            match graph.writes.get(at).filter(|write| !write.reads.is_empty()) {
-                Some(write) => {
-                    // The plain arrow, the last of `Marks`'s.
-                    for read in &write.reads {
-                        drawing.arrow([(read, None), (&write.target, None)], write.id.clone(), 3);
-                    }
-                }
-                None => drawing.note(line),
-            }
-        }
-        drawing
-    }
-
-    /// The index of the node of a relation's column, or of a relation, added at its first
-    /// appearance and labelled as then met: a column's in its relation's cluster, which its
-    /// relation's first column adds, labelled as then met; a relation's in no cluster.
-    pub fn node(&mut self, (relation, column): (&'a RelationName, Option<&'a Name>)) -> usize {
-        let at = *self.found.entry((relation, column)).or_insert(self.nodes.len());
-        if at < self.nodes.len() {
-            return at;
-        }
-        let Some(column) = column else {
-            self.nodes.push(relation.to_string());
-            self.apart.push(at);
-            return at;
-        };
-        let cluster = *self.grouped.entry(relation).or_insert(self.clusters.len());
-        if cluster == self.clusters.len() {
-            self.clusters.push((relation.to_string(), Vec::new()));
-        }
-        self.nodes.push(column.to_string());
-        self.clusters[cluster].1.push(at);
-        at
-    }
-
-    /// Adds an arrow between `ends`, from the node of the parent to that of the child, added in
-    /// that order, with `label` and `mark`, the index of its mark among a [`Marks`]'s arrows.
-    pub fn arrow(&mut self, ends: [(&'a RelationName, Option<&'a Name>); 2], label: String, mark: usize) {
-        let [from, to] = ends.map(|end| self.node(end));
-        self.arrows.push((from, to, label, mark));
-    }
-
-    /// Adds a note that holds `line`.
-    pub fn note(&mut self, line: String) {
-        self.notes.push(line);
-    }
-
-    /// The drawing spelt with `marks`, as `docs/protocol.md` orders it: the header; each
-    /// cluster with its nodes; the nodes in no cluster; the arrows; the notes; the footer.
-    pub fn printed(&self, marks: &Marks) -> String {
-        // `template` with `{id}` the number of the item at `at`, from 1, then `{label}`
-        // `label` escaped, last, so that no label is read as part of a template.
-        let filled = |template: &str, at: usize, label: &str| {
-            template.replace("{id}", &(at + 1).to_string()).replace("{label}", &marks.escaped(label))
-        };
-        let node = |at: usize| filled(marks.node, at, &self.nodes[at]);
-        let mut lines: Vec<String> = marks.header.iter().map(ToString::to_string).collect();
-        for (at, (label, nodes)) in self.clusters.iter().enumerate() {
-            lines.push(filled(marks.cluster, at, label));
-            lines.extend(nodes.iter().copied().map(node));
-            lines.push(marks.end.to_string());
-        }
-        lines.extend(self.apart.iter().copied().map(node));
-        for (from, to, label, mark) in &self.arrows {
-            lines.push(filled(&marks.arrows[*mark].replace("{to}", &(to + 1).to_string()), *from, label));
-        }
-        lines.extend(self.notes.iter().enumerate().map(|(at, note)| filled(marks.note, at, note)));
-        lines.extend(marks.footer.iter().map(ToString::to_string));
-        lines.join("\n")
-    }
 }
 
 /// A command's argument, a column or a write, then its options and its paths.
@@ -370,7 +151,8 @@ pub enum Verb {
         "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
     ))]
     Lineage {
-        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused write.
+        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused
+        /// statement.
         #[arg(long)]
         fail_on_refusal: bool,
         #[command(flatten)]
@@ -402,7 +184,7 @@ impl Verb {
 pub struct Command {
     verb: Verb,
     dialect: Dialect,
-    defaults: Defaults,
+    defaults: Vec<Name>,
     format: Format,
 }
 
@@ -418,69 +200,33 @@ impl Command {
         if matches!(verb, Verb::Outline(_)) && !matches!(format, Format::Text | Format::Json) {
             return Err("outline prints text or json".to_string());
         }
-        let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect);
-        defaults.read(dialect)?;
+        let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect).read(dialect)?;
         Ok(Command { verb, dialect, defaults, format })
     }
 
     /// What the command prints and its status, or why it cannot run: a path that does not
-    /// read, or an argument that names no column or write of the scripts. Each path is read
-    /// in the order given, a directory's files ending `.sql`, in any case, sorted by path,
-    /// each file alone and in parallel, up to the first whose bytes do not read, into the
+    /// read, or an argument that names no column or write of the scripts. The scripts that
+    /// [`Command::scripts`] reads give the
     /// graph of their writes and the catalog of their declarations; then `graph` prints the
-    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its status 1 where
-    /// `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk from the
-    /// argument's column, upstream or downstream, over the lineage of the writes, and
+    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its
+    /// status 1 where `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk
+    /// from the argument's column, upstream or downstream, over the lineage of the writes, and
     /// `outline` the argument's write in brief.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
     pub fn run(&self) -> Result<(String, ExitCode), String> {
-        let (argument, options) = self.verb.parts();
-        let unread = |path: &PathBuf, error: std::io::Error| format!("{} does not read: {error}", path.display());
-        let mut scripts = Vec::new();
-        for given in &options.paths {
-            // Each path to read, with whether it is a directory: a link to one found under a
-            // directory is not, so that a cyclic link ends.
-            let (mut pending, mut files) = (vec![(given.clone(), given.is_dir())], Vec::new());
-            while let Some((path, directory)) = pending.pop() {
-                if directory {
-                    let entries = std::fs::read_dir(&path).map_err(|error| unread(&path, error))?;
-                    let entries =
-                        entries.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?.is_dir()))));
-                    pending.extend(entries.collect::<std::io::Result<Vec<_>>>().map_err(|error| unread(&path, error))?);
-                } else if path == *given
-                    || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
-                {
-                    files.push(path);
-                }
-            }
-            files.sort();
-            // The bytes of each file, on this thread, up to the first that does not read, which
-            // is reported once those before it are read, as they would panic first.
-            let mut read = Vec::new();
-            let failed = files.into_iter().find_map(|file| match std::fs::read(&file) {
-                Ok(bytes) => {
-                    read.push((file.display().to_string(), bytes));
-                    None
-                }
-                Err(error) => Some(unread(&file, error)),
-            });
-            let (dialect, steps) = (self.dialect, matches!(self.verb, Verb::Outline(_)));
-            scripts.extend(in_parallel(&read, |(path, bytes)| {
-                Script::read(path, bytes, dialect, self.defaults.clone(), steps)
-            }));
-            if let Some(reason) = failed {
-                return Err(reason);
-            }
-        }
+        let (argument, _) = self.verb.parts();
+        let scripts = self.scripts()?;
         tracing::Span::current().record("files", scripts.len());
-        let (graph, catalog) = Graph::of(scripts);
+        let (graph, catalog) = graph_and_catalog(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
         match self.verb {
             Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
             Verb::Lineage { fail_on_refusal, .. } => {
-                let lineage = Lineage::of(&graph, 0..graph.writes.len(), catalog, self.dialect, false);
-                let (walk, refused) = lineage.whole(fail_on_refusal);
-                Ok((walk.printed(self.format), ExitCode::from(u8::from(refused))))
+                let gathered = Gathered::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
+                let lineage = gathered.lineage();
+                let whole = Followed { from: Value::Null, walk: lineage.whole(), skipped: &graph.skipped };
+                let refused = fail_on_refusal && whole.refused();
+                Ok((whole.printed(self.format), ExitCode::from(u8::from(refused))))
             }
             Verb::Outline(_) => self.outline(&graph, catalog, argument),
             Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
@@ -488,18 +234,81 @@ impl Command {
         }
     }
 
-    /// What `graph` prints: `graph` in the command's format, each write's reads spelled as
-    /// `catalog`, the declarations', then each replace write before it in migration order
-    /// spell them, else as it names them. A graph knows no columns, so a replace write makes
-    /// its target known whatever its answer would be.
-    pub fn graph(&self, mut graph: Graph, mut catalog: Catalog) -> String {
-        for write in &mut graph.writes {
+    /// The scripts of the command's paths, read in the order given, the files of each in the order
+    /// of [`Command::files`], each file alone and in parallel; or why the first whose bytes do not
+    /// read does not.
+    pub fn scripts(&self) -> Result<Vec<Script<'_>>, String> {
+        let mut scripts = Vec::new();
+        for given in &self.verb.parts().1.paths {
+            // The bytes of each file, on this thread, up to the first that does not read, which
+            // is reported once those before it are read, as they would panic first.
+            let mut read = Vec::new();
+            let failed = Command::files(given)?.into_iter().find_map(|file| match std::fs::read(&file) {
+                Ok(bytes) => {
+                    read.push((file.display().to_string(), bytes));
+                    None
+                }
+                Err(error) => Some(Command::unread(&file, &error)),
+            });
+            let script = |path: &str, bytes: &[u8]| Script::read(path, bytes, &self.dialect, self.defaults.clone());
+            scripts.extend(in_parallel(&read, |(path, bytes)| script(path, bytes)));
+            if let Some(reason) = failed {
+                return Err(reason);
+            }
+        }
+        Ok(scripts)
+    }
+
+    /// The files that the path `given` names: itself, or, for a directory, those ending `.sql`, in
+    /// any case, that it holds at any level, sorted by path. Why not: a directory that does not
+    /// read.
+    pub fn files(given: &Path) -> Result<Vec<PathBuf>, String> {
+        let (mut pending, mut files) = (vec![(given.to_path_buf(), given.is_dir())], Vec::new());
+        while let Some((path, directory)) = pending.pop() {
+            if directory {
+                pending.extend(Command::entries(&path).map_err(|error| Command::unread(&path, &error))?);
+            } else if path == *given || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+            {
+                files.push(path);
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
+    /// The paths that the directory at `path` holds, each with whether it is a directory: a link to
+    /// one is not, so that a cyclic link ends.
+    pub fn entries(path: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            entries.push((entry.path(), entry.file_type()?.is_dir()));
+        }
+        Ok(entries)
+    }
+
+    /// Why the command cannot run where `path` does not read.
+    fn unread(path: &Path, error: &std::io::Error) -> String {
+        format!("{} does not read: {error}", path.display())
+    }
+
+    /// What `graph` prints: `graph` in the command's format, each relation that a write reads
+    /// spelled as its last replace write spells it; else, or for the target that a replace write
+    /// reads, as its last declaration in `catalog` does; else as the write names it. A graph knows
+    /// no columns, so a replace write counts whatever its answer would be.
+    pub fn graph(&self, mut graph: Graph, catalog: Catalog) -> String {
+        let writes: Vec<&Write> = graph.writes.iter().map(|scripted| &scripted.write).collect();
+        let last = |(relation, all): (&RelationName, Vec<usize>)| {
+            (relation.clone(), writes[all[all.len() - 1]].target.clone())
+        };
+        let defined: HashMap<_, _> = Graph::replacing(&writes).into_iter().map(last).collect();
+        for Scripted { write, .. } in &mut graph.writes {
             for read in &mut write.reads {
-                if let Some((known, _)) = catalog.get(read) {
+                let defined = defined.get(read).filter(|_| write.mode == Mode::Contribute || *read != write.target);
+                if let Some(known) = defined.or(catalog.named(read).map(|(known, _)| known)) {
                     *read = known.clone();
                 }
             }
-            catalog.record(write.target.clone(), write.replaces, Some(Vec::new()));
         }
         graph.printed(self.format)
     }
@@ -508,21 +317,25 @@ impl Command {
     /// upstream for `trace`, over the lineage of the writes of `graph` that it needs against
     /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
     /// column's relation, or the step's write's target, and, for `uses`, those that read it
-    /// and every write that depends on one of them, transitively.
+    /// and every write that reads what one of them fills, transitively.
     pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
-        let from = Start::read(argument, &graph.writes, self.dialect, &self.defaults)?;
+        let from = Start::read(argument, &graph.writes, &self.dialect, &self.defaults)?;
         let upstream = matches!(self.verb, Verb::Trace(_));
         let relation = match &from {
             Start::Column(end) => &end.relation,
-            Start::Step(write, ..) => &write.target,
+            Start::Step { target, .. } => target,
         };
         let started = (0..graph.writes.len()).filter(|&at| {
-            let write = &graph.writes[at];
+            let write = &graph.writes[at].write;
             write.target == *relation || !upstream && write.reads.contains(relation)
         });
         let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
-        let lineage = Lineage::of(graph, from_writes, catalog, self.dialect, matches!(from, Start::Step(..)));
-        Ok((lineage.walk(&from, upstream)?.printed(self.format), ExitCode::SUCCESS))
+        let gathered = Gathered::of(graph, from_writes, catalog, &self.dialect, matches!(from, Start::Step { .. }));
+        let mut lineage = gathered.lineage();
+        let origin = gathered.origin(&from, &mut lineage)?;
+        let walk = lineage.walk(&origin, upstream);
+        let followed = Followed { from: json!(from), walk, skipped: &graph.skipped };
+        Ok((followed.printed(self.format), ExitCode::SUCCESS))
     }
 
     /// The write of `graph` whose id is `argument`, in brief, answered with every write that
@@ -532,18 +345,19 @@ impl Command {
     /// clauses, with where it ends and what it reads where the answer lists it, as
     /// [`Command::in_file`] places them. Why not: [`Command::no_write`].
     pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
-        let Some(at) = graph.writes.iter().position(|write| write.id == argument) else {
+        let Some(at) = graph.writes.iter().position(|scripted| scripted.write.id == argument) else {
             return Err(Command::no_write(graph, argument));
         };
-        let lineage = Lineage::of(graph, [at], catalog, self.dialect, true);
-        let write = &graph.writes[at];
-        let answer = lineage.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
-        let (answer, clauses) = Command::in_file(write, answer);
-        let mode = if write.replaces { "replace" } else { "contribute" };
+        let gathered = Gathered::of(graph, [at], catalog, &self.dialect, true);
+        let Scripted { write, position } = &graph.writes[at];
+        let answer = gathered.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
+        let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, &self.dialect));
+        let place = position.start();
+        let mode = spelled(&write.mode);
         if self.format == Format::Json {
             let clauses = clauses.iter().map(|clause| json!({"keyword": clause.keyword, "place": clause.place}));
             let clauses: Vec<_> = clauses.collect();
-            let (id, target, place) = (&write.id, &write.target, write.place.to_string());
+            let (id, target) = (&write.id, &write.target);
             let value = json!({
                 "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
             });
@@ -553,35 +367,30 @@ impl Command {
             format!("id: {}", write.id),
             format!("target: {}", write.target),
             format!("mode: {mode}"),
-            format!("place: {}", write.place),
+            format!("place: {place}"),
             answer.to_string(),
         ];
-        let expressions = answer.expressions.iter().flatten().zip(answer.columns.iter().flatten());
+        let expressions = answer.expressions.iter().flatten().zip(answer.answer.columns.iter().flatten());
         let expressions = expressions.map(|((place, end), column)| format!("expression: {column} {place} to {end}"));
         let clauses = clauses.iter().map(|clause| {
-            let reads = clause.reads.first().map(|_| format!(" to {} reads {}", clause.end, listing(&clause.reads)));
+            let listed = answer.listed().find(|listed| listed.clause.place == clause.place);
+            let reads = listed.map(|listed| format!(" to {} reads {}", listed.clause.end, listing(listed.reads)));
             format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
         });
         let lines = fields.into_iter().chain(expressions).chain(clauses);
         Ok((lines.collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
     }
 
-    /// `answer`, `write`'s, with each place in the script's file, its steps', its clauses' and
-    /// its expressions'; and the clauses of `write`'s location part, each with what it reads
-    /// where the answer lists it.
-    pub fn in_file(write: &Scripted, mut answer: Answer) -> (Answer, Vec<Clause>) {
-        for step in &mut answer.steps {
-            step.place = write.steps.iter().find_map(|(at, place)| (Some(*at) == step.at).then_some(place.clone()));
-        }
-        let mut clauses = write.clauses.clone();
-        for clause in &mut clauses {
-            if let Some(listed) = answer.clauses.iter_mut().find(|listed| listed.first == clause.first) {
-                (listed.place, listed.end, clause.reads) =
-                    (clause.place.clone(), clause.end.clone(), listed.reads.clone());
-            }
-        }
-        answer.expressions = answer.expressions.and(write.expressions.clone());
-        (answer, clauses)
+    /// `answer`, to the write that stands at `position` in its file, and the clauses of `location`,
+    /// its location part, with the place in that file of each of their places: the steps', the
+    /// clauses' and the expressions'.
+    pub fn in_file(position: &Position, mut answer: Answered, mut location: Location) -> (Answered, Vec<Clause>) {
+        let steps = answer.steps.iter_mut().filter_map(|step| step.place.as_mut());
+        let clauses = location.clauses.iter_mut().chain(&mut answer.clauses);
+        let clauses = clauses.flat_map(|clause| [&mut clause.place, &mut clause.end]);
+        let expressions = answer.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
+        steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
+        (answer, location.clauses)
     }
 
     /// Why no write of `graph` has the id `argument`: the statement at that place is refused,

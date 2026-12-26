@@ -57,7 +57,9 @@ fn levels() {
     let request = request(&[("s", &["a"])], &writes).to_string();
     let debug = said(&fed(binary().arg("-vv"), request.as_bytes()));
     assert!(debug.lines().any(|line| line.contains("answer{id=t") && line.contains("read pieces=1")), "{debug}");
-    let answered: Vec<&str> = debug.lines().filter(|line| line.contains("answered")).collect();
+    // The lines of writes of which none depends on another come in any order.
+    let mut answered: Vec<&str> = debug.lines().filter(|line| line.contains("answered")).collect();
+    answered.sort_unstable_by_key(|line| line.find("answer{id=").map(|at| &line[at..]));
     let [t, u, _] = answered[..] else { panic!("{debug}") };
     assert!(t.contains("answer{id=t") && t.contains("replaces=true") && t.contains("edges=1"), "{t}");
     assert!(u.contains("answer{id=u") && u.contains("refused=true") && !u.contains("replaces"), "{u}");

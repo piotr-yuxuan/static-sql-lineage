@@ -1,0 +1,26 @@
+about = "Write"
+from = """the owner's words of 24 December, "essentially DDL", beside R2 and the use case U2 of docs/decisions.md, "every kind of write""""
+asked = 2026-12-24
+case = """
+An agent is to move an old SQL Server database to Snowflake. One file defines the table `daily`, with the columns
+`day` and `total`. Another file fills it: `insert into daily select day, sum(amount) from orders group by day`.
+The agent asks where `daily.total` comes from."""
+
+[[ending]]
+happens = "It comes from `orders.amount`."
+says = "A statement that puts rows into a table says where they come from, whether it also defines the table or not."
+
+[[ending]]
+happens = "Nothing is known to fill `daily`, and a line says that an `insert` was not read."
+says = "Only a definition is read: a statement that puts rows into a table that exists already is told as not read."
+
+[recommendation]
+ending = 1
+because = "Nothing is run to know it: the insert states where the rows come from, as a view does. It works today, and an old estate fills many of its tables this way."
+
+[answer]
+on = 2026-12-24
+choice = "1"
+words = "Yes, keep inserts"
+relayed = true
+followed = 2026-12-26

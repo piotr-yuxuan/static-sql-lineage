@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The parts of an answer: its columns, its refusals and its gaps, as
-//! `docs/protocol.md` and the Answer entry of `docs/concepts.md` define them, and the
-//! names of T-SQL, which compare as SQL Server's default collation compares them,
-//! ignoring case, bare or delimited.
+//! `docs/protocol.md` and the Answer entry define them, and the names of T-SQL, which
+//! compare as SQL Server's default collation compares them, ignoring case, bare or
+//! delimited.
 
 use serde_json::json;
 
 use super::{
-    answered, clauses_and_expressions, lacks, outline, outlines, refused, request, request_in, respond, trace,
-    trace_in, traces, traces_in,
+    answer_in, answered, clauses_and_expressions, lacks, outline, outlines, refused, request, request_in, respond,
+    trace, trace_in, traces, traces_in,
 };
 
 cases! {
@@ -39,7 +39,7 @@ cases! {
         assert_eq!(outline(&respond(&request)[0]), ["db.s.\"Orders\".id -> t.id copy"]);
     };
     // A quoted name names its relation through a `*`, a key of `USING` and a path into a value
-    // too, the answers of the catalogue's and the Edge entry's clauses.
+    // too, the answers of the catalogue's and the Answer entry's clauses.
     a_star_over_a_quoted_relation_copies_its_columns:
         traces(&[("\"s\"", &["k", "a"])], "select * from \"s\"", &["\"s\".k -> t.k copy", "\"s\".a -> t.a copy"]);
     an_inner_using_key_of_a_quoted_relation_copies_both: traces(&[("\"s\"", &["k", "a"]), ("u", &["k", "c"])],
@@ -219,7 +219,7 @@ cases! {
     };
     // SQL Server reads `'<name>' = <expression>` in a select list, and `N'<name>'` of the same text,
     // as an alias of the string's text (its deprecated features: "String literals as column aliases"),
-    // its column spelt as T-SQL quotes an identifier (`docs/differences.md`), and a string compared in
+    // its column spelled as T-SQL quotes an identifier (`docs/differences.md`), and a string compared in
     // a `WHERE` as a comparison.
     tsql_a_string_before_its_expression_is_a_name: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, 'Total' = a, N'it''s' = a + 1 from s where 'x' = k", &[
@@ -227,11 +227,11 @@ cases! {
         "s.k -> t.[it's] rows",
     ]);
     // Such a name in a CTE, which a `*` reads, and in a derived table, under a pivot whose aggregate
-    // reads it (the Edge entry's `edge.pivot-groups-and-derives`).
+    // reads it (the scenario `edge.pivot-groups-and-derives`).
     tsql_a_string_alias_in_a_cte_under_a_star: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
     // SQL Server's select list names the column of `a as '2010'` and `a '2011'` by the string's
-    // text, spelt as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
+    // text, spelled as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
     // (`docs/differences.md`).
     tsql_a_string_after_its_expression_is_a_name: for sql in
         ["select k, a as '2010', a '2011' from s", "select k, a as '2010', a '2011' into t from s"]
@@ -325,10 +325,9 @@ fn tsql_a_view_read_by_another_spelling_is_known() {
 #[test]
 fn tsql_a_cte_named_in_another_case_is_read() {
     let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
-    let literal =
-        &respond(&request_in("tsql", catalog, &[("t", "with [Été] as (select 1 as x) select x from été")]))[0];
+    let literal = answer_in("tsql", catalog, "with [Été] as (select 1 as x) select x from été");
     assert_eq!(literal["columns"], json!(["x"]));
-    assert!(outline(literal).is_empty(), "{literal}");
+    assert!(outline(&literal).is_empty(), "{literal}");
     let starred = "with [Été] as (select a from s) select [été].* from [Été]";
     assert_eq!(trace_in("tsql", catalog, starred), ["s.a -> t.a copy"]);
     let filtered = "with [Été] as (select a from s where b > 0) select a from été";
@@ -362,13 +361,28 @@ cases! {
         let comma = "select s.a from s, u left join w on u.k = w.k where s.k = u.k";
         clauses_and_expressions("snowflake", catalog, comma, &["ON 1:34 1:45 u.k, w.k", "WHERE 1:47 1:61 s.k, u.k", "1:8 1:10"]);
     };
+    a_clause_of_an_insert_lists_all_that_it_reads: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["x", "y", "z"]), ("t", &["a"])];
+        let sql = "insert into t (a) select x from s where y > 0 and z > 0";
+        clauses_and_expressions("snowflake", catalog, sql, &["WHERE 1:35 1:55 s.y, s.z", "-"]);
+    };
+    // DuckDB reads `end` after a dot as a name, which closes no `CASE`.
+    a_column_named_end_closes_no_case: {
+        let sql = "select s.end, case when a > 0 then b end as c from s where b > 0";
+        clauses_and_expressions("duckdb", &[("s", &["a", "b", "end"])], sql, &["WHERE 1:54 1:64 s.b", "1:8 1:12", "1:15 1:40"]);
+    };
     clauses_of_selects: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "c"])];
+        // `ALL` begins no item of the list.
+        clauses_and_expressions("snowflake", catalog, "select all a from s", &["1:12 1:12"]);
         clauses_and_expressions("snowflake", catalog, "select distinct a, b from s", &["SELECT 1:1 1:20 s.a, s.b", "1:17 1:17", "1:20 1:20"]);
         clauses_and_expressions("snowflake", catalog, "select a, count(*) as n from s group by all", &["SELECT 1:1 1:23 s.a", "1:8 1:8", "1:11 1:18"]);
         let grouped = "select a, count(*) as n from s group by a having max(b) > 0 qualify row_number() over (order by c) = 1";
         let clauses = ["GROUP BY 1:32 1:41 s.a", "HAVING 1:43 1:59 s.b", "QUALIFY 1:61 1:102 s.c", "1:8 1:8", "1:11 1:18"];
         clauses_and_expressions("snowflake", catalog, grouped, &clauses);
+        // The clause that names a window holds what it reads.
+        let windowed = "select a, sum(b) over w as n from s window w as (partition by c) qualify row_number() over w = 1";
+        clauses_and_expressions("snowflake", catalog, windowed, &["QUALIFY 1:66 1:96 s.c", "1:8 1:8", "1:11 1:23"]);
         clauses_and_expressions("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
         clauses_and_expressions("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
     };
@@ -457,7 +471,7 @@ cases! {
         // A derived table in two pairs of parentheses has no place: no clause reads its uses (docs/differences.md).
         clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["1:8 1:8"]);
     };
-    clauses_of_parenthesised_queries: {
+    clauses_of_parenthesized_queries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
         clauses_and_expressions("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);
         clauses_and_expressions("snowflake", catalog, "(select a from s where b > 0)", &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
@@ -514,12 +528,12 @@ cases! {
         for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
             clauses_and_expressions("duckdb", catalog, star, &["-"]);
         }
-        clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
-        clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "-"]);
+        clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:33 1:42 s.b", "-"]);
+        clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:36 1:45 s.b", "-"]);
         clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
         let first = "create view t as (select a from s where b > 0) union select b as a from u";
         clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);
-        // A name spelt as a clause's word cuts the select list (docs/differences.md).
+        // A name spelled as a clause's word cuts the select list (docs/differences.md).
         clauses_and_expressions("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
         clauses_and_expressions("snowflake", catalog, "select a, a from s", &["-"]);
         clauses_and_expressions("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["-"]);

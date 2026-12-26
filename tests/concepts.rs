@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The concept check: every type in `src/` has a home in `docs/concepts.md`, every home
 //! names a type, no type's name is defined twice, every operation names a function, and
-//! every filling is in its shape.  A type is a struct, an enum, a union, a trait or a
+//! every filling is in its shape; and every claim of a concept's entry, `src/<concept>/`,
+//! has a test that names it.  A type is a struct, an enum, a union, a trait or a
 //! type alias outside tests, wherever it is defined and whatever its visibility; a home
-//! is a name in backticks on a `home:` line, or in the Home cell of a table's row.  Also
-//! `kernel_changes`, which `make kernel-unchanged` runs.
+//! is a name in backticks on a `home:` line, or in the Home cell of a table's row.
 
 #[macro_use]
 #[path = "protocol/rows.rs"]
@@ -134,68 +134,32 @@ fn undeclared(sources: &[String], concepts: &str) -> Undeclared {
         definitions.visit_file(&syn::parse_file(source).expect("a source file parses"));
     }
     let read = read_concepts(concepts);
-    let (mut homes, mut operations) = (BTreeSet::new(), BTreeSet::new());
-    for (_, filling) in read.fillings {
-        match filling {
-            Filling::Home(name) => _ = homes.insert(name),
-            Filling::Item(item) => operations.extend(operation_in(&item).map(str::to_string)),
-        }
-    }
     Undeclared {
-        types: definitions.names.difference(&homes).cloned().collect(),
-        homes: homes.difference(&definitions.names).cloned().collect(),
+        types: definitions.names.difference(&read.homes).cloned().collect(),
+        homes: read.homes.difference(&definitions.names).cloned().collect(),
         duplicates: definitions.duplicates,
-        operations: operations.difference(&definitions.functions).cloned().collect(),
-        malformed: read.malformed.into_iter().collect(),
+        operations: read.operations.difference(&definitions.functions).cloned().collect(),
+        malformed: read.malformed,
     }
 }
 
-/// A filling of `docs/concepts.md`: the name of a home, or an item of an operations
-/// list, by its whole text.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Filling {
-    Home(String),
-    Item(String),
-}
-
-/// `docs/concepts.md` read apart: its skeleton, the file line for line with its fillings
-/// set aside, each filling with its entry, and the lines that would be fillings but are
-/// not in their shape.
+/// What `docs/concepts.md` lists: the names of its homes, the functions that its operations
+/// name, and the lines that would fill either but are not in their shape.
 #[derive(Default)]
-struct Concepts {
-    skeleton: Vec<String>,
-    fillings: BTreeSet<(String, Filling)>,
-    malformed: Vec<String>,
+struct Listed {
+    homes: BTreeSet<String>,
+    operations: BTreeSet<String>,
+    malformed: BTreeSet<String>,
 }
 
-impl Concepts {
-    /// Records `fillings` under `entry` and keeps `blank`, if any, in the skeleton; or,
-    /// when `fillings` is none because `line` is not in its shape, keeps `line` itself in
-    /// the skeleton and records it as malformed.
-    fn fill(&mut self, entry: &str, fillings: Option<Vec<Filling>>, line: &str, blank: Option<String>) {
-        match fillings {
-            Some(fillings) => {
-                self.fillings.extend(fillings.into_iter().map(|filling| (entry.to_string(), filling)));
-                self.skeleton.extend(blank);
-            }
-            None => {
-                self.skeleton.push(line.to_string());
-                self.malformed.push(line.to_string());
-            }
-        }
-    }
-}
-
-/// `concepts` read apart.  A home line is `- home: none yet.` or names in backticks
+/// What `concepts` lists.  A home line is `- home: none yet.` or names in backticks
 /// separated by `, `, then `.`; a Home cell is empty or such names; an operations line is
 /// `- operations: none yet.`, or `- operations:` followed by items, each one line
 /// `` - `name`: what it does ``, indented by two spaces; a line indented by four among
-/// them, an item wrapped, is in no shape.  An entry is the nearest `## ` heading, and for
-/// a table row the heading and the row's first cell.  A line that would be a filling but
-/// is not in its shape stays in the skeleton.
-fn read_concepts(concepts: &str) -> Concepts {
-    let mut read = Concepts::default();
-    let (mut entry, mut home_column, mut listing) = (String::new(), None, false);
+/// them, an item wrapped, is in no shape.
+fn read_concepts(concepts: &str) -> Listed {
+    let mut read = Listed::default();
+    let (mut home_column, mut listing) = (None, false);
     for line in concepts.lines() {
         // A separator row, `|---|` or `| :-- |`, has no cells.
         let cells: Vec<&str> = (line.strip_prefix('|').filter(|row| !row.trim_start().starts_with(['-', ':'])))
@@ -203,25 +167,22 @@ fn read_concepts(concepts: &str) -> Concepts {
             .unwrap_or_default();
         let item = listing && line.starts_with("  ");
         listing = item || line == "- operations:";
-        entry = line.strip_prefix("## ").map_or(entry, str::to_string);
         // The column found in the header serves the rows after it, so the header itself
         // has no Home cell; it serves while the lines are the table's.
         let home_cell = home_column.and_then(|column| cells.get(column));
         home_column = cells.iter().position(|cell| *cell == "Home").or(home_column.filter(|_| line.starts_with('|')));
-        if let Some(home) = line.strip_prefix("- home: ") {
-            read.fill(&entry, home.strip_suffix('.').and_then(names_in), line, Some("- home:".to_string()));
-        } else if let Some(rest) = line.strip_prefix("- operations:") {
-            read.fill(&entry, ["", " none yet."].contains(&rest).then(Vec::new), line, Some("- operations:".into()));
-        } else if item {
-            read.fill(&entry, operation_in(line).map(|_| vec![Filling::Item(line.to_string())]), line, None);
-        } else if let Some(cell) = home_cell {
-            let others: Vec<&str> = (cells.iter().enumerate())
-                .filter(|(column, _)| Some(*column) != home_column)
-                .map(|(_, other)| *other)
-                .collect();
-            read.fill(&format!("{entry} / {}", cells[0]), names_in(cell), line, Some(others.join(" | ")));
-        } else {
-            read.skeleton.push(line.to_string());
+        let homes = match line.strip_prefix("- home: ") {
+            Some(home) => home.strip_suffix('.').and_then(names_in),
+            None => home_cell.map_or(Some(Vec::new()), |cell| names_in(cell)),
+        };
+        let operation = if item { operation_in(line).map(Some) } else { Some(None) };
+        let list = line.strip_prefix("- operations:").is_none_or(|rest| ["", " none yet."].contains(&rest));
+        match (homes, operation) {
+            (Some(homes), Some(operation)) if list => {
+                read.homes.extend(homes);
+                read.operations.extend(operation.map(str::to_string));
+            }
+            _ => _ = read.malformed.insert(line.to_string()),
         }
     }
     read
@@ -237,38 +198,17 @@ fn operation_in(line: &str) -> Option<&str> {
 
 /// The names of a home: none for an empty text or `none yet`, else names in backticks
 /// separated by `, `; none at all when `text` is in no such shape.
-fn names_in(text: &str) -> Option<Vec<Filling>> {
+fn names_in(text: &str) -> Option<Vec<String>> {
     if text.is_empty() || text == "none yet" {
         return Some(Vec::new());
     }
     (text.split(", "))
-        .map(|part| part.strip_prefix('`')?.strip_suffix('`').filter(|name| is_identifier(name)))
-        .map(|name| name.map(|name| Filling::Home(name.to_string())))
+        .map(|part| part.strip_prefix('`')?.strip_suffix('`').filter(|name| is_identifier(name)).map(str::to_string))
         .collect()
 }
 
 fn is_identifier(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_')
-}
-
-/// What `head` changes in `docs/concepts.md` beyond fillings, against `base`: the first
-/// line of the skeletons that differs, then each filling of `base` that `head` lost from
-/// its entry.
-fn kernel_changes(base: &str, head: &str) -> Vec<String> {
-    let (base, head) = (read_concepts(base), read_concepts(head));
-    let mut changes = Vec::new();
-    if base.skeleton != head.skeleton {
-        let at = (base.skeleton.iter().zip(&head.skeleton).position(|(old, new)| old != new))
-            .unwrap_or(base.skeleton.len().min(head.skeleton.len()));
-        changes.push(format!("{:?} became {:?}", base.skeleton.get(at), head.skeleton.get(at)));
-    }
-    for (entry, filling) in base.fillings.difference(&head.fillings) {
-        changes.push(match filling {
-            Filling::Home(name) => format!("{entry} lost the home `{name}`"),
-            Filling::Item(item) => format!("{entry} lost the item {item:?}"),
-        });
-    }
-    changes
 }
 
 /// The repository's sources, and its `docs/concepts.md`.
@@ -374,76 +314,33 @@ cases! {
     };
 }
 
-/// A file of concepts for the tests of `kernel_changes`.
-const KERNEL: &str = "\
-## Answer
-
-- home: none yet.
-- operations: none yet.
-
-## Request
-
-- home: `Request`.
-- operations:
-  - `Request::read`: reads one request.
-
-| Term | Defined as | Home |
-|---|---|---|
-| request | one JSON document | |
-| protocol | its number | |
-";
-
-/// What `kernel_changes` finds in `KERNEL` with `from` replaced by `to`.
-fn changed(from: &str, to: &str) -> Vec<String> {
-    kernel_changes(KERNEL, &KERNEL.replace(from, to))
+/// The lines of the files of `folder` whose names end with `ending`.
+fn lines_of(folder: &Path, ending: &str) -> Vec<String> {
+    let paths = std::fs::read_dir(folder).expect("a folder").map(|entry| entry.expect("an entry").path());
+    let texts = paths.filter(|path| path.to_string_lossy().ends_with(ending));
+    let texts = texts.map(|path| std::fs::read_to_string(path).expect("a text"));
+    texts.flat_map(|text| text.lines().map(str::to_string).collect::<Vec<_>>()).collect()
 }
 
-/// Asserts that `changes` are one change, which names `naming`.
-#[track_caller]
-fn one_change(changes: &[String], naming: &str) {
-    assert!(matches!(changes, [change] if change.contains(naming)), "{changes:?}");
-}
-
-cases! {
-    kernel_allows_a_first_fill: {
-        let head = (KERNEL.replace("- home: none yet.", "- home: `Answer`."))
-            .replace("- operations: none yet.", "- operations:\n  - `Answer::of`: builds one.")
-            .replace("| request | one JSON document | |", "| request | one JSON document | `Request` |");
-        assert_eq!(kernel_changes(KERNEL, &head), Vec::<String>::new());
-    };
-    kernel_allows_an_added_item: assert_eq!(
-        changed("reads one request.\n", "reads one request.\n  - `Request::write`: writes one.\n"),
-        Vec::<String>::new()
-    );
-    kernel_refuses_a_removed_name: one_change(&changed("- home: `Request`.", "- home: none yet."), "`Request`");
-    kernel_refuses_a_name_moved_to_another_entry: {
-        let base = KERNEL.replace("| request | one JSON document | |", "| request | one JSON document | `Request` |");
-        let head = KERNEL.replace("| protocol | its number | |", "| protocol | its number | `Request` |");
-        one_change(&kernel_changes(&base, &head), "Request / request");
-    };
-    kernel_refuses_a_reworded_item: one_change(&changed("reads one request.", "reads a request."), "reads one request");
-    kernel_refuses_a_changed_line: one_change(&changed("| its number |", "| its version |"), "its version");
-    kernel_refuses_prose_in_a_home: {
-        let changes = changed("- home: `Request`.", "- home: `Request`; and a CTE is also a relation.");
-        assert!(changes.iter().any(|change| change.contains("a CTE is also a relation")), "{changes:?}");
-    };
-    kernel_refuses_prose_in_an_item: {
-        let changes = changed("reads one request.\n", "reads one request.\n    And a write may have no target.\n");
-        assert!(changes.iter().any(|change| change.contains("a write may have no target")), "{changes:?}");
-    };
-}
-
-/// `docs/concepts.md` where the branch began against `HEAD`, as `make kernel-unchanged`
-/// gives them.
 #[test]
-#[ignore = "make kernel-unchanged runs it, with the two files"]
-fn kernel_unchanged() {
-    let read = |variable: &str| {
-        let path = std::env::var(variable).unwrap_or_else(|_| panic!("{variable} is unset: run make kernel-unchanged"));
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
-    };
-    let changes = kernel_changes(&read("SQL_LINEAGE_CONCEPTS_BASE"), &read("SQL_LINEAGE_CONCEPTS_HEAD"));
-    assert!(changes.is_empty(), "docs/concepts.md changed beyond fillings:\n{}", changes.join("\n"));
+fn every_claim_has_a_test() {
+    // The claims of each concept's entry, or of the one proposed where there is none yet: each
+    // `assert`, and each `run`, a story that must be able to happen. A test names those that it
+    // holds.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folders = std::fs::read_dir(root.join("src")).expect("src/").map(|entry| entry.expect("an entry").path());
+    let mut claims = BTreeSet::new();
+    for folder in folders.filter(|path| path.is_dir()) {
+        let accepted = lines_of(&folder, "CONCEPT.als");
+        let lines = if accepted.is_empty() { lines_of(&folder, "CONCEPT.proposed.als") } else { accepted };
+        let concept = folder.file_name().expect("a folder's name").to_string_lossy().into_owned();
+        let named = lines.iter().filter_map(|line| line.strip_prefix("assert ").or(line.strip_prefix("run ")));
+        claims.extend(named.filter_map(|claim| Some(format!("{concept}.{}", claim.split_whitespace().next()?))));
+    }
+    assert!(!claims.is_empty(), "no claim was read");
+    let tests = lines_of(&root.join("tests/protocol"), ".rs");
+    let held = tests.iter().filter_map(|line| line.trim_start().strip_prefix("// Claim: ").map(str::to_string));
+    assert_eq!(held.collect::<BTreeSet<_>>(), claims, "the claims that the tests name, and those of the entries");
 }
 
 /// An entry that lists two operations: `Answer::of`, one of `Answer`'s, and `answer_all`,

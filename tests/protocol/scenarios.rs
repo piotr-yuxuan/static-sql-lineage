@@ -6,8 +6,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    answers, clauses_and_expressions, lacks, lines, outline, outlines, refused, request, request_in, respond, trace,
-    trace_in, traced, traces, traces_in,
+    answer_in, answers, clauses_and_expressions, lacks, lines, outline, outlines, refused, request, request_in,
+    respond, trace, trace_in, traced, traces, traces_in,
 };
 
 const CTE: &str = "with orders as (select id from raw.orders) select id from orders";
@@ -26,7 +26,12 @@ fn completed() -> Vec<String> {
 
 /// The two answers of `answer.refusal-spreads`.
 fn spread() -> Vec<Vec<String>> {
-    outlines(&request(&[("s", &["a"]), ("t", &["a"])], &[("t", "select a + 1 from s"), ("u", "select a from t")]))
+    let writes = [
+        ("t", "create view t as select a from s"),
+        ("T", "create or replace view t as select a + 1 from s"),
+        ("u", "create view u as select a from t"),
+    ];
+    outlines(&request(&[("s", &["a"])], &writes))
 }
 
 /// The two answers of `answer.missing-column-is-a-gap`.
@@ -75,6 +80,47 @@ fn kept() -> Vec<String> {
     outline(&answers[1])
 }
 
+/// The second answer of `catalog.broken-contribute-keeps-target`, its first write `broken`.
+fn kept_after(broken: &str) -> Vec<String> {
+    let answers = respond(&request(&[("t", &["a"])], &[("t", broken), ("u", "create view u as select a from t")]));
+    assert_eq!(outline(&answers[0]), ["refused unparsed"], "{broken}");
+    outline(&answers[1])
+}
+
+/// The two answers of `catalog.list-counts`.
+fn listed() -> Vec<Vec<String>> {
+    let writes = [("t", "create view t as select a + 1 from s"), ("u", "create view u as select a from t")];
+    outlines(&request(&[("s", &["a"]), ("t", &["a"])], &writes))
+}
+
+/// The three answers of `catalog.two-queries-differ`.
+fn differing() -> Vec<Vec<String>> {
+    let writes = [
+        ("t", "create view t as select a from s"),
+        ("T", "create view t as select a, b from s"),
+        ("u", "create view u as select a from t"),
+    ];
+    outlines(&request(&[("s", &["a", "b"])], &writes))
+}
+
+/// The six orders of three writes.
+const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+/// The answers of `catalog.order-changes-nothing` to its first, second and third write, given
+/// in `order`, each answer found by its place in the response.
+fn reordered(order: [usize; 3]) -> Vec<Vec<String>> {
+    let writes = [
+        ("t", "create view t as select a from s"),
+        ("T", "insert into t select a from s"),
+        ("u", "create view u as select a from t"),
+    ];
+    let request = request(&[("s", &["a"])], &order.map(|at| writes[at]));
+    let answers = respond(&request);
+    assert_eq!(answers.iter().map(|answer| answer["write"].clone()).collect::<Vec<_>>(), order.map(|at| writes[at].0));
+    let at = |write: usize| order.iter().position(|&given| given == write).expect("each write is given");
+    (0..3).map(|write| outline(&answers[at(write)])).collect()
+}
+
 /// The answer of `dialect.tsql-ignores-case`.
 fn ignoring_case() -> Vec<String> {
     trace_in("tsql", &[("[dbo].[Orders]", &["[OrderId]"])], "select orderid from dbo.orders")
@@ -94,7 +140,7 @@ const CTES: &str = "with a as (select id, flag from s), b as (select id from a w
 /// between two, each its hops `<step>.<column> <kind>` from the parent, the step by its
 /// name or else its index, `-` for null.
 pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<String>> {
-    let answer = &respond(&request(catalog, &[("t", &format!("create view t as {query}"))]))[0];
+    let answer = answer_in("snowflake", catalog, &format!("create view t as {query}"));
     let text = |value: &Value| value.as_str().map_or_else(|| value.to_string().replace("null", "-"), str::to_string);
     let all = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let steps = all(&answer["steps"]);
@@ -110,7 +156,7 @@ pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<Strin
     };
     let listed =
         steps.iter().map(|step| format!("{} {} {}", text(&step["kind"]), text(&step["name"]), text(&step["place"])));
-    vec![listed.collect(), outline(answer), all(&answer["edges"]).iter().map(paths).collect()]
+    vec![listed.collect(), outline(&answer), all(&answer["edges"]).iter().map(paths).collect()]
 }
 
 cases! {
@@ -118,8 +164,8 @@ cases! {
     relation_cte_is_an_end: lacks(&trace(&[("raw.orders", &["id"])], CTE), |line| line.starts_with("orders."));
     column_declared_bare: traces(&[("s", &["amount"])], "select AMOUNT as a from s", &["s.amount -> t.a copy"]);
     column_declared_quoted: {
-        let answer = &respond(&request(&[("s", &["\"Amount\""])], &[("t", "select amount as a from s")]))[0];
-        assert_eq!(outline(answer), ["gap unresolved_reference - a"]);
+        let answer = answer_in("snowflake", &[("s", &["\"Amount\""])], "select amount as a from s");
+        assert_eq!(outline(&answer), ["gap unresolved_reference - a"]);
         assert!(answer["gaps"][0]["detail"].as_str().is_some_and(|detail| detail.contains("amount")));
     };
     column_folded_by_hand: lacks(&trace(&[("s", &["\"Amount\""])], "select amount as a from s"),
@@ -151,7 +197,7 @@ cases! {
         traces(&[("s", &["a"])], "create view t as select a + 1 as b from s", &["s.a -> t.b derive"]);
     };
     write_condition_ends_placed: {
-        let answer = &respond(&request_in("snowflake", FILTERED.0, &[("t", FILTERED.1)]))[0];
+        let answer = answer_in("snowflake", FILTERED.0, FILTERED.1);
         let words = |clause: &Value| ["keyword", "place", "end"].map(|key| clause[key].as_str().unwrap_or("-")).join(" ");
         let listed: Vec<String> = answer["clauses"].as_array().into_iter().flatten().map(words).collect();
         assert!(["ON 1:49 1:63", "WHERE 1:65 1:78"].iter().all(|clause| listed.contains(&clause.to_string())), "{listed:?}");
@@ -162,7 +208,7 @@ cases! {
             &["ON 1:49 1:63 c.id, o.cid", "WHERE 1:65 1:78 o.id", "1:25 1:28"]);
     };
     answer_clauses_only_from_rows: {
-        let answer = &respond(&request_in("snowflake", FILTERED.0, &[("t", FILTERED.1)]))[0];
+        let answer = answer_in("snowflake", FILTERED.0, FILTERED.1);
         let reads = answer["clauses"].as_array().into_iter().flatten().filter_map(|clause| clause["reads"].as_array());
         assert!(reads.flatten().any(|read| *read == json!({"relation": "o", "column": "id"})), "{answer}");
     };
@@ -234,14 +280,42 @@ cases! {
     ]);
     edge_unpivot_name_copied: lacks(&unpivoted(), |line| line == "s.a -> t.metric copy");
     answer_silent_none: assert!(!trace(&[], "select * from r").is_empty());
-    answer_refusal_spreads: assert_eq!(spread(), [vec!["refused unnamed_column"], vec!["gap unknown_relation t -"]]);
-    answer_stale_shape: lacks(&spread()[1], |line| line == "t.a -> u.a copy");
+    // Claim: answer.Story
+    // Claim: catalog.NothingStale
+    answer_refusal_spreads: assert_eq!(spread()[1..], [["refused unnamed_column"], ["gap unknown_relation t -"]]);
+    answer_stale_shape: lacks(&spread()[2], |line| line == "t.a -> u.a copy");
     answer_missing_column_is_a_gap: assert_eq!(missing(),
         [vec!["s.a -> t.a copy", "gap unresolved_reference - nope"], vec!["t.a -> u.a copy", "t.nope -> u.nope copy"]]);
     answer_missing_column_refuses:
         lacks(&missing().concat(), |line| line.starts_with("refused") || line == "gap unknown_relation t -");
     catalog_refused_contribute_keeps_target: assert_eq!(kept(), ["t.a -> u.a copy"]);
     catalog_refused_contribute_as_unknown: lacks(&kept(), |line| line == "gap unknown_relation t -");
+    catalog_broken_contribute_keeps_target: for broken in [
+        "insert into t (a) select from where",
+        "with c as (select a from s) insert into t (a) select from where",
+        "with c as (select a from s) update t set a = from c",
+        "update t set a = from s",
+        "delete from t where where",
+        "merge into t using s on when matched",
+    ] {
+        assert_eq!(kept_after(broken), ["t.a -> u.a copy"], "{broken}");
+    };
+    catalog_broken_contribute_as_unknown:
+        lacks(&kept_after("insert into t (a) select from where"), |line| line == "gap unknown_relation t -");
+    // Claim: catalog.TheListCounts
+    catalog_list_counts: assert_eq!(listed(), [["refused unnamed_column"], ["t.a -> u.a copy"]]);
+    catalog_list_forgotten: lacks(&listed().concat(), |line| line == "gap unknown_relation t -");
+    // Claim: catalog.NeverOneOfTwo
+    catalog_two_queries_differ: assert_eq!(differing()[2], ["gap unknown_relation t -"]);
+    catalog_one_of_two_queries: lacks(&differing()[2], |line| line == "t.a -> u.a copy");
+    catalog_order_changes_nothing: {
+        // An edge spells its target as its write names it.
+        let expected = [["s.a -> t.a copy"], ["s.a -> T.a copy"], ["t.a -> u.a copy"]];
+        for order in ORDERS {
+            assert_eq!(reordered(order), expected, "{order:?}");
+        }
+    };
+    catalog_reader_given_first: lacks(&reordered([2, 0, 1]).concat(), |line| line == "gap unknown_relation t -");
     catalog_unknown_relation: traces(&[], "select a from r", &["gap unknown_relation r -"]);
     catalog_columns_guessed: lacks(&trace(&[], "select a from r"), |line| line.starts_with("r.a "));
     dialect_not_built: refused(&bigquery(), "bigquery");
@@ -270,6 +344,22 @@ fn answer_unknown_star() {
     let found = trace(&[], "select * from r");
     assert_eq!(found[0], "gap unknown_relation r -");
     assert!(matches!(found.as_slice(), [_, wildcard] if wildcard.starts_with("gap wildcard ")), "{found:?}");
+}
+
+#[test]
+fn answer_star_gives_the_list() {
+    // Claim: answer.FromItsNamesake
+    let unknown = ["gap unknown_relation r -", "gap wildcard r -"];
+    let edges = ["r.a -> t.a copy", "r.b -> t.b copy"];
+    let answers = respond(&request(&[("t", &["a", "b"])], &[("t", "select * from r")]));
+    assert_eq!(outline(&answers[0]), [&edges[..], &unknown].concat());
+    // The columns are the list's, which the query does not tell.
+    assert_eq!(answers[0]["columns"], Value::Null);
+}
+
+#[test]
+fn answer_star_guesses_its_relation() {
+    lacks(&trace(&[("t", &["a", "b"])], "select * from r, q"), |line| line.contains("->"));
 }
 
 /// The script of `catalog.declared-by-create-table`, read by the commands.

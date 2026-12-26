@@ -1,0 +1,27 @@
+about = "Answer"
+from = "21 of the imports between the six concepts are among Answer, Write and Edge; an edge is never given without the answer that holds it"
+asked = 2026-12-24
+case = """
+A view `bill` has two columns. `total` is computed from the amounts in the table `orders`. `discount` is read from a table
+that the tool was never told about. Ada asks about the view. She is told that `orders.amount` reaches `total`, and that
+nobody can say what reaches `discount`. She asks you: "What are the main ideas behind this?"
+
+An edge is what goes from one column to another, such as from `orders.amount` to `total`. An answer is all that is said of
+one view. Today your page has both as main ideas: an agent wrote it so on 22 November, and you approved the whole."""
+
+[[ending]]
+happens = "You name one idea, the answer: all that is said of the view, the edges that were found and what could not be told."
+says = "An answer tells the edges of one write, and each place where an edge may be missing."
+
+[[ending]]
+happens = "You name two ideas: the edge, from one column to another; and the answer, which holds the edges of a view and what could not be told."
+says = "An edge joins two columns, and an answer holds the edges of one write."
+
+[recommendation]
+ending = 1
+because = "Nobody is ever given an edge without the answer that holds it, and one reading of the view finds both the edges and the places where one may be missing."
+
+[answer]
+on = 2026-12-24
+choice = "1"
+followed = 2026-12-26

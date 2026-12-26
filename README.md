@@ -1,10 +1,14 @@
 # static-sql-lineage
 
-Column lineage from SQL text alone. For every column that a SQL statement writes,
-static-sql-lineage says which columns of which tables and views reach it, and how:
-copied, computed, or only used to choose the rows. It needs no database, no warehouse
-and no running pipeline. Use it to plan the port of a SQL Server estate to Snowflake,
-or to give another tool column lineage over JSON.
+Helps agents, and people, understand and change a dbt project from its compiled SQL:
+where a column comes from, what a change would reach, and how tables relate. The answers
+follow fixed rules, cost few tokens, and say what they do not know.
+
+For every column that a SQL statement writes, static-sql-lineage says which columns of
+which tables and views reach it, and how: copied, computed, or only used to choose the
+rows. It reads SQL text alone, and needs no database, no warehouse and no running
+pipeline. Use it also to plan the port of a SQL Server estate to Snowflake, or to give
+another tool column lineage over JSON.
 
 [![CI](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/piotr-yuxuan/static-sql-lineage?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
@@ -31,11 +35,13 @@ or to give another tool column lineage over JSON.
 - **Five commands, one question each**: `graph`, the order to migrate the writes in;
   `trace`, where a column comes from; `uses`, what a change to a column reaches;
   `outline`, one write in brief; `lineage`, every write's edges at once. `trace` and
-  `uses` also start from a column of a CTE.
+  `uses` also start from a column of a CTE, named after its write's id, as in
+  `marts.sql:3:1/paid.amount`.
 - **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
-  what it cannot read is a refusal or a finding, such as a statement that does not
-  parse, dynamic SQL or a cycle of writes. With `--fail-on-refusal`, `lineage` exits
-  with status 1 on a refusal.
+  a write that does not parse is refused; dynamic SQL, or a file that is not text, is
+  `not_read`; any other statement is counted as skipped; and `graph` tells each cycle of
+  writes. With `--fail-on-refusal`, `lineage` exits with status 1 where something is
+  refused.
 - **Output for people and for programs**: short text by default; JSON, JSON Lines or
   CSV with `--format`; or a drawing, in Mermaid, which GitHub draws, or in DOT, for
   Graphviz. `outline` prints text or JSON only.
@@ -72,7 +78,8 @@ static-sql-lineage completions fish | source     # in ~/.config/fish/config.fish
 
 [`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the tables of TPC-H:
 staging views, marts, reports and a nightly load. Each command runs from the root of a
-clone; `--dialect`, which every command needs, names the SQL that the scripts are in.
+clone; `--dialect`, which every command needs, names the SQL that the scripts are in:
+`snowflake`, `tsql`, `duckdb`, `postgresql`, `redshift` or `databricks`.
 
 ### In what order should the writes run?
 
@@ -80,7 +87,7 @@ clone; `--dialect`, which every command needs, names the SQL that the scripts ar
 $ static-sql-lineage graph --dialect duckdb examples/tpch
 ```
 
-<details><summary>Text ouptut</summary>
+<details><summary>Text output</summary>
 
 ```console
 examples/tpch/staging.sql:3:1 stg_line <- lineitem
@@ -102,7 +109,7 @@ skipped: 0
 <details><summary>Mermaid output</summary>
 
 ```console
-$ static-sql-lineage --format mermaid graph --dialect duckdb examples/tpch
+$ static-sql-lineage graph --format mermaid --dialect duckdb examples/tpch
 ```
 
 ```mermaid
@@ -154,7 +161,8 @@ m1>"skipped: 0"]
 
 One line per write: its id (file, line, column), the table or view that it fills, and
 what it reads. Each write comes after those it depends on, whatever the files' order.
-`skipped` counts the statements that it does not read, such as stored procedures.
+`skipped` counts the statements that it does not read, such as stored procedures. A
+write that does not parse has a line `refused:`, with its place and why.
 
 ### Where does `order_revenue.revenue` come from?
 
@@ -187,17 +195,18 @@ stg_order.order_key -> order_revenue.revenue rows examples/tpch/marts.sql:3:1
   orders.o_orderstatus -> stg_order.order_date rows examples/tpch/staging.sql:16:1
   orders.o_orderkey -> stg_order.order_key copy examples/tpch/staging.sql:16:1
   orders.o_orderstatus -> stg_order.order_key rows examples/tpch/staging.sql:16:1
+skipped: 0
 ```
 </details>
 
 <details><summary>Mermaid output</summary>
 
+Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
+and a dotted one only decides the rows.
+
 ```console
 $ static-sql-lineage trace --dialect duckdb --format mermaid order_revenue.revenue examples/tpch
 ```
-
-Each table or view is a box of its columns. A thick arrow copies, a plain one derives,
-and a dotted one only decides the rows.
 
 ```mermaid
 flowchart LR
@@ -246,6 +255,7 @@ n15 ==>|"copy"| n6
 n14 -.->|"rows"| n6
 n16 ==>|"copy"| n7
 n14 -.->|"rows"| n7
+m1>"skipped: 0"]
 ```
 
 </details>
@@ -272,8 +282,13 @@ lineitem.l_discount -> stg_line.gross_price derive examples/tpch/staging.sql:3:1
       customer_revenue.revenue -> top_customers.position derive examples/tpch/reports.sql:13:1
         nation_revenue.revenue -> region_report.revenue derive examples/tpch/reports.sql:8:1
         nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
+skipped: 0
 ```
 </details>
+
+After the edges come the things that may hide another one, if there are any: a `gap` or a
+refusal of a write on the way, a statement that was not read, a view defined twice. With
+`skipped: 0` and nothing else there, the answer is whole.
 
 <details><summary>Mermaid output</summary>
 
@@ -328,12 +343,15 @@ n7 ==>|"copy"| n11
 n7 -->|"derive"| n12
 n8 -->|"derive"| n13
 n8 -->|"derive"| n14
+m1>"skipped: 0"]
 ```
 </details>
 
 The same edges, walked downstream.
 
 ### What does `region_report` do?
+
+A write is named by the id that `graph` printed.
 
 ```console
 $ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch
@@ -362,10 +380,11 @@ clause: GROUP BY 11:1 to 11:15 reads nation_revenue.region
 ```
 </details>
 
-The write is named by the id that `graph` printed. `mode: replace` says that it
-replaces its target, as a `CREATE VIEW` does; an `INSERT` would say `contribute`. Then
-come where each output column's expression lies, and where each clause starts, with the
-columns that a clause choosing rows reads.
+`mode: replace` says that it replaces its target, as a `CREATE VIEW` does; an `INSERT`
+would say `contribute`. Then come where each output column's expression lies, and where
+each clause starts, with the columns that a clause choosing rows reads. Where the query
+has steps, such as CTEs, a line `step:` gives each, and under an edge a line `via:` gives
+the steps that it goes through.
 
 ### What does it miss?
 
@@ -384,6 +403,7 @@ nation_revenue.region -> region_report.average_order rows examples/tpch/reports.
 nation_revenue.revenue -> region_report.average_order derive examples/tpch/reports.sql:8:1
 gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -
 gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -
+skipped: 0
 ```
 </details>
 
@@ -413,11 +433,31 @@ n1 -.->|"rows"| n6
 n4 -->|"derive"| n6
 m1>"gap: examples/tpch/reports.sql:3:1 unknown_relation customer_revenue -"]
 m2>"gap: examples/tpch/reports.sql:13:1 unknown_relation customer_revenue -"]
+m3>"skipped: 0"]
 ```
 </details>
 
 Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads it
-has a gap: the tool says what it does not know rather than guess.
+has a gap: the tool says what it does not know rather than guess. After the reason come
+the table and the column concerned, or `-` where there is none.
+
+### How do I ask this of a dbt project?
+
+`dbt compile` writes each model's SQL, and the name of its table, in
+`target/manifest.json`. With [jq](https://jqlang.org), make each model a view of one
+script, then ask as above:
+
+```sh
+dbt compile
+jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code)
+  | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
+static-sql-lineage uses --dialect postgresql shop.core.stg_orders.amount models.sql
+```
+
+Name the columns of the tables that the models start from in `create table` statements,
+in a file given beside `models.sql`: a model that reads a table without them has a gap,
+`unknown_relation`, in the place of the edges from it. In the answers, `models.sql:4:1`
+is a place in the script; `graph` gives the table that each such write fills.
 
 ### Legacy SQL Server support
 
@@ -434,16 +474,17 @@ skipped: 0
 
 ## What it does not do
 
-- It knows nothing of dbt or Jinja: give it compiled SQL, which
-  [the protocol](docs/protocol.md) takes as writes, each with its target.
+- It knows nothing of dbt or Jinja: give it compiled SQL, as a script, or as writes of
+  [the protocol](docs/protocol.md), each with its target.
 - It does not translate SQL from one dialect to another.
 - It does not read stored procedures or the bodies of functions yet, and counts them
-  as skipped. Dynamic SQL is a finding, save SSMS's existence check.
+  as skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
 - It does not read BigQuery or ClickHouse yet.
 
 ## Further reading
 
 - [The protocol](docs/protocol.md): how to call it, from a shell or a program, and what
   it answers.
-- [The concepts](docs/concepts.md): the terms that it uses, defined.
+- [The concepts](docs/concepts.md): the few ideas that it is built on, and where each is
+  defined.
 - [The decisions](docs/decisions.md): what it is for, and what it leaves out.

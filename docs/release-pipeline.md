@@ -8,10 +8,11 @@ check of its own: the checks are in the `Makefile`, and the release in `scripts/
 `.github/workflows/ci.yml` runs on a push to any branch, and on a pull request from a fork, so
 that no branch is checked twice. A newer run of the same reference cancels the one under way.
 Its permission is `contents: read`. Its one job, `check`, runs `nix develop -c make check` on
-`ubuntu-24.04`, with Nix from `cache.nixos.org` and this repository's own Actions cache, and has
-30 minutes. The `Makefile`'s cap of four workers stays, as GitHub's runners for a public
-repository have no more. The dev
-shell takes the C linker (`cc`) from the runner, as it does on a laptop.
+`ubuntu-24.04`, with Nix from `cache.nixos.org` and this repository's own Actions cache, and
+has 30 minutes. four-loops is not installed there, so the entries of the concepts and the walls
+between them are checked on a laptop alone. The `Makefile`'s cap of four workers stays, as
+GitHub's runners for a public repository have no more. The dev shell takes the C linker (`cc`)
+from the runner, as it does on a laptop.
 
 ## The workflow CD
 

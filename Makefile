@@ -12,9 +12,9 @@ BASE ?= main
 PYTHON := scripts/commands.py scripts/release.py scripts/bench.py tests/tools tests/bin/fake-gh
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: check fmt clippy licence python workflows test-python test kernel-unchanged size bench bench-corpora
+.PHONY: check fmt clippy licence python workflows four-loops test-python test size bench bench-corpora
 
-check: fmt clippy licence python workflows test-python test
+check: fmt clippy licence python workflows four-loops test-python test
 
 fmt:
 	@cargo fmt --check
@@ -24,9 +24,10 @@ clippy:
 
 # Each tracked source and build file opens with its SPDX line: after `// ` in
 # Rust, after `# ` elsewhere, and after the shebang of a script that has one.
+# The records of four-loops are left out: it writes them, and nobody edits them.
 # Either list empty, as outside a git repository, is a failure, not a pass.
 licence:
-	@status=0; rust=$$(git ls-files '*.rs') && build=$$(git ls-files '*.toml' '*.yml' '*.py' tests/bin Makefile flake.nix) \
+	@status=0; rust=$$(git ls-files '*.rs') && build=$$(git ls-files '*.toml' '*.yml' '*.py' tests/bin Makefile flake.nix ':!.four-loops') \
 		&& [ -n "$$rust" ] && [ -n "$$build" ] || { echo "licence: no file to check"; exit 1; }; \
 	for file in $$rust; do \
 		[ "$$(head -n 1 "$$file")" = "// SPDX-License-Identifier: EUPL-1.2" ] || { echo "$$file: no SPDX line"; status=1; }; \
@@ -42,23 +43,19 @@ python:
 workflows:
 	@actionlint
 
+# The entries of the concepts, their claims and the walls between them.  CI has no
+# four-loops, and says so.
+four-loops:
+	@if command -v four-loops >/dev/null; then four-loops check; else echo "four-loops is not installed: entries and walls not checked"; fi
+
 test-python:
 	@python3 -m unittest discover -s tests/tools -p '*_test.py'
 
 test:
 	@cargo test --locked -j $(CARGO_JOBS) -- --test-threads=$(TEST_THREADS)
 
-# docs/concepts.md changed only by fillings of homes and operations since the
-# branch left BASE, as a plan built while the owner is away may change it.
-kernel-unchanged:
-	@mkdir -p target
-	@base=$$(git merge-base $(BASE) HEAD) && git show "$$base":docs/concepts.md > target/concepts-at-base.md
-	@git show HEAD:docs/concepts.md > target/concepts-at-head.md
-	@SQL_LINEAGE_CONCEPTS_BASE=target/concepts-at-base.md SQL_LINEAGE_CONCEPTS_HEAD=target/concepts-at-head.md \
-		cargo test --locked -j $(CARGO_JOBS) --test concepts -- --test-threads=$(TEST_THREADS) --ignored --exact kernel_unchanged
-
 # tokei's count of code, as formatted, which AGENTS.md's budgets read: the Rust
-# of src/ without src/workaround.rs, of src/workaround.rs (R26) and of tests/, and
+# of src/ without src/engine/workaround.rs, of src/engine/workaround.rs (R26) and of tests/, and
 # the Python of scripts/ and tests/tools/.  tokei reads the character literal
 # '"' as opening a string, so src/ is counted from a copy under target/size/ in
 # which each is written '\u{22}'.
@@ -67,7 +64,7 @@ QUOTE_ESCAPED := python3 -c 'import pathlib, sys; q = chr(39); [path.write_text(
 size:
 	@rm -rf target/size && mkdir -p target/size && cp -r src target/size/ && $(QUOTE_ESCAPED) target/size/src
 	@cd target/size && tokei src -t Rust -e workaround.rs -o json | $(TOKEI_CODE) src
-	@cd target/size && tokei src/workaround.rs -t Rust -o json | $(TOKEI_CODE) workaround
+	@cd target/size && tokei src/engine/workaround.rs -t Rust -o json | $(TOKEI_CODE) workaround
 	@tokei tests -t Rust -o json | $(TOKEI_CODE) tests
 	@tokei scripts tests/tools -t Python -o json | $(TOKEI_CODE) python
 

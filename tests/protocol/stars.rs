@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! Output columns through a `*`, each a `copy` as the Edge entry of `docs/concepts.md`
-//! says, and named as what the `*` reads names it, as its Relation entry says.
+//! Output columns through a `*`, each a `copy` as the Answer entry says, and named as
+//! what the `*` reads names it, as the Dialect entry says.
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, request, request_in, respond, trace_in, traces, traces_in};
+use super::{answer_in, answered, outline, request, respond, trace_in, traces, traces_in};
 
 /// Two relations with the columns `k` and `a` in common, and `w2` with `w`'s columns in
 /// another order.
@@ -12,7 +12,7 @@ const COMMON: &[(&str, &[&str])] = &[("s", &["k", "a", "b"]), ("w", &["k", "a", 
 
 /// The output columns of the answer to `sql` against `COMMON` in `dialect`.
 fn columns_in(dialect: &str, sql: &str) -> Value {
-    respond(&request_in(dialect, COMMON, &[("t", sql)]))[0]["columns"].clone()
+    answer_in(dialect, COMMON, sql)["columns"].clone()
 }
 
 cases! {
@@ -81,7 +81,8 @@ cases! {
         ("snowflake", "s pivot (sum(x) for q in ('it''s', 'Q2')) as p"),
         ("snowflake", "s pivot (sum(x) as total for q in ('Q1')) as p"),
         // Snowflake's `IN` takes values, which name its columns, or `ANY` or a subquery: an
-        // identifier names none (the Relation entry, `Name::of_pivot_value`, "as Snowflake names it").
+        // identifier names none (`docs/concepts.md`, `Dialect::name_of_pivot_value`, "as
+        // Snowflake names it").
         ("snowflake", "s pivot (sum(x) for q in (q1, q2)) as p"),
         ("snowflake", "s join u on s.k = u.j pivot (sum(y) for q in ('Q1', 'Q2'))"),
         ("snowflake", "s join u on s.k = u.j unpivot (v for n in (x, y))"),
@@ -135,6 +136,42 @@ cases! {
     };
     an_unnamed_output_through_a_star_is_a_wildcard_gap:
         traces(&[("s", &["a"])], "with c as (select a + 1 from s) select * from c", &["gap wildcard - -"]);
+}
+
+#[test]
+fn a_star_over_one_undescribed_relation_gives_the_listed_columns() {
+    // The protocol's *What the catalog knows*: the listed columns that no other item names come
+    // from their namesakes, through CTEs too, and what else the query does with them is told.
+    let unknown = ["gap unknown_relation r -", "gap wildcard r -"];
+    let (a, b) = ("r.a -> t.a copy", "r.b -> t.b copy");
+    let told: [(&[&str], &str, &[&str]); 7] = [
+        (&["a", "b"], "select x.* from r as x where x.a > 0 and x.z > 0", &[a, "r.a -> t.b rows", b]),
+        (&["a", "b"], "with c as (select * from r) select * from c", &[a, b]),
+        (&["a", "b"], "select * exclude (z) from r", &[a, b]),
+        (&["a", "b", "c"], "select *, 1 as c from r", &[a, b]),
+        (&["c", "a", "b"], "select a + 1 as c, * from r", &["r.a -> t.c derive", a, b]),
+        (&["a", "b", "c"], "with c as (select * from r) select *, a + 1 as c from c", &[a, b, "r.a -> t.c derive"]),
+        (&["a", "b"], "select * from r union all select * from r", &[a, b]),
+    ];
+    for (listed, sql, edges) in told {
+        traces(&[("t", listed)], sql, &[edges, &unknown].concat());
+    }
+    // No namesake: the relation joined to itself; a column renamed; a column more, or one less,
+    // than the list has, or another order; and an item without a name.
+    let untold = [
+        "select * from r as x join r as y on x.a = y.b",
+        "select * rename (z as b) from r",
+        "select *, 1 as c from r",
+        "select b, a, * exclude (a, b) from r",
+        "select *, a + 1 from r",
+    ];
+    for sql in untold {
+        traces(&[("t", &["a", "b"])], sql, &unknown);
+    }
+    // By their places: a statement's column list, and an `INSERT`.
+    for sql in ["create view t (a, b) as select * from r", "insert into t select * from r"] {
+        traces(&[("t", &["a", "b"])], sql, &unknown);
+    }
 }
 
 #[test]

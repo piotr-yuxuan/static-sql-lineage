@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: EUPL-1.2
-"""Tests of scripts/bench.py: the estates that it writes, as plan 013's D1 shapes them."""
+"""Tests of scripts/bench.py: the estates that it writes, as `docs/performance.md` shapes them."""
 
 import contextlib
 import importlib.util

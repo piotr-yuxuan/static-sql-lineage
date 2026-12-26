@@ -13,3 +13,4 @@ dbo.vBase.id -> dbo.vBoth.Id rows tests/scripts/tsql/lineage/3-views.sql:7:1
 dbo.vOther.Id -> dbo.vBoth.Id copy tests/scripts/tsql/lineage/3-views.sql:7:1
 gap: tests/scripts/tsql/lineage/3-views.sql:5:1 unknown_relation dbo.Missing -
 refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
+skipped: 0

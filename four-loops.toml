@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: EUPL-1.2
+# Where four-loops finds this project's concepts; the paths are from this file.
+concepts = "src"
+syncs = "src/syncs"
+shared = "src/shared"

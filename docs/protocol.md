@@ -3,7 +3,7 @@
 How a caller runs `static-sql-lineage`, and what it answers. Protocol 1 gives each
 write as a query and its target, as dbt-lsp-plus gives a compiled model, or as a
 statement and its target, and answers each write with its output columns, edges, gaps
-or refusal, in the terms of `docs/concepts.md`.
+or refusal, in the terms that `docs/concepts.md` leads to.
 
 ## Uses
 
@@ -33,7 +33,8 @@ one of an option's possible values, such as a dialect that the build lacks; `--d
 with any other argument, `-` with any other argument but `-v` after it, and `-v` before
 a command or `-`. Its form is clap's (R18): a first line `error: ` and the
 reason, then, as clap chooses for each kind of error, the possible values, a tip and a
-usage, then a line that points to `--help`. A command line that is not UTF-8 is one too.
+usage, then a line that points to `--help`. An argument other than a path
+that is not UTF-8 is one too.
 `-h` and `--help` print the help, and `-V` and `--version` the version, with status 0,
 before a command or beside `--describe`, which they win over; after a command, `-h` and
 `--help` print that command's help, and `-V` and `--version` are an unknown option.
@@ -107,17 +108,18 @@ One JSON object, of which every object refuses a field that it does not name:
 - `catalog`: optional; the relations known before the first write, each a `relation`,
   a bare name of one to three parts, and its `columns`, at least one, each one
   identifier.
-- `writes`: required, in dependency order; each an `id`, which its answer echoes; a
+- `writes`: required, in any order; each an `id`, which its answer echoes; a
   `target`, a bare name, which may be in the catalog; and its `sql`, one query whose
   rows the target becomes, or one statement that writes the target: a replace
-  statement, `CREATE VIEW`, `ALTER VIEW ... AS`, `CREATE TABLE ... AS`, a materialised
+  statement, `CREATE VIEW`, `ALTER VIEW ... AS`, `CREATE TABLE ... AS`, a materialized
   view or a dynamic table, or `SELECT ... INTO`, whose query's rows the target becomes;
   or a contribute statement, `INSERT ... SELECT`, `UPDATE`, `DELETE` or `MERGE`, which
   adds rows to the target, changes or removes them, and leaves its columns as they are.
-  Two writes with one target are read in the request's order, each against the catalog
-  that the writes before it leave.
+  Several writes may have one target. The answers come in the order of the writes, which
+  otherwise decides only how a relation is spelled and which write of a cycle is answered
+  first: *What the catalog knows* says which write tells another one what.
 
-Every name is SQL text, read under the dialect and normalised by its rules for quoting
+Every name is SQL text, read under the dialect and normalized by its rules for quoting
 and case: in Snowflake, `orders` and `"ORDERS"` name one relation, and `"Orders"`
 another; in T-SQL, which compares names as SQL Server's default collation does,
 ignoring case whether they are delimited or not, `orders`, `[Orders]` and `"ORDERS"`
@@ -202,15 +204,16 @@ response to the request above:
   out, as is T-SQL's `x =` before it; for a traced answer to a replace write, else `null`;
   `null` too where one is not placed, as `docs/differences.md` lists, such as a select list
   with an item that starts with `*` or has one third or last, with `DISTINCT ON`, or with a
-  name spelt as a word that opens a clause, and a query whose first branch is in
+  name spelled as a word that opens a clause, and a query whose first branch is in
   parentheses.
 - `steps`: the CTEs, derived tables, subqueries and branches of set operations of the
   write's query, in the order of their places, those without one last; each a `kind`,
   `cte`, `derived_table`, `subquery` or `branch`; a `name`, a CTE's or a derived table's
   as the write spells it, else `null`; and a `place`, `<line>:<column>` in the write's
-  `sql`: a CTE's name, else the `SELECT` that opens the step, or the `VALUES` that opens a
-  derived table of `VALUES` with an alias, or `null` where its own scope writes no name, as
-  `(select 1)`. A refused answer has none.
+  `sql`: a CTE's name, else the `SELECT` that opens the step, or its `FROM` where it begins
+  with that, as DuckDB's may, or the `VALUES` that opens a derived table of `VALUES` with an
+  alias, or `null` where its own scope writes no name, as `(select 1)`. A refused answer has
+  none.
 - `edges`: each a `parent` and a `child`, a `relation` and a `column` spelled as the
   catalog or the write that made them known spells them, the child's relation as the
   write's `target`; a `kind`, `copy`, `derive` or `rows`; and its `paths`, the routes
@@ -221,8 +224,8 @@ response to the request above:
   no route crosses a step, `null` where the routes are not known, or are too many to
   follow: each search of a reference's routes, down from its output column or from the
   column that its clause writes, follows at most 1,000 reads, each from a column to what
-  it reads, once however often its expression reads it, and one reference gives at most
-  1,000 paths. One edge per pair of
+  it reads, once however often its expression reads it, the columns of relations other than
+  the parent together as one, and one reference gives at most 1,000 paths. One edge per pair of
   columns, ordered by the child column's place, then by the parent's relation and
   column; its paths by their hops' steps, columns and kinds. For the view
   `create view t as with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
@@ -249,7 +252,7 @@ response to the request above:
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
   `unattributed_use` or `analysis_failed`; the `relation` it concerns, or the table
-  function that an `unknown_relation` gap names, as the write's SQL spells it, a table
+  function that an `unattributed_use` gap names, as the write's SQL spells it, a table
   function by the engine's name where `docs/differences.md` says so, or `null`; the
   output `column` it concerns, or a column that a contribute statement names and its
   target lacks, or `null`; and a `detail`, text for a person, which this contract does
@@ -262,11 +265,37 @@ response to the request above:
   `unnamed_column`, an output column that its query does not name; `duplicate_column`,
   two output columns named alike. A refused answer has no edge and no gap.
 
-After each write, the catalog changes for the writes after it: a query or a replace
-statement that is refused, a write that does not parse, or one whose output columns are
-not all known, makes its target unknown; any other query or replace statement gives its
-target its output columns; a contribute statement, refused or not, and a statement
-refused as `not_a_query` or `other_target`, leave the catalog as it was.
+### What the catalog knows
+
+The entry of Catalog decides which columns a relation has, from the lists and the writes
+given together, in whatever order; this is what a caller sees of it. A request's
+`catalog` lists the columns of a relation once; in scripts, each `CREATE TABLE` with a
+column list does, so there may be several lists.
+
+- The columns of a relation are the output columns of its replace writes, queries and
+  replace statements. Where one of these is refused or does not parse, or its output
+  columns are not all known, the lists count in their place; without a list, the relation
+  is unknown.
+- Where two of those that count differ, by a name or by the order of the names, the
+  relation is unknown: its gap's `detail` says so.
+- A contribute statement, refused or not, even one that does not parse, and a statement
+  refused as `not_a_query` or `other_target`, change nothing. Of a statement that does not
+  parse, its first words say which it is: `INSERT`, `UPDATE`, `DELETE` and `MERGE`, after a
+  `WITH` or not, contribute. In scripts, the relation that one replaces is the name after its
+  `VIEW` or `TABLE`, or after a query's `INTO`; where no name reads there, nothing changes.
+- Writes are answered in the order that *`graph`* gives. A replace write that reads its own
+  target finds there the columns of the lists alone. In a cycle, the write given first is
+  answered first, and what it reads of the others is unknown but for the lists.
+- A relation and its columns are spelled as in the last statement that counts, in the
+  order in which they are given.
+- Where a `*` over one relation alone, which nobody describes, leaves the output columns
+  of a replace write unknown, and the lists give its target's, each listed column that no
+  other item of the query names comes from the column of the same name: with `create table t
+  (a int, b int)`, `create view t as select * from raw` has the edges `raw.a -> t.a` and
+  `raw.b -> t.b`. Its `columns` are still `null`, and its gaps still say that `raw` is
+  unknown. It has no such edge where the query, read so, would not give the list exactly, in
+  its order, or where a `*` renames a column; nor has a contribute statement, or a statement
+  with a column list, which map their columns by their places.
 
 Within protocol 1, a response may gain a field, which a caller ignores, or a reason of
 a gap or a refusal, which a caller reads as one of no known reason; and a write once
@@ -289,8 +318,8 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   PostgreSQL and Redshift, `default` in Databricks.
 - `--format`: `text`, by default, `json`, `jsonl`, `csv`, `mermaid` or `dot`, as *The
   commands' formats* says; `--json` is `--format json`, and the two together a usage error.
-- a path: a file, whatever its name, or a directory, whose files ending `.sql`, at any
-  depth, are read sorted by path; at least one, read in the order given.
+- a path: a file, whatever its name, or a directory, whose files ending `.sql`, in any
+  case and at any depth, are read sorted by path; at least one, read in the order given.
 
 A usage error, as *Uses* says: an option that `graph` does not know, or one without its
 value; no dialect, or one that the build lacks; no path. Unable to run, with status 2,
@@ -311,7 +340,7 @@ Each file is a script, read in order:
   last token has run out of text, and grows over the next such line; one where
   polyglot-sql stops after a complete statement at a statement's first word, even within
   a line, as in `IF ... INSERT ...`, ends there.
-- A write is a statement that `docs/concepts.md` calls one, other than a bare query. Its
+- A write is a statement that the entry of Write calls one, other than a bare query. Its
   id is its place, `<path>:<line>:<column>`: the path as given, or as found under a
   directory, then the line and the column of its first token, from 1, counted in
   characters.
@@ -321,14 +350,17 @@ Each file is a script, read in order:
   which set the schema, and `USE CATALOG <catalog>`, which sets the database and the
   schema `default`; a database without a schema takes the usual one. PostgreSQL's and
   Redshift's `SET search_path` is skipped.
-- SSMS's existence check, `EXEC sp_executesql` or `EXEC dbo.sp_executesql` with
-  `@statement` a national string that parses as one statement, is read as that statement,
-  at its `EXEC`'s place; any other dynamic SQL is a finding, `not_read`.
+- Dynamic SQL is the `EXEC` of a string or a variable in parentheses, `sp_executesql`, in
+  any database and under any schema, and `EXECUTE IMMEDIATE`. SSMS's existence check, the
+  `EXEC` of `sp_executesql` with `@statement` a national string that parses as one
+  statement, is read as that statement, at its `EXEC`'s place, but where a database stands
+  before the procedure's name, in which the string runs; any other is a finding, `not_read`.
 - A `CREATE TABLE` with a column list and no query is a declaration: its relation, as its
   statement names it, and its columns, computed ones included, go to the catalog of the
   commands, in reading order, and it is not counted as skipped. One with no column, or a
-  column twice, is a finding, `refused`, its relation left unknown; one that declares its
-  relation again is a finding, `declared_twice`, and the later is kept. In T-SQL, its
+  column twice, is a finding, `refused`, and gives its relation no column; one that declares its
+  relation again is a finding, `declared_twice`, and both count, as *What the catalog
+  knows* says. In T-SQL, its
   storage clauses, which never bear on lineage, are replaced by spaces before it is
   parsed: in its column list, `SPARSE` and `FILESTREAM` after a column's first token; after
   the list, outside parentheses, `FILESTREAM_ON` with its filegroup, `WITH` with its options
@@ -337,7 +369,8 @@ Each file is a script, read in order:
   is read as it is. A `CREATE TABLE` with `AS`
   outside parentheses is not touched.
 - A statement that does not parse is a finding, `refused`, with polyglot-sql's message,
-  when its first words make it a write or a declaration; any other statement is skipped,
+  when its first words make it a write or a declaration, an `ALTER VIEW` with `AS` among
+  them, and has no place in the order; any other statement is skipped,
   and counted under its keyword. A statement's keyword, a term of this count named as
   `outline` names a clause's opening words, and not always a keyword of SQL, is its first
   word past any `(`, in upper case; after `CREATE`, `ALTER` or
@@ -348,18 +381,19 @@ Each file is a script, read in order:
   token past any `(` is none, as a procedure called by its bracketed name, is counted under
   `-`. A statement read from SSMS's existence check is counted under its own keyword.
 
-A write depends on every write of each relation that it reads, other than its own
-target, and on the writes of its own target before it. Among the writes whose
+The entry of Write says which write comes before which: a write depends on every write
+of each relation that it reads, other than its own target, and a contribute write on the
+replace writes of its target too, wherever they stand. Among the writes whose
 dependencies are all ordered, the earliest in reading order comes next; writes that
 depend on each other in a cycle come together, at the turn of the earliest, in reading
 order, and are a finding, `cycle`, with the relations that they write. A relation with
 more than one replace write is a finding, `replaced_twice`.
 
 The text, by default: one line per write, in migration order, its id, its target as its
-statement names it, then the relations that it reads, without repeats, each spelt as the
-catalog of the commands knows it just before the write, as its declarations, then each
-replace write before it in migration order, spell it, whether or not that write's answer
-would know its columns, else as the write names it; one line per finding, after its kind
+statement names it, then the relations that it reads, without repeats, each spelled as the
+last of its replace writes in reading order spells it, whether or not that write's answer
+would know its columns, else as the last of its declarations does, else as the write names
+it, a replace write's own target by its declarations alone; one line per finding, after its kind
 and a colon; then the number of statements skipped, `skipped: <n>`, and, when it is above 0,
 the count of each keyword, `(<keyword> <count>, ...)`, the keywords in their byte order; when
 `SELECT` or `WITH` is among them, a line after it, `queries without a target: <k>; create
@@ -425,13 +459,14 @@ static-sql-lineage trace --dialect <name> [--format <format>] [--json] <write id
 - `<write id>/<step>.<column>`: after the last `/`, where what precedes it is a write's id
   as `graph` prints it, the column of a CTE or a derived table of that write that has a
   name, both read under the dialect. The walk takes at depth 1 the edges of that write
-  whose paths have a hop at that column, in its answer's order, then goes on from their
+  whose paths have a hop at that column, of each step where several of the write have that
+  name, in its answer's order, then goes on from their
   parents, for `trace`, or their children, for `uses`, as from a column. Its JSON's
   `column` is `{"write", "step", "column"}`. A walk prints no path.
 
 The writes that the walk needs are answered in migration order, each as protocol 1
 answers it, with its statement's text and the defaults in force there, against the
-catalog as the scripts' declarations give it and the writes before it change it: for
+catalog as the scripts' declarations and the writes before it give it: for
 `trace`, the writes that fill the column's relation, or, from a step, the writes that
 fill its write's target, and every write that one of them depends on, transitively; for
 `uses`, the writes that fill the column's relation and those that read it, or, from a
@@ -444,31 +479,45 @@ edges is every edge of the lineage that the walk can reach.
 
 The walk goes from the column, `trace` from children to parents and `uses` from parents to
 children, breadth first: each column once, each edge once, at the depth of its first
-reaching, from 1. A write is met at a column of its target, for `trace`, or of a relation
-that it reads, for `uses`; it gives its refusal, and its gaps on the whole write or on a
-column of its target that the walk follows, so that a write that is refused, or whose
-upstream is unknown, is not taken for a relation that no write fills. A walk also lists
-every refused write of the scripts, a statement whose first words make it a write and that
-does not parse, with its place and polyglot-sql's message, and every finding `not_read`,
-dynamic SQL or a file that does not decode, with its place and detail: any of them may read
-or write the column, and the tool cannot tell which. A cycle is a set of columns that the walk follows,
+reaching, from 1. A cycle is a set of columns that the walk follows,
 each of which reaches the others, or one that reaches itself.
+
+Where an edge may be missing, the walk says so, so that a write that is refused, or whose
+upstream is unknown, is not taken for a relation that no write fills, nor a walk with no
+edge for a column that nothing uses. A relation is on the way when the walk follows a
+column of it, the first one included.
+
+- A write that fills a relation on the way, for `trace`, or reads one, for `uses`, gives its
+  refusal and its gaps: for `uses`, every gap, since what it leaves out may read the column;
+  for `trace`, the gaps on the whole write or on a column of its target that the walk
+  follows. So does the write of the step that a walk is from, which also gives the number of
+  its edges whose paths are unknown, where some are: each may go through the step's column,
+  and the walk from it leaves it out.
+- A relation on the way that more than one write replaces is told with those writes: a
+  database holds one definition at a time, and the walk follows them all.
+- What was not read, wherever it stands: every refused statement of the scripts, a write or
+  a declaration, with its place and the detail that `graph` gives; every finding `not_read`,
+  dynamic SQL or a file that does not decode, with its place and detail; and the count of the
+  statements skipped, as `graph` gives it. Any of them may read or write the column, or say
+  which columns a relation on the way has, and the tool cannot tell which.
 
 A usage error, or unable to run, as `graph` is, without its argument too; and unable to
 run, on one line, for an argument that is not `<relation>.<column>`, a column that no
-declaration, edge or answer's output column names, or a step's column that no path of its
-write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
+declaration, edge or answer's output column names, with the ids of the writes that leave the
+columns of its relation unknown, or a step's column that no path of its write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
 <step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
 has no such step`, `the paths of <n> of its edges are unknown`, and `the step lacks the
-column, or the column reaches no column of the target`. A column that one names, with no
-edge and nothing met, gives an empty line.
+column, or the column reaches no column of the target`.
 
 The text, by default: one line per edge, in the walk's order, indented by two spaces for
 each depth after the first, `<parent> -> <child> <kind> <id>, ...`, each end as
 `<relation>.<column>`, with the ids of its writes; then one line per gap and per refusal of
-the writes met, one per refused write of the scripts, `refused: <place> <detail>`, its
-detail on one line, one per finding not read, `not_read: <place> <detail>`, and one per
-cycle, after its kind and a colon:
+the writes met, one per refused statement of the scripts, `refused: <place> <detail>`, its
+detail on one line, one per finding not read, `not_read: <place> <detail>`, one per relation
+on the way that is replaced twice, `replaced_twice: <relation> (<id>, ...)`, and one per
+cycle, after its kind and a colon; then the statements skipped, on the lines that `graph`
+gives them. From a step whose write has edges of unknown paths, `paths_unknown: <id> <n>`
+comes after the refusals of writes:
 
 ```
 [dbo].[Fact].[Amount] -> dbo.vBase.Total copy views.sql:3:1
@@ -477,13 +526,17 @@ gap: views.sql:5:1 unknown_relation dbo.Missing -
 refused: load.sql:4:1 invalid
 refused: views.sql:9:1 Unexpected token: Create, at 10:1
 not_read: load.sql:6:1 dynamic SQL
+replaced_twice: [dbo].[Fact] (views.sql:12:1, redefine.sql:1:1)
 cycle: dbo.Loop1.Id, dbo.Loop2.Id
+skipped: 1 (DROP TABLE 1)
 ```
 
 With `--json`, the same as one object, each end a `relation` and a `column`, spelled as an
-edge of protocol 1 spells them; a refused write of the scripts is in `refusals` with its
+edge of protocol 1 spells them; a refused statement of the scripts is in `refusals` with its
 `place` and its `detail`, and no `write`; a finding not read is in `not_read`, with its
-`place` and its `detail`:
+`place` and its `detail`; a relation replaced twice is in `replaced_twice`, with its
+`writes`; `skipped` and `skipped_by` are `graph`'s. From a step, `paths_unknown` lists its
+write with their number, `[{"write": "views.sql:3:1", "count": 2}]`, or nothing:
 
 ```json
 {
@@ -495,7 +548,10 @@ edge of protocol 1 spells them; a refused write of the scripts is in `refusals` 
   "refusals": [{"write": "load.sql:4:1", "reason": "invalid"},
                {"place": "views.sql:9:1", "detail": "Unexpected token: Create, at 10:1"}],
   "not_read": [{"place": "load.sql:6:1", "detail": "dynamic SQL"}],
-  "cycles": [[{"relation": "dbo.Loop1", "column": "Id"}, {"relation": "dbo.Loop2", "column": "Id"}]]
+  "replaced_twice": [{"relation": "[dbo].[Fact]", "writes": ["views.sql:12:1", "redefine.sql:1:1"]}],
+  "cycles": [[{"relation": "dbo.Loop1", "column": "Id"}, {"relation": "dbo.Loop2", "column": "Id"}]],
+  "skipped": 1,
+  "skipped_by": [{"keyword": "DROP TABLE", "count": 1}]
 }
 ```
 
@@ -509,15 +565,16 @@ Every write of the scripts is answered, in migration order, as `trace` answers a
 `lineage` prints the walk of the whole lineage, from every child of its edges, upstream:
 each edge once, at depth 1, with the ids of its writes, where several writes give one pair
 of columns the first of `copy`, `derive`, `rows` (R12); every gap of every write and every
-answer's refusal, each with its write's id; every refused write of the scripts, with its
-place and detail; every finding not read; every cycle of columns. Its text and JSON are a
+answer's refusal, each with its write's id; every refused statement of the scripts, with its
+place and detail; every finding not read; every relation replaced twice; every cycle of
+columns; and the count of the statements skipped. Its text and JSON are a
 walk's, its JSON's `column` `null`. A refusal is an element of `refusals`: an answer's
-refusal or a script's refused write. With `--fail-on-refusal`, the status is 1 when it
+refusal or a script's refused statement. With `--fail-on-refusal`, the status is 1 when it
 lists one, and standard output is the same.
 
 Its edges come in this order: the children in the order of their first edge, the answers in
 migration order and each answer's edges in its own order; each child's edges in that same
-order. Two relations spelt alike that are not the same, as a name under `USE` and the same
+order. Two relations spelled alike that are not the same, as a name under `USE` and the same
 name without it, give edges that print alike, told apart by their writes' ids.
 
 ```console
@@ -536,6 +593,7 @@ dbo.vBase.id -> dbo.vBoth.Id rows tests/scripts/tsql/lineage/3-views.sql:7:1
 dbo.vOther.Id -> dbo.vBoth.Id copy tests/scripts/tsql/lineage/3-views.sql:7:1
 gap: tests/scripts/tsql/lineage/3-views.sql:5:1 unknown_relation dbo.Missing -
 refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
+skipped: 0
 ```
 
 ## `outline`
@@ -632,8 +690,8 @@ default, `json`, `jsonl`, `csv`, `mermaid` or `dot`; `outline`, `text` or `json`
 JSON Lines and CSV list the items of the command's JSON: each element of each field that
 holds a list, and the value of each other field that is not `null`, the fields in the order
 of their names. An item is named after its field, less a final `s`: `cycle`, `edge`, `gap`,
-`refusal`, `finding`, `write`; `column`, `not_read`, `skipped` and `skipped_by` keep theirs. JSON Lines: a
-line per item, `{"<name>": <value>}`.
+`refusal`, `finding`, `write`; `column`, `not_read`, `paths_unknown`, `replaced_twice`,
+`skipped` and `skipped_by` keep theirs. JSON Lines: a line per item, `{"<name>": <value>}`.
 
 CSV, quoted as RFC 4180 says: a line of headings, then a record per item. The first
 heading, `item`, holds the item's name; each other names the field that it reads in the
@@ -642,15 +700,17 @@ value that is no JSON object, as `skipped`'s count or a cycle's list. A cell hol
 string's text; nothing for `null` or a field that the value lacks; else its JSON, as a list
 of ids. A walk's headings, for `trace`, `uses` and `lineage`: `item`, `parent_relation`,
 `parent_column`, `child_relation`, `child_column`, `kind`, `writes`, `depth`, `write`,
-`step`, `relation`, `column`, `reason`, `place`, `detail`, `value`. `graph`'s: `item`, `id`,
+`step`, `relation`, `column`, `reason`, `place`, `detail`, `keyword`, `count`, `value`. `graph`'s: `item`, `id`,
 `target`, `reads`, `kind`, `place`, `detail`, `relation`, `writes`, `relations`, `keyword`,
 `count`, `value`.
 
 Every line ends with LF. In JSON Lines and CSV, a walk lists its `column` first, then its
-cycles, edges, gaps, findings not read and refusals, and `lineage`, whose `column` is
-`null`, the same without it; `graph` lists its findings, then its count of statements
-skipped, then each keyword with its count, then its writes. A `lineage` that lists nothing prints one empty line in JSON
-Lines, and the line of headings alone in CSV.
+cycles, edges, gaps, findings not read, edges of unknown paths, refusals, relations
+replaced twice, count of
+statements skipped and keywords with their counts, and `lineage`, whose `column` is `null`,
+the same without it; `graph` lists its findings, then its count of statements
+skipped, then each keyword with its count, then its writes. A `lineage` that finds nothing prints its count of
+statements skipped, `skipped: 0`.
 
 The walk of the example of `trace` and `uses`, with `--format jsonl`:
 
@@ -662,19 +722,25 @@ The walk of the example of `trace` and `uses`, with `--format jsonl`:
 {"not_read":{"detail":"dynamic SQL","place":"load.sql:6:1"}}
 {"refusal":{"reason":"invalid","write":"load.sql:4:1"}}
 {"refusal":{"detail":"Unexpected token: Create, at 10:1","place":"views.sql:9:1"}}
+{"replaced_twice":{"relation":"[dbo].[Fact]","writes":["views.sql:12:1","redefine.sql:1:1"]}}
+{"skipped":1}
+{"skipped_by":{"count":1,"keyword":"DROP TABLE"}}
 ```
 
 and with `--format csv`:
 
 ```
-item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,value
-column,,,,,,,,,,dbo.vBase,Total,,,,
-cycle,,,,,,,,,,,,,,,"[{""column"":""Id"",""relation"":""dbo.Loop1""},{""column"":""Id"",""relation"":""dbo.Loop2""}]"
-edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""views.sql:3:1""]",1,,,,,,,,
-gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,
-not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,
-refusal,,,,,,,,load.sql:4:1,,,,invalid,,,
-refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",
+item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,keyword,count,value
+column,,,,,,,,,,dbo.vBase,Total,,,,,,
+cycle,,,,,,,,,,,,,,,,,"[{""column"":""Id"",""relation"":""dbo.Loop1""},{""column"":""Id"",""relation"":""dbo.Loop2""}]"
+edge,[dbo].[Fact],[Amount],dbo.vBase,Total,copy,"[""views.sql:3:1""]",1,,,,,,,,,,
+gap,,,,,,,,views.sql:5:1,,dbo.Missing,,unknown_relation,,,,,
+not_read,,,,,,,,,,,,,load.sql:6:1,dynamic SQL,,,
+refusal,,,,,,,,load.sql:4:1,,,,invalid,,,,,
+refusal,,,,,,,,,,,,,views.sql:9:1,"Unexpected token: Create, at 10:1",,,
+replaced_twice,,,,,,"[""views.sql:12:1"",""redefine.sql:1:1""]",,,,[dbo].[Fact],,,,,,,
+skipped,,,,,,,,,,,,,,,,,1
+skipped_by,,,,,,,,,,,,,,,DROP TABLE,1,
 ```
 
 Mermaid and DOT draw the text of `graph`, `trace`, `uses` and `lineage`: Mermaid to read, as
@@ -682,19 +748,19 @@ GitHub and most viewers of Markdown draw it, and DOT for size. Mermaid's rendere
 diagram past a size by default, as the lineage of an estate is, which Graphviz's `dot` lays
 out. A drawing shows each line of the text:
 
-- each edge of a walk, as an arrow from its parent to its child, labelled with its kind and
+- each edge of a walk, as an arrow from its parent to its child, labeled with its kind and
   drawn by it, `copy` thick, `derive` plain and `rows` dotted, without its writes' ids or its
-  depth, which the text and JSON give; each end, as a node labelled with its column as first
-  met, in a cluster of its relation labelled with the relation as first met;
+  depth, which the text and JSON give; each end, as a node labeled with its column as first
+  met, in a cluster of its relation labeled with the relation as first met;
 - each write of `graph` that reads relations, as an arrow from each relation that it reads
-  to its target, labelled with its id; each relation, as a node labelled as first met, in no
+  to its target, labeled with its id; each relation, as a node labeled as first met, in no
   cluster;
 - every other line, as a note that holds it as the text prints it: a gap, a refusal, a
-  refused write, a finding, a cycle, the count of statements skipped, the line on queries
+  refused statement, a finding, a cycle, the count of statements skipped, the line on queries
   without a target, and a write that reads nothing.
 
 Two ends, or two relations, that name the same under the dialect are one node, however they
-are spelt, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
+are spelled, as `[dbo].[Fact].[Amount]` and `dbo.Fact.[Amount]` in T-SQL; a walk's start, which
 the text does not print, is not drawn apart. Every line of a drawing is unindented, in this
 order: the header; each cluster with its nodes; the nodes in no cluster; the arrows, in the
 order of the text's edges or writes; the notes, in the text's order; the footer. Clusters and
@@ -740,6 +806,7 @@ n1 ==>|"copy"| n2
 n3 ==>|"copy"| n1
 n4 ==>|"copy"| n1
 m1>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
+m2>"skipped: 0"]
 ```
 
 and in DOT:
@@ -771,6 +838,7 @@ n1 -> n2 [label="copy", style=bold];
 n3 -> n1 [label="copy", style=bold];
 n4 -> n1 [label="copy", style=bold];
 m1 [label="refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid", shape=note];
+m2 [label="skipped: 0", shape=note];
 }
 ```
 

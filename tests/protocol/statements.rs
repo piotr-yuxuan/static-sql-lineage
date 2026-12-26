@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! Writes given as statements, as D1 to D7 of plan 006 and the Write entry of
-//! `docs/concepts.md` read them: replace statements, contribute statements, and the
-//! statements that are not writes. Expectations from those, the owner's rulings on Q3 and
-//! Q4, and the probe's checks on Snowflake.
+//! Writes given as statements, as the Write entry reads them: replace statements,
+//! contribute statements, and the statements that are not writes. Expectations from it, the
+//! owner's rulings, and checks on Snowflake.
 
 use serde_json::{Value, json};
 
-use super::{answered, outline, outlines, request_in, respond, traces_in};
+use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace_in, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -38,7 +37,7 @@ cases! {
     // A view's first branch in parentheses is read, after `AS` as after dbt's `(`; one that
     // holds its own `LIMIT`, `ORDER BY`, `WITH` or set operation stays refused, as
     // `docs/differences.md` says, since without its parentheses it would mean another query.
-    a_view_whose_first_branch_is_parenthesised_is_read: {
+    a_view_whose_first_branch_is_parenthesized_is_read: {
         let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
         let union = "(select k, x from s) union all (select k, z from u)";
         for query in [union.to_string(), format!("(\n  {union}\n)")] {
@@ -55,6 +54,114 @@ cases! {
             expect("snowflake", &sql, &["refused unparsed"]);
         }
     };
+    // A branch in parentheses means what it means without them: its condition decides rows, and
+    // its clauses read them, whichever branch it is.
+    a_branch_in_parentheses_reads_as_without_them: {
+        let edges = ["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy", "u.z -> t.k rows"];
+        let (first, later) = ("select k from s where x > 0", "select k from u where z > 0");
+        for (dialect, operation) in [("postgresql", "union all"), ("tsql", "union"), ("duckdb", "union all by name")] {
+            for (first, later) in [(first.to_string(), format!("({later})")), (format!("({first})"), format!("({later})"))] {
+                expect(dialect, &format!("{first} {operation} {later}"), &edges);
+                expect(dialect, &format!("with c as ({first} {operation} {later}) select k from c"), &edges);
+            }
+        }
+        let filters = ["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows"];
+        for operation in ["intersect", "except"] {
+            expect("snowflake", &format!("select k from s {operation} ({later})"), &filters);
+        }
+        // After an `INSERT`'s target with its columns, and after a list of CTEs; in two pairs of
+        // parentheses too.
+        for before in ["insert into t (k)", "with c as (select 1 as one)"] {
+            expect("postgresql", &format!("{before} ({first}) union all ({later})"), &edges);
+            expect("postgresql", &format!("{before} (({first})) union all (({later}))"), &edges);
+        }
+        // T-SQL's `WITH` of a table's hint opens no CTE.
+        let hinted = "select k from s where x > 0 union all (select k from u with (nolock) where z > 0)";
+        expect("tsql", hinted, &edges);
+    };
+    // Nor is DuckDB's derived table after a `FROM` with no `SELECT` before it.
+    a_derived_table_of_a_query_that_begins_with_from_is_no_branch: expect("duckdb",
+        "create view t as from (select k from s where x > 0) union all select k from u",
+        &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy"]);
+    // In parentheses of its own, a set operation begins anew: the `SELECT` before them is not its.
+    a_first_branch_inside_a_condition_is_read: traces_in("postgresql",
+        &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k"])],
+        "select k from s where k in ((select k from u where z > 0) union select k from w)",
+        &["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows", "w.k -> t.k rows"]);
+    // The words of a set operation after a subquery end it: they join the branch that holds it and
+    // the next one, whether that branch is in parentheses or not.
+    a_branch_that_ends_with_a_subquery_hides_no_later_branch: {
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k", "y"]), ("t", &["k"])];
+        let copies = ["s.k -> t.k copy", "u.k -> t.k copy"];
+        for (ends, reads) in [
+            ("where z = (select max(y) from w)", &["u.z -> t.k rows"][..]),
+            ("where z = ((select max(y) from w))", &["u.z -> t.k rows"]),
+            ("where z > 0 and not (select true from w)", &["u.z -> t.k rows"]),
+            ("where z between 1 and (select max(y) from w)", &["u.z -> t.k rows"]),
+            ("where z = (with c as (select y from w) select max(y) from c)", &["u.z -> t.k rows"]),
+            ("where z is distinct from (select max(y) from w)", &["u.z -> t.k rows"]),
+            ("where z like some (select y from w)", &["u.z -> t.k rows"]),
+            ("group by k, z, (select max(y) from w)", &["u.z -> t.k rows"]),
+            ("group by k having k > (select max(y) from w)", &[]),
+            ("cross join (select y from w)", &[]),
+            (", (select y from w)", &[]),
+        ] {
+            for before in ["", "create view t as ", "insert into t (k) "] {
+                for branch in [format!("select k from u {ends}"), format!("(select k from u {ends})")] {
+                    let sql = format!("{before}select k from s union all {branch} union all select y from w");
+                    let expected = [&copies[..], reads, &["w.y -> t.k copy"]].concat();
+                    assert_eq!(trace_in("snowflake", tables, &sql), expected, "{sql}");
+                }
+            }
+        }
+    };
+    // Nor does a comment beside its parentheses, `/*+ ... */` too, nor a query that begins with its
+    // `FROM`, as DuckDB's may.
+    a_subquery_beside_a_comment_or_that_begins_with_from_hides_no_later_branch: {
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["z"]), ("w", &["k", "y"])];
+        let edges = ["s.k -> t.k copy", "u.z -> t.k rows", "w.k -> t.k copy"];
+        for query in ["(select max(z) from u) /*+ h */", "(/*+ h */ select max(z) from u)", "(select max(z) from u) -- h\n", "(from u select max(z))"] {
+            for before in ["", "create view t as "] {
+                let sql = format!("{before}select k from s where k = {query} union all select k from w");
+                assert_eq!(trace_in("duckdb", tables, &sql), edges, "{sql}");
+            }
+        }
+        let commented = "select k from s union all /*+ h */ (select k from w where y > 0)";
+        assert_eq!(trace_in("duckdb", tables, commented), ["s.k -> t.k copy", "w.k -> t.k copy", "w.y -> t.k rows"]);
+        // What `TRIM` takes from a column is no query.
+        let trimmed = "select trim(from k) as k from s union all select k from w";
+        assert_eq!(trace_in("duckdb", tables, trimmed), ["s.k -> t.k derive", "w.k -> t.k copy"]);
+    };
+    // A column is named as the query names it, whatever its conditions hold.
+    a_subquery_before_a_set_operation_respells_no_column: for condition in ["k = 1", "k = (select max(k) from s)"] {
+        let sql = format!("select k as \"A b\" from s where {condition} union all select k from s");
+        assert_eq!(answer_in("tsql", &[("s", &["k"])], &sql)["columns"], json!(["\"A b\""]), "{sql}");
+    };
+    // `IN`, a comparison and a select list take a query, a set operation whose first branch is in
+    // parentheses with its own limit among them.
+    a_set_operation_in_an_expression_is_read: {
+        let tables: &[(&str, &[&str])] = &[("s", &["k"]), ("u", &["k", "z"]), ("w", &["k"])];
+        let set = "(select k from u where z > 0 limit 1) union all select k from w";
+        let read = ["s.k -> t.k copy", "u.k -> t.k rows", "u.z -> t.k rows", "w.k -> t.k rows"];
+        for before in ["", "create view t as "] {
+            for holds in ["k in", "k not in", "k =", "k like"] {
+                let sql = format!("{before}select k from s where {holds} ({set})");
+                assert_eq!(trace_in("postgresql", tables, &sql), read, "{sql}");
+            }
+            let sql = format!("{before}select ({set}) as k from s");
+            let listed = ["u.k -> t.k copy", "u.z -> t.k rows", "w.k -> t.k copy"];
+            assert_eq!(trace_in("postgresql", tables, &sql), listed, "{sql}");
+        }
+    };
+    // A subquery in a select list is no branch, though the word `EXCEPT` stands before it.
+    a_subquery_after_an_except_of_a_star_is_no_branch: traces_in("databricks",
+        &[("s", &["k", "x"]), ("u", &["k", "z"])],
+        "select * except (x), (select max(z) from u) as m from s union all select k, z from u where z > 0",
+        &["s.k -> t.k copy", "u.k -> t.k copy", "u.z -> t.k rows", "u.z -> t.m derive"]);
+    // Parentheses after `FROM` hold a derived table, not a branch, whatever follows them.
+    a_derived_table_before_a_set_operation_is_no_branch: expect("duckdb",
+        "select k from (select k from s where x > 0) union all select k from u",
+        &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy"]);
     // Snowflake's `COPY GRANTS` and tags bear on no lineage, in a request as in a script
     // (`commands::snowflake_copy_grants_and_tags_in_a_script_bear_on_nothing`).
     snowflake_copy_grants_and_tags_bear_on_nothing: for sql in [
@@ -99,6 +206,52 @@ cases! {
         for sql in ["insert into t (k, a) values (1, 2)", "create view v as select k, x from s"] {
             assert_eq!(traced("snowflake", &[("t", sql), ("w", "select b from t")])[1], ["t.b -> w.b copy"], "{sql}");
         };
+    // The Catalog entry: such a statement says nothing of its target's columns, nor does a contribute
+    // write that does not parse, so that the target's replace write tells them, and its spelling.
+    a_refused_statement_leaves_its_target_to_its_replace_write: for sql in [
+        "insert into t (k, a) values (1, 2)",
+        "create view v as select k, x from s",
+        "insert into t select from from",
+    ] {
+        let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
+        assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["T.b -> w.b copy"], "{sql}");
+    };
+    // Nor does it say anything of the relation that it names.
+    a_statement_for_another_target_says_nothing_of_the_one_it_names: {
+        let named = [("t", "create view v as select a from s"), ("v", "select b from s"), ("w", "select * from v")];
+        let found = outlines(&request(&[("s", &["a", "b"])], &named));
+        assert_eq!(found[..], [["refused other_target"], ["s.b -> v.b copy"], ["v.b -> w.b copy"]]);
+    };
+    // `docs/protocol.md`, *What the catalog knows*, as the next row: the write given first is answered
+    // first, and what it reads of the others is unknown but for the lists.
+    a_cycle_is_answered_in_the_order_given: {
+        let (named, star) = (("a", "select x from b"), ("b", "select * from a"));
+        let unknown = ["gap unknown_relation a -", "gap wildcard a -"];
+        assert_eq!(outlines(&request(&[], &[named, star])), [["gap unknown_relation b -"], ["a.x -> b.x copy"]]);
+        assert_eq!(outlines(&request(&[], &[star, named])), [&unknown[..], &["gap unknown_relation b -"]]);
+        let listed = outlines(&request(&[("a", &["x"])], &[star, named]));
+        assert_eq!(listed, [["a.x -> b.x copy"], ["b.x -> a.x copy"]]);
+    };
+    a_query_of_its_own_target_finds_there_the_lists_alone: {
+        let writes = [("t", "select b from s"), ("T", "select * from t")];
+        let unknown = outlines(&request(&[("s", &["b"])], &writes));
+        assert_eq!(unknown[1], ["gap unknown_relation t -", "gap wildcard t -"]);
+        assert_eq!(outlines(&request(&[("s", &["b"]), ("t", &["b"])], &writes))[1], ["t.b -> T.b copy"]);
+    };
+    a_broken_replace_statement_makes_its_target_unknown: for sql in [
+        "select from where",
+        "with c as (select a from s) select from where",
+        "with c as (select a from s) select from where for update",
+        "create view t as select from where",
+        "create table t as select from where",
+    ] {
+        // The catalog lists no `t`: with a list, the list counts, `catalog.list-counts`.
+        let found = outlines(&request(&[], &[("t", sql), ("w", "select b from t")]));
+        assert_eq!(found, [["refused unparsed"], ["gap unknown_relation t -"]], "{sql}");
+        // Whatever the other write of `t` says.
+        let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
+        assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["gap unknown_relation t -"], "{sql}");
+    };
     insert_maps_its_list_by_position: {
         // Ordered by the target's columns, `k`, `a`, `b`, which are its answer's.
         answered(CATALOG, "insert into t (b, a, k) select x, y + 1, k from s where flag = 1", json!(["k", "a", "b"]), &[
@@ -133,6 +286,11 @@ cases! {
         expect("snowflake", &format!("insert into t (k, a) {cte} select k, x from c"), &expected);
         expect("snowflake", "insert into t (k, a) (select k, x from s)", &["s.k -> t.k copy", "s.x -> t.a copy"]);
     };
+    // T-SQL's `WITH` before an `INSERT` holds for every branch of its query.
+    a_with_before_an_insert_of_a_set_operation_is_read: for (operation, kind) in [("union", "copy"), ("intersect", "rows"), ("except", "rows")] {
+        let sql = format!("with c as (select k from s) insert into t (k) select k from c {operation} select k from u");
+        expect("tsql", &sql, &["s.k -> t.k copy", &format!("u.k -> t.k {kind}")]);
+    };
     update_copies_the_columns_it_sets: answered(CATALOG, "update t set b = s.x, a = s.y from s", json!(["a", "b"]),
         &["s.y -> t.a copy", "s.x -> t.b copy"]);
     update_from_decides_rows_of_the_columns_it_sets:
@@ -164,6 +322,9 @@ cases! {
     tsql_with_before_an_update_is_read:
         expect("tsql", "with c as (select k, x from s where flag = 1) update t set a = c.x from c where t.k = c.k",
         &["s.flag -> t.a rows", "s.k -> t.a rows", "s.x -> t.a copy"]);
+    tsql_with_before_a_merge_is_read:
+        expect("tsql", "with c as (select k, x from s where flag = 1) merge into t using c on t.k = c.k when matched then update set a = c.x;",
+        &["s.flag -> t.k rows", "s.k -> t.k rows", "s.flag -> t.a rows", "s.k -> t.a rows", "s.x -> t.a copy", "s.flag -> t.b rows", "s.k -> t.b rows"]);
     delete_using_decides_rows_of_every_column:
         answered(CATALOG, "delete from t using s where t.k = s.k and s.flag = 0", json!(["k", "a", "b"]), &[
         "s.flag -> t.k rows",
@@ -284,7 +445,7 @@ fn a_view_answers_as_its_bare_query() {
 #[test]
 fn a_statement_for_another_target_is_refused() {
     expect("snowflake", "create view v as select k, x from s", &["refused other_target"]);
-    // Traced under its request's target before plan 006, a name that its answer got wrong.
+    // T-SQL's `into` names the target too: never traced under the request's name for it.
     expect("tsql", "select k, x into v from s", &["refused other_target"]);
     // A statement's target is completed by the defaults, as the request's is.
     let mut request = request_in("snowflake", &[("s", &["k"])], &[("t", "create view db.sch.t as select k from s")]);
@@ -311,6 +472,21 @@ fn a_contribute_write_to_an_unknown_target_is_a_gap() {
     ];
     for (sql, expected) in statements {
         assert_eq!(traced("snowflake", &[("w", sql)]).remove(0), expected, "{sql}");
+    }
+}
+
+#[test]
+fn a_refused_replace_write_leaves_its_target_to_its_lists() {
+    // The protocol's *What the catalog knows*: refused at its column list, or not parsed, it
+    // cannot tell the columns of `t`, which the list tells where there is one.
+    for (sql, reason) in [
+        ("create view t (x) as select a, b from s", "refused invalid"),
+        ("create view t as select from from", "refused unparsed"),
+    ] {
+        let writes = [("t", sql), ("u", "select x from t")];
+        let read = |catalog: &[(&str, &[&str])]| outlines(&request_in("snowflake", catalog, &writes));
+        assert_eq!(read(&[("s", &["a", "b"])]), [[reason], ["gap unknown_relation t -"]], "{sql}");
+        assert_eq!(read(&[("s", &["a", "b"]), ("t", &["x"])]), [[reason], ["t.x -> u.x copy"]], "{sql}");
     }
 }
 

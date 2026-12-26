@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: EUPL-1.2
+//! What lists and texts have in common, whatever they hold.
+
+use std::collections::HashSet;
+use std::fmt;
+use std::hash::Hash;
+
+use serde::Serialize;
+
+/// The first of `items` that an earlier one equals.
+pub fn repeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> Option<T> {
+    let mut seen = HashSet::new();
+    items.into_iter().find(|item| !seen.insert(*item))
+}
+
+/// Each of `items` that no earlier one equals, in their order.
+pub fn unrepeated<T: Eq + Hash + Copy>(items: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
+    let mut seen = HashSet::new();
+    items.into_iter().filter(move |item| seen.insert(*item))
+}
+
+/// The text of `items`, such as names, each as it displays, separated by `, `.
+pub fn listing(items: impl IntoIterator<Item = impl fmt::Display>) -> String {
+    items.into_iter().map(|item| item.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// `text`, such as polyglot-sql's message, on one line, each run of white space one space.
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The text of `value`, such as a kind or a name, as protocol 1 spells it; `-` for none.
+pub fn spelled(value: &impl Serialize) -> String {
+    let value = serde_json::to_value(value).expect("a part of what is told serializes");
+    value.as_str().unwrap_or("-").to_string()
+}
