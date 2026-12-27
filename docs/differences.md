@@ -67,6 +67,10 @@ Told by a gap or a refusal; a later version may read them:
 - What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
 - What an item that stands for several columns gives, as DuckDB's `COLUMNS` or `unnest(a)`, PostgreSQL's `(a).*` or
   Databricks's `explode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap.
+- In DuckDB, after a second branch that begins with `FROM`, a set operation of another kind than the one before it is an
+  `analysis_failed` gap (`from_first_branch_takes_what_follows`).
+- Databricks's `INSERT INTO t PARTITION (p = 1)` without a list is refused, since the column `p` takes no column of the
+  query.
 - The columns that a product adds to each relation, as `rowid`, `ctid`, `level` or `_metadata`, and a
   whole row by the name of its relation, as `row_to_json(s)`, are an `unresolved_reference` gap.
 - A column in parentheses without an alias, `select (k) from s`, has no name: no documentation says it.

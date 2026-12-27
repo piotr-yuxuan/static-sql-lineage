@@ -374,6 +374,13 @@ cases! {
         let tree = printed("select o.k, v from s.t o, unpivot o.items as v at a", Redshift);
         assert!(!tree.to_lowercase().contains("\"v at a\""), "{tree}");
     };
+    // A set operation takes the one before it for its first branch, whatever that one holds (DuckDB's *Set
+    // Operations*; run): the last one here is the outermost. Not filed.
+    #[ignore = "src/engine/workaround.rs overreaching"]
+    from_first_branch_takes_what_follows: {
+        let tree = parse_one("select k from s union all from u except select k from w", DuckDB).expect("it parses");
+        assert!(matches!(tree, Expression::Except(_)));
+    };
     // DuckDB's PIVOT statement reads a relation, `PIVOT <dataset> ON ...`, `s.t` here (DuckDB's
     // *Pivot Statement*). Not filed.
     #[ignore = "src/engine/workaround.rs pivoted"]

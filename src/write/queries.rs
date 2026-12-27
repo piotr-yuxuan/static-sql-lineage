@@ -267,6 +267,9 @@ impl<'r, 't> Nesting<'r, 't> {
         if operation.otherwise {
             self.found.unknown.push("a set operation that pairs its columns by a list");
         }
+        if workaround::overreaching(&operation) {
+            self.found.unknown.push("a set operation after a branch that begins with FROM");
+        }
         first.sets.push((index, list));
         let recursive = first.recursive.clone();
         let held = Held { kind: Some(StepKind::Branch), parent: Some(index), ..Held::default() };

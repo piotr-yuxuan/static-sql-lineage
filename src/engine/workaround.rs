@@ -11,7 +11,7 @@ use polyglot_sql::expressions::{TableRef, ViewColumn};
 use polyglot_sql::{DialectType, Token, TokenType};
 
 use crate::engine::grammar::{Grammar, literal};
-use crate::engine::query::Queries;
+use crate::engine::query::{Operation, Queries};
 use crate::engine::sql::Sql;
 use crate::engine::words::{COMPARED, QUERIES, SETS, Words, covered, first_at};
 use crate::shared::name::Name;
@@ -399,6 +399,17 @@ const BOUNDARY: &str = "Invalid expression / Unexpected token";
 pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, tokens: &[Token]) -> Option<usize> {
     let Err(polyglot_sql::Error::Parse { message, start: at, .. }) = parsed else { return None };
     (message == BOUNDARY).then(|| first_at(tokens, start + at))
+}
+
+/// polyglot-sql gives a branch that begins with `FROM` each set operation after it (row
+/// `from_first_branch_takes_what_follows`): whether the second branch of `operation`, in no parentheses, is
+/// so another one, and pairs its columns, or keeps its rows, otherwise than `operation` does. Where both are
+/// alike, their groups change nothing.
+pub fn overreaching(operation: &Operation) -> bool {
+    let [_, second] = operation.branches;
+    let unlike =
+        |next: Operation| operation.filters.is_some() || next.filters.is_some() || operation.by_name != next.by_name;
+    matches!(second, Expression::Union(_) | Expression::Except(_)) && Operation::of(second).is_some_and(unlike)
 }
 
 /// The names of `columns`, the column list of the view `view`, read from the tokens of

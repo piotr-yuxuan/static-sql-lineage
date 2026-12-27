@@ -357,6 +357,19 @@ cases! {
     duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
         "s.k, u.k -> k copy; s.a, u.x -> a copy");
 
+    // Each set operation keeps the group that its text gives it, also after a branch that begins with `FROM`.
+    duckdb_what_follows_a_branch_that_begins_with_from: {
+        let two = "select k, a from s union all from u";
+        rule("duckdb", "s(k, a) u(k, x) v(k, a)", &format!("{two} union all from v"), "s.k, u.k, v.k -> k copy; s.a, u.x, v.a -> a copy");
+        for next in ["union all by name select a from v", "except from v"] {
+            let sql = format!("{two} {next}");
+            let found = trace_in("duckdb", &[("s", &["k", "a"]), ("u", &["k", "x"]), ("v", &["k", "a"])], &sql);
+            assert!(found.contains(&"gap analysis_failed - -".to_string()), "{sql}: {found:?}");
+        }
+    };
+    // The database refuses it, and the first branch says which columns there are.
+    a_branch_of_more_columns_than_the_first: rule(ALL, S, "select k from s union all select k, x from u", "s.k, u.k -> k copy");
+
     // Aliases read in the same query.
     a_column_wins_over_an_earlier_alias: {
         rule(ALL, S, "select a as b, b as c from s", "s.a -> b copy; s.b -> c copy");
