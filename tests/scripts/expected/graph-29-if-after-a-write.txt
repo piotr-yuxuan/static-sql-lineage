@@ -1,0 +1,5 @@
+$ static-sql-lineage graph --dialect tsql tests/scripts/tsql/29-if-after-a-write.sql
+tests/scripts/tsql/29-if-after-a-write.sql:1:1 dbo.t <- dbo.s
+tests/scripts/tsql/29-if-after-a-write.sql:2:1 dbo.v <- dbo.u
+tests/scripts/tsql/29-if-after-a-write.sql:4:1 dbo.w <- dbo.s
+skipped: 2 (IF 2)

@@ -17,12 +17,27 @@ cases! {
     minus_without_its_dialect_is_a_name: for dialect in ["tsql", "duckdb", "postgresql"] {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("u", &["a"])];
         traces_in(dialect, catalog, "select a minus from s", &["s.a -> t.minus copy"]);
+        traces_in(dialect, catalog, "SELECT a MINUS FROM s", &["s.a -> t.MINUS copy"]);
         traces_in(dialect, catalog, "select a from s minus select a from u", &["refused unparsed"]);
         // That of a derived table, as any other: it is a step.
         let joined = "select s.a from s join (select a from u) minus on s.a = minus.a";
         let step = json!([{"kind": "derived_table", "name": "minus", "place": "1:25"}]);
         assert_eq!(answer_in(dialect, catalog, joined)["steps"], step, "{dialect}");
     };
+    // T-SQL's `IF` takes a condition, then a statement (SQL Server's *IF...ELSE*): a text that ends before the
+    // statement is none, wherever its `IF` stands.
+    tsql_if_without_a_statement_is_refused: for sql in ["if (1 = 1)", "if (1 = 1", "if (", "select a from s where if ((a = 1)"] {
+        traces_in("tsql", &[("s", &["a"])], sql, &["refused unparsed"]);
+    };
+    // Databricks's `if` is a function (its *if function*): the text ends with its arguments.
+    an_if_that_is_a_function_ends_a_text: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "k"])];
+        let expected = ["s.a -> t.a copy", "s.b -> t.a rows", "s.k -> t.a rows"];
+        traces_in("databricks", catalog, "select a from s where k = if(b, 1, 2)", &expected);
+    };
+    // The engine takes no text longer than 16 MiB: one is refused, and the program goes on.
+    a_text_longer_than_the_engine_takes_is_refused:
+        traces(&[("s", &["a"])], &format!("select a, '{}' as c from s", "x".repeat(17 << 20)), &["refused unparsed"]);
     sql_that_does_not_parse_is_refused: {
         traces(&[("s", &["a"])], "select from where", &["refused unparsed"]);
         traces(&[("s", &["a"])], "select a from s; select a from s", &["refused unparsed"]);
