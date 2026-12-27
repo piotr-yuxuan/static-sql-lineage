@@ -226,7 +226,9 @@ impl<'q, 't> Uses<'q, 't> {
             Expression::Star(star) => self.star(stand, star, kind, uses),
             Expression::WindowFunction(window) => self.window(stand, (node, window), kind, uses),
             Expression::Command(_) | Expression::Raw(_) => self.unknown.push(node.variant_name()),
-            Expression::OnConflict(_) => self.unknown.push("a key that the statement does not name"),
+            Expression::OnConflict(_) => {
+                self.unknown.push("an ON CONFLICT that does not name the columns that it compares or sets")
+            }
             _ if self.worded(stand, node, kind, uses) || self.bound(stand, node, kind, uses) => {}
             _ => self.within(stand, node, kind, uses),
         }

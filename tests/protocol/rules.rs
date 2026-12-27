@@ -746,5 +746,8 @@ cases! {
             "s.k -> k copy; s.a -> a copy; s.a -> b copy; gap analysis_failed - -");
         rule("postgresql", T, "insert into t (k, a) select k, a from s on conflict (lower(k)) do update set b = excluded.a",
             "s.k -> k copy; s.a -> a copy; s.a -> b copy; s.k -> b rows");
+        // Nothing names the columns that the row proposed has.
+        rule("postgresql duckdb", S, "insert into t select k, a from s on conflict (a) do update set b = excluded.a",
+            "gap analysis_failed - -; gap unknown_relation t -");
     };
 }

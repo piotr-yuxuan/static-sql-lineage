@@ -147,8 +147,7 @@ impl Question<'_, '_> {
     /// The edges to `child`, an output column, from `ends`, those that it reaches, each with its kind, by
     /// `paths`; but for the conditions on the target's own row.
     pub fn edges(&self, ends: Vec<(usize, Kind)>, child: &End, paths: &HashMap<usize, Paths>) -> Vec<Edge> {
-        let own = |end: usize| self.own.is_some_and(|own| *own == self.uses.ends[end].relation);
-        let ends = ends.into_iter().filter(|(end, kind)| *kind != Kind::Rows || !own(*end));
+        let ends = ends.into_iter().filter(|(end, kind)| *kind != Kind::Rows || !self.own(&self.uses.ends[*end]));
         let edge = |(end, kind): (usize, Kind)| Edge {
             parent: self.uses.ends[end].clone(),
             child: child.clone(),
@@ -156,6 +155,19 @@ impl Question<'_, '_> {
             paths: paths.get(&end).cloned().flatten(),
         };
         ends.map(edge).collect()
+    }
+
+    /// The clauses that decide the rows of the queries of `read`, what the output columns reach by `ways`, each
+    /// with what it reads; but for the target's own row.
+    pub fn clauses(&self, ways: &Ways, read: &HashSet<Used>) -> Vec<ClauseReads> {
+        let mut clauses = ways.clauses(read, self.clause);
+        clauses.iter_mut().for_each(|listed| listed.reads.retain(|end| !self.own(end)));
+        clauses
+    }
+
+    /// Whether `end` is a column of the target's own row, which gives no edge by a condition.
+    pub fn own(&self, end: &End) -> bool {
+        self.own.is_some_and(|own| *own == end.relation)
     }
 }
 
@@ -187,7 +199,7 @@ impl Answer {
                 read.extend(values.into_keys().chain(rows.keys().copied()));
             }
         }
-        let clauses = ways.clauses(&read, asked.clause);
+        let clauses = asked.clauses(&ways, &read);
         Ok(Answer { columns: Some(outputs), traced: true, edges: Edge::ordered(edges), clauses, ..Answer::default() }
             .ended(gaps))
     }

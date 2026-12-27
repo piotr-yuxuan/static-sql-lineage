@@ -203,7 +203,9 @@ response to the request above:
   through steps by which the parent reaches the child, each a list of hops from the
   parent's side, a hop a `step`, its index in `steps`, the step's `column`, `null` where
   it has no name or where the hop reaches the step's rows, and the `kind` with which the
-  column is reached; the hop to the child is the edge's own and is not listed. `[]` where
+  column is reached; the hop to the child is the edge's own and is not listed. No route comes back to a column
+  that it left, as one could through a CTE that reads itself, so that an edge may be computed on a way
+  that none shows. `[]` where
   no route crosses a step, `null` where the parent reaches the child by more than 1,000 ways.
   One edge per pair of columns, ordered by the child column's place, then by the parent's relation and
   column; its paths by their hops' steps, columns and kinds. For the view

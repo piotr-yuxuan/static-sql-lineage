@@ -519,6 +519,13 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "delete from t using s where t.a = s.k", &["WHERE 1:23 1:37 s.k", "-"]);
         clauses_and_expressions("tsql", catalog, "delete t from t join s on t.a = s.k where s.k > 0", &["ON 1:24 1:35 s.k", "WHERE 1:37 1:49 s.k", "-"]);
         clauses_and_expressions("snowflake", catalog, "delete from t where b < 0", &["-"]);
+        // The target's own column gives an edge by its value alone, so that the clause lists none of it.
+        let own = "update t set a = a + b where a > 0 and k in (select k from u)";
+        clauses_and_expressions("snowflake", catalog, own, &["WHERE 1:24 1:61 u.k", "-"]);
+        clauses_and_expressions("snowflake", catalog, "update t set a = a + b where a > 0", &["-"]);
+        // The conditions of a join in parentheses stand in that join.
+        let held = "update t set b = s.a from s left join (u join s as r on r.k = u.k) on u.k = s.k where s.k = t.k";
+        clauses_and_expressions("postgresql", catalog, held, &["LEFT JOIN 1:29 1:66 s.k, u.k", "ON 1:68 1:79 s.k, u.k", "WHERE 1:81 1:95 s.k", "-"]);
         // A column that the target lacks: no edge, so no clause (Answer::merged).
         clauses_and_expressions("snowflake", catalog, "update t set nope = s.x from s where s.k = t.k", &["-"]);
         // The first WHEN's use gives an edge to that column alone; its s.b reaches t.a through the VALUES only.

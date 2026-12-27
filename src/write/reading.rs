@@ -124,18 +124,24 @@ impl<'a> Reading<'a> {
 
     /// The piece of `insert`, whose query is `query`, that changes the rows of the target that `conflict` finds
     /// there: the `SELECT` of the values of `set` over the target and the rows proposed, paired by the columns
-    /// of its key, or by a key that nothing reads where it does not name them; none where it sets what is not a
-    /// column.
+    /// of its key; that of a form that nothing reads, in the place of a key that it does not name, and of the
+    /// values too where nothing names the columns proposed; none where it sets what is not a column.
     pub fn of_conflict(
         (insert, query): (&Insert, Expression),
         (conflict, set): (&OnConflict, &[Expression]),
         sql: &Sql,
     ) -> Option<(Expression, Columns, bool)> {
-        let (named, values) = Reading::set(set)?;
-        let keys = conflict.conflict_keys.iter().flat_map(|keys| keys.dfs()).filter_map(assigned);
-        let join = paired(proposed(query, Reading::filled(insert, sql)), keys.cloned().collect());
+        let (named, mut values) = Reading::set(set)?;
+        let untold = Expression::OnConflict(Box::new(conflict.clone()));
+        let filled = Reading::filled(insert, sql);
+        if filled.is_empty() {
+            values.fill(untold.clone());
+        }
+        let keys = conflict.conflict_keys.iter().filter(|_| !filled.is_empty()).flat_map(|keys| keys.dfs());
+        let keys = keys.filter_map(assigned).cloned().collect();
+        let join = paired(proposed(query, filled), keys);
         let condition = match join.using.is_empty() {
-            true => Some(Expression::OnConflict(Box::new(conflict.clone()))),
+            true => Some(untold),
             false => conflict.where_.as_deref().cloned(),
         };
         let target = TableRef { alias: insert.alias.clone(), ..insert.table.clone() };

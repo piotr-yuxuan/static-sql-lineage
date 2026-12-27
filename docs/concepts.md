@@ -329,6 +329,8 @@ tests, which are its home (`decisions.md`, R7).
   - `Question::unread`: the gaps of the relations that are unknown, and of the forms that nothing reads.
   - `Question::starred`: the gap of a `*` whose columns are unknown, with those of the functions that decide the rows.
   - `Question::edges`: the edges to an output column from the ends that it reaches.
+  - `Question::clauses`: the clauses that decide the rows, but for what they read of the target's own row.
+  - `Question::own`: whether an end is a column of the target's own row.
   - `Kind::of_sides`: the kinds with which the two sides of a merged key are read, by the rows that its join keeps.
   - `Uses::of`: what each column and each clause of a write's queries read.
   - `Uses::met`: the ends and the gaps that a column reaches, by its values and by its rows.
