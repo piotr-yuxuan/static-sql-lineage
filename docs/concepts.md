@@ -462,6 +462,7 @@ gives to the next.
   - `Gathered::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
   - `Gathered::untold`: which writes leave a relation's columns unknown.
   - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
+  - `Gathered::unknown`: why a walk does not begin at a column that no script knows, with those like it.
   - `Gathered::columns`: the columns of a relation that a declaration or an answer names.
   - `Gathered::filling`: the writes that fill a relation, each with its answer.
   - `Gathered::whole`: whether their answers leave nothing out.
@@ -620,6 +621,7 @@ is written.
   - `Asked::read`: a write as the request gives it, read before it is answered, or why it is not read, and whether it hides its target's columns.
   - `Cli::given`: the command line that the program is given, or the end of the process where it is misused.
   - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
+  - `Names::meant`: the relations like a text that names none.
   - `Command::files`: the files that a path names, a directory's sorted.
   - `Command::entries`: the paths that a directory holds, a link to a directory being none.
   - `Printed::printed`: what a command finds in a format: its text, its JSON or its drawing.

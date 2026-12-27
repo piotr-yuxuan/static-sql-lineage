@@ -12,7 +12,7 @@ use crate::lineage::{Filling, Hides, Joined, Lineage, Origin};
 use crate::names::Names;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{briefly, listing, spelled, unrepeated};
+use crate::shared::text::{briefly, listing, meant, spelled, unrepeated};
 use crate::syncs::write_is_answered::Answered;
 use crate::write::{Finding, Graph, Scripted, Write};
 
@@ -97,15 +97,16 @@ impl<'w> Gathered<'w> {
     /// no declaration, edge's end or answer's output names a relation's column, with the writes that
     /// leave the columns of that relation unknown; or no path has a hop at that column of the step.
     /// `lineage` is given what a step's edges leave out, those whose paths are unknown. A relation that
-    /// some script names is always a start.
+    /// some script names is always a start. A reason gives columns like one unknown, as `names` do.
     pub fn origin<'a>(
         &'a self,
         start: &'a Start,
         lineage: &mut Lineage<'a, Kind, Hiding<'a>>,
+        names: &Names,
     ) -> Result<Origin<'a, Kind>, String> {
         match start {
             Start::Column(end) if lineage.joins(end) || self.knows(end) => Ok(Origin::Column(end)),
-            Start::Column(end) => Err(format!("no script knows the column {end}{}", self.untold(&end.relation))),
+            Start::Column(end) => Err(self.unknown(end, names)),
             Start::Relation { relation } => Ok(Origin::Relation(relation)),
             Start::Step { write, step, column, .. } => {
                 let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
@@ -116,6 +117,12 @@ impl<'w> Gathered<'w> {
                 Ok(Origin::Step(at, joined))
             }
         }
+    }
+
+    /// Why a walk does not begin at the column `end`, which no script knows, with those like it.
+    pub fn unknown(&self, end: &End, names: &Names) -> String {
+        let like = meant(&names.plain(&end.column), self.columns(&end.relation).map(|column| names.plain(column)));
+        format!("no script knows the column {end}{}{like}", self.untold(&end.relation))
     }
 
     /// What says that the columns of `relation` are unknown, with the ids of the writes that leave
@@ -170,15 +177,19 @@ impl<'w> Gathered<'w> {
     }
 
     /// Why no path of the write at `at` has a hop at the column `column` of a step named `step`,
-    /// `named` where it has such a step: the write refused, with its reason; no such step; the
+    /// `named` where it has such a step: the write refused, with its reason; no such step, with those
+    /// that it has; the
     /// paths of some of its edges unknown, with their number; else the step lacks the column, or
     /// the column reaches no column of the target, or a gap of the write hides that it does.
     pub fn no_hop(&self, at: usize, named: bool, step: &Name, column: &Name) -> String {
-        let Answered { write, answer, .. } = &self.answers[at];
+        let Answered { write, steps, answer, .. } = &self.answers[at];
         let unknown = answer.unrouted();
         let why = match (&answer.refusal, named) {
             (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
-            (None, false) => "the write has no such step".to_string(),
+            (None, false) => {
+                let steps = briefly(unrepeated(steps.iter().flat_map(|step| &step.name)));
+                format!("the write has no step of that name; those with a name: {steps}")
+            }
             (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
             (None, true) => {
                 let gaps = listing(unrepeated(answer.gaps.iter().map(|gap| gap.reason)).map(|reason| spelled(&reason)));
@@ -220,7 +231,10 @@ impl<'w> Start<'w> {
         dialect: &dyn Grammar,
         defaults: &[Name],
     ) -> Result<Self, String> {
-        let unnamed = || format!("no script names {argument}, as a relation or as <relation>.<column>");
+        let unnamed = || {
+            let like = names.meant(argument);
+            format!("no script names {argument}, as a relation or as <relation>.<column>{like}")
+        };
         if let Some((write, named)) = Start::write(argument, writes, names, defaults) {
             return Start::step(write, named, dialect);
         }

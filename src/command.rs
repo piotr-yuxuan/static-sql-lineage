@@ -97,7 +97,7 @@ pub struct Argument {
     argument: String,
     /// Stop after this many edges, 1 at least, and count those further on; without it, a walk from a
     /// whole relation stops after 1, and any other goes to the end.
-    #[arg(long)]
+    #[arg(long, value_parser = |text: &str| text.parse::<NonZeroUsize>().map_err(|_| "a number, 1 at least"))]
     depth: Option<NonZeroUsize>,
     #[command(flatten)]
     options: Options,
@@ -283,9 +283,9 @@ impl Command {
         Ok(entries)
     }
 
-    /// Why the command cannot run where `path` does not read.
+    /// Why the command cannot run where `path` cannot be read.
     fn unread(path: &Path, error: &std::io::Error) -> String {
-        format!("{} does not read: {error}", path.display())
+        format!("cannot read {}: {error}", path.display())
     }
 
     /// Spells each relation that a write of `graph` reads as its last replace write spells it; else, or
@@ -335,7 +335,7 @@ impl Command {
         };
         let gathered = Gathered::of(graph, graph.around(relation, upstream), catalog, &self.dialect, full);
         let mut lineage = gathered.lineage();
-        let origin = gathered.origin(&from, &mut lineage)?;
+        let origin = gathered.origin(&from, &mut lineage, names)?;
         let walk = lineage.walk(&origin, upstream, depth);
         let (from, gathered, all) = (Some(&from), &gathered, given.options.all);
         Ok(self.printed(&Followed { from, upstream, depth, all, walk, gathered, graph, names }))

@@ -1196,8 +1196,12 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
     // through the column, which a step may select with nothing after it reading it.
     let reasons = [
         (4, "k.a", "the write is refused, duplicate_column"),
-        (3, "z.a", "the write has no such step"),
-        (2, "z.a", "the write has no such step"),
+        (3, "z.a", "the write has no step of that name; those with a name: k"),
+        (
+            2,
+            "z.a",
+            "the write has no step of that name; those with a name: c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, and 3 more",
+        ),
         (2, "c3.a", "the paths of 2 of its edges are unknown"),
         (3, "k.x", "the step lacks the column, or the column reaches no column of the target"),
     ];

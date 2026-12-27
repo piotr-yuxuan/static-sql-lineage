@@ -322,6 +322,7 @@ dependencies = [
  "polyglot-sql",
  "serde",
  "serde_json",
+ "strsim",
  "syn 2.0.119",
  "tracing",
  "tracing-subscriber",

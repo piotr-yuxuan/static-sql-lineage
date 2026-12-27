@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::engine::grammar::Grammar;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName, dotted};
-use crate::shared::text::briefly;
+use crate::shared::text::{briefly, meant};
 
 /// The relations that scripts name, and how many of them end with each run of last parts.
 pub struct Names<'n> {
@@ -52,6 +52,15 @@ impl<'n> Names<'n> {
     /// `end` as `<relation>.<column>`, each short.
     pub fn end(&self, end: &End) -> String {
         format!("{}.{}", self.short(&end.relation), self.plain(&end.column))
+    }
+
+    /// What to ask instead of `text`, which names no relation, as [`meant`] says it: relations like it, or
+    /// like what is before its last part, where that may be a column.
+    pub fn meant(&self, text: &str) -> String {
+        let known = |text: &str| meant(text, self.relations.iter().map(|relation| self.short(relation)));
+        let found = known(text);
+        let before = self.dialect.parts(text).filter(|_| found.is_empty());
+        before.map_or(found, |(relation, _)| known(&relation))
     }
 
     /// The relation that `text` names: under `defaults`, or by its last parts where they are those of

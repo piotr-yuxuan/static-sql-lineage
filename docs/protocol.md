@@ -307,7 +307,7 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
 A usage error, as *Uses* says: an option that `graph` does not know, or one without its
 value; no dialect, or one that the build lacks; no path. Unable to run, with status 2,
 nothing on standard output and one line on standard error: a default that is not one
-identifier; a path that does not read.
+identifier; a path that cannot be read; a relation that no script names, with those like it.
 
 Each file is a script, read in order:
 
@@ -490,11 +490,12 @@ column of it, the first one included.
 
 A usage error, or unable to run, as `graph` is, without its start too; and unable to run, on
 one line, for a start that names nothing of the scripts, with what makes a write of each query
-without a target, if there are some; a column that no declaration, edge or answer's output column names, with the ids of the
-writes that leave the columns of its relation unknown; or a step's column that no path of its
+without a target, if there are some, and with the relations like it, three at most; a column that no
+declaration, edge or answer's output column names, with the ids of the writes that leave the columns
+of its relation unknown, and with the columns like it; or a step's column that no path of its
 write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
 <step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
-has no such step`, `the paths of <n> of its edges are unknown`, and `the step lacks the
+has no step of that name; those with a name: <step>, ...`, `the paths of <n> of its edges are unknown`, and `the step lacks the
 column, or the column reaches no column of the target`, with the reasons of the write's gaps,
 any of which may hide that it does.
 

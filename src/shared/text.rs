@@ -48,6 +48,17 @@ pub fn briefly(items: impl IntoIterator<Item = impl fmt::Display>) -> String {
     if others == 0 { first } else { format!("{first}, and {others} more") }
 }
 
+/// What to ask instead of `text`, which names none of `known`: `; did you mean ` and the three of them
+/// that are most like it, the likest first; nothing where none is.
+pub fn meant(text: &str, known: impl IntoIterator<Item = String>) -> String {
+    let like = |name: &String| strsim::jaro_winkler(&name.to_lowercase(), &text.to_lowercase());
+    let mut found: Vec<(f64, String)> = known.into_iter().map(|name| (like(&name), name)).collect();
+    found.retain(|(like, _)| *like > 0.85);
+    found.sort_by(|(one, name), (other, named)| other.total_cmp(one).then(name.cmp(named)));
+    let found = listing(found.iter().take(3).map(|(_, name)| name));
+    if found.is_empty() { found } else { format!("; did you mean {found}?") }
+}
+
 /// `text`, such as polyglot-sql's message, on one line, each run of white space one space.
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
