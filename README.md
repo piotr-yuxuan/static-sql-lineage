@@ -1,5 +1,7 @@
 # static-sql-lineage
 
+![Drop a column. What breaks? Find out from the SQL alone.](docs/social-media-preview.png)
+
 **Ask a folder of SQL where a column comes from, what breaks if you drop it, and what
 nothing uses.** The answer comes from the text of the SQL alone: no database, no warehouse,
 no running pipeline. The answer says what it could not trace, but for
