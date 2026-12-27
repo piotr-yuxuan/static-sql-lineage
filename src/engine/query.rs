@@ -1,0 +1,569 @@
+// SPDX-License-Identifier: EUPL-1.2
+//! The queries that a tree holds, each with what it is made of, as Write reads them and Answer
+//! follows them: a plain list, in which a query names another by its index; and what a name in one
+//! of them is.
+
+use std::collections::HashMap;
+use std::ops::Range;
+
+use polyglot_sql::expressions::{
+    ClusterBy, Expression, Identifier, Join, JoinKind, OrderBy, Select, SortBy, Subquery, With,
+};
+use polyglot_sql::traversal::ExpressionWalk;
+
+use crate::engine::scoped::{ScopeKind, ScopePath};
+use crate::shared::name::{Name, RelationName};
+
+/// The queries that a tree holds, the outermost one first; the sources that they read, all together,
+/// which each names by their indices; and the forms of the tree that their reading does not know.
+#[derive(Default)]
+pub struct Queries<'t> {
+    pub all: Vec<Queried<'t>>,
+    pub sources: Vec<Source>,
+    pub unknown: Vec<&'static str>,
+    /// The index of the query that a node is, by the address of the node: that of the query itself,
+    /// and of each pair of parentheses around it.
+    at: HashMap<*const Expression, usize>,
+}
+
+/// A query of a tree, or what stands in a `FROM` as one: a pivot, a function, a list of `VALUES`, a
+/// join in parentheses. The kind of the step that it is, none for the outermost one, for a set
+/// operation that is a branch of another, and for what is no step; the name of its step, a CTE's or a
+/// derived table's; its path, that of the query around it for what is no step; the clause of that query
+/// that holds it; where it stands there, if it may read its names beside its own, as a subquery or a
+/// lateral derived table does; its node, without the parentheses around it, and these, the outermost
+/// first; the identifier that names it; what it is made of; what its `FROM` shows; and its columns.
+pub struct Queried<'t> {
+    pub kind: Option<ScopeKind>,
+    pub name: Option<Name>,
+    pub path: ScopePath,
+    pub clause: String,
+    pub within: Option<Stand>,
+    pub node: &'t Expression,
+    pub around: Vec<&'t Subquery>,
+    pub named: Option<&'t Identifier>,
+    pub body: Body<'t>,
+    pub from: From<'t>,
+    pub columns: Heading<Output<'t>>,
+}
+
+/// A set operation, whichever of the three that the parser keeps apart it is: whether it keeps the rows of
+/// both its branches; its `WITH`; its branches; whether it pairs their columns by the name of each, and
+/// whether in another way that is not by place; and its end.
+pub struct Operation<'t> {
+    pub adds: bool,
+    pub with: Option<&'t With>,
+    pub branches: [&'t Expression; 2],
+    pub by_name: bool,
+    pub otherwise: bool,
+    pub tail: Tail<'t>,
+}
+
+/// The end of a query, or of a pair of parentheses around it: the keys that order its rows; what counts
+/// those that it keeps; and whether it keeps some alone.
+#[derive(Default)]
+pub struct Tail<'t> {
+    pub keys: Vec<&'t Expression>,
+    pub counts: Vec<&'t Expression>,
+    pub limited: bool,
+}
+
+/// What a query is made of.
+pub enum Body<'t> {
+    /// A `SELECT`.
+    Select(&'t Select),
+    /// A set operation: whether it keeps the rows of both its branches; and these.
+    Set { adds: bool, branches: [usize; 2] },
+    /// A list of `VALUES`, or a join in parentheses: nothing of its own decides its rows.
+    Plain,
+    /// A function that gives rows, by its name as it is written, or, without one, a walk into a value; and
+    /// what it reads.
+    Function(Option<String>, Vec<&'t Expression>),
+    /// A pivot, which groups the rows of what it reads by the columns that it does not name; or an unpivot,
+    /// which leaves out those whose listed columns are null, but where it says that it keeps them: the
+    /// columns, or the names, that decide its rows so.
+    Pivot(Vec<Seen>, Vec<&'t Expression>),
+    /// A query of a form that its reading does not know.
+    Unread,
+}
+
+/// What a `FROM` gives: its sources, those that it lists then those of its joins, by their indices; its
+/// joins; and the columns that its sources show together, in the order in which a `*` lists them.
+#[derive(Default)]
+pub struct From<'t> {
+    pub sources: Vec<usize>,
+    pub joins: Vec<Condition<'t>>,
+    pub shown: Vec<Shown>,
+}
+
+/// The columns of a query or of a source: those that are known; and whether they are all, in their
+/// order, or else the relation that leaves the others unknown, if it is one.
+#[derive(Clone)]
+pub struct Heading<T> {
+    pub known: Vec<T>,
+    pub all: Result<(), Option<RelationName>>,
+}
+
+/// One of the sources of a query: the names by which a column is qualified, its alias, or the parts of the
+/// relation's, none for a derived table without an alias; what it is; the names of its columns, after the
+/// list of its alias; and whether only the condition of its join sees them, as those of the right side of
+/// a semi-join or of an anti-join.
+pub struct Source {
+    pub parts: Vec<Name>,
+    pub what: Origins,
+    pub columns: Heading<Option<Name>>,
+    pub hidden: bool,
+}
+
+/// What a source takes its columns from.
+pub enum Origins {
+    /// A relation, as it is named, or as it is known, with its columns, as far as they are.
+    Relation(RelationName, Vec<Name>),
+    /// A query.
+    Step(usize),
+}
+
+/// A join: the clause that it is; the sources that its condition sees, those since the last comma; and the
+/// keys that its `USING` or its `NATURAL` pairs.
+pub struct Condition<'t> {
+    pub join: &'t Join,
+    pub clause: String,
+    pub sees: Range<usize>,
+    pub keys: Vec<Paired>,
+}
+
+/// A key of a join: what it is on the left and on the right; and why it is not known what it is on a
+/// side whose columns are known, if it is not.
+pub struct Paired {
+    pub sides: [Seen; 2],
+    pub missing: Option<String>,
+}
+
+/// A column that the sources of a query show: its name, if it has one; and what it is.
+#[derive(Clone)]
+pub struct Shown {
+    pub name: Option<Name>,
+    pub seen: Seen,
+}
+
+/// What a column that the sources of a query show is.
+#[derive(Clone, PartialEq)]
+pub enum Seen {
+    /// A column of a source, each by its index.
+    Column(usize, usize),
+    /// The key that a join merges from its two sides, by the rows that it keeps.
+    Merged(Unmatched, Box<[Seen; 2]>),
+    /// A column of a source whose columns are unknown.
+    Unknown,
+}
+
+/// Which rows a join keeps without a match: none, all those of a side, or all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Unmatched {
+    Neither,
+    Left,
+    Right,
+    Both,
+}
+
+/// An output column of a query: its name, if it has one; and what gives it.
+#[derive(Clone)]
+pub struct Output<'t> {
+    pub name: Option<Name>,
+    pub value: Value<'t>,
+}
+
+/// What gives an output column.
+#[derive(Clone)]
+pub enum Value<'t> {
+    /// An item of a select list, by its index there, or what a `*` puts in the place of a column.
+    Item(usize, &'t Expression),
+    /// A column that a `*` lists, or that a pivot keeps.
+    Listed(Seen),
+    /// The columns of the two branches of a set operation, by their indices, none where one has none.
+    Branches([Option<usize>; 2]),
+    /// One of several expressions for each row, as in a list of `VALUES`.
+    Each(Vec<&'t Expression>),
+    /// What a function or an aggregate computes from expressions.
+    Computed(Vec<&'t Expression>),
+}
+
+/// Where an expression stands: in a query; in the condition of a join that sees some of its sources
+/// alone, if any; and the number of its select list's items whose aliases it may read.
+#[derive(Clone, Debug)]
+pub struct Stand {
+    pub query: usize,
+    pub sees: Option<Range<usize>>,
+    pub items: usize,
+}
+
+/// What a name in an expression is.
+pub enum Named {
+    /// A column that the sources of a query show; and whether the name goes on into its value.
+    Column(Seen, bool),
+    /// An output column of a query, by its alias; and whether the name goes on into its value.
+    Alias(usize, usize, bool),
+    /// A column of the source that alone may have it, some of whose columns are unknown.
+    Untold(usize),
+    /// Nothing known, and why.
+    Unresolved(String),
+    /// Nothing: its first part names no source.
+    Unqualified,
+}
+
+impl<'t> Queries<'t> {
+    /// The index of the query that `node` is, if it is one.
+    pub fn at(&self, node: &Expression) -> Option<usize> {
+        self.at.get(&std::ptr::from_ref(node)).copied()
+    }
+
+    /// Records that `node` is the query at `index`, or parentheses around it.
+    pub fn stands(&mut self, node: &'t Expression, index: usize) {
+        self.at.insert(std::ptr::from_ref(node), index);
+    }
+
+    /// The sources of the query at `index`, each with its index.
+    pub fn read_by(&self, index: usize) -> impl Iterator<Item = (usize, &Source)> {
+        self.all[index].from.sources.iter().map(|at| (*at, &self.sources[*at]))
+    }
+
+    /// The queries that the rows of the one at `index` come from, by its sources or its branches.
+    pub fn steps(&self, index: usize) -> Vec<usize> {
+        if let Body::Set { branches, .. } = &self.all[index].body {
+            return branches.to_vec();
+        }
+        let steps = self.read_by(index).filter_map(|(_, source)| match source.what {
+            Origins::Step(step) => Some(step),
+            Origins::Relation(..) => None,
+        });
+        steps.collect()
+    }
+
+    /// The ends of the query at `index`, its own first, then those of the parentheses around it, the
+    /// innermost first.
+    pub fn tails(&self, index: usize) -> Vec<Tail<'t>> {
+        let query = &self.all[index];
+        let own = match query.node {
+            Expression::Select(select) => Tail::of_select(select),
+            node => Operation::of(node).map(|operation| operation.tail).unwrap_or_default(),
+        };
+        std::iter::once(own).chain(query.around.iter().rev().map(|around| Tail::around(around))).collect()
+    }
+
+    /// Whether only the condition of its join sees `seen`.
+    pub fn hides(&self, seen: &Seen) -> bool {
+        matches!(seen, Seen::Column(source, _) if self.sources[*source].hidden)
+    }
+
+    /// The names of columns, and the paths into their values, that `node` holds outside the queries in it.
+    pub fn names_in<'e>(&self, node: &'e Expression) -> Vec<&'e Expression> {
+        let (mut pending, mut names) = (vec![node], Vec::new());
+        while let Some(node) = pending.pop() {
+            match node {
+                _ if self.at(node).is_some() => {}
+                Expression::Column(_) | Expression::Dot(_) => names.push(node),
+                _ => pending.extend(node.children()),
+            }
+        }
+        names
+    }
+
+    /// The offset of the first name, a column, a relation or an alias, that `query`, one of its own, or its
+    /// first branch, writes outside the steps that it holds; none where it writes none.
+    pub fn first_name(&self, query: &Queried) -> Option<usize> {
+        if let Body::Set { branches: [first, _], .. } = &query.body {
+            return self.first_name(&self.all[*first]);
+        }
+        let (mut pending, mut names) = (query.node.children(), Vec::new());
+        while let Some(node) = pending.pop() {
+            names.extend(match node {
+                Expression::Column(column) => column.span.or(column.name.span),
+                Expression::Table(table) => table.name.span,
+                Expression::Alias(alias) => alias.alias.span,
+                _ => None,
+            });
+            if self.at(node).is_none_or(|at| self.all[at].kind.is_none()) {
+                pending.extend(node.children());
+            }
+        }
+        names.iter().map(|span| span.start).min()
+    }
+
+    /// The relations that its queries read, as they are named or known, in the order of the queries.
+    pub fn relations(&self) -> impl Iterator<Item = &RelationName> {
+        (0..self.all.len()).flat_map(|index| self.read_by(index)).filter_map(|(_, source)| match &source.what {
+            Origins::Relation(relation, _) => Some(relation),
+            Origins::Step(_) => None,
+        })
+    }
+
+    /// What `parts`, a name written at `stand`, is: in its query, as [`Queries::named_in`] says, else in
+    /// that around it, and so on.
+    pub fn named(&self, stand: &Stand, parts: &[Name]) -> Named {
+        let stands = std::iter::successors(Some(stand), |stand| self.all[stand.query].within.as_ref());
+        let found = stands.clone().find_map(|stand| self.named_in(stand, parts));
+        let unknown = |stand: &Stand| self.read_by(stand.query).any(|(_, source)| source.columns.all.is_err());
+        match (found, parts) {
+            (Some(found), _) => found,
+            (None, [name]) => Named::Unresolved(format!("no source has a column {name}")),
+            (None, _) if stands.clone().any(unknown) => {
+                Named::Unresolved(format!("{} names no source, and the columns of one are unknown", parts[0]))
+            }
+            (None, _) => Named::Unqualified,
+        }
+    }
+
+    /// What `parts` is in the query of `stand`: the column of a source that its first parts name; a column
+    /// that its sources show, then the alias of an item, that its first part names; or a name that only a
+    /// source some of whose columns are unknown may give. None where it is none.
+    fn named_in(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
+        let query = &self.all[stand.query];
+        if matches!(query.body, Body::Set { .. }) {
+            let named = |column: &Output| column.name.as_ref() == Some(&parts[0]);
+            let at = query.columns.known.iter().position(named)?;
+            return Some(Named::Alias(stand.query, at, parts.len() > 1));
+        }
+        let alias = || Some(Named::Alias(stand.query, self.alias(stand, &parts[0])?, parts.len() > 1));
+        let found = self.qualified(stand.query, parts).or_else(|| self.shown(stand, parts)).or_else(alias);
+        found.or_else(|| self.untold(stand.query, parts))
+    }
+
+    /// What `parts` is by its first ones, the most of them that name a source of the query at `query`: a
+    /// column of this source, by the part after them; none where they name none.
+    pub fn qualified(&self, query: usize, parts: &[Name]) -> Option<Named> {
+        (1..parts.len()).rev().find_map(|count| {
+            let (at, source) = self.read_by(query).find(|(_, source)| source.parts.ends_with(&parts[..count]))?;
+            let column = source.columns.known.iter().position(|column| column.as_ref() == Some(&parts[count]));
+            Some(match column {
+                Some(column) => Named::Column(Seen::Column(at, column), parts.len() > count + 1),
+                None if source.columns.all.is_err() => Named::Untold(at),
+                None => Named::Unresolved(format!("{} has no column {}", parts[count - 1], parts[count])),
+            })
+        })
+    }
+
+    /// The column that the sources of the query of `stand` show by the first of `parts`, those that it sees
+    /// first; none where they show none.
+    pub fn shown(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
+        let shown = self.all[stand.query].from.shown.iter();
+        let named: Vec<&Seen> =
+            shown.filter(|shown| shown.name.as_ref() == Some(&parts[0])).map(|shown| &shown.seen).collect();
+        let sees = stand.sees.iter();
+        let mut found: Vec<Seen> = sees.flat_map(|sees| named.iter().filter_map(|seen| seen.among(sees))).collect();
+        if found.is_empty() {
+            found = named.into_iter().filter(|seen| !self.hides(seen)).cloned().collect();
+        }
+        match (found.pop(), found.is_empty()) {
+            (None, _) => None,
+            (Some(seen), true) => Some(Named::Column(seen, parts.len() > 1)),
+            _ => Some(Named::Unresolved(format!("{} may be a column of several sources", parts[0]))),
+        }
+    }
+
+    /// What the first of `parts`, which no source of the query at `query` shows, may be: a column of the one
+    /// source that has unknown ones, where it stands alone or is a function, whose alias it may be too; what
+    /// nobody can tell, where another source stands beside it; none where all columns are known.
+    pub fn untold(&self, query: usize, parts: &[Name]) -> Option<Named> {
+        let named = |source: &Source| source.parts.last() == Some(&parts[0]);
+        if let Some((at, _)) = self.read_by(query).find(|(_, source)| self.gives_rows(source) && named(source)) {
+            return Some(Named::Untold(at));
+        }
+        let mut unknown = self.read_by(query).filter(|(_, source)| source.columns.all.is_err());
+        let (at, source) = unknown.next()?;
+        let alone = self.gives_rows(source) || self.all[query].from.sources.len() == 1;
+        if alone && unknown.next().is_none() {
+            return Some(Named::Untold(at));
+        }
+        let detail = format!("{} may be a column of a source that is unknown", parts[0]);
+        (parts.len() == 1).then_some(Named::Unresolved(detail))
+    }
+
+    /// Whether `source` is a function that gives rows, whose columns are all computed from what it reads.
+    pub fn gives_rows(&self, source: &Source) -> bool {
+        matches!(source.what, Origins::Step(step) if matches!(self.all[step].body, Body::Function(..)))
+    }
+
+    /// The first output column that the alias `name` names, among those of the items that `stand` may read.
+    fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
+        self.all[stand.query].columns.known.iter().position(|column| {
+            let aliased = matches!(column.value, Value::Item(item, Expression::Alias(_)) if item < stand.items);
+            aliased && column.name.as_ref() == Some(name)
+        })
+    }
+}
+
+impl<'t> Operation<'t> {
+    /// The set operation that `node` is, if it is one.
+    pub fn of(node: &'t Expression) -> Option<Operation<'t>> {
+        // The parser gives each its own type, of the same fields.
+        macro_rules! operation {
+            ($set:expr, $adds:expr) => {
+                Operation {
+                    adds: $adds,
+                    with: $set.with.as_ref(),
+                    branches: [&$set.left, &$set.right],
+                    by_name: $set.by_name,
+                    otherwise: $set.corresponding || $set.strict || $set.side.is_some() || !$set.on_columns.is_empty(),
+                    tail: Tail::of(
+                        (&$set.order_by, &$set.sort_by, &$set.cluster_by),
+                        $set.limit.iter().chain(&$set.offset).map(|count| &**count),
+                    ),
+                }
+            };
+        }
+        Some(match node {
+            Expression::Union(set) => operation!(set, true),
+            Expression::Intersect(set) => operation!(set, false),
+            Expression::Except(set) => operation!(set, false),
+            _ => return None,
+        })
+    }
+}
+
+impl<'t> Tail<'t> {
+    /// The end that `order`, `sort` and `cluster` order, and that `counts` limit.
+    fn of(
+        (order, sort, cluster): (&'t Option<OrderBy>, &'t Option<SortBy>, &'t Option<ClusterBy>),
+        counts: impl Iterator<Item = &'t Expression>,
+    ) -> Tail<'t> {
+        let ordered = order.iter().flat_map(|order| &order.expressions);
+        let sorted = sort.iter().flat_map(|sort| &sort.expressions);
+        let clustered = cluster.iter().flat_map(|cluster| &cluster.expressions);
+        let (keys, counts) = (ordered.chain(sorted).chain(clustered), counts.collect::<Vec<_>>());
+        Tail { keys: keys.map(|key| &key.this).collect(), limited: !counts.is_empty(), counts }
+    }
+
+    /// The end of `select`.
+    pub fn of_select(select: &'t Select) -> Tail<'t> {
+        let counts = select.limit.iter().map(|limit| &limit.this);
+        let counts = counts.chain(select.offset.iter().map(|offset| &offset.this));
+        let counts = counts.chain(select.fetch.iter().flat_map(|fetch| &fetch.count));
+        let counts = counts.chain(select.top.iter().map(|top| &top.this));
+        let tail = Tail::of((&select.order_by, &select.sort_by, &select.cluster_by), counts);
+        Tail { limited: tail.limited || select.fetch.is_some() || select.distinct_on.is_some(), ..tail }
+    }
+
+    /// The end of `around`, a pair of parentheses.
+    fn around(around: &'t Subquery) -> Tail<'t> {
+        let counts = around.limit.iter().map(|limit| &limit.this);
+        let counts = counts.chain(around.offset.iter().map(|offset| &offset.this));
+        Tail::of((&around.order_by, &around.sort_by, &around.cluster_by), counts)
+    }
+}
+
+impl<T> Default for Heading<T> {
+    /// None known, and others unknown.
+    fn default() -> Heading<T> {
+        Heading { known: Vec::new(), all: Err(None) }
+    }
+}
+
+impl Unmatched {
+    /// What a join of `kind` makes of its two sides: whether it pairs the columns that both have; which rows
+    /// it keeps without a match; and whether it hides its right side from all but its condition. None for a
+    /// kind that no dialect of this build has.
+    pub fn of(kind: JoinKind) -> Option<(bool, Unmatched, bool)> {
+        use JoinKind as Kind;
+        let natural = matches!(kind, Kind::Natural | Kind::NaturalLeft | Kind::NaturalRight | Kind::NaturalFull);
+        let hides = matches!(kind, Kind::Semi | Kind::Anti | Kind::LeftSemi | Kind::LeftAnti);
+        let kept = match kind {
+            Kind::Inner | Kind::Cross | Kind::Implicit | Kind::Straight | Kind::Positional | Kind::Natural => {
+                Unmatched::Neither
+            }
+            Kind::CrossApply | Kind::Lateral => Unmatched::Neither,
+            Kind::Left | Kind::LeftLateral | Kind::OuterApply | Kind::AsOf | Kind::AsOfLeft => Unmatched::Left,
+            Kind::NaturalLeft | Kind::Semi | Kind::Anti | Kind::LeftSemi | Kind::LeftAnti => Unmatched::Left,
+            Kind::Right | Kind::AsOfRight | Kind::NaturalRight => Unmatched::Right,
+            Kind::Full | Kind::Outer | Kind::NaturalFull => Unmatched::Both,
+            _ => return None,
+        };
+        Some((natural, kept, hides))
+    }
+}
+
+impl<T> Heading<T> {
+    /// Those that `known` gives, all of them.
+    pub fn whole(known: Vec<T>) -> Heading<T> {
+        Heading { known, all: Ok(()) }
+    }
+}
+
+impl Heading<Output<'_>> {
+    /// These columns, but not all known where they are not `told`, or where one has no name.
+    pub fn named(self, told: bool) -> Self {
+        let named = told && self.known.iter().all(|column| column.name.is_some());
+        Heading { all: self.all.and(if named { Ok(()) } else { Err(None) }), known: self.known }
+    }
+}
+
+impl Heading<Option<Name>> {
+    /// The names, or the relation whose columns are unknown, if it is one.
+    pub fn told(self) -> Result<Vec<Option<Name>>, Option<String>> {
+        match self.all {
+            Ok(()) => Ok(self.known),
+            Err(relation) => Err(relation.map(|name| name.to_string())),
+        }
+    }
+}
+
+impl Shown {
+    /// The output column of a query that lists this one.
+    pub fn listed<'t>(&self) -> Output<'t> {
+        Output { name: self.name.clone(), value: Value::Listed(self.seen.clone()) }
+    }
+}
+
+impl<'t> Output<'t> {
+    /// The columns of a set operation of branches whose columns `left` and `right` name, paired by name where
+    /// it does so, those of the second one alone last, else by place; the first branch names them.
+    pub fn paired(left: &[Option<Name>], right: &[Option<Name>], by_name: bool) -> Vec<Output<'t>> {
+        let other = |(at, name): (usize, &Option<Name>)| {
+            if by_name { right.iter().position(|other| other == name) } else { Some(at).filter(|at| *at < right.len()) }
+        };
+        let both = left.iter().enumerate().map(|(at, name)| (name, [Some(at), other((at, name))]));
+        let alone = right.iter().enumerate().filter(|(_, name)| by_name && !left.contains(name));
+        let all = both.chain(alone.map(|(at, name)| (name, [None, Some(at)])));
+        all.map(|(name, columns)| Output { name: name.clone(), value: Value::Branches(columns) }).collect()
+    }
+}
+
+impl<'t> Queried<'t> {
+    /// Its `WITH`, if it has one.
+    pub fn with(&self) -> Option<&'t With> {
+        match self.node {
+            Expression::Select(select) => select.with.as_ref(),
+            Expression::Pivot(pivot) => pivot.with.as_ref(),
+            node => Operation::of(node)?.with,
+        }
+    }
+
+    /// The names of its output columns.
+    pub fn names(&self) -> Heading<Option<Name>> {
+        let known = self.columns.known.iter().map(|column| column.name.clone()).collect();
+        Heading { known, all: self.columns.all.clone() }
+    }
+}
+
+impl Seen {
+    /// What of it the sources at `sees` show, if any.
+    pub fn among(&self, sees: &Range<usize>) -> Option<Seen> {
+        match self {
+            Seen::Column(source, _) => sees.contains(source).then(|| self.clone()),
+            Seen::Merged(kept, sides) => match (sides[0].among(sees), sides[1].among(sees)) {
+                (Some(left), Some(right)) => Some(Seen::Merged(*kept, Box::new([left, right]))),
+                (left, right) => left.or(right),
+            },
+            Seen::Unknown => None,
+        }
+    }
+
+    /// Whether it is, or merges, a column that `other` is or merges.
+    pub fn meets(&self, other: &Seen) -> bool {
+        match (self, other) {
+            (Seen::Merged(_, sides), _) => sides.iter().any(|side| side.meets(other)),
+            (_, Seen::Merged(_, sides)) => sides.iter().any(|side| self.meets(side)),
+            (Seen::Column(..), _) => self == other,
+            (Seen::Unknown, _) => false,
+        }
+    }
+}

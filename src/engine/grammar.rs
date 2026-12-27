@@ -2,9 +2,10 @@
 //! What polyglot-sql is asked by the rules of the product that a text of SQL is written for.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use polyglot_sql::ast_transforms::set_limit;
-use polyglot_sql::expressions::{Expression, Identifier, Null, TableRef, UseKind};
+use polyglot_sql::expressions::{Expression, Identifier, Literal, Null, TableRef, UseKind};
 use polyglot_sql::lineage::expand_cte_stars;
 use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
 use polyglot_sql::optimizer::{QualifyColumnsOptions, QualifyTablesOptions, qualify_columns, qualify_tables};
@@ -41,6 +42,19 @@ pub trait Grammar: Sync {
     /// column, `aggregate` its aggregate; none where the product does not say it.
     fn name_of_pivot_value(&self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name>;
 
+    /// The name that a pivot gives the column of `values`, one of each of its lists parsed from `sql`, and
+    /// of `aggregate`, its only one where it stands `alone`; none where the product does not say it.
+    fn name_of_pivoted(
+        &self,
+        values: &[&Expression],
+        aggregate: Option<&Expression>,
+        alone: bool,
+        sql: &[char],
+    ) -> Option<Name>;
+
+    /// The name of the column at `at` of a list of `VALUES` that nothing names; none where it has none.
+    fn name_of_value(&self, at: usize) -> Option<Name>;
+
     /// The relation that `text` names, a bare name completed by `defaults`.
     fn relation_spelled(&self, text: &str, defaults: &[Name]) -> Result<RelationName, String>;
 
@@ -52,6 +66,22 @@ pub trait Grammar: Sync {
 
     /// Whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first.
     fn keys_first(&self) -> bool;
+
+    /// Whether an expression may read the alias of an item of its select list, where no column has that
+    /// name; an `ORDER BY` always may, and a `GROUP BY` as [`Grammar::groups_by_aliases`] says.
+    fn reads_aliases(&self) -> bool;
+
+    /// Whether a `GROUP BY` may read the alias of an item of the select list, where no column has that name.
+    fn groups_by_aliases(&self) -> bool;
+
+    /// Whether a CTE may read itself without `RECURSIVE`.
+    fn recursive_unmarked(&self) -> bool;
+
+    /// Whether a name in a `FROM` may walk into the value of a column of a source before it.
+    fn navigates(&self) -> bool;
+
+    /// Whether `a[b:c]` takes a slice of an array, and `b:c` is no path into a value.
+    fn slices(&self) -> bool;
 
     /// Whether a script holds batches, and statements that need no `;` between them.
     fn batches(&self) -> bool;
@@ -150,21 +180,33 @@ pub trait Grammar: Sync {
     }
 }
 
+/// The text of `node`, where it is a text or a number written as it is.
+pub fn literal(node: &Expression) -> Option<&str> {
+    let Expression::Literal(literal) = node else { return None };
+    if let Literal::String(text) | Literal::Number(text) = &**literal { Some(text) } else { None }
+}
+
+/// Whether the walk of our own answers, in the place of the engine's analysis: the switch that goes with the
+/// old way.
+pub static WALK: LazyLock<bool> = LazyLock::new(|| std::env::var_os("STATIC_SQL_LINEAGE_WALK").is_some());
+
 /// The query that `statement` is, the outermost one where it is parenthesized: where the parentheses
 /// alone keep some of its rows, under a limit whose count tells nothing, as `(select ...) limit 3`
 /// means `select ... limit 3`, but where both order the rows: its own order then keeps none of them.
-/// None for a statement that is not a query.
+/// None for a statement that is not a query. For the walk, as it is written.
 pub fn held(statement: Expression) -> Option<Expression> {
     let (ordered, limited) = tail(&statement);
     match statement {
-        Expression::Subquery(held) if held.alias.is_none() => {
+        Expression::Subquery(held) if held.alias.is_none() && !*WALK => {
             let (own_order, own_limit) = tail(&held.this);
             let kept = limited && !own_limit && !(ordered && own_order);
             Some(if kept { set_limit(held.this, 1) } else { held.this })
         }
-        query @ (Expression::Select(_) | Expression::Union(_) | Expression::Intersect(_) | Expression::Except(_)) => {
-            Some(query)
-        }
+        query @ (Expression::Select(_)
+        | Expression::Union(_)
+        | Expression::Intersect(_)
+        | Expression::Except(_)
+        | Expression::Subquery(_)) => Some(query),
         _ => None,
     }
 }

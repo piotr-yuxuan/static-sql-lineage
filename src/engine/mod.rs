@@ -6,6 +6,7 @@
 pub mod grammar;
 pub mod known;
 pub mod naming;
+pub mod query;
 pub mod scoped;
 pub mod sql;
 pub mod words;

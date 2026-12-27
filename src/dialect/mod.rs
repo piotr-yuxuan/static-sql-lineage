@@ -6,7 +6,7 @@ use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKi
 use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::engine::grammar::Grammar;
+use crate::engine::grammar::{Grammar, literal};
 use crate::shared::name::{Name, RelationName};
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
@@ -36,6 +36,30 @@ struct Rules {
 }
 
 impl Dialect {
+    /// The alias of `value`, one of a pivot's, else its own text; none for what is no text and no number.
+    pub fn text_of_pivoted(value: &Expression) -> Option<&str> {
+        let Expression::PivotAlias(alias) = value else { return literal(value) };
+        match &alias.alias {
+            Expression::Column(column) => Some(&column.name.name),
+            Expression::Identifier(identifier) => Some(&identifier.name),
+            _ => None,
+        }
+    }
+
+    /// What the names that a pivot gives take of the alias of `aggregate`, its only one where it is `alone`:
+    /// DuckDB always adds it (run), Databricks beside another aggregate alone; none where nobody can tell the
+    /// name, as of another aggregate without an alias, whose name is its own text, or of one with an alias in
+    /// Redshift, whose documentation does not say it.
+    pub fn alias_in_pivot<'e>(&self, aggregate: Option<&'e Expression>, alone: bool) -> Option<Option<&'e str>> {
+        let alias = if let Some(Expression::Alias(alias)) = aggregate { Some(&*alias.alias.name) } else { None };
+        match (self, alias) {
+            (Dialect::Postgresql, _) | (Dialect::Redshift, Some(_)) => None,
+            (Dialect::Databricks, _) if alone => Some(None),
+            (_, None) if !alone => None,
+            _ => Some(alias),
+        }
+    }
+
     /// The dialects whose Cargo feature is on, in a fixed order.  polyglot-sql parses
     /// every dialect's name whatever its features, and silently treats one left out as
     /// generic, so this alone says which dialects are built.
@@ -165,6 +189,38 @@ impl Grammar for Dialect {
         }
     }
 
+    /// The name that a pivot gives the column of `values`, one of each of its lists, and of `aggregate`, its
+    /// only one where it is `alone`: as [`Grammar::name_of_pivot_value`] says in Snowflake and T-SQL;
+    /// elsewhere the values' aliases or texts, joined by `_`, with what [`Dialect::alias_in_pivot`] says after.
+    fn name_of_pivoted(
+        &self,
+        values: &[&Expression],
+        aggregate: Option<&Expression>,
+        alone: bool,
+        sql: &[char],
+    ) -> Option<Name> {
+        if let Dialect::Snowflake | Dialect::Tsql = self {
+            let [value] = values else { return None };
+            return self.name_of_pivot_value(value, aggregate.filter(|_| alone)?, sql);
+        }
+        let after = self.alias_in_pivot(aggregate, alone)?.map(Some);
+        let said = values.iter().map(|value| Dialect::text_of_pivoted(value)).chain(after);
+        let text = said.collect::<Option<Vec<&str>>>()?.join("_");
+        self.name_spelled(&text).or_else(|_| self.name_spelled(&format!("\"{}\"", text.replace('"', "\"\"")))).ok()
+    }
+
+    /// The name of the column at `at` of a list of `VALUES` that nothing names: `column1`, as Snowflake
+    /// and PostgreSQL say; `col1`, as Databricks does; `col0`, as DuckDB does (run); none elsewhere.
+    fn name_of_value(&self, at: usize) -> Option<Name> {
+        let name = match self {
+            Dialect::Snowflake | Dialect::Postgresql => format!("column{}", at + 1),
+            Dialect::Databricks => format!("col{}", at + 1),
+            Dialect::Duckdb => format!("col{at}"),
+            Dialect::Tsql | Dialect::Redshift => return None,
+        };
+        self.name_spelled(&name).ok()
+    }
+
     /// The relation that `text` names, a bare name read as the table of
     /// `SELECT * FROM <text>`, with no text outside its parts.
     fn relation_spelled(&self, text: &str, defaults: &[Name]) -> Result<RelationName, String> {
@@ -217,6 +273,37 @@ impl Grammar for Dialect {
     /// Whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first.
     fn keys_first(&self) -> bool {
         self.rules().keys_first
+    }
+
+    /// Whether an expression may read the alias of an item of its select list, where no column has that
+    /// name: Snowflake's, DuckDB's, Redshift's and Databricks's may, as each documents a *lateral* alias;
+    /// PostgreSQL's and T-SQL's may not.
+    fn reads_aliases(&self) -> bool {
+        !matches!(&self, Dialect::Postgresql | Dialect::Tsql)
+    }
+
+    /// Whether a `GROUP BY` may read the alias of an item of the select list, where no column has that name:
+    /// each may, but T-SQL's.
+    fn groups_by_aliases(&self) -> bool {
+        *self != Dialect::Tsql
+    }
+
+    /// Whether a CTE may read itself without `RECURSIVE`: T-SQL has no such word, and in Snowflake it is
+    /// optional.
+    fn recursive_unmarked(&self) -> bool {
+        matches!(&self, Dialect::Tsql | Dialect::Snowflake)
+    }
+
+    /// Whether a name in a `FROM` may walk into the value of a column of a source before it: Redshift's, of a
+    /// `SUPER` value.
+    fn navigates(&self) -> bool {
+        *self == Dialect::Redshift
+    }
+
+    /// Whether `a[b:c]` takes a slice of an array, and `b:c` is no path into a value: in PostgreSQL. DuckDB
+    /// slices too, and the parser knows it.
+    fn slices(&self) -> bool {
+        *self == Dialect::Postgresql
     }
 
     /// Whether a script holds batches, which lines of `GO` separate, and statements that need no
