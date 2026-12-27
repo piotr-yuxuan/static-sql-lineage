@@ -19,6 +19,7 @@ use crate::names::Names;
 use crate::order::Ordered;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
+use crate::shared::text::unrepeated;
 use crate::syncs::column_is_followed::{Gathered, Start};
 use crate::syncs::script_is_read::graph_and_catalog;
 use crate::walk::Followed;
@@ -87,6 +88,30 @@ pub struct Options {
     paths: Vec<PathBuf>,
 }
 
+/// Which writes `graph` gives; then its options and its paths.
+#[derive(Args)]
+pub struct Kept {
+    /// Only the writes to run again once this relation changes: those that fill it, those that read what
+    /// they fill, and so on.
+    #[arg(long, value_name = "RELATION")]
+    after: Option<String>,
+    /// Only the writes that this relation needs: those that fill it, those that fill what they read, and
+    /// so on.
+    #[arg(long, value_name = "RELATION", conflicts_with = "after")]
+    before: Option<String>,
+    #[command(flatten)]
+    options: Options,
+}
+
+impl Kept {
+    /// The relation that the graph is cut to, as it is given, and whether to what it needs; none for the
+    /// whole graph.
+    pub fn from(&self) -> Option<(&str, bool)> {
+        let after = self.after.as_deref().map(|after| (after, false));
+        after.or(self.before.as_deref().map(|before| (before, true)))
+    }
+}
+
 /// What a walk is from, and how far it goes; then a command's options and its paths.
 #[derive(Args)]
 pub struct Argument {
@@ -124,7 +149,7 @@ pub enum Verb {
         "What does the tool refuse, and what does it miss? `lineage` gives every refusal:",
         "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql"
     ))]
-    Graph(Options),
+    Graph(Kept),
     /// Where a column, or a whole relation, comes from.
     #[command(after_help = examples!(
         "Where does `revenue` in `order_revenue` come from?",
@@ -158,7 +183,8 @@ impl Verb {
     /// The command's options.
     fn options(&self) -> &Options {
         match self {
-            Verb::Graph(options) | Verb::Lineage(options) => options,
+            Verb::Graph(kept) => &kept.options,
+            Verb::Lineage(options) => options,
             Verb::Trace(given) | Verb::Uses(given) => &given.options,
             Verb::Request => unreachable!("main reads a request"),
         }
@@ -194,7 +220,7 @@ impl Command {
     /// What the command prints, or why it cannot run: a path that does not read, or an argument that
     /// names nothing of the scripts. The scripts that [`Command::scripts`] reads give the graph of their
     /// writes and the catalog of their declarations; then `graph` prints the graph as
-    /// [`Command::spell`] spells it, `lineage` the whole lineage of every write, and `trace` and `uses`
+    /// [`Command::spell`] spells it, or the part of it that its options keep, `lineage` the whole lineage of every write, and `trace` and `uses`
     /// the walk from the argument, upstream or downstream, over the lineage of the writes.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
     pub fn run(&self) -> Result<String, String> {
@@ -207,10 +233,10 @@ impl Command {
         }
         let writes = graph.writes.iter().map(|scripted| &scripted.write);
         let named = writes.flat_map(|write| std::iter::once(&write.target).chain(&write.reads));
-        let declared = catalog.clone();
-        let names = Names::of(named.chain(declared.relations()), &self.dialect);
+        let named: Vec<RelationName> = unrepeated(named.chain(catalog.relations())).cloned().collect();
+        let names = Names::of(&named, &self.dialect);
         match &self.verb {
-            Verb::Graph(_) => Ok(self.printed(&Ordered { graph: &graph, names: &names })),
+            Verb::Graph(kept) => self.kept(graph, &names, kept),
             Verb::Lineage(_) => {
                 let gathered = Gathered::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
                 let lineage = gathered.lineage();
@@ -223,6 +249,17 @@ impl Command {
             Verb::Uses(given) => self.walked(&graph, &names, catalog, given, false),
             Verb::Request => unreachable!("main reads a request"),
         }
+    }
+
+    /// What `graph` prints: `graph`, cut as `kept` says, if at all; or why it is not, for a relation that no
+    /// script names.
+    pub fn kept(&self, mut graph: Graph, names: &Names, kept: &Kept) -> Result<String, String> {
+        if let Some((text, upstream)) = kept.from() {
+            let relation = names.named(text, &self.defaults)?;
+            let unnamed = || format!("no script names the relation {text}{}", names.meant(text));
+            graph.keep(&relation.ok_or_else(unnamed)?, upstream);
+        }
+        Ok(self.printed(&Ordered { graph: &graph, all: kept.options.all, names }))
     }
 
     /// What `found` prints in the command's format, its text whole with `--all`.

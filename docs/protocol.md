@@ -291,7 +291,7 @@ Redshift and Databricks write them, in the order to migrate them in. Which relat
 write reads needs no catalog.
 
 ```
-static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--json | --mermaid] <path>...
+static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] [--after <relation> | --before <relation>] [--all | --json | --mermaid] <path>...
 ```
 
 - `--dialect`: required; one of this build's, as `--help` spells them.
@@ -299,6 +299,10 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   as a request's `defaults` do; a database given without a schema takes the dialect's
   usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in
   PostgreSQL and Redshift, `default` in Databricks.
+- `--after`: only the writes that a change of this relation reaches, those that fill it, those that
+  read what these fill, and so on; `--before`: only those that it needs, those that fill it, those
+  that fill what these read, and so on. The two together are a usage error. The findings and the
+  statements skipped are those of all the scripts.
 - `--json` prints JSON, for a program, and `--mermaid` a drawing, as *The commands'
   formats* says; the two together are a usage error.
 - a path: a file, whatever its name, or a directory, whose files ending `.sql`, in any
@@ -390,6 +394,19 @@ cycle: load.sql:5:1, load.sql:6:1 of Loop1, Loop2
 replaced_twice: vA by views.sql:3:1, redefine.sql:1:1
 skipped: 3 (EXEC 1, SELECT 1, SET 1)
 queries without a target: 1; neither they nor the names of their files say which relation they fill, ...
+```
+
+Where the lines of the writes are more than a text holds, those of their layers stand in their place,
+unless `--all` is given, then a line that says what tells more: a write is in the first layer where it
+depends on no other, else in the one after the last of those on which it depends, in a cycle those
+before it alone.
+
+```
+layer 1, 70 writes: stg_orders_tmp, stg_customers_tmp, +68 more (--all)
+layer 2, 70 writes: stg_orders, stg_customers, +68 more (--all)
+layer 3, 2 writes: orders, customers
+each write with what it reads: --all, --after <relation> or --before <relation>
+skipped: 0
 ```
 
 With `--json`, the same as one object, the keys of each object in it, at every depth, in the

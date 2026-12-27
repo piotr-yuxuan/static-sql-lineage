@@ -217,6 +217,8 @@ a step and a place are, and in which order writes are told.
   - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
   - `Graph::cycles`: the cycles of that order, each with its writes and their targets.
   - `Graph::replaced_twice`: the relations with more than one replace write.
+  - `Graph::layers`: the writes by how many others stand in a row before each.
+  - `Graph::keep`: the graph cut to what a relation needs, or to what it reaches.
   - `Graph::around`: the writes that a walk from a relation comes from.
   - `Graph::by_id`: the write that an id names.
   - `Graph::alone`: the relations that one write alone fills, by which name such a write may be called.
@@ -577,7 +579,7 @@ is written.
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
-| command | `graph`, `trace`, `uses` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed`, `Met`, `Sorted`, `Ordered` |
+| command | `graph`, `trace`, `uses` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Kept`, `Argument`, `Followed`, `Met`, `Sorted`, `Ordered` |
 | format | how a command prints what it finds: as text, its parts cut to 4,000 characters, as JSON, or drawn in Mermaid | `Format`, `Printed`, `Part`, `Line`, `Drawing` |
 | short name | the fewest last parts of a relation's name with which no other relation of the scripts ends, each without its quotes where the dialect reads the same name so | `Names` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |
@@ -613,6 +615,7 @@ is written.
   - `Followed::unread`: what may hide an edge of a walk, as its JSON gives it.
   - `Followed::drawing`: a walk drawn, each edge an arrow between its ends' nodes, marked by its kind, what may hide one a note.
   - `Ordered::line`: a write of `graph` as its text gives it.
+  - `Ordered::layers`: the relations of a large graph, by layer.
   - `Ordered::found`: the text of what the reading of scripts and their order find.
   - `Names::plain`: a name without its quotes, where the dialect reads the same one so.
   - `Names::short`: a relation's short name.
@@ -623,6 +626,8 @@ is written.
   - `Declared::catalog`: the catalog that the request declares.
   - `Asked::read`: a write as the request gives it, read before it is answered, or why it is not read, and whether it hides its target's columns.
   - `Cli::given`: the command line that the program is given, or the end of the process where it is misused.
+  - `Kept::from`: the relation that `graph` is cut to, and on which side.
+  - `Command::kept`: what `graph` prints, cut to what its options keep.
   - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
   - `Names::meant`: the relations like a text that names none.
   - `Command::files`: the files that a path names, a directory's sorted.

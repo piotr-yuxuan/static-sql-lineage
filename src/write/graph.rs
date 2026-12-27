@@ -130,6 +130,29 @@ impl Graph {
         by_target
     }
 
+    /// The layers of the writes: the first holds those that depend on no other, and each other one those
+    /// that depend on a write of the layer before it and on none after; each in migration order. In a
+    /// cycle, a write depends on those before it alone.
+    pub fn layers(&self) -> Vec<Vec<&Write>> {
+        let writes: Vec<&Write> = self.writes.iter().map(|scripted| &scripted.write).collect();
+        let (mut layers, mut found): (Vec<Vec<&Write>>, Vec<usize>) = (Vec::new(), Vec::new());
+        for (at, depends) in Graph::dependencies(&writes).into_iter().enumerate() {
+            let layer = depends.into_iter().filter(|&on| on < at).map(|on| found[on] + 1).max().unwrap_or(0);
+            layers.resize_with(layers.len().max(layer + 1), Vec::new);
+            layers[layer].push(writes[at]);
+            found.push(layer);
+        }
+        layers
+    }
+
+    /// Keeps those of its writes that `relation` needs, `upstream`, or that it reaches, those that fill it
+    /// included.
+    pub fn keep(&mut self, relation: &RelationName, upstream: bool) {
+        let kept = Graph::transitive(&self.writes, self.around(relation, upstream), upstream);
+        let writes = std::mem::take(&mut self.writes).into_iter().enumerate();
+        self.writes = writes.filter(|(at, _)| kept.contains(at)).map(|(_, write)| write).collect();
+    }
+
     /// The writes, by index, that a walk from `relation` comes from: those that fill it; and, not
     /// `upstream`, those that read it and every write that reads what one of them fills, transitively.
     pub fn around(&self, relation: &RelationName, upstream: bool) -> Vec<usize> {

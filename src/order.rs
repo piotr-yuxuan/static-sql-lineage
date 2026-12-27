@@ -3,13 +3,16 @@
 
 use serde_json::Value;
 
-use crate::format::{Drawing, Line, PLAIN, Part, Printed};
+use crate::format::{Drawing, LIMIT, Line, PLAIN, Part, Printed};
 use crate::names::Names;
+use crate::shared::text::unrepeated;
 use crate::write::{Graph, Write};
 
-/// The graph of scripts as `graph` prints it, with the names of their relations.
+/// The graph of scripts as `graph` prints it, whether its text tells all, and the names of their
+/// relations.
 pub struct Ordered<'l> {
     pub graph: &'l Graph,
+    pub all: bool,
     pub names: &'l Names<'l>,
 }
 
@@ -18,6 +21,21 @@ impl Ordered<'_> {
     pub fn line(&self, write: &Write) -> Line {
         let head = format!("{} {} <-", write.id, self.names.short(&write.target));
         Line::from(head).with(" ", write.reads.iter().map(|read| self.names.short(read)))
+    }
+
+    /// The layers of the writes, a line each: the first reads what no other write fills, and each other
+    /// what those before it fill, one at least of the layer right before; by the relations that they fill;
+    /// then how to ask what each reads.
+    pub fn layers(&self) -> Vec<Line> {
+        let layers = self.graph.layers().into_iter().enumerate();
+        let lines = layers.map(|(at, writes)| {
+            let noun = if writes.len() == 1 { "write" } else { "writes" };
+            let head = format!("layer {}, {} {noun}:", at + 1, writes.len());
+            let filled = unrepeated(writes.into_iter().map(|write| &write.target));
+            Line::from(head).with(" ", filled.map(|relation| self.names.short(relation)))
+        });
+        let asked = "each write with what it reads: --all, --after <relation> or --before <relation>";
+        lines.chain([Line::from(asked.to_string())]).collect()
     }
 
     /// The parts that tell what the scripts' reading and their order find, and the statements skipped.
@@ -29,10 +47,14 @@ impl Ordered<'_> {
 }
 
 impl Printed for Ordered<'_> {
-    /// The lines of the writes, in migration order; then the parts that [`Ordered::found`] gives.
+    /// The lines of the writes, in migration order, or, where these are more than a text holds, those of
+    /// their layers; then the parts that [`Ordered::found`] gives.
     fn parts(&self) -> Vec<Part> {
-        let lines = self.graph.writes.iter().map(|scripted| self.line(&scripted.write)).collect();
-        std::iter::once(Part { lines, noun: "writes" }).chain(self.found()).collect()
+        let lines: Vec<Line> = self.graph.writes.iter().map(|scripted| self.line(&scripted.write)).collect();
+        let size: usize = lines.iter().map(|line| line.text(usize::MAX).chars().count() + 1).sum();
+        let whole = self.all || size <= LIMIT;
+        let writes = if whole { Part { lines, noun: "writes" } } else { Part { lines: self.layers(), noun: "layers" } };
+        std::iter::once(writes).chain(self.found()).collect()
     }
 
     /// The fields of the graph, with those of [`Skipped::told_in`].

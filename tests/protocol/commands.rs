@@ -4,6 +4,7 @@
 //! the probe's observations of the scripts of SQL Server's tools, the rulings and the Answer
 //! entry; and the README's examples.
 
+use std::collections::HashSet;
 use std::process::Output;
 
 use serde_json::{Value, json};
@@ -995,29 +996,116 @@ fn a_whole_relation_is_told_up_to_an_edge_away() {
         "1 v <- raw.o: copy id as key; derive c from a, b".into(),
         "rows of v by raw.o: day".into(),
     ];
-    let steps = ["steps: paid 6:23, big 6:75", "from no column: one", "skipped: 0"].map(String::from);
+    let steps = ["steps: paid 6:23, big 6:75", "from no column, as a constant or a count: v: one", "skipped: 0"]
+        .map(String::from);
     let further = |line: &str| [&near[..], &[line.to_string()], &steps].concat();
     assert_eq!(told(&["trace", "v"]), further("further on, 2 more edges (--depth), which bring in s"));
     assert_eq!(told(&["trace", &format!("{path}:6:1")]), told(&["trace", "v"]), "a write's id, for its target");
     let whole = told(&["trace", "v", "--depth", "2"]);
     assert_eq!(whole[2], "2 raw.o <- s: copy k as id; derive a from k");
     assert!(!whole.iter().any(|line| line.starts_with("further on")), "{whole:?}");
-    // Downstream, the columns that no edge leaves; an insert contributes; a table that nothing reads.
-    let uses = told(&["uses", "raw.o"]);
-    assert_eq!(uses[0], format!("raw.o, filled by {path}:4:1 (contribute)"));
-    assert_eq!(uses[3..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
-    assert!(told(&["uses", "v"]).contains(&"no edge leads on from: one".to_string()));
-    let unused = ["old.o, which no write fills", "its value is known to reach nothing", "no edge leads on from: id"];
-    assert_eq!(told(&["uses", "old.o"])[..3], unused);
-    // A gap may hide where a column comes from.
-    let gap = &scratch("told-gap.sql", "create view g as select a, x.b, 1 as c from x join y on true;\n");
-    let told = lines(&["trace", "g", "--dialect", "duckdb", gap]);
-    assert!(told.iter().any(|line| line.starts_with("from no known column: a")), "{told:?}");
     // JSON gives what is further on, for a depth, and the depth alone bounds the edges.
     let json = |depth: &str| printed_json(&["trace", "v", "--json", "--depth", depth, "--dialect", "duckdb", path]);
     let further = |edges: usize, relations: &[&str]| json!({"edges": edges, "hiding": 0, "relations": relations});
     assert_eq!((&json("1")["further"], &json("2")["further"]), (&further(2, &["s"]), &further(0, &[])));
     assert!(all_of(&json("1")["edges"]).all(|edge| edge["depth"] == 1));
+}
+
+#[test]
+fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
+    let path = &scratch("told-apart.sql", TOLD);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    // Downstream, the columns that no edge leaves; an insert contributes; a table that nothing reads.
+    let uses = told(&["uses", "raw.o"]);
+    assert_eq!(uses[0], format!("raw.o, filled by {path}:4:1 (contribute)"));
+    assert_eq!(uses[3..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
+    assert!(told(&["uses", "v"]).contains(&"reaches no column: one".to_string()));
+    let unused = ["old.o, which no write fills", "its value reaches no column", "reaches no column: id"];
+    assert_eq!(told(&["uses", "old.o"])[..3], unused);
+    // A gap may hide where a column comes from.
+    let gap = &scratch("told-gap.sql", "create view g as select a, x.b, 1 as c from x join y on true;\n");
+    let told = lines(&["trace", "g", "--dialect", "duckdb", gap]);
+    assert!(told.iter().any(|line| line.starts_with("no column found that gives a value to: g: a")), "{told:?}");
+}
+
+#[test]
+fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
+    // A count and a constant have no column behind them, however far the walk is; a column that no
+    // write fills is where a value begins, and is no such end.
+    let sql = "create table s (a int);\ncreate view n as select count(*) as n, a from s group by a;\n\
+               create view v as select n + a as x from n;\ncreate view w as select x from v;\n";
+    let path = &scratch("told-ends.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let constant = "from no column, as a constant or a count: n: n".to_string();
+    assert!(told(&["trace", "w.x"]).contains(&constant));
+    assert!(!told(&["trace", "w.x", "--depth", "2"]).contains(&constant), "what is past the depth is not told");
+    assert_eq!(told(&["trace", "n.n"])[1], "no column gives it its value, as of a constant or a count");
+    // Where a gap may hide a column that the value reaches, or that gives it, nothing is denied.
+    let sql = "create table s (a int);\ncreate table u (a int);\ncreate view v as select a as x from s, u;\n";
+    let path = &scratch("told-hidden.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let hidden = "but what is told below may hide one";
+    let gap = "gap: unresolved_reference in v (x)";
+    assert_eq!(
+        told(&["trace", "v.x"])[1..3],
+        [format!("no column found that gives it its value, {hidden}"), gap.into()]
+    );
+    assert_eq!(told(&["uses", "s.a"])[1..3], [format!("no column found that its value reaches, {hidden}"), gap.into()]);
+}
+
+#[test]
+fn a_large_graph_is_told_by_layers() {
+    // Forty chains of three views over one table: more than a text holds, so its layers, each with all of
+    // its relations or their count.
+    let mut sql = String::from("create table a_table_with_a_long_name (a int);\n");
+    for (at, before) in (1..=3).flat_map(|layer| (0..40).map(move |chain| (layer, chain))).map(|(layer, chain)| {
+        let before =
+            if layer == 1 { "a_table_with_a_long_name".into() } else { format!("chain_{chain}_{}", layer - 1) };
+        (format!("chain_{chain}_{layer}"), before)
+    }) {
+        sql += &format!("create view {at} as select a from {before};\n");
+    }
+    let path = &scratch("told-layers.sql", &sql);
+    let told = lines(&["graph", "--dialect", "duckdb", path]);
+    assert_eq!(told.len(), 5, "{told:?}");
+    for (at, line) in told[..3].iter().enumerate() {
+        assert!(line.starts_with(&format!("layer {0}, 40 writes: chain_0_{0}, chain_1_{0}, ", at + 1)), "{line}");
+    }
+    assert_eq!(told[3], "each write with what it reads: --all, --after <relation> or --before <relation>");
+    assert_eq!(lines(&["graph", "--dialect", "duckdb", "--all", path]).len(), 121);
+}
+
+#[test]
+fn a_graph_is_cut_to_what_a_relation_reaches_or_needs() {
+    let path = &scratch("told-around.sql", TOLD);
+    let filled = |option: &str, relation: &str| {
+        let printed = printed_json(&["graph", "--dialect", "duckdb", "--json", option, relation, path]);
+        all_of(&printed["writes"])
+            .map(|write| write["target"].as_str().expect("a target").to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(filled("--after", "f"), ["f", "w", "r"]);
+    assert_eq!(filled("--after", "s"), ["raw.o", "f", "v", "w", "r"], "what no write fills has readers");
+    assert_eq!(filled("--before", "v"), ["raw.o", "v"]);
+    assert_eq!(filled("--before", "s"), [""; 0]);
+    let both = command(&["graph", "--dialect", "duckdb", "--before", "v", "--after", "v", path]);
+    assert_usage_error(&both, "--after");
+    let unnamed = command(&["graph", "--dialect", "duckdb", "--after", "raw.oo", path]);
+    assert_says(&unnamed, "no script names the relation raw.oo; did you mean raw.o?");
+}
+
+#[test]
+fn a_name_that_names_nothing_is_told_with_those_like_it() {
+    let path = &scratch(
+        "told-like.sql",
+        "create table orders (amount int, id int);\ncreate view paid as select amount from orders;\n",
+    );
+    let ask = |argument: &str| command(&["uses", "--dialect", "duckdb", argument, path]);
+    let unnamed = |name: &str| format!("no script names {name}, as a relation or as <relation>.<column>");
+    assert_says(&ask("order"), &format!("{}; did you mean orders?", unnamed("order")));
+    assert_says(&ask("order.amount"), &format!("{}; did you mean orders?", unnamed("order.amount")));
+    assert_says(&ask("orders.amout"), "no script knows the column orders.amout; did you mean amount?");
+    assert_says(&ask("nothing"), &unnamed("nothing"));
 }
 
 #[test]
@@ -1091,10 +1179,9 @@ fn a_relation_is_named_by_its_last_parts() {
     assert_says(&command(&["uses", "t", "--dialect", "duckdb", path]), &told);
 }
 
-#[test]
-fn a_text_holds_4000_characters_and_counts_the_rest() {
-    // Sixty views of twenty columns, each of the view before, whose joins decide rows, with a gap in
-    // each: what every command prints of them is cut, each line and each part with its count.
+/// What each command prints of sixty views of twenty columns, each of the view before, whose joins
+/// decide rows, with a gap in each: the command, its text, and its text with `--all`.
+fn long() -> Vec<(&'static str, String, String)> {
     let columns = |of: &str| (0..20).map(|at| format!("{of}long_name_of_column_{at}")).collect::<Vec<_>>();
     let mut sql = format!("create table relation_number_0 ({} int);\n", columns("").join(" int, "));
     for at in 1..60 {
@@ -1106,7 +1193,7 @@ fn a_text_holds_4000_characters_and_counts_the_rest() {
     }
     let path = &scratch("told-long.sql", &sql);
     let last = "relation_number_59";
-    let commands: [&[&str]; 6] = [
+    let commands: [&[&'static str]; 6] = [
         &["graph"],
         &["lineage"],
         &["trace", last],
@@ -1114,27 +1201,46 @@ fn a_text_holds_4000_characters_and_counts_the_rest() {
         &["trace", last, "--depth", "90"],
         &["uses", "relation_number_0.long_name_of_column_3"],
     ];
-    for command in commands {
-        let command = [command, &["--dialect", "duckdb", path]].concat();
-        let (short, all) = (stdout(&command), stdout(&[&command[..], &["--all"]].concat()));
-        assert!(short.chars().count() <= 4_000, "{command:?}: {}", short.chars().count());
-        assert!(!all.contains("(--all)"), "{command:?}");
-        assert_eq!(short.lines().next(), all.lines().next().filter(|line| line.len() < 200).or(short.lines().next()));
+    let printed = commands.map(|command| {
+        let given = [command, &["--dialect", "duckdb", path]].concat();
+        (command[0], stdout(&given), stdout(&[&given[..], &["--all"]].concat()))
+    });
+    printed.into_iter().collect()
+}
+
+#[test]
+fn a_text_holds_4000_characters() {
+    for (command, short, all) in long() {
+        assert!(short.chars().count() <= 4_000, "{command}: {}", short.chars().count());
+        assert!(!all.contains("(--all)"), "{command}");
         if all.chars().count() > 4_000 {
-            assert!(short.contains(" (--all)"), "{command:?}: {short}");
+            assert!(short.contains("--all"), "{command}: {short}");
         } else {
-            assert_eq!(short, all, "{command:?}");
+            assert_eq!(short, all, "{command}");
         }
-        // The lines told and those counted are the lines of all, but for what lies behind rows alone,
-        // which the text gives one line, and `--all` one for each pair.
+    }
+}
+
+#[test]
+fn a_text_that_is_cut_counts_the_rest() {
+    // The lines told and those counted are the lines of all, but for what lies behind rows alone,
+    // which the text gives one line, and `--all` one for each pair; and for the gaps, which it gives
+    // one line for each reason, and `--all` one for each relation too.
+    for (command, short, all) in long() {
         let count = |line: &str| line.strip_prefix('+')?.split(' ').next()?.parse::<usize>().ok();
         let told: usize = short.lines().map(|line| count(line).unwrap_or(1)).sum();
         let behind = all.lines().skip_while(|line| !line.starts_with("behind these rows alone"));
         let behind = behind.take_while(|line| !line.starts_with("gap: ")).count();
-        // The whole lineage has a line for each of the 59 views, where `--all` tells their edges.
-        let hidden = all.lines().skip_while(|line| !line.starts_with("gap: ")).count();
-        let lines = if command[0] == "lineage" { 59 + hidden } else { all.lines().count() };
-        assert_eq!(told, lines - behind.saturating_sub(1), "{command:?}: {short}");
+        let gaps: Vec<&str> = all.lines().filter_map(|line| line.strip_prefix("gap: ")?.split(' ').next()).collect();
+        let folded = gaps.len() - gaps.iter().collect::<HashSet<_>>().len();
+        // The whole lineage has a line for each of the 59 views, where `--all` tells their edges; the graph
+        // one for each of their layers, then one that says what tells more.
+        let lines = match command {
+            "lineage" => 59 + all.lines().skip_while(|line| !line.starts_with("gap: ")).count(),
+            "graph" => all.lines().count() + 1,
+            _ => all.lines().count(),
+        };
+        assert_eq!(told, lines - behind.saturating_sub(1) - folded, "{command}: {short}");
     }
 }
 
