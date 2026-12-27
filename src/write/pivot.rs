@@ -37,7 +37,7 @@ impl<'t> Nesting<'_, 't> {
         let (input, own, with) = match node {
             Expression::Pivot(pivot) => (&pivot.this, &pivot.alias_columns[..], pivot.with.as_ref()),
             Expression::Unpivot(unpivot) => (&unpivot.this, &unpivot.alias_columns[..], None),
-            _ => return self.found.unknown.push(node.variant_name()),
+            _ => return self.unread(index, node),
         };
         self.with(index, with);
         if joining.from.sources.is_empty() {
@@ -58,7 +58,7 @@ impl<'t> Nesting<'_, 't> {
     /// Reads `input`, what a pivot, the query at `index`, reads, into `joining`.
     pub fn pivoting(&mut self, index: usize, input: &'t Expression, joining: &mut Joining<'t>) {
         // DuckDB's `PIVOT s ON ...`, whose relation the parser reads as a column.
-        let Expression::Column(column) = input else { return self.source(index, input, "from", joining) };
+        let Expression::Column(column) = input else { return self.source(index, input, "FROM", joining) };
         let table = TableRef { schema: column.table.clone(), ..TableRef::from_identifier(column.name.clone()) };
         if let Some(source) = self.relation(&table) {
             self.add(source, joining);

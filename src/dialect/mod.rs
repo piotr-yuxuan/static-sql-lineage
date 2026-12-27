@@ -306,6 +306,12 @@ impl Grammar for Dialect {
         *self == Dialect::Postgresql
     }
 
+    /// Whether `$2` is the second column of what a query reads, and no parameter: Snowflake's
+    /// `[<alias>.]$<position>` (*SELECT*).
+    fn counts_columns(&self) -> bool {
+        *self == Dialect::Snowflake
+    }
+
     /// Whether a script holds batches, which lines of `GO` separate, and statements that need no
     /// `;` between them, as T-SQL's does.
     fn batches(&self) -> bool {
@@ -316,6 +322,13 @@ impl Grammar for Dialect {
     /// says how it names and orders them.
     fn pivots(&self) -> bool {
         self.rules().pivots
+    }
+
+    /// Whether a pivot or an unpivot after a join reads the whole join: T-SQL's and Databricks's, whose
+    /// grammars take a joined table there, and DuckDB's (run). Redshift's applies to no join, nor does
+    /// Snowflake's `UNPIVOT`, and Snowflake's documentation does not say what its `PIVOT` reads there.
+    fn pivots_joins(&self) -> bool {
+        matches!(self, Dialect::Tsql | Dialect::Databricks | Dialect::Duckdb)
     }
 
     /// `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none: Snowflake's

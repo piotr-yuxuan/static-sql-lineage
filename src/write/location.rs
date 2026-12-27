@@ -7,7 +7,6 @@ use std::ops::Range;
 use polyglot_sql::TokenType;
 use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
-use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
 use crate::engine::scoped::{ClauseUse, ScopePath};
@@ -67,19 +66,19 @@ const CLOSING: [[&str; 2]; 14] = [
 ];
 
 /// The head of a use's expression path, polyglot-sql's, and the words of the clause that it
-/// names, `:` between them, for each head but a join's.
+/// names, `:` between them, for each head but a join's; and the words of the walk that a clause of
+/// other words holds.
 const HEADS: &str = "where_clause:WHERE,group_by:GROUP BY,having:HAVING,qualify:QUALIFY,order_by:ORDER BY,\
-                     from:FROM,lateral_views:FROM,expressions:SELECT,distinct_on:SELECT,limit:LIMIT";
+                     from:FROM,lateral_views:FROM,expressions:SELECT,distinct_on:SELECT,\
+                     LATERAL VIEW:FROM,DISTINCT ON:SELECT,TOP:SELECT";
 
 /// A clause of a statement: its words; the places of its first and its last
 /// character; and the offset of the first character of the text that holds it, the statement's or
 /// that inside the parentheses of a query.
-#[derive(Clone, Serialize)]
 pub struct Clause {
     pub keyword: String,
     pub place: Place,
     pub end: Place,
-    #[serde(skip)]
     within: usize,
 }
 
@@ -248,10 +247,14 @@ impl Location {
     /// join's, as [`Location::by_join`] finds it.
     pub fn by_head(&self, clause: &Clause, head: &str, piece: usize) -> Option<usize> {
         let name = head.split(['.', '[']).next().unwrap_or(head);
-        let keyword = HEADS.split(',').find_map(|pair| pair.strip_prefix(name)?.strip_prefix(':'));
+        let keyword = HEADS.split(',').find_map(|pair| pair.strip_prefix(name)?.strip_prefix(':')).or(Some(name));
         let word = |at: usize| self.clauses[at].keyword.as_str();
         let merged = || self.onwards(clause).filter(|&at| ["ON", "WHEN"].contains(&word(at))).nth(piece);
         let found = self.onwards(clause).find(|&at| Some(word(at)) == keyword);
+        // That of the parentheses around the query.
+        let around = |other: &Clause| other.within < clause.within && other.place > clause.place;
+        let found = found
+            .or_else(|| (0..self.clauses.len()).find(|&at| Some(word(at)) == keyword && around(&self.clauses[at])));
         found.or_else(|| merged().filter(|_| keyword == Some("WHERE"))).or_else(|| self.by_join(clause, head))
     }
 

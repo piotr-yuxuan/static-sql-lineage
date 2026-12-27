@@ -51,7 +51,7 @@ pub struct Queried<'t> {
 /// both its branches; its `WITH`; its branches; whether it pairs their columns by the name of each, and
 /// whether in another way that is not by place; and its end.
 pub struct Operation<'t> {
-    pub adds: bool,
+    pub filters: Option<&'static str>,
     pub with: Option<&'t With>,
     pub branches: [&'t Expression; 2],
     pub by_name: bool,
@@ -59,12 +59,14 @@ pub struct Operation<'t> {
     pub tail: Tail<'t>,
 }
 
-/// The end of a query, or of a pair of parentheses around it: the keys that order its rows; what counts
-/// those that it keeps; and whether it keeps some alone.
+/// The end of a query, or of a pair of parentheses around it: the words of the clause that orders its rows,
+/// and its keys; those of each clause that counts the rows that it keeps, and its count; and whether it keeps
+/// some alone.
 #[derive(Default)]
 pub struct Tail<'t> {
+    pub order: &'static str,
     pub keys: Vec<&'t Expression>,
-    pub counts: Vec<&'t Expression>,
+    pub counts: Vec<(&'static str, &'t Expression)>,
     pub limited: bool,
 }
 
@@ -72,8 +74,9 @@ pub struct Tail<'t> {
 pub enum Body<'t> {
     /// A `SELECT`.
     Select(&'t Select),
-    /// A set operation: whether it keeps the rows of both its branches; and these.
-    Set { adds: bool, branches: [usize; 2] },
+    /// A set operation: its word, where its second branch only decides which rows of the first one stay; and its
+    /// branches.
+    Set { filters: Option<&'static str>, branches: [usize; 2] },
     /// A list of `VALUES`, or a join in parentheses: nothing of its own decides its rows.
     Plain,
     /// A function that gives rows, by its name as it is written, or, without one, a walk into a value; and
@@ -298,19 +301,38 @@ impl<'t> Queries<'t> {
     }
 
     /// What `parts`, a name written at `stand`, is: in its query, as [`Queries::named_in`] says, else in
-    /// that around it, and so on.
+    /// that around it, and so on; but no column of a source that holds the name itself, as a function does its
+    /// arguments.
     pub fn named(&self, stand: &Stand, parts: &[Name]) -> Named {
-        let stands = std::iter::successors(Some(stand), |stand| self.all[stand.query].within.as_ref());
-        let found = stands.clone().find_map(|stand| self.named_in(stand, parts));
-        let unknown = |stand: &Stand| self.read_by(stand.query).any(|(_, source)| source.columns.all.is_err());
-        match (found, parts) {
+        let other = |named: &Named| match named {
+            Named::Column(Seen::Column(at, _), _) | Named::Untold(at) => !self.holds(*at, stand),
+            _ => true,
+        };
+        match (self.around(stand).find_map(|around| self.named_in(around, parts).filter(other)), parts) {
             (Some(found), _) => found,
             (None, [name]) => Named::Unresolved(format!("no source has a column {name}")),
-            (None, _) if stands.clone().any(unknown) => {
+            (None, _) if self.may_read_unknown(stand) => {
                 Named::Unresolved(format!("{} names no source, and the columns of one are unknown", parts[0]))
             }
             (None, _) => Named::Unqualified,
         }
+    }
+
+    /// Where a name written at `stand` may be read: there, then around the query that holds it, and so on.
+    pub fn around<'a>(&'a self, stand: &'a Stand) -> impl Iterator<Item = &'a Stand> {
+        std::iter::successors(Some(stand), |stand| self.all[stand.query].within.as_ref())
+    }
+
+    /// Whether the source at `at` holds what is written at `stand`.
+    pub fn holds(&self, at: usize, stand: &Stand) -> bool {
+        let Origins::Step(step) = self.sources[at].what else { return false };
+        self.around(stand).any(|around| around.query == step)
+    }
+
+    /// Whether a source that a name written at `stand` may read has unknown columns.
+    pub fn may_read_unknown(&self, stand: &Stand) -> bool {
+        let mut read = self.around(stand).flat_map(|around| self.read_by(around.query));
+        read.any(|(at, source)| source.columns.all.is_err() && !self.holds(at, stand))
     }
 
     /// What `parts` is in the query of `stand`: the column of a source that its first parts name; a column
@@ -340,6 +362,21 @@ impl<'t> Queries<'t> {
                 None => Named::Unresolved(format!("{} has no column {}", parts[count - 1], parts[count])),
             })
         })
+    }
+
+    /// The column at `place`, from 1, of the source that `source` names in the query at `query`, or of its one
+    /// source where it names none; a gap where there is none, or one of several.
+    pub fn at_place(&self, query: usize, source: Option<&Name>, place: usize) -> Named {
+        let mut read =
+            self.read_by(query).filter(|(_, read)| source.is_none_or(|name| read.parts.last() == Some(name)));
+        let (Some((at, read)), None) = (read.next(), read.next()) else {
+            return Named::Unresolved(format!("${place} may be a column of several sources, or of none"));
+        };
+        match place.checked_sub(1).filter(|column| *column < read.columns.known.len()) {
+            _ if read.columns.all.is_err() => Named::Untold(at),
+            Some(column) => Named::Column(Seen::Column(at, column), false),
+            None => Named::Unresolved(format!("no source has a column ${place}")),
+        }
     }
 
     /// The column that the sources of the query of `stand` show by the first of `parts`, those that it sees
@@ -397,24 +434,25 @@ impl<'t> Operation<'t> {
     pub fn of(node: &'t Expression) -> Option<Operation<'t>> {
         // The parser gives each its own type, of the same fields.
         macro_rules! operation {
-            ($set:expr, $adds:expr) => {
+            ($set:expr, $filters:expr) => {
                 Operation {
-                    adds: $adds,
+                    filters: $filters,
                     with: $set.with.as_ref(),
                     branches: [&$set.left, &$set.right],
                     by_name: $set.by_name,
                     otherwise: $set.corresponding || $set.strict || $set.side.is_some() || !$set.on_columns.is_empty(),
                     tail: Tail::of(
                         (&$set.order_by, &$set.sort_by, &$set.cluster_by),
-                        $set.limit.iter().chain(&$set.offset).map(|count| &**count),
+                        ($set.limit.iter().map(|count| ("LIMIT", &**count)))
+                            .chain($set.offset.iter().map(|count| ("OFFSET", &**count))),
                     ),
                 }
             };
         }
         Some(match node {
-            Expression::Union(set) => operation!(set, true),
-            Expression::Intersect(set) => operation!(set, false),
-            Expression::Except(set) => operation!(set, false),
+            Expression::Union(set) => operation!(set, None),
+            Expression::Intersect(set) => operation!(set, Some("INTERSECT")),
+            Expression::Except(set) => operation!(set, Some("EXCEPT")),
             _ => return None,
         })
     }
@@ -424,29 +462,34 @@ impl<'t> Tail<'t> {
     /// The end that `order`, `sort` and `cluster` order, and that `counts` limit.
     fn of(
         (order, sort, cluster): (&'t Option<OrderBy>, &'t Option<SortBy>, &'t Option<ClusterBy>),
-        counts: impl Iterator<Item = &'t Expression>,
+        counts: impl Iterator<Item = (&'static str, &'t Expression)>,
     ) -> Tail<'t> {
         let ordered = order.iter().flat_map(|order| &order.expressions);
         let sorted = sort.iter().flat_map(|sort| &sort.expressions);
         let clustered = cluster.iter().flat_map(|cluster| &cluster.expressions);
         let (keys, counts) = (ordered.chain(sorted).chain(clustered), counts.collect::<Vec<_>>());
-        Tail { keys: keys.map(|key| &key.this).collect(), limited: !counts.is_empty(), counts }
+        let order = match (sort, cluster) {
+            (Some(_), _) => "SORT BY",
+            (_, Some(_)) => "CLUSTER BY",
+            _ => "ORDER BY",
+        };
+        Tail { order, keys: keys.map(|key| &key.this).collect(), limited: !counts.is_empty(), counts }
     }
 
     /// The end of `select`.
     pub fn of_select(select: &'t Select) -> Tail<'t> {
-        let counts = select.limit.iter().map(|limit| &limit.this);
-        let counts = counts.chain(select.offset.iter().map(|offset| &offset.this));
-        let counts = counts.chain(select.fetch.iter().flat_map(|fetch| &fetch.count));
-        let counts = counts.chain(select.top.iter().map(|top| &top.this));
+        let counts = select.limit.iter().map(|limit| ("LIMIT", &limit.this));
+        let counts = counts.chain(select.offset.iter().map(|offset| ("OFFSET", &offset.this)));
+        let counts = counts.chain(select.fetch.iter().flat_map(|fetch| &fetch.count).map(|count| ("FETCH", count)));
+        let counts = counts.chain(select.top.iter().map(|top| ("TOP", &top.this)));
         let tail = Tail::of((&select.order_by, &select.sort_by, &select.cluster_by), counts);
         Tail { limited: tail.limited || select.fetch.is_some() || select.distinct_on.is_some(), ..tail }
     }
 
     /// The end of `around`, a pair of parentheses.
     fn around(around: &'t Subquery) -> Tail<'t> {
-        let counts = around.limit.iter().map(|limit| &limit.this);
-        let counts = counts.chain(around.offset.iter().map(|offset| &offset.this));
+        let counts = around.limit.iter().map(|limit| ("LIMIT", &limit.this));
+        let counts = counts.chain(around.offset.iter().map(|offset| ("OFFSET", &offset.this)));
         Tail::of((&around.order_by, &around.sort_by, &around.cluster_by), counts)
     }
 }

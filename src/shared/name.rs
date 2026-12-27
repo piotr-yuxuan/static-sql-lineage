@@ -45,7 +45,8 @@ impl Name {
     pub fn ilike(&self, pattern: &str) -> bool {
         let text: Vec<char> = self.text.to_lowercase().chars().collect();
         // Whether the pattern read so far matches the first `at` characters, for each `at`.
-        let mut matches: Vec<bool> = (0..=text.len()).map(|at| at == 0).collect();
+        let mut matches = vec![false; text.len() + 1];
+        matches[0] = true;
         let mut pattern = pattern.to_lowercase().chars().collect::<Vec<_>>().into_iter();
         while let Some(token) = pattern.next() {
             if token == '%' {

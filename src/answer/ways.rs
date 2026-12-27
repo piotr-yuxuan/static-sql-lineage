@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::answer::{ClauseReads, Hop, Kind, Paths, Use, Used, Uses};
+use crate::answer::{ClauseAt, ClauseReads, Hop, Kind, Paths, Use, Used, Uses};
 use crate::engine::scoped::ClauseUse;
 
 /// The number of ways past which the paths of an edge are not listed.
@@ -54,20 +54,29 @@ impl Ways<'_, '_, '_> {
     }
 
     /// The clauses that decide the rows of the queries of `read`, what the output columns reach, by their
-    /// index among those of the write, as `clause` gives it, each with the ends that it reads: those of a query that
-    /// it holds are read by the clauses of this query, which stand in it.
+    /// index among those of the write, as `clause` gives it, if it does, each with the ends that it reads: those
+    /// of a query that it holds are read by the clauses of this query, which stand in it. None where nobody asks
+    /// for paths.
     pub fn clauses(&self, read: &HashSet<Used>, clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Vec<ClauseReads> {
-        let rows = |used: &Used| if let Used::Rows(query) = used { Some(&self.uses.rows[*query]) } else { None };
-        let clauses = read.iter().filter_map(rows).flatten().filter_map(|deciding| {
-            let (path, head) = deciding.clause.as_ref()?;
-            let clause = clause(&ClauseUse { path: path.clone(), at: None, expression: head })?;
-            let ends = self.reached(&deciding.uses, true).into_keys().filter_map(|read| match read {
-                Used::End(end) => Some(self.uses.ends[end].clone()),
-                _ => None,
-            });
-            Some(ClauseReads { clause, reads: ends.collect(), edges: Vec::new() })
+        let rows = |used: &Used| if let Used::Rows(query) = used { Some(*query) } else { None };
+        let queries = read.iter().filter(|_| self.steps.is_some()).filter_map(rows);
+        let held = queries.flat_map(|query| (0..self.uses.rows[query].len()).map(move |at| [query, at]));
+        held.filter_map(|at| self.clause(at, clause)).collect()
+    }
+
+    /// The clause at `at`, by the index of its query and by its own there, as [`Ways::clauses`] gives it; none
+    /// for what decides rows and stands in no clause.
+    pub fn clause(&self, at: [usize; 2], clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Option<ClauseReads> {
+        let deciding = &self.uses.rows[at[0]][at[1]];
+        let (path, head) = deciding.clause.as_ref()?;
+        let held = ClauseUse { path: path.clone(), at: None, expression: head };
+        let clause = clause(&held).map(ClauseAt::Placed);
+        let clause = clause.unwrap_or_else(|| ClauseAt::Unplaced(at, held.keyword().to_string()));
+        let ends = self.reached(&deciding.uses, true).into_keys().filter_map(|read| match read {
+            Used::End(end) => Some(self.uses.ends[end].clone()),
+            _ => None,
         });
-        clauses.collect()
+        Some(ClauseReads { clause, reads: ends.collect(), edges: Vec::new() })
     }
 
     /// The paths by which the output column at `column` of the outermost query reaches each end, by its

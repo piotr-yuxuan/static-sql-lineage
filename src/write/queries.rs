@@ -6,8 +6,8 @@ use std::cell::LazyCell;
 use std::ops::Range;
 
 use polyglot_sql::TokenType;
-use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Select};
-use polyglot_sql::expressions::{Star, TableRef, Values, With};
+use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Sample};
+use polyglot_sql::expressions::{Select, Star, TableRef, Values, With};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::naming::parenthesized;
@@ -146,9 +146,20 @@ impl<'r, 't> Nesting<'r, 't> {
             Expression::Pivot(_) | Expression::Unpivot(_) => {
                 return self.pivoted(index, core, Joining::default(), list);
             }
-            _ => return self.found.unknown.push(core.variant_name()),
+            _ => return self.unread(index, core),
         };
         self.found.all[index].columns = self.relisted(columns, list, |column, name| column.name = name);
+    }
+
+    /// Tells that nothing reads `core`, the query at `index`, a form unknown here, and keeps the relations that
+    /// it names, which it reads all the same.
+    pub fn unread(&mut self, index: usize, core: &'t Expression) {
+        self.found.unknown.push(core.variant_name());
+        let mut joining = Joining::default();
+        let within = core.dfs().filter(|node| !std::ptr::eq(*node, core));
+        let tables = within.filter(|node| matches!(node, Expression::Table(_)));
+        tables.for_each(|table| self.source(index, table, "FROM", &mut joining));
+        self.found.all[index].from = joining.from;
     }
 
     /// Reads `select`, the query at `index`, and gives its output columns.
@@ -158,7 +169,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let mut joining = Joining::default();
         for node in select.from.iter().flat_map(|from| &from.expressions) {
             joining.since = (self.found.sources.len(), joining.from.shown.len());
-            self.source(index, node, "from", &mut joining);
+            self.source(index, node, "FROM", &mut joining);
         }
         self.joins(index, (&select.joins, &select.lateral_views), None, &mut joining);
         let columns = self.listed(&select.expressions, &joining.from);
@@ -184,8 +195,8 @@ impl<'r, 't> Nesting<'r, 't> {
         self.found.all[index].body = Body::Plain;
         let mut joining = Joining::default();
         match core {
-            Expression::JoinedTable(joined) => self.joined(index, joined, "from", &mut joining),
-            _ => self.source(index, core, "from", &mut joining),
+            Expression::JoinedTable(joined) => self.joined(index, joined, "FROM", &mut joining),
+            _ => self.source(index, core, "FROM", &mut joining),
         }
         let Heading { known, all } = joining.from.starred(&self.found);
         self.found.all[index].from = joining.from;
@@ -232,7 +243,7 @@ impl<'r, 't> Nesting<'r, 't> {
         self.ctes.extend(recursive);
         let branches = [left, self.query(operation.branches[1], held)];
         self.found.all[index].columns = self.branches(branches[0], Some(branches[1]), (operation.by_name, list));
-        self.found.all[index].body = Body::Set { adds: operation.adds, branches };
+        self.found.all[index].body = Body::Set { filters: operation.filters, branches };
     }
 
     /// The output columns of a set operation of the queries at `first` and at `second`, none while it is
@@ -289,7 +300,7 @@ impl<'r, 't> Nesting<'r, 't> {
         for view in views {
             let named = view.column_aliases.iter().map(|name| self.sql.name(name)).collect();
             let parts = view.table_alias.iter().filter_map(|name| self.sql.name(name)).collect();
-            let clause = clause.unwrap_or("lateral_views");
+            let clause = clause.unwrap_or("LATERAL VIEW");
             let mut source = self.function(index, &view.this, Alias { parts, listed: named, at: None }, clause);
             if !view.column_aliases.is_empty() {
                 // The list of a lateral view names all its columns.
@@ -307,7 +318,10 @@ impl<'r, 't> Nesting<'r, 't> {
         if join.kind == JoinKind::Implicit {
             joining.since = (self.found.sources.len(), right);
         }
-        let Some((natural, kept, hides)) = Unmatched::of(join.kind) else { return self.found.unknown.push("join") };
+        let (natural, kept, hides) = Unmatched::of(join.kind).unwrap_or_else(|| {
+            self.found.unknown.push("join");
+            (false, Unmatched::Both, false)
+        });
         if join.deferred_condition && !join.using.is_empty() {
             self.found.unknown.push("a USING after another join");
         }
@@ -331,7 +345,12 @@ impl<'r, 't> Nesting<'r, 't> {
             let step = self.hold(pivot, &held);
             self.found.stands(pivot, step);
             self.moved(index, step, &taken);
-            self.pivoted(step, pivot, taken, &[]);
+            if self.sql.dialect.pivots_joins() {
+                self.pivoted(step, pivot, taken, &[]);
+            } else {
+                self.found.unknown.push("a pivot after a join");
+                self.found.all[step].from = taken.from;
+            }
             joining.since = since;
             self.add(self.pivot_source(step, pivot), joining);
         }
@@ -371,6 +390,10 @@ impl<'r, 't> Nesting<'r, 't> {
                 self.table(index, (&alias.this, table), named, clause, joining)
             }
             Expression::Paren(paren) => return self.source(index, &paren.this, clause, joining),
+            Expression::TableSample(sampled) if let Some(held) = &sampled.this => {
+                self.sampled(sampled.sample.as_deref());
+                return self.source(index, held, clause, joining);
+            }
             Expression::JoinedTable(joined) if joined.alias.is_none() => {
                 return self.joined(index, joined, clause, joining);
             }
@@ -379,35 +402,65 @@ impl<'r, 't> Nesting<'r, 't> {
         self.add(source, joining);
     }
 
+    /// Tells the column by which `sample`, that of a source, chooses its rows, if it does: nothing reads it.
+    fn sampled(&mut self, sample: Option<&Sample>) {
+        if sample.is_some_and(|sample| sample.bucket_field.is_some()) {
+            self.found.unknown.push("a sample by the buckets of a column");
+        }
+    }
+
     /// The source that `node` is, in the clause `clause` of the query at `index`, which is no name of a
-    /// relation: a query, or what is read as one; else a function that gives rows. A derived table may read
-    /// the names of the sources before it where it says so, or where its join is `lateral`.
+    /// relation: a query, or what is read as one; else a function that gives rows.
     pub fn held(&mut self, index: usize, node: &'t Expression, clause: &str, lateral: bool) -> Source {
+        if let Some((value, alias)) = self.walk(node) {
+            return self.function(index, value, alias, clause);
+        }
         let held = Held { parent: Some(index), clause: clause.to_string(), ..Held::default() };
-        let (node, held) = match node {
+        if matches!(node, Expression::Pivot(_) | Expression::Unpivot(_)) {
+            let step = self.query(node, held);
+            return self.pivot_source(step, node);
+        }
+        let Some((node, held)) = self.derived(node, held, lateral) else { return self.called(index, node, clause) };
+        let step = self.query(node, held);
+        let query = &self.found.all[step];
+        let (parts, columns) = (query.name.iter().cloned().collect(), query.names());
+        Source { parts, what: Origins::Step(step), columns, hidden: false }
+    }
+
+    /// The query that `node`, in a `FROM`, holds, with `held` completed by its alias and the list after it;
+    /// none where it holds no query. A derived table may read the names of the sources before it where it says
+    /// so, or where its join is `lateral`.
+    pub fn derived(&self, node: &'t Expression, held: Held<'t>, lateral: bool) -> Option<(&'t Expression, Held<'t>)> {
+        Some(match node {
             Expression::Subquery(derived) => {
-                let before = Stand { query: index, sees: Some(0..self.found.sources.len()), items: 0 };
-                let within = (derived.lateral || lateral).then_some(before);
+                let sees = Some(0..self.found.sources.len());
+                let before = held.parent.map(|query| Stand { query, sees, items: 0 });
+                let within = before.filter(|_| derived.lateral || lateral);
                 let (kind, name) = (Some(ScopeKind::DerivedTable), derived.alias.as_ref());
                 (node, Held { kind, name, list: &derived.column_aliases, within, ..held })
             }
-            Expression::Alias(alias) if matches!(alias.this, Expression::Paren(_)) => {
+            Expression::Alias(alias) if matches!(alias.this, Expression::Paren(_) | Expression::TableSample(_)) => {
                 (&alias.this, Held { name: Some(&alias.alias), list: &alias.column_aliases, ..held })
             }
             Expression::JoinedTable(joined) => (node, Held { name: joined.alias.as_ref(), ..held }),
             Expression::Values(values) => {
                 (node, Held { name: values.alias.as_ref(), list: &values.column_aliases, ..held })
             }
-            Expression::Pivot(_) | Expression::Unpivot(_) => {
-                let step = self.query(node, held);
-                return self.pivot_source(step, node);
-            }
-            _ => return self.called(index, node, clause),
-        };
-        let step = self.query(node, held);
-        let query = &self.found.all[step];
-        let (parts, columns) = (query.name.iter().cloned().collect(), query.names());
-        Source { parts, what: Origins::Step(step), columns, hidden: false }
+            _ => return None,
+        })
+    }
+
+    /// The value that `node` walks into, and its alias, where it is Redshift's `UNPIVOT o.a AS v AT z`, whose
+    /// two names the parser keeps as one.
+    pub fn walk(&self, node: &'t Expression) -> Option<(&'t Expression, Alias)> {
+        let Expression::Pivot(walk) = node else { return None };
+        if !walk.unpivot || !self.sql.dialect.navigates() {
+            return None;
+        }
+        let names = walk.alias.iter().flat_map(|alias| alias.name.split(" AT "));
+        let mut names = names.map(|name| self.spelled(name, false).or_else(|| self.spelled(name, true)));
+        let parts = names.next().flatten().into_iter().collect();
+        Some((&walk.this, Alias { parts, listed: names.collect(), at: None }))
     }
 
     /// Adds `source` to `joining`, which shows its columns after the others.
@@ -431,6 +484,7 @@ impl<'r, 't> Nesting<'r, 't> {
         clause: &str,
         joining: &Joining<'t>,
     ) -> Source {
+        self.sampled(table.table_sample.as_deref());
         let first = table.catalog.as_ref().or(table.schema.as_ref()).and_then(|part| self.sql.name(part));
         let alias = alias.map(|alias| self.sql.name(alias).into_iter().collect::<Vec<_>>());
         let is = |at: &usize| first.is_some() && self.found.sources[*at].parts.last() == first.as_ref();
@@ -522,8 +576,8 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// The source that `call`, a function that gives rows, or a walk into a value, in the clause `clause` of
-    /// the query at `index`, is, by its alias, or its own name without one. It may read the names of the sources before it; and any column that
-    /// nothing names is computed from what it reads, as the others are.
+    /// the query at `index`, is, by its alias, or its own name without one. It may read the names of the
+    /// sources before it; and any column that nothing names is computed from what it reads, as the others are.
     pub fn function(
         &mut self,
         index: usize,
@@ -566,7 +620,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let name = self.sql.called(inner, at);
         if name.is_none() {
-            self.found.unknown.push(inner.variant_name());
+            self.unread(step, inner);
         }
         self.found.stands(call, step);
         self.subqueries(step, call);

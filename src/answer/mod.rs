@@ -45,11 +45,18 @@ pub struct Answer {
     pub refusal: Option<Refusal>,
 }
 
-/// A clause that an answer lists, by its index among those of its write; and the columns of
-/// relations that it reads, each the parent of an edge that one of its uses gives, with those
-/// edges.
+/// A clause that an answer lists: by its index among those of its write, or, where these lack it, by its
+/// index among those of the walk, with its words.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClauseAt {
+    Placed(usize),
+    Unplaced([usize; 2], String),
+}
+
+/// A clause that an answer lists; and the columns of relations that it reads, each the parent of an edge that
+/// one of its uses gives, with those edges.
 pub struct ClauseReads {
-    pub clause: usize,
+    pub clause: ClauseAt,
     pub reads: Vec<End>,
     edges: Vec<Edge>,
 }
@@ -243,8 +250,9 @@ impl Answer {
         let reach = Reach::of(query).with_outputs(&order, &schema);
         let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, &folded);
         gaps.extend(found);
-        let read =
-            |(used, edge)| Some(ClauseReads { clause: (query.clause)(&used)?, reads: Vec::new(), edges: vec![edge] });
+        let read = |(used, edge)| {
+            Some(ClauseReads { clause: ClauseAt::Placed((query.clause)(&used)?), reads: Vec::new(), edges: vec![edge] })
+        };
         let clauses = uses.into_iter().filter_map(read).collect();
         Ok(Answer { columns: Some(outputs), traced: true, edges, clauses, ..Answer::default() }.ended(gaps))
     }
@@ -416,7 +424,7 @@ impl Answer {
         gaps.sort_by_cached_key(Gap::key);
         gaps.dedup_by_key(|gap| gap.key());
         self.gaps = gaps;
-        self.clauses.sort_by_key(|listed| listed.clause);
+        self.clauses.sort_by(|one, other| one.clause.cmp(&other.clause));
         let ends: HashSet<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
         let alike = self.clauses.chunk_by(|one, other| one.clause == other.clause).map(|alike| {
             let edges = alike.iter().flat_map(|listed| listed.edges.clone());
@@ -426,7 +434,7 @@ impl Answer {
             let mut reads: Vec<End> = edges.iter().map(|edge| &edge.parent).chain(walked).cloned().collect();
             reads.sort_by_cached_key(End::key);
             reads.dedup();
-            ClauseReads { clause: alike[0].clause, reads, edges }
+            ClauseReads { clause: alike[0].clause.clone(), reads, edges }
         });
         self.clauses = alike.filter(|listed| !listed.reads.is_empty()).collect();
         self

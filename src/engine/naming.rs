@@ -300,11 +300,13 @@ pub fn query_of(scope: &Scope) -> &Expression {
     }
 }
 
-/// `query`, then the one that it holds in parentheses, and so on to the one that is in none.
+/// `query`, then the one that it holds in parentheses, or of which it takes a sample, and so on to the one
+/// that holds none so.
 pub fn parenthesized(query: &Expression) -> impl Iterator<Item = &Expression> {
     std::iter::successors(Some(query), |query| match query {
         Expression::Subquery(held) => Some(&held.this),
         Expression::Paren(held) => Some(&held.this),
+        Expression::TableSample(held) => held.this.as_deref(),
         _ => None,
     })
 }

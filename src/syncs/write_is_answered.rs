@@ -5,7 +5,7 @@
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::answer::{Answer, Query, Question, Refusal, Uses};
+use crate::answer::{Answer, ClauseAt, Query, Question, Refusal, Uses};
 use crate::catalog::Catalog;
 use crate::engine::grammar::{Grammar, WALK};
 use crate::engine::known::Known;
@@ -15,7 +15,7 @@ use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::spelled;
-use crate::write::{Clause, Graph, Location, Mode, Nesting, Piece, Place, Position, Step, Unread, Write};
+use crate::write::{Graph, Location, Mode, Nesting, Piece, Place, Position, Step, Unread, Write};
 
 /// A write of a request, read before it is answered: its id and its target; the write, or why it is
 /// not read; and whether it hides the columns of its target, so that nobody can tell them by the
@@ -29,20 +29,22 @@ pub struct Given {
 
 /// A write with its answer, as protocol 1 tells them: its id; the steps of its query, in the order
 /// of their places; where each output column's expression starts and ends, in the order of the
-/// columns, where the location part places each; its answer; and the clauses that this lists.
+/// columns, where the location part places each; its answer; and the clauses that this lists, each by its
+/// words, with the places of its first and its last character, where the location part gives them.
 pub struct Answered {
     pub write: String,
     pub steps: Vec<Step>,
     pub expressions: Option<Vec<(Place, Place)>>,
     pub answer: Answer,
-    pub clauses: Vec<Clause>,
+    pub clauses: Vec<(String, Option<[Place; 2]>)>,
 }
 
 /// A clause of a write, with the columns that its answer says that it reads.
 #[derive(Serialize)]
 pub struct Listed<'a> {
-    #[serde(flatten)]
-    pub clause: &'a Clause,
+    pub keyword: &'a str,
+    pub place: Option<Place>,
+    pub end: Option<Place>,
     pub reads: &'a [End],
 }
 
@@ -103,9 +105,13 @@ impl Answered {
         let location = full.then(|| Location::of(&write.sql, dialect));
         let answered = Answered::whole(write, catalog, dialect, location.as_ref());
         let answered = answered.unwrap_or_else(|refusal| Answered::refused(write.id.clone(), refusal));
-        let listed = answered.answer.clauses.iter();
-        let clauses =
-            location.iter().flat_map(|location| listed.clone().map(|listed| location.clauses[listed.clause].clone()));
+        let clauses = answered.answer.clauses.iter().filter_map(|listed| match &listed.clause {
+            ClauseAt::Placed(at) => {
+                let clause = &location.as_ref()?.clauses[*at];
+                Some((clause.keyword.clone(), Some([clause.place, clause.end])))
+            }
+            ClauseAt::Unplaced(_, keyword) => Some((keyword.clone(), None)),
+        });
         Answered { clauses: clauses.collect(), ..answered }
     }
 
@@ -274,14 +280,17 @@ impl Answered {
     /// stands at `position` in its file, to where they are in that file.
     pub fn place_in(&mut self, position: &Position) {
         let steps = self.steps.iter_mut().filter_map(|step| step.place.as_mut());
-        let clauses = self.clauses.iter_mut().flat_map(|clause| [&mut clause.place, &mut clause.end]);
+        let clauses = self.clauses.iter_mut().flat_map(|(_, places)| places.iter_mut().flatten());
         let expressions = self.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
         steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
     }
 
     /// The clauses that the answer lists, each with what it reads.
     pub fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
-        self.clauses.iter().zip(&self.answer.clauses).map(|(clause, listed)| Listed { clause, reads: &listed.reads })
+        self.clauses.iter().zip(&self.answer.clauses).map(|((keyword, places), listed)| {
+            let [place, end] = places.map_or([None; 2], |places| places.map(Some));
+            Listed { keyword, place, end, reads: &listed.reads }
+        })
     }
 }
 

@@ -163,12 +163,24 @@ impl<'a> Scoped<'a> {
 
 /// A use of columns in a clause: the path of the clause's scope; the offset of the reference to a
 /// column that it writes, none where the engine gives none; and its expression path,
-/// polyglot-sql's.
+/// polyglot-sql's, or, for the walk, the words of its clause, but for a join's.
 #[derive(Clone)]
 pub struct ClauseUse<'a> {
     pub path: ScopePath,
     pub at: Option<usize>,
     pub expression: &'a str,
+}
+
+impl ClauseUse<'_> {
+    /// The words of the clause of a use that the walk gives: a join's condition is its `ON` or its `USING`.
+    pub fn keyword(&self) -> &str {
+        match self.expression.strip_prefix("joins[") {
+            Some(join) if join.ends_with(".on") => "ON",
+            Some(join) if join.ends_with(".using") => "USING",
+            Some(_) => "JOIN",
+            None => self.expression,
+        }
+    }
 }
 
 /// The identifier of the alias of the derived table at `at` among those of `scope`, with its offset

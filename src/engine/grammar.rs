@@ -83,11 +83,17 @@ pub trait Grammar: Sync {
     /// Whether `a[b:c]` takes a slice of an array, and `b:c` is no path into a value.
     fn slices(&self) -> bool;
 
+    /// Whether `$2` is the second column of what a query reads, and no parameter.
+    fn counts_columns(&self) -> bool;
+
     /// Whether a script holds batches, and statements that need no `;` between them.
     fn batches(&self) -> bool;
 
     /// Whether the columns of a pivot and of an unpivot are told.
     fn pivots(&self) -> bool;
+
+    /// Whether a pivot or an unpivot after a join reads the whole join.
+    fn pivots_joins(&self) -> bool;
 
     /// `MINUS`, where the product gives it as `EXCEPT`, else none.
     fn minus(&self) -> Option<&'static str>;

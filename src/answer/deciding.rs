@@ -12,8 +12,10 @@ use crate::answer::{GapReason, Kind, Missed, Use, Uses};
 use crate::engine::query::{Body, Condition, Stand, Value};
 use crate::engine::scoped::ScopePath;
 
-/// What decides the rows of a query: a clause, by the path of the scope that holds it and by the field
-/// of the tree that it is; or its sources, whose rows it reads, no clause.
+/// What decides the rows of a query: a clause, by the path of the scope that holds it and by its words, or, a
+/// join's, as [`ClauseUse`] names it; or its sources, whose rows it reads, no clause.
+///
+/// [`ClauseUse`]: crate::engine::scoped::ClauseUse
 pub struct Deciding {
     pub clause: Option<(ScopePath, String)>,
     pub uses: Vec<Use>,
@@ -36,7 +38,7 @@ impl<'t> Uses<'_, 't> {
                 grouping.iter().for_each(|seen| self.seen(seen, Kind::Rows, &mut clause.uses));
                 deciding.push(clause);
             }
-            Body::Set { adds: false, branches } => deciding.push(self.filtering(branches[1])),
+            Body::Set { filters: Some(word), branches } => deciding.push(self.filtering(word, branches[1])),
             Body::Set { .. } | Body::Plain | Body::Unread => {}
         }
         deciding.extend(self.kept(at));
@@ -44,14 +46,14 @@ impl<'t> Uses<'_, 't> {
         deciding
     }
 
-    /// The columns of the query at `branch`, the second branch of an `INTERSECT` or of an `EXCEPT`, which
-    /// decide the rows of the first one.
-    pub fn filtering(&self, branch: usize) -> Deciding {
+    /// The columns of the query at `branch`, the second branch of the set operation `word`, an `INTERSECT` or an
+    /// `EXCEPT`, which decide the rows of the first one.
+    pub fn filtering(&self, word: &str, branch: usize) -> Deciding {
         let mut first = branch;
         while let Body::Set { branches, .. } = &self.queries.all[first].body {
             first = branches[0];
         }
-        let clause = (self.queries.all[first].path.clone(), "expressions".to_string());
+        let clause = (self.queries.all[first].path.clone(), word.to_string());
         Deciding { clause: Some(clause), uses: self.all_columns(branch, Kind::Rows).collect() }
     }
 
@@ -174,11 +176,11 @@ impl<'t> Uses<'_, 't> {
         self.unknown.extend(unknown.into_iter().filter(|(stands, _)| *stands).map(|(_, form)| form));
         let stand = self.stand(at, self.sql.dialect.reads_aliases());
         let mut found = vec![
-            self.clause(&stand, "where_clause", where_clause.iter().map(|held| &held.this)),
-            self.clause(&stand, "having", having.iter().map(|held| &held.this)),
-            self.clause(&stand, "qualify", qualify.iter().map(|held| &held.this)),
-            self.clause(&stand, "distinct_on", distinct_on.iter().flatten()),
-            self.clause(&stand, "connect", connect.iter().flat_map(|held| held.start.iter().chain([&held.connect]))),
+            self.clause(&stand, "WHERE", where_clause.iter().map(|held| &held.this)),
+            self.clause(&stand, "HAVING", having.iter().map(|held| &held.this)),
+            self.clause(&stand, "QUALIFY", qualify.iter().map(|held| &held.this)),
+            self.clause(&stand, "DISTINCT ON", distinct_on.iter().flatten()),
+            self.clause(&stand, "CONNECT BY", connect.iter().flat_map(|held| held.start.iter().chain([&held.connect]))),
         ];
         if *distinct && distinct_on.is_none() {
             found.push(self.listed(at, |_| true));
@@ -191,7 +193,7 @@ impl<'t> Uses<'_, 't> {
 
     /// The list of the output columns of the query at `at`, as a clause that reads those that `reads` says.
     pub fn listed(&mut self, at: usize, reads: impl Fn(usize) -> bool) -> Deciding {
-        let mut listed = self.clause(&self.stand(at, false), "expressions", []);
+        let mut listed = self.clause(&self.stand(at, false), "SELECT", []);
         let columns = (0..self.columns[at].len()).filter(|column| reads(*column));
         columns.for_each(|column| self.output(at, column, Kind::Rows, &mut listed.uses));
         listed
@@ -201,7 +203,7 @@ impl<'t> Uses<'_, 't> {
     /// `CUBE` or of `GROUPING SETS` among them; and its columns that are no aggregate, for an `ALL`.
     pub fn grouped(&mut self, at: usize, group: &'t GroupBy) -> Vec<Deciding> {
         let stand = self.stand(at, self.sql.dialect.groups_by_aliases());
-        let mut grouped = self.clause(&stand, "group_by", []);
+        let mut grouped = self.clause(&stand, "GROUP BY", []);
         let mut keys: Vec<&Expression> = group.expressions.iter().collect();
         while let Some(key) = keys.pop() {
             match key {
@@ -268,22 +270,22 @@ impl<'t> Uses<'_, 't> {
     /// them; and what is unknown, where that order takes the place of another, which may decide between
     /// equal rows.
     fn kept(&mut self, at: usize) -> Vec<Deciding> {
-        let (mut keys, mut found) = (Vec::new(), Vec::new());
+        let (mut order, mut keys, mut found) = ("", Vec::new(), Vec::new());
         let (mut unread, mut replaced) = (false, false);
         let stand = self.stand(at, self.sql.dialect.reads_aliases());
         for tail in self.queries.tails(at) {
             if !tail.keys.is_empty() {
-                (keys, replaced, unread) = (tail.keys, replaced || unread, true);
+                (order, keys, replaced, unread) = (tail.order, tail.keys, replaced || unread, true);
             }
             if tail.limited {
                 if replaced {
                     found.push(Deciding { clause: None, uses: vec![self.order_missed(Kind::Rows)] });
                 }
                 (replaced, unread) = (false, false);
-                let mut ordered = self.clause(&stand, "order_by", []);
+                let mut ordered = self.clause(&stand, order, []);
                 keys.iter().for_each(|key| self.key(&stand, key, true, &mut ordered.uses));
                 found.push(ordered);
-                found.push(self.clause(&stand, "limit", tail.counts));
+                found.extend(tail.counts.into_iter().map(|(word, count)| self.clause(&stand, word, [count])));
             }
         }
         found

@@ -72,6 +72,29 @@ impl<'a> Sql<'a> {
         })
     }
 
+    /// Whether `node` is read as a name: of a column, by its name or, where the dialect counts them, by its
+    /// place; or of a path into a value, as Redshift may write as a table.
+    pub fn names(&self, node: &Expression) -> bool {
+        match node {
+            Expression::Column(_) | Expression::Dot(_) => true,
+            Expression::Table(_) => self.dialect.navigates(),
+            Expression::Parameter(_) => self.dialect.counts_columns(),
+            _ => false,
+        }
+    }
+
+    /// The place, from 1, by which `node`, a name, says a column, as `s.$2` does, and the source that qualifies
+    /// it, if any; none where it says it by its name.
+    pub fn place<'e>(&self, node: &'e Expression) -> Option<(Option<&'e Identifier>, usize)> {
+        match node {
+            Expression::Parameter(parameter) => Some((None, usize::try_from(parameter.index?).ok()?)),
+            Expression::Column(column) if !column.name.quoted => {
+                Some((column.table.as_ref(), column.name.name.strip_prefix('$')?.parse().ok()?))
+            }
+            _ => None,
+        }
+    }
+
     /// The name that the parser keeps as a word in `node`, and the other expressions that it holds; none where
     /// it keeps none so.
     pub fn worded<'e>(&self, node: &'e Expression) -> Option<(&'e str, Vec<&'e Expression>)> {

@@ -213,6 +213,9 @@ a step and a place are, and in which order writes are told.
   - `Nesting::whole`: the same, of a table or a join in parentheses.
   - `Nesting::source`: an item of a `FROM` read as a source.
   - `Nesting::held`: a source that is a query, or a function that gives rows.
+  - `Nesting::unread`: a query of a form that nothing reads, with the relations that it names.
+  - `Nesting::derived`: the query that a source of a `FROM` holds, with its name and its list of columns.
+  - `Nesting::walk`: the value that a source of a `FROM` walks into, with its alias.
   - `Nesting::aliased`: the call that a source is, without its alias and the names listed after it.
   - `Nesting::function`: a source that is a function which gives rows, or a walk into a value.
   - `Nesting::reads`: the name of such a function, and what it reads.
@@ -330,7 +333,7 @@ paths, a gap and a refusal are. The whole catalogue of clauses and their kinds, 
 reach of a clause inside a scalar subquery, is carried over from the proof of concept as
 tests, which are its home (`decisions.md`, R7).
 
-- home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `Steps`, `Query`, `Gap`, `GapReason`, `Refusal`, `Holder`, `Key`, `Reach`, `Reaching`, `Read`, `Routes`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Reached`, `Question`.
+- home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `ClauseAt`, `Steps`, `Query`, `Gap`, `GapReason`, `Refusal`, `Holder`, `Key`, `Reach`, `Reaching`, `Read`, `Routes`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Reached`, `Question`.
 - operations:
   - `Reach::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
   - `Reach::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
@@ -406,6 +409,7 @@ tests, which are its home (`decisions.md`, R7).
   - `Ways::paths`: the paths through which an output column reaches each end.
   - `Ways::path`: the hops of one such way.
   - `Ways::clauses`: the clauses whose reads reach some places, each with what it reads.
+  - `Ways::clause`: one such clause, by its place in the text or by its words alone.
   - `Answer::refused`: the answer to a write that is refused.
   - `Answer::told`: the answer to a whole write, without the edges by which its pieces' clauses were merged.
   - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
@@ -659,6 +663,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Sql::of_star`: the columns that a `*` reads, of the source that its qualifier names or of all.
   - `Sql::less_and_renamed`: the columns of a `*` less those that it excludes, as it renames them.
   - `ScopeKind::held`: the scopes of one kind that a scope of the engine's holds.
+  - `ClauseUse::keyword`: the words of a use's clause.
   - `ScopePath::read`: the way to a scope, from the text in which the engine writes it.
   - `ScopePath::child`: the way to a scope that another holds.
   - `ScopePath::steps`: the scopes on the way to one, each with its kind and its index.
@@ -696,6 +701,8 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `literal`: the text of a text or of a number.
   - `Dialect::alias_in_pivot`: what the names that a pivot gives take of an aggregate's alias.
   - `Dialect::text_of_pivoted`: the alias of a pivot's value, else its text.
+  - `Sql::names`: whether an expression is read as a name.
+  - `Sql::place`: the place by which a name says a column, where the dialect counts them.
   - `Sql::path`: the names of the parts of a column, of a path into a value, or of a word.
   - `Sql::parts`: the identifiers of the same, as the parser reads them.
   - `Sql::worded`: the name that the parser keeps as a word in an expression.
@@ -703,6 +710,10 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Sql::written`: a function's name as the tokens of the text write it.
   - `Queries::named`: what a name reads where it stands: a column, or what is unknown.
   - `Queries::qualified`: the same, of a name that a source's name qualifies.
+  - `Queries::around`: where a name may be read, from where it is written outwards.
+  - `Queries::holds`: whether a source holds a name itself.
+  - `Queries::may_read_unknown`: whether a source that a name may read has unknown columns.
+  - `Queries::at_place`: what a name that says a column's place means.
   - `Queries::shown`: the same, of a name that the sources of its query show.
   - `Queries::untold`: the same, of one that no source shows.
   - `Queries::tails`: the orders and the limits of a query, and of the parentheses around it.

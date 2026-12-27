@@ -29,7 +29,7 @@ mod reading;
 mod script;
 
 pub use graph::Graph;
-pub use location::{Clause, Location};
+pub use location::Location;
 pub use place::Place;
 pub use queries::Nesting;
 pub use reading::Reading;
@@ -253,16 +253,11 @@ impl Write {
         let read = Write::read(tree, sql, 0)?;
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
-        let related = |query: &Expression, sql: &Sql| {
-            Write::relations(&Scoped::all(&sql.dialect.scope(query), Some(sql)), sql, query)
-        };
-        // Each piece in the text that answers read: polyglot's scopes take no table from the
-        // `Alias` that a `MERGE`'s tree holds for its target and its source.
         let related = read.pieces.iter().filter_map(|(piece, _)| {
-            let Some(piece) = piece else { return Some(related(&held(tree.clone())?, sql)) };
-            let text = Write::text(piece, sql.dialect).ok()?;
-            let query = Write::query(&text, sql.dialect).ok()?;
-            Some(related(&query, &Sql::of(&text, sql.dialect, sql.defaults, None)))
+            let query = piece.clone().map_or_else(|| held(tree.clone()), Some)?;
+            let mut relations: Vec<RelationName> = Nesting::queries(&query, sql).relations().cloned().collect();
+            relations.sort_by_key(ToString::to_string);
+            Some(relations)
         });
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();

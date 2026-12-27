@@ -2,6 +2,7 @@
 //! What each column of a query reads, and with which kind.
 
 use std::collections::HashMap;
+use std::fmt::Display;
 
 use polyglot_sql::expressions::{Expression, NamedWindow, Over, WindowFrameBound, WindowFunction};
 use polyglot_sql::traversal::ExpressionWalk;
@@ -156,8 +157,8 @@ impl<'q, 't> Uses<'q, 't> {
     /// what is unknown, where the columns of a branch are.
     pub fn branches(&mut self, at: usize, columns: &[Option<usize>; 2], uses: &mut Vec<Use>) {
         let queries = self.queries;
-        let Body::Set { adds, branches } = &queries.all[at].body else { return };
-        let given = if *adds { 2 } else { 1 };
+        let Body::Set { filters, branches } = &queries.all[at].body else { return };
+        let given = if filters.is_none() { 2 } else { 1 };
         for (branch, column) in branches.iter().zip(columns).take(given) {
             uses.extend(column.map(|column| Use { kind: Kind::Copy, read: Used::Column(*branch, column) }));
         }
@@ -193,9 +194,7 @@ impl<'q, 't> Uses<'q, 't> {
             return;
         }
         match node {
-            Expression::Column(_) | Expression::Dot(_) => self.name(stand, node, kind, uses),
-            // Redshift's walk into a value, which the parser reads as a table.
-            Expression::Table(_) if self.sql.dialect.navigates() => self.name(stand, node, kind, uses),
+            _ if self.sql.names(node) => self.name(stand, node, kind, uses),
             Expression::Alias(alias) => self.read(stand, &alias.this, kind, uses),
             Expression::Paren(paren) => self.read(stand, &paren.this, kind, uses),
             Expression::Annotated(annotated) => self.read(stand, &annotated.this, kind, uses),
@@ -294,7 +293,7 @@ impl<'q, 't> Uses<'q, 't> {
             return;
         };
         uses.push(Use::rows(query));
-        if matches!(self.queries.all[query].body, Body::Set { adds: false, .. }) {
+        if matches!(self.queries.all[query].body, Body::Set { filters: Some(_), .. }) {
             uses.extend(self.all_columns(query, Kind::Rows));
         }
     }
@@ -320,6 +319,11 @@ impl<'q, 't> Uses<'q, 't> {
     /// Adds to `uses` what `node`, a name at `stand`, or a path into the value of what it names, reads with
     /// `kind`.
     fn name(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) {
+        if let Some((source, place)) = self.sql.place(node) {
+            let source = source.and_then(|source| self.sql.name(source));
+            let named = self.queries.at_place(stand.query, source.as_ref(), place);
+            return self.meant(named, &[format!("${place}")], kind, uses);
+        }
         let Some(parts) = self.sql.path(node) else {
             // A path into the value of another expression, or a name that the parser made.
             let Expression::Dot(dot) = node else { return self.unknown.push("a name of the parser's own") };
@@ -333,8 +337,14 @@ impl<'q, 't> Uses<'q, 't> {
         if self.parameters.contains(&parts[0]) {
             return;
         }
+        let named = self.queries.named(stand, parts);
+        self.meant(named, parts, kind, uses);
+    }
+
+    /// Adds to `uses` what `named` reads with `kind`, which a name whose parts are `parts` means.
+    fn meant(&mut self, named: Named, parts: &[impl Display], kind: Kind, uses: &mut Vec<Use>) {
         let within = |path: bool| if path { kind.max(Kind::Derive) } else { kind };
-        match self.queries.named(stand, parts) {
+        match named {
             Named::Column(seen, path) => self.seen(&seen, within(path), uses),
             Named::Alias(query, column, path) => self.output(query, column, within(path), uses),
             Named::Untold(source) => self.untold(source, parts, kind, uses),
@@ -352,7 +362,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// Adds to `uses` what `parts`, a name of a column of the source at `source` that is not known to be one,
     /// reads with `kind`: of a function, what any of its columns is computed from; nothing where a relation
     /// leaves the columns of the source unknown, which a gap says; and what is unknown elsewhere.
-    pub fn untold(&mut self, source: usize, parts: &[Name], kind: Kind, uses: &mut Vec<Use>) {
+    pub fn untold(&mut self, source: usize, parts: &[impl Display], kind: Kind, uses: &mut Vec<Use>) {
         let source = &self.queries.sources[source];
         match (&source.what, &source.columns.all) {
             (Origins::Step(step), _) if self.queries.gives_rows(source) => {
