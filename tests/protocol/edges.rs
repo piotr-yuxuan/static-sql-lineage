@@ -445,6 +445,15 @@ fn paths_of_a_use_go_down_and_on() {
 }
 
 #[test]
+fn paths_come_in_the_order_of_the_query() {
+    let sql = "select a from (select a from s union all select a from s union all select a from s) d";
+    let answer = answer_in("snowflake", &[("s", &["a"])], &format!("create view t as {sql}"));
+    let paths = answer["edges"][0]["paths"].as_array().expect("the paths").iter();
+    let branches: Vec<_> = paths.filter_map(|path| path[0]["step"].as_u64()).collect();
+    assert!(branches.len() == 3 && branches.is_sorted(), "{answer}");
+}
+
+#[test]
 fn paths_go_through_a_branch_in_parentheses() {
     // As through the same branch without them.
     for operation in ["union all", "intersect", "except"] {
@@ -590,7 +599,7 @@ fn an_order_that_another_query_heeds_is_a_hop_through_the_rows_of_its_step() {
     assert_eq!(clauses, [json!(["ORDER BY", [{"relation": "s", "column": "b"}]])]);
     // The order in which the rows of a step come is another stop than these rows: a way may go through both.
     let looped = answered(
-        "with recursive c as ((select a from s order by b) union all (select a from c limit 1)) select a from c",
+        "with recursive c as ((select a from s order by b) union all (select a from c limit 1)) select count(*) as n from c",
     );
     let order = all_of(&looped["edges"]).find(|edge| edge["parent"]["column"] == "b").expect("the edge of the order");
     assert_ne!(order["paths"], json!([]), "{order}");

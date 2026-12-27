@@ -469,6 +469,10 @@ cases! {
         let unions = "select a from s union all select b from s union select a from u union (select b from u union select a from w)";
         let clauses = ["UNION 1:43 1:63 s.a, s.b, u.a", "UNION 1:65 1:109 s.a, s.b, u.a, u.b, w.a", "UNION 1:88 1:108 u.b, w.a", "1:8 1:8"];
         clauses_and_expressions("snowflake", catalog, unions, &clauses);
+        // An `INTERSECT` compares what the ones before it give, and nothing of the `UNION ALL` before them.
+        let intersects = "select a from s union all select b from s intersect select a from u intersect select a from w";
+        let clauses = ["INTERSECT 1:43 1:67 s.b, u.a", "INTERSECT 1:69 1:93 s.b, w.a", "1:8 1:8"];
+        clauses_and_expressions("snowflake", catalog, intersects, &clauses);
         let held = "select a from s where a in (select b from (select a, b from u union select b, a from s) d)";
         clauses_and_expressions("snowflake", catalog, held, &["WHERE 1:17 1:90 s.a, s.b, u.a, u.b", "1:8 1:8"]);
         let ordered = "select a from s where b > 0 union all select a from u where b < 0 order by a limit 5";
