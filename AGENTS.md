@@ -123,6 +123,7 @@ tests/tools/         the tests of scripts/; tests/bin/fake-gh stands in for gh
 scripts/             release.py, a release; bench.py, the benchmarks; commands.py, which both use
 ```
 
+<!-- four-loops:page: written by `four-loops page` from the CONCEPT.md files; edit those, not this -->
 ## The words of this project
 
 Each concept of this project is one idea, with one folder. Its entry, the `CONCEPT.md` of that folder, says
