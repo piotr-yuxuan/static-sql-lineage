@@ -268,6 +268,13 @@ cases! {
     a_set_operation_in_a_condition_reads_all_its_branches: {
         rule("snowflake duckdb postgresql", S, "select k from s where k in ((select k from u limit 1) union select y from w)", "s.k -> k copy; u.k, w.y -> k rows");
     };
+    a_branch_whose_columns_are_unknown_is_told: {
+        rule("snowflake", S, "select k from s union all select * from u pivot (max(x) for z in (any))",
+            "s.k -> k copy; u.k -> k rows; gap wildcard - -");
+        rule("duckdb postgresql", S, "select k from s union all select * from f(1)",
+            "s.k -> k copy; gap unattributed_use f -; gap wildcard - -");
+        rule("duckdb", S, "select k from s union all by name select * from f(1)", "gap unattributed_use f -; gap wildcard - -");
+    };
     duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
         "s.k, u.k -> k copy; s.a, u.x -> a copy");
 
@@ -310,6 +317,8 @@ cases! {
     };
     a_key_of_a_window_may_be_a_subquery: rule("duckdb postgresql", S, "select sum(a) over w as n from s window w as (partition by (select max(x) from u))",
         "s.a, u.x -> n derive");
+    a_lambda_hides_its_parameter_in_itself_alone: rule("duckdb", S, "select list_transform([a], b -> b + 1) as v, b from s",
+        "s.a -> v derive; s.b -> b copy");
     a_frame_may_read_a_column: rule("duckdb", S, "select sum(a) over (order by b rows between k preceding and current row) as n from s",
         "s.a, s.b, s.k -> n derive");
     a_window_belongs_to_its_query: rule("postgresql", S,
@@ -721,6 +730,17 @@ cases! {
             "with w as (select x as y from u) insert into t (a) with s as (select y as a from w) select a from s", "u.x -> a copy");
     };
     // PostgreSQL's *SELECT*: with `RECURSIVE`, a query may read one that is later in the list.
+    a_name_beside_a_source_that_is_unknown_may_be_of_either: rule(ALL, S, "select z from s, nope",
+        "gap unknown_relation nope -; gap unresolved_reference - z");
+    a_list_after_a_star_that_is_unknown_names_nothing: rule(ALL, S, "with c (p, q) as (select nope.*, s.a from nope, s) select p, q from c",
+        "gap unknown_relation nope -");
+    a_recursive_cte_reads_itself: {
+        let sql = "c as (select k, a from s union all select u.k, c.a from u join c on c.k = u.x) select a from c";
+        let expected = "s.a -> a copy; s.k, u.k, u.x -> a rows";
+        rule("postgresql snowflake duckdb databricks redshift", S, &format!("with recursive {sql}"), expected);
+        // Neither product needs the word.
+        rule("tsql snowflake", S, &format!("with {sql}"), expected);
+    };
     postgresql_a_recursive_list_has_no_order: rule("postgresql", S,
         "with recursive c as (select k from u), u as (select a as k from s) select k from c", "s.a -> k copy");
     // Snowflake's *Querying Semi-structured Data*.
