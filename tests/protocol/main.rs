@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The binary run as a caller runs it, as `docs/protocol.md` gives its uses: here
+//! The binary run as a caller runs it, as `docs/reference/protocol.md` gives its uses: here
 //! help, the version and usage errors, and the helpers of the modules.
 
 #[macro_use]
@@ -59,7 +59,7 @@ fn printed_json(arguments: &[&str]) -> Value {
 }
 
 /// What the command line `arguments` finds, `graph`, `trace`, `uses` or `lineage`, a line for each
-/// thing, from its JSON, whose fields `docs/protocol.md` gives: each edge as `<parent> -> <child>
+/// thing, from its JSON, whose fields `docs/reference/protocol.md` gives: each edge as `<parent> -> <child>
 /// <kind> <ids>`, indented by its depth, or each write as `<id> <target> <- <reads>`; then each gap,
 /// refusal, finding and cycle, after its kind and a colon; then the statements skipped.
 fn finds(arguments: &[&str]) -> Vec<String> {
@@ -263,9 +263,9 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).expect("a file of the repository reads")
 }
 
-/// The first JSON example after `section`, a heading of `docs/protocol.md`.
+/// The first JSON example after `section`, a heading of `docs/reference/protocol.md`.
 fn example(section: &str) -> Value {
-    let document = read("docs/protocol.md");
+    let document = read("docs/reference/protocol.md");
     let text = document.split(section).nth(1).and_then(|rest| rest.split("```json").nth(1)?.split("```").next());
     serde_json::from_str(text.expect("an example")).expect("the example is JSON")
 }

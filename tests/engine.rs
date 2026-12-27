@@ -232,7 +232,7 @@ cases! {
     // A WITH's CTEs serve the query that follows it, a query in parentheses with its own ORDER BY,
     // LIMIT or OFFSET among them (PostgreSQL's *SELECT* and *WITH Queries*): the tree holds that of
     // `c`, which reads `s.t`. Not filed.
-    #[ignore = "nowhere yet: an unknown_relation gap (docs/differences.md)"]
+    #[ignore = "nowhere yet: an unknown_relation gap (docs/reference/differences.md)"]
     ctes_before_a_parenthesized_query_with_a_tail: for dialect in [PostgreSQL, DuckDB, Snowflake] {
         let sql = "with c as (select a, b from s.t) (select a from c where b > 0) offset 1";
         assert!(printed(sql, dialect).contains("name: \"t\""), "{dialect:?}");

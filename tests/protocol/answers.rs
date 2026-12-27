@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The parts of an answer: its columns, its refusals and its gaps, as
-//! `docs/protocol.md` and the Answer entry define them, and the names of T-SQL, which
+//! `docs/reference/protocol.md` and the Answer entry define them, and the names of T-SQL, which
 //! compare as SQL Server's default collation compares them, ignoring case, bare or
 //! delimited.
 
@@ -236,7 +236,7 @@ cases! {
     };
     // SQL Server reads `'<name>' = <expression>` in a select list, and `N'<name>'` of the same text,
     // as an alias of the string's text (its deprecated features: "String literals as column aliases"),
-    // its column spelled as T-SQL quotes an identifier (`docs/differences.md`), and a string compared in
+    // its column spelled as T-SQL quotes an identifier (`docs/reference/differences.md`), and a string compared in
     // a `WHERE` as a comparison.
     tsql_a_string_before_its_expression_is_a_name: traces_in("tsql", &[("s", &["k", "y", "a"])],
         "select k, 'Total' = a, N'it''s' = a + 1 from s where 'x' = k", &[
@@ -249,7 +249,7 @@ cases! {
         "with c as (select k, '2010' = a from s) select * from c", &["s.k -> t.k copy", "s.a -> t.[2010] copy"]);
     // SQL Server's select list names the column of `a as '2010'` and `a '2011'` by the string's
     // text, spelled as T-SQL quotes an identifier, in a query as in a `SELECT ... INTO`
-    // (`docs/differences.md`).
+    // (`docs/reference/differences.md`).
     tsql_a_string_after_its_expression_is_a_name: for sql in
         ["select k, a as '2010', a '2011' from s", "select k, a as '2010', a '2011' into t from s"]
     {
@@ -432,7 +432,7 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "select a, fetch from s where fetch > 0", &["WHERE 1:24 1:38 s.fetch", "1:8 1:8", "1:11 1:15"]);
         clauses_and_expressions("snowflake", catalog, "select a from s where b > a::timestamp with local time zone and a > 0", &["WHERE 1:17 1:69 s.a, s.b", "1:8 1:8"]);
         // An OFFSET whose count is no number, or a word that the location part does not read, is
-        // taken for part of the clause before it, which runs to the text's end (docs/differences.md).
+        // taken for part of the clause before it, which runs to the text's end (docs/reference/differences.md).
         clauses_and_expressions("postgresql", catalog, "select a from s where b > 0 offset (5)", &["WHERE 1:17 1:38 s.b", "1:8 1:8"]);
         clauses_and_expressions("postgresql", catalog, "create view t as select a from s where b > 0 with local check option", &["WHERE 1:34 1:68 s.b", "1:25 1:25"]);
         let returning = "insert into t select a from s where b > 0 returning a";
@@ -592,7 +592,7 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["UNION 1:19 1:41 s.a, u.a", "-"]);
         let first = "create view t as (select a from s where b > 0) union select b as a from u";
         clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "UNION 1:48 1:73 s.a, u.b", "-"]);
-        // A name spelled as a clause's word cuts the select list (docs/differences.md).
+        // A name spelled as a clause's word cuts the select list (docs/reference/differences.md).
         clauses_and_expressions("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
         clauses_and_expressions("snowflake", catalog, "select a, a from s", &["-"]);
         clauses_and_expressions("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["FROM 1:10 1:57 s.x", "-"]);

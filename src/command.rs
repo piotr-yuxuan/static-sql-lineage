@@ -59,7 +59,7 @@ A dbt project: `dbt compile` writes queries, which do not say which relation the
   $ static-sql-lineage graph --dialect postgresql models.sql columns.sql
 Databricks quotes a column with backticks, where the second command writes `"`. dbt copies an ephemeral model into each model that reads it, as a step named `__dbt__cte__<model>`.
 
-With no argument, a request in JSON on standard input, as `docs/protocol.md` of the repository says."#;
+With no argument, a request in JSON on standard input, as `docs/reference/protocol.md` of the repository says."#;
 
 /// The command line: a command or, without one, a request on standard input.
 #[derive(Parser)]

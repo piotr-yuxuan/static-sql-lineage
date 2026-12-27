@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The commands `graph`, `trace`, `uses` and `lineage`, run as a caller runs them on the scripts of
-//! `tests/scripts/`, as `docs/protocol.md` gives them. Expectations from plans 008 and 009,
+//! `tests/scripts/`, as `docs/reference/protocol.md` gives them. Expectations from plans 008 and 009,
 //! the probe's observations of the scripts of SQL Server's tools, the rulings and the Answer
 //! entry; and the README's examples.
 
@@ -774,12 +774,12 @@ fn view(line: usize) -> String {
     format!("{LINEAGE}/3-views.sql:{line}:1")
 }
 
-/// An end of a walk's edge, as `docs/protocol.md` gives it.
+/// An end of a walk's edge, as `docs/reference/protocol.md` gives it.
 pub(super) fn end(relation: &str, column: &str) -> Value {
     json!({"relation": relation, "column": column})
 }
 
-/// A walk's edge, as `docs/protocol.md` gives it.
+/// A walk's edge, as `docs/reference/protocol.md` gives it.
 fn edge(parent: Value, child: Value, kind: &str, writes: &[String], depth: usize) -> Value {
     json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
 }
@@ -1866,7 +1866,7 @@ fn help_shows_examples_that_run() {
     }
     // Each reason of a gap that the protocol names is explained, and no other; so is each other line that may hide
     // an edge.
-    let protocol = read("docs/protocol.md");
+    let protocol = read("docs/reference/protocol.md");
     let (_, reasons) = protocol.split_once("where an edge may be missing, each a `reason`: ").expect("the reasons");
     let reasons = reasons.split(';').next().expect("the reasons end").split('`').skip(1).step_by(2);
     let told = help.lines().filter_map(|line| line.strip_prefix("  gap: ")?.split(' ').next());
@@ -1920,7 +1920,7 @@ fn readme_shows_what_the_binary_prints() {
 #[test]
 fn drawings_as_the_protocol_gives() {
     // D6: each drawing of *Drawings* after the command that prints it.
-    let protocol = read("docs/protocol.md");
+    let protocol = read("docs/reference/protocol.md");
     let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
     for (command, _, drawn) in &drawings {
         assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");

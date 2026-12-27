@@ -271,7 +271,7 @@ returns through a plan that the owner approves, when needed.
   differently. It needs a ruling under R11 and the Dialect entry.
 - ClickHouse: its names have two levels, a database and a table, and
   `CREATE MATERIALIZED VIEW ... TO` adds rows to another relation, a contribute write
-  where `docs/protocol.md` calls a materialized view a replace statement.
+  where `docs/reference/protocol.md` calls a materialized view a replace statement.
 - OpenLineage's format, and its option `--namespace` (R20): put off, not forgotten.
 
 ## Out of scope

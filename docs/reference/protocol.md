@@ -1,7 +1,7 @@
 # Protocol
 
 How a caller runs `static-sql-lineage`, and what it answers, in the words of the concepts' entries, to which
-`docs/concepts.md` leads. JSON is the contract; a text is for a reader, and its layout may change.
+`docs/reference/concepts.md` leads. JSON is the contract; a text is for a reader, and its layout may change.
 
 ## Uses
 

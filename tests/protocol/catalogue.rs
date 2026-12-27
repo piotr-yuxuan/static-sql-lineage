@@ -242,7 +242,7 @@ cases! {
     // A table function in a `FROM` or a join (SQL Server's `user_defined_function [ [ AS ] table_alias ]`,
     // its OPENJSON, DuckDB's and PostgreSQL's functions) is a gap, `unattributed_use`, since no list and no
     // write could tell its columns (the Answer entry), which names it as the write spells it
-    // (`docs/protocol.md`), each column that reads it unresolved, the other columns' edges kept; under
+    // (`docs/reference/protocol.md`), each column that reads it unresolved, the other columns' edges kept; under
     // `CROSS APPLY` its argument decides the rows, as the Answer entry gives a lateral table
     // function's input.
     a_table_function_is_a_gap: {

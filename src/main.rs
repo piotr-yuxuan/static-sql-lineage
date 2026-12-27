@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! `static-sql-lineage`: the column lineage of SQL that writes relations.  How to run it
-//! is in `docs/protocol.md`.
+//! is in `docs/reference/protocol.md`.
 
 mod answer;
 mod catalog;

@@ -527,7 +527,7 @@ Run it before you rely on another command. Three things may still pass without a
 - **Every command takes `m` and `public.m` for two relations**, so that an answer about one may
   leave out the other. `--schema public` makes them one.
 - **No command tells some forms**, such as what a computed column of a `CREATE TABLE` reads.
-  [The differences](docs/differences.md) list those that are known.
+  [The differences](docs/reference/differences.md) list those that are known.
 
 <details><summary>The lines that say what may be missing, and what to do</summary>
 
@@ -554,7 +554,7 @@ Run it before you rely on another command. Three things may still pass without a
 | `--json` | JSON, whole, for a program |
 
 A program can also send one JSON request on standard input, and get one JSON response:
-[the protocol](docs/protocol.md) defines both. The same files give the same answer, and
+[the protocol](docs/reference/protocol.md) defines both. The same files give the same answer, and
 nothing goes over the network.
 
 ## What it reads
@@ -595,8 +595,8 @@ skipped: 0
 
 ## Further reading
 
-- [The protocol](docs/protocol.md): how to call it from a shell or a program, and what each
+- [The protocol](docs/reference/protocol.md): how to call it from a shell or a program, and what each
   line and each field of an answer means.
-- [The concepts](docs/concepts.md): the few ideas that it is built on, and where each is
+- [The concepts](docs/reference/concepts.md): the few ideas that it is built on, and where each is
   defined.
 - [The decisions](docs/decisions.md): what it is for, and what it leaves out.

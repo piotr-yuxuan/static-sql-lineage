@@ -1,7 +1,7 @@
 # Differences
 
-Where the code differs from a concept's entry, from `docs/concepts.md` or from
-`docs/protocol.md`, under the class of each difference. None is silent, but where its line
+Where the code differs from a concept's entry, from `docs/reference/concepts.md` or from
+`docs/reference/protocol.md`, under the class of each difference. None is silent, but where its line
 says so.
 
 ## Defects of the code

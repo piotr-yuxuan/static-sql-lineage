@@ -68,7 +68,7 @@ size:
 	@tokei tests -t Rust -o json | $(TOKEI_CODE) tests
 	@tokei scripts tests/tools -t Python -o json | $(TOKEI_CODE) python
 
-# The benchmarks of docs/performance.md, on the release build, outside `make check`:
+# The benchmarks of docs/reference/performance.md, on the release build, outside `make check`:
 # `make bench SIZES="1000 6000"` compares a plan with its base.  The corpora need the
 # network and `nix develop .#bench`, which has duckdb.
 SIZES ?= 100 1000 6000

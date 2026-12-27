@@ -80,7 +80,7 @@ cases! {
         ("snowflake", "s pivot (sum(x) for q in ('it''s', 'Q2')) as p"),
         ("snowflake", "s pivot (sum(x) as total for q in ('Q1')) as p"),
         // Snowflake's `IN` takes values, which name its columns, or `ANY` or a subquery: an
-        // identifier names none (`docs/concepts.md`, `Dialect::name_of_pivot_value`, "as
+        // identifier names none (`docs/reference/concepts.md`, `Dialect::name_of_pivot_value`, "as
         // Snowflake names it").
         ("snowflake", "s pivot (sum(x) for q in (q1, q2)) as p"),
     ] {
