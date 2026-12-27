@@ -14,6 +14,7 @@ use crate::engine::sql::{Chosen, Sql};
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::Name;
+use crate::shared::text::unrepeated;
 
 /// What is read, and with which kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -145,7 +146,7 @@ impl<'q, 't> Uses<'q, 't> {
         for column in &queries.all[at].columns.known {
             let mut uses = Vec::new();
             self.valued(&self.stand(at), &column.value, kind, &mut uses);
-            self.columns[at].push(uses);
+            self.columns[at].push(unrepeated(uses).collect());
         }
         if queries.collects(at) {
             let ordered = self.ordering(at, kind);

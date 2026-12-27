@@ -2,6 +2,7 @@
 //! The kinds of edges and their reach, as the Answer entry and the proof of concept's
 //! catalogue of clauses give them.
 
+use crate::all_of;
 use serde_json::json;
 
 use super::scenarios::stepped;
@@ -480,6 +481,29 @@ fn a_route_visits_a_column_once() {
                select a from r";
     let found = stepped(&[("s", &["a", "k"]), ("u", &["k"])], sql);
     assert_eq!((&*found[1][0], &*found[2][0]), ("s.a -> t.a copy", "1.a copy, r.a copy"));
+}
+
+#[test]
+fn a_route_through_a_loop_is_listed_from_each_of_its_columns() {
+    // Each column of `s` reaches `x` through the first branch alone, then through the second, which swaps the two.
+    let sql = "with recursive c as (select a, b from s union all select b, a from c) select a + b as x from c";
+    let answer = answer_in("duckdb", &[("s", &["a", "b"])], &format!("create view t as {sql}"));
+    let through = |column: &str, other: &str| {
+        let hop = |step: usize, column: &str| json!({"step": step, "column": column, "kind": "copy"});
+        let first = [hop(1, column), hop(0, column)];
+        json!([first, [first[0].clone(), first[1].clone(), hop(2, column), hop(0, other)]])
+    };
+    for (edge, (column, other)) in all_of(&answer["edges"]).zip([("a", "b"), ("b", "a")]) {
+        assert_eq!((&edge["parent"]["column"], &edge["paths"]), (&json!(column), &through(column, other)));
+    }
+}
+
+#[test]
+fn aliases_that_each_read_the_last_one_twice_are_read_once() {
+    // Forty aliases, each twice the one before: 2^40 ways to `a`, all of them the same.
+    let items = (1..=40).map(|at| format!(", x{} + x{} as x{at}", at - 1, at - 1)).collect::<String>();
+    let answer = answer_in("duckdb", &[("s", &["a"])], &format!("create view t as select a as x0{items} from s"));
+    assert_eq!(all_of(&answer["edges"]).count(), 41);
 }
 
 #[test]

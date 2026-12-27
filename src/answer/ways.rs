@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::answer::{ClauseAt, ClauseReads, Hop, Kind, Paths, Use, Used, Uses};
 use crate::engine::steps::ClauseUse;
+use crate::shared::search::Search;
 use crate::shared::text::unrepeated;
 
 /// The number of ways past which the paths of an edge are not listed.
@@ -28,6 +29,60 @@ pub struct Standing {
     query: usize,
     column: Option<usize>,
     valued: bool,
+}
+
+/// The places that the ways from the first of them go through; where they go next from each, with the kind of what
+/// is read: an end, by its index, or another place, by its own; the places from which they go to each; and those
+/// to which one may come back, through a CTE that reads itself. A way is the places that it goes through, by their
+/// indices, each with the kind of what it reads next.
+pub struct Places {
+    all: Vec<Standing>,
+    next: Vec<Vec<(Kind, Result<usize, usize>)>>,
+    before: HashMap<Result<usize, usize>, Vec<usize>>,
+    looped: HashSet<usize>,
+}
+
+impl Places {
+    /// The places from which a way leads to `end` through none of those that `way` left.
+    pub fn leading(&self, end: usize, way: &[(usize, Kind)]) -> HashSet<usize> {
+        let left: HashSet<usize> = way.iter().map(|(place, _)| *place).collect();
+        let (mut pending, mut leading) = (vec![Ok(end)], HashSet::new());
+        while let Some(read) = pending.pop() {
+            let before = self.before.get(&read).into_iter().flatten().filter(|place| !left.contains(place));
+            pending.extend(before.filter(|place| leading.insert(**place)).map(|place| Err(*place)));
+        }
+        leading
+    }
+
+    /// Adds to `ways` the ways to `end` from `place`, `way` before it, until there are more than are listed;
+    /// `leading` says from which places one leads there. None comes back to a place that it left.
+    pub fn list(
+        &self,
+        place: usize,
+        end: usize,
+        leading: &HashSet<usize>,
+        way: &mut Vec<(usize, Kind)>,
+        ways: &mut Vec<Vec<(usize, Kind)>>,
+    ) {
+        for (kind, next) in &self.next[place] {
+            if ways.len() > LISTED {
+                return;
+            }
+            way.push((place, *kind));
+            match next {
+                Ok(read) if *read == end => ways.push(way.clone()),
+                Err(next) if leading.contains(next) => {
+                    let again = self.looped.contains(next).then(|| self.leading(end, way));
+                    let leading = again.as_ref().unwrap_or(leading);
+                    if leading.contains(next) {
+                        self.list(*next, end, leading, way, ways);
+                    }
+                }
+                _ => {}
+            }
+            way.pop();
+        }
+    }
 }
 
 impl Ways<'_, '_, '_> {
@@ -83,77 +138,48 @@ impl Ways<'_, '_, '_> {
     /// too many ways.
     pub fn paths(&self, column: usize) -> HashMap<usize, Paths> {
         let Some(steps) = self.steps else { return HashMap::new() };
-        let start = Standing { query: 0, column: Some(column), valued: false };
-        let mut counted = HashMap::new();
-        self.count(start, &mut counted);
-        let paths = counted[&start].iter().map(|(end, count)| {
-            let listed = (*count <= LISTED).then(|| {
-                let mut paths = Vec::new();
-                self.list(start, *end, steps, &counted, &mut Vec::new(), &mut paths);
-                // A way that crosses no step has no path.
-                paths.retain(|path| !path.is_empty());
-                paths
-            });
-            (*end, listed)
+        let places = self.places(Standing { query: 0, column: Some(column), valued: false });
+        let ends = unrepeated(places.next.iter().flatten().filter_map(|(_, next)| next.ok()));
+        let paths = ends.map(|end| {
+            let mut ways = Vec::new();
+            places.list(0, end, &places.leading(end, &[]), &mut Vec::new(), &mut ways);
+            let paths = ways.iter().map(|way| self.path(way, &places, steps));
+            // A way that crosses no step has no path.
+            (end, (ways.len() <= LISTED).then(|| paths.filter(|path| !path.is_empty()).collect()))
         });
         paths.collect()
     }
 
-    /// Records in `counted` how many ways there are from `standing` to each end, and from each place that
-    /// these ways go through. A way that comes back to a place that it left, through a CTE that reads
-    /// itself, is not followed again.
-    fn count(&self, standing: Standing, counted: &mut HashMap<Standing, HashMap<usize, usize>>) {
-        if counted.contains_key(&standing) {
-            return;
+    /// The places that the ways from `start` go through.
+    pub fn places(&self, start: Standing) -> Places {
+        let (mut all, mut next, mut indices) = (vec![start], Vec::new(), HashMap::from([(start, 0)]));
+        while let Some(standing) = all.get(next.len()) {
+            let after = self.next(*standing).into_iter().map(|(kind, read)| {
+                let index = |standing| {
+                    *indices.entry(standing).or_insert_with(|| {
+                        all.push(standing);
+                        all.len() - 1
+                    })
+                };
+                (kind, read.map_err(index))
+            });
+            next.push(after.collect());
         }
-        // Nothing yet, for a way that comes back here.
-        counted.insert(standing, HashMap::new());
-        let mut ends: HashMap<usize, usize> = HashMap::new();
-        for (_, next) in self.next(standing) {
-            match next {
-                Ok(end) => *ends.entry(end).or_default() += 1,
-                Err(next) => {
-                    self.count(next, counted);
-                    counted[&next].iter().for_each(|(end, count)| {
-                        let ways = ends.entry(*end).or_default();
-                        *ways = ways.saturating_add(*count);
-                    });
-                }
-            }
+        let after = |next: &Vec<(Kind, Result<usize, usize>)>| next.iter().filter_map(|(_, next)| next.err()).collect();
+        let looped = Search::cycles(&next.iter().map(after).collect::<Vec<_>>()).into_iter().flatten().collect();
+        let mut before: HashMap<Result<usize, usize>, Vec<usize>> = HashMap::new();
+        for (place, next) in next.iter().enumerate() {
+            next.iter().for_each(|(_, read)| before.entry(*read).or_default().push(place));
         }
-        counted.insert(standing, ends);
+        Places { all, next, before, looped }
     }
 
-    /// Adds to `paths` the path of each way from `standing` to `end`, `after` the places of the way to
-    /// `standing`, each with the kind of what it reads next; `counted` says from which places a way leads
-    /// there.
-    fn list(
-        &self,
-        standing: Standing,
-        end: usize,
-        steps: &[Option<usize>],
-        counted: &HashMap<Standing, HashMap<usize, usize>>,
-        after: &mut Vec<(Standing, Kind)>,
-        paths: &mut Vec<Vec<Hop>>,
-    ) {
-        for (kind, next) in self.next(standing) {
-            after.push((standing, kind));
-            match next {
-                Ok(found) if found == end => paths.push(self.path(after, steps)),
-                Err(next) if counted[&next].contains_key(&end) && !after.iter().any(|(left, _)| *left == next) => {
-                    self.list(next, end, steps, counted, after, paths);
-                }
-                _ => {}
-            }
-            after.pop();
-        }
-    }
-
-    /// The path of a way that goes through the places `after`, each with the kind of what it reads next: a
-    /// hop for each that is in a step, the last first, with the kinds of those after it that are in none.
-    pub fn path(&self, after: &[(Standing, Kind)], steps: &[Option<usize>]) -> Vec<Hop> {
+    /// The path of `way`, which goes through some of `places`: a hop for each that is in a step, the last first,
+    /// with the kinds of those after it that are in none.
+    pub fn path(&self, way: &[(usize, Kind)], places: &Places, steps: &[Option<usize>]) -> Vec<Hop> {
         let mut path: Vec<Hop> = Vec::new();
-        for (left, kind) in after {
+        for (left, kind) in way {
+            let left = places.all[*left];
             if let Some(step) = steps[left.query] {
                 let column = left.column.and_then(|column| self.uses.named(left.query, column));
                 path.push(Hop { step, column, kind: *kind });
