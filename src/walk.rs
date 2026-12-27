@@ -11,7 +11,7 @@ use crate::lineage::{Further, Joined, Walk};
 use crate::names::Names;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{grouped, listing, spelled, unrepeated};
+use crate::shared::text::{grouped, listing, one_line, spelled, unrepeated};
 use crate::syncs::column_is_followed::{Gathered, Hiding, Start};
 use crate::write::{Graph, Mode, Step, Write};
 
@@ -134,7 +134,7 @@ impl Followed<'_> {
     /// be hidden; nothing of a step, which fails with its write.
     pub fn unneeded(&self, start: &Start) -> Option<Line> {
         let verb = match start {
-            Start::Column(_) => "names",
+            Start::Column(_) => "mentions",
             Start::Relation { .. } => "reads",
             Start::Step { .. } => return None,
         };
@@ -339,13 +339,13 @@ impl Followed<'_> {
 
     /// The lines of `ends`, columns that no edge leaves: those that a write mentions, then the others.
     pub fn edgeless(&self, ends: &[End]) -> Vec<Line> {
-        let named: HashSet<&End> = self.walk.mentions.iter().map(|(_, end, _)| *end).collect();
-        let (named, unnamed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| named.contains(end));
+        let mentioned: HashSet<&End> = self.walk.mentions.iter().map(|(_, end, _)| *end).collect();
+        let (mentioned, others): (Vec<_>, Vec<_>) = ends.iter().partition(|end| mentioned.contains(end));
         let heads = match self.sure() {
-            true => ["named, but reach no column:", "reach no column, and no write names them:"],
-            false => ["named, but no column found that they reach:", "no use found of:"],
+            true => ["mentioned, but reach no column:", "reach no column, and no write mentions them:"],
+            false => ["mentioned, but no column found that they reach:", "no use found of:"],
         };
-        let lines = heads.into_iter().zip([named, unnamed]).filter(|(_, ends)| !ends.is_empty());
+        let lines = heads.into_iter().zip([mentioned, others]).filter(|(_, ends)| !ends.is_empty());
         let columns = |ends: Vec<&End>| ends.into_iter().map(|end| self.names.plain(&end.column)).collect::<Vec<_>>();
         lines.map(|(head, ends)| Line::from(head.to_string()).with(" ", columns(ends))).collect()
     }
@@ -405,7 +405,10 @@ impl Followed<'_> {
         for hiding in &self.walk.hiding {
             match hiding {
                 Hiding::Gap(..) => {}
-                Hiding::Refusal(id, refusal) => refusals.push(Line::from(format!("refused: {id} {}", refusal.reason))),
+                Hiding::Refusal(id, refusal) => {
+                    let told = format!("refused: {id} {}: {}", refusal.reason, one_line(&refusal.detail));
+                    refusals.push(Line::from(told));
+                }
                 Hiding::PathsUnknown(id, count) => {
                     let unknown = format!("paths_unknown: {count} edges of {id} may go through this step too");
                     refusals.push(Line::from(unknown));
@@ -491,7 +494,9 @@ impl Followed<'_> {
                     let (reason, relation, column) = (gap.reason, &gap.relation, &gap.column);
                     gaps.push(json!({"write": write, "reason": reason, "relation": relation, "column": column}));
                 }
-                Hiding::Refusal(write, refusal) => refusals.push(json!({"write": write, "reason": refusal.reason})),
+                Hiding::Refusal(write, refusal) => {
+                    refusals.push(json!({"write": write, "reason": refusal.reason, "detail": refusal.detail}));
+                }
                 Hiding::PathsUnknown(write, count) => unknown.push(json!({"write": write, "count": count})),
                 Hiding::Finding(_) => {}
             }

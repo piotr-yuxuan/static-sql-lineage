@@ -166,9 +166,9 @@ fn uses_tells_which_statements_fail_without_a_column() {
     assert_eq!(placed[..4], expected);
     assert_eq!(told("orders.junk")[1..3], ["fail without it (1): starred", "its value reaches no column"]);
     // A `*` takes it, and still runs without it.
-    assert_eq!(told("orders.source")[1..3], ["no write names it", "1 orders -> starred: copy source"]);
+    assert_eq!(told("orders.source")[1..3], ["no write mentions it", "1 orders -> starred: copy source"]);
     let whole = told("orders");
-    assert!(whole.contains(&"named, but reach no column: junk".to_string()), "{whole:?}");
+    assert!(whole.contains(&"mentioned, but reach no column: junk".to_string()), "{whole:?}");
     // JSON gives the writes by their ids, for each column that the value reaches.
     let json = printed_json(&["uses", "--json", "--dialect", "duckdb", "orders.placed_at", path]);
     let ids = |lines: &[usize]| lines.iter().map(|line| format!("{path}:{line}:1")).collect::<Vec<_>>();
@@ -212,9 +212,9 @@ fn unused_tells_what_leads_to_no_last_relation() {
         "no statement of these files uses what follows, but a dashboard or another query may",
         "a column under a DISTINCT, or in a UNION without ALL, decides the rows of its own relation too",
         "relations that no other write reads (5): stg_orders, recent, late, later, latest",
-        "columns that no write names, and that lead to none of these relations (3)",
+        "columns that no write mentions, and that lead to none of these relations (3)",
         "  starred: id, amount, source",
-        "columns that a write names, but that lead to none of these relations (1)",
+        "columns that a write mentions, but that lead to none of these relations (1)",
         "  dated: placed_at",
         "skipped: 0",
     ];
@@ -337,7 +337,8 @@ fn a_write_that_adds_to_a_relation_further_on_is_told() {
         let mentions =
             json!([{"column": end("s", "a"), "writes": [id(4)]}, {"column": end("t", "a"), "writes": [id(4), id(5)]}]);
         assert_eq!(json["mentions"], mentions, "{start}");
-        assert_eq!(json["refusals"], json!([{"write": id(6), "reason": "invalid"}]), "{start}");
+        let refused = all_of(&json["refusals"]).map(|refusal| (&refusal["write"], &refusal["reason"]));
+        assert_eq!(refused.collect::<Vec<_>>(), [(&json!(id(6)), &json!("invalid"))], "{start}");
     }
     // It is no reason to run it again.
     assert_eq!(

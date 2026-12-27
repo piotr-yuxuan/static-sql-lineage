@@ -455,7 +455,7 @@ fn a_write_of_a_form_that_is_not_read_is_refused_with_its_place() {
     assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
     let told = lines(&["uses", "--dialect", "duckdb", "s.a", path]);
     let hedged = [
-        "no write found that names it, but what is told below may hide one",
+        "no write found that mentions it, but what is told below may hide one",
         "no column found that its value reaches, but what is told below may hide one",
     ];
     assert_eq!(told[1..3], hedged);
@@ -1167,8 +1167,8 @@ fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
     let uses = told(&["uses", "raw.o"]);
     assert_eq!(uses[0], format!("raw.o, filled by {path}:4:1 (contribute)"));
     assert_eq!(uses[5..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
-    assert!(told(&["uses", "v"]).contains(&"reach no column, and no write names them: one".to_string()));
-    let unnamed = "reach no column, and no write names them: id";
+    assert!(told(&["uses", "v"]).contains(&"reach no column, and no write mentions them: one".to_string()));
+    let unnamed = "reach no column, and no write mentions them: id";
     let unused = ["old.o, which no write fills", "no write reads it", "its value reaches no column", unnamed];
     assert_eq!(told(&["uses", "old.o"])[..4], unused);
     // A gap may hide where a column comes from.
@@ -1227,7 +1227,7 @@ fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
         [format!("no column found that gives it its value, {hidden}"), gap.into()]
     );
     let uses = [
-        format!("no write found that names it, {hidden}"),
+        format!("no write found that mentions it, {hidden}"),
         format!("no column found that its value reaches, {hidden}"),
         gap.into(),
     ];
@@ -1395,7 +1395,7 @@ fn a_relation_is_named_by_its_last_parts() {
     let apart = "told apart, though s may be the same relation: public.s";
     assert_eq!(lines(&["uses", "s.k", "--dialect", "postgresql", path])[1], apart);
     assert_eq!(lines(&["graph", "--after", "s", "--dialect", "postgresql", path])[2], apart);
-    assert_eq!(lines(&["uses", "v.k", "--dialect", "postgresql", path])[1], "no write names it");
+    assert_eq!(lines(&["uses", "v.k", "--dialect", "postgresql", path])[1], "no write mentions it");
     assert_says(&command(&["uses", "public.s.z", "--dialect", "postgresql", path]), why);
     // Two databases, one spelling.
     let sql = "use a\ngo\ncreate view dbo.s as select 1 as k\ngo\nuse b\ngo\ncreate view dbo.s as select 1 as k\ngo\n";
@@ -1711,7 +1711,8 @@ fn commands_give_json_on_request() {
     assert_eq!(trace["edges"][0], first);
     assert_eq!(trace["edges"].as_array().map(Vec::len), Some(4));
     assert_eq!((&trace["gaps"], &trace["cycles"]), (&json!([]), &json!([])));
-    assert_eq!(trace["refusals"], json!([{"write": load(4), "reason": "invalid"}]));
+    let detail = "2 output columns for 1 columns";
+    assert_eq!(trace["refusals"], json!([{"write": load(4), "reason": "invalid", "detail": detail}]));
     let uses = json(&["uses", "--dialect", "tsql", "dbo.vOther.Id"]);
     // The join's condition decides the rows of `Total`; `Id` is selected.
     let both = |column: &str, kind: &str| edge(end("dbo.vOther", "Id"), end("dbo.vBoth", column), kind, &[view(7)], 1);
@@ -1747,6 +1748,10 @@ fn a_command_prints_json_or_draws() {
 fn lineage_says_every_refusal() {
     // R12: the first two loads both give `Amount`, the first a copy, the second a derive.
     prints("lineage-lineage");
+    // The text gives the reason in full.
+    let told = lines(&["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE]);
+    let refused = format!("refused: {} invalid: 2 output columns for 1 columns", load(4));
+    assert!(told.contains(&refused), "{told:?}");
     let path = "tests/scripts/tsql/23-refused-reader.sql";
     let found = finds(&["lineage", "--dialect", "tsql", path]);
     assert!(found.iter().any(|line| line.starts_with(&format!("refused: {path}:2:1 "))), "{found:?}");
@@ -1770,7 +1775,8 @@ fn lineage_json_is_a_walk_from_every_child() {
         walk["gaps"],
         json!([{"write": t, "reason": "unresolved_reference", "relation": null, "column": "nope"}])
     );
-    assert_eq!(walk["refusals"], json!([{"write": r, "reason": "unnamed_column"}]));
+    let refused = &walk["refusals"][0];
+    assert_eq!((&refused["write"], &refused["reason"]), (&json!(r), &json!("unnamed_column")));
 }
 
 #[test]

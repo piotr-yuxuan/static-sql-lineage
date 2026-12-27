@@ -50,8 +50,8 @@ impl Printed for Idle<'_> {
         let read = Line::from(format!("relations that no other write reads ({}):", relations.len())).with(" ", short);
         let mut parts = vec![
             Part { lines: vec![Line::from(head.to_string()), Line::from(own.to_string()), read], noun: "lines" },
-            self.listed("columns that no write names, and that lead to none of these relations", unmentioned),
-            self.listed("columns that a write names, but that lead to none of these relations", mentioned),
+            self.listed("columns that no write mentions, and that lead to none of these relations", unmentioned),
+            self.listed("columns that a write mentions, but that lead to none of these relations", mentioned),
         ];
         if !untold.is_empty() {
             parts.push(self.listed("columns of which what is told below may hide a use", untold));

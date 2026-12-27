@@ -148,7 +148,8 @@ One answer per write, in the request's order, under the request's `protocol`. Fo
   side: the `step`, its index in `steps`, its `column`, `null` where it has no name or where the hop reaches the step's
   rows, and the `kind` with which the column is reached. The hop to the child is the edge's own and is not listed. No
   route comes back to a column that it left. `[]` where no route crosses a step, `null` where there are more than
-  1,000. One edge per pair of columns, by the child column's place, then by the parent's relation and column. For
+  1,000. One edge per pair of columns, in the order of the child columns, which `columns` gives where it is not `null`,
+  then by the parent's relation and column. For
   `create view t as with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
 
   ```json
@@ -385,7 +386,7 @@ The text, in this order:
   constant or a count; for `uses`, the columns that no edge leaves, those that a write mentions first; each worded
   otherwise where something below may hide an edge;
 - `gap: <reason> <relation> in <write> (<column>, ...)`, once for each reason, or with `--all` for each relation;
-  `refused: <id> <reason>`; `paths_unknown:`; the findings and the statements skipped, as `graph` prints them; and
+  `refused: <id> <reason>: <detail>`; `paths_unknown:`; the findings and the statements skipped, as `graph` prints them; and
   `cycle: <relation>.<column>, ...`.
 
 ```
@@ -393,7 +394,7 @@ vBase.Total, filled by views.sql:3:1
 1 vBase <- Fact: copy Amount as Total
 2 Fact <- Stage: copy Amount
 gap: unknown_relation Missing in vOther
-refused: load.sql:4:1 invalid
+refused: load.sql:4:1 invalid: 2 output columns for 1 columns
 refused: views.sql:9:1 Unexpected token: Create, at 10:1
 not_read: load.sql:6:1 dynamic SQL
 replaced_twice: Fact by views.sql:12:1, redefine.sql:1:1
@@ -410,7 +411,7 @@ With `--json`:
              "child": {"relation": "dbo.vBase", "column": "Total"},
              "kind": "copy", "writes": ["views.sql:3:1"], "depth": 1}],
   "gaps": [{"write": "views.sql:5:1", "reason": "unknown_relation", "relation": "dbo.Missing", "column": null}],
-  "refusals": [{"write": "load.sql:4:1", "reason": "invalid"},
+  "refusals": [{"write": "load.sql:4:1", "reason": "invalid", "detail": "2 output columns for 1 columns"},
                {"place": "views.sql:9:1", "detail": "Unexpected token: Create, at 10:1"}],
   "not_read": [{"place": "load.sql:6:1", "detail": "dynamic SQL"}],
   "replaced_twice": [{"relation": "[dbo].[Fact]", "writes": ["views.sql:12:1", "redefine.sql:1:1"]}],
@@ -444,17 +445,18 @@ It cannot know what reads them elsewhere, such as a dashboard, nor in what is sk
 says so; its second, that a column under a `DISTINCT`, or in a `UNION` without `ALL`, decides which rows its own
 relation has, so that to drop it may change what others read. The columns stand by
 relation, the one that has the most of them first. Then come the lines that `lineage` gives of what may hide an edge.
-Its JSON gives `relations`, `unnamed`, `named` and `untold`, the last three lists of a `relation` and a `column`, and
-the fields of a walk's that tell what may hide a use. Its drawing is these lines, each a note.
+Its JSON gives these four lists in this order, as `relations`, `unnamed`, for the columns that no write mentions,
+`named`, for those that one does, and `untold`, for those whose use may be hidden, the last three of a `relation` and a
+`column`; and the fields of a walk's that tell what may hide a use. Its drawing is these lines, each a note.
 
 ```
 no statement of these files uses what follows, but a dashboard or another query may
 a column under a DISTINCT, or in a UNION without ALL, decides the rows of its own relation too
 relations that no other write reads (2): orders, customers
-columns that no write names, and that lead to none of these relations (3)
+columns that no write mentions, and that lead to none of these relations (3)
   stg_orders: source, loaded_at
   stg_customers: loaded_at
-columns that a write names, but that lead to none of these relations (1)
+columns that a write mentions, but that lead to none of these relations (1)
   stg_orders: placed_at
 skipped: 0
 ```
@@ -473,7 +475,7 @@ vBase <- Fact: 2 copy
 vTop <- vBase: 1 copy
 vBoth <- vBase: 1 copy, 2 rows; vOther: 1 copy, 1 rows
 gap: unknown_relation Missing in vOther
-refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid
+refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid: 2 output columns for 1 columns
 skipped: 0
 ```
 
@@ -514,7 +516,7 @@ n1 ==>|"copy"| n2
 n3 ==>|"copy"| n1
 n4 ==>|"copy"| n1
 m1>"vBase.Total, filled by tests/scripts/tsql/lineage/3-views.sql:3:1"]
-m2>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
+m2>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid: 2 output columns for 1 columns"]
 m3>"skipped: 0"]
 ```
 
