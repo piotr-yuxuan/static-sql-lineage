@@ -382,6 +382,11 @@ cases! {
         rule("duckdb postgresql snowflake", S, "select k, sum(a) as n from s group by grouping sets ((1), ())", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
         rule("duckdb snowflake databricks redshift", S, "select k, sum(a) as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
     };
+    // DuckDB (run): a window is no key, and a query that would need it as one is refused.
+    a_group_by_all_groups_by_no_window: {
+        rule("duckdb snowflake databricks", S, "select k, sum(sum(a)) over () as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
+        rule("duckdb snowflake databricks", S, "select k, rank() over (order by sum(a)) as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
+    };
 
     // Subqueries.
     a_scalar_subquery_computes_with_an_outer_column: rule(ALL, S, "select a, (select s.b + max(u.x) from u where u.k = s.k) as m from s",

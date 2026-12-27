@@ -260,12 +260,11 @@ impl<'t> Uses<'_, 't> {
         }
     }
 
-    /// Whether the output column at `column` of the query at `at` is an aggregate, by which no `GROUP BY ALL`
-    /// groups.
+    /// Whether the output column at `column` of the query at `at` holds an aggregate or a window, by which no
+    /// `GROUP BY ALL` groups.
     pub fn aggregates(&self, at: usize, column: usize) -> bool {
-        let windowed = |node: &Expression| matches!(node, Expression::WindowFunction(_));
-        let held = self.item(at, column).into_iter().flat_map(|item| self.queries.outside(item, windowed));
-        held.filter(|node| !windowed(node)).any(is_aggregate)
+        let mut held = self.item(at, column).into_iter().flat_map(|item| self.queries.outside(item, |_| false));
+        held.any(|node| is_aggregate(node) || matches!(node, Expression::WindowFunction(_)))
     }
 
     /// Adds to `uses` what `key`, by which a query groups or orders its rows, at `stand`, reads with `kind`: every
