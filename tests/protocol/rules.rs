@@ -282,6 +282,13 @@ cases! {
             "s.k -> k copy; s.a -> a copy; gap unknown_relation nope -");
         rule(ALL, S, "select y from (select w.y, nope.* from w, nope union all select k, a from s) d",
             "w.y, s.k -> y copy; gap unknown_relation nope -");
+        rule(ALL, S, "select y from (select w.y, nope.* from w, nope union all select k, a from s union all select b, a from s) d",
+            "w.y, s.k, s.b -> y copy; gap unknown_relation nope -");
+        rule(ALL, S, "select k, a from s union all select w.y, nope.* from w, nope union all select b, a from s",
+            "s.k, w.y, s.b -> k copy; s.a -> a copy; gap unknown_relation nope -");
+        // Paired by name, what `nope` has may stand before `k`, so that nobody can tell which column of `s` is beside it.
+        rule("duckdb", S, "select k from ((select w.y, nope.* from w, nope union all by name select k from s) union all select b, a from s) d",
+            "gap unknown_relation nope -");
     };
     duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
         "s.k, u.k -> k copy; s.a, u.x -> a copy");

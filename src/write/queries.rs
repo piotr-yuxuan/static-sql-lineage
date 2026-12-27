@@ -297,11 +297,13 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// How many of the known columns of the query at `index` are at their place: all, or, where others are
-    /// unknown, those of a select list before its first `*`.
+    /// unknown, those of a select list before its first `*`, and those that branches pair by place.
     pub fn placed(&self, index: usize) -> usize {
-        let Queried { body, columns, .. } = &self.found.all[index];
+        let Queried { node, body, columns, .. } = &self.found.all[index];
+        let by_name = || Operation::of(node).is_some_and(|operation| operation.by_name);
         match body {
             _ if columns.all.is_ok() => columns.known.len(),
+            Body::Set { .. } if !by_name() => columns.known.len(),
             Body::Select(select) => {
                 let items = select.expressions.iter().map(unannotated);
                 items.take_while(|item| !matches!(item, Expression::Star(_))).count()
