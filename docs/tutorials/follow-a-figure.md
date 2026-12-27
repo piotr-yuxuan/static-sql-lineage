@@ -398,6 +398,12 @@ skipped: 0
 Most of the lineage is gone. The line `gap` says why: `Sales` reads `OrderLine`, whose columns no file gives. A
 **gap** is a place where an edge may be missing.
 
+```mermaid
+%% Drawn by hand
+flowchart LR
+line["OrderLine<br/>which columns?"] -. "?" .-> sales["Sales<br/>which columns?"] -. "?" .-> views["vRegionRevenue<br/>vRegionOrders"] ==> report["vRegionReport"]
+```
+
 **Question 10.** With these three files, `trace` says of `Revenue` that no column is found that gives it a value.
 Why would it be wrong to conclude that `Revenue` comes from no column?
 

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: EUPL-1.2
+// What the book adds to Quarto's own themes, the light and the dark alike.
+
+/*-- scss:rules --*/
+
+// The labels and the arrows of a drawing in the color of the text, and its clusters behind their nodes.
+:root {
+  --mermaid-node-fg-color: #{$body-color};
+  --mermaid-label-fg-color: #{$body-color};
+  --mermaid-edge-color: #{$body-color};
+  --mermaid-fg-color--lightest: #{rgba($body-color, 0.05)};
+  --mermaid-fg-color--lighter: #{rgba($body-color, 0.35)};
+}
+
+// Mermaid gives these colors of a light page by rules of each drawing's own, which only `!important` overrides.
+.mermaid-js {
+  .labelBkg,
+  .edgeLabel p {
+    background-color: $body-bg !important;
+  }
+
+  .loopText {
+    fill: $body-color !important;
+  }
+}
+
+// What a command prints stands apart from the text, and no line of it is cut.
+pre:not(.sourceCode):not(.mermaid) {
+  white-space: pre-wrap;
+  padding: 0.5rem 0.7rem;
+  border-left: 3px solid rgba($body-color, 0.25);
+
+  > code {
+    white-space: inherit;
+  }
+}
+
+summary {
+  cursor: pointer;
+}

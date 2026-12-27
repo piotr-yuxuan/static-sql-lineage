@@ -18,6 +18,14 @@ static-sql-lineage [-v] [-]
 | [`lineage`](#lineage) | all the edges, in numbers, and everything that may hide one |
 | none, or `-` | the answer to [a request in JSON](protocol.md) on standard input |
 
+```mermaid
+%% Drawn by hand
+flowchart LR
+base["base tables"] --> middle["a view<br/>in the middle"] --> last["the last<br/>relations"]
+middle -. "trace goes back" .-> base
+middle -. "uses goes on" .-> last
+```
+
 These words are the project's own. The entry that each one links to defines it.
 
 - A [**write**](../../src/write/CONCEPT.md) is a statement that fills a relation from a query, or changes its rows.

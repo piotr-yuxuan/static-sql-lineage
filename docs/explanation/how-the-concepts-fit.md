@@ -7,7 +7,7 @@ goes through them. It is for whoever wants to change the tool, or to know what s
 
 ```mermaid
 %% Drawn by hand
-flowchart LR
+flowchart TD
 files["Files of SQL,<br/>or a request"] --> write
 write["<b>Write</b><br/>what does this statement fill,<br/>and from what?"] --> answer
 catalog["<b>Catalog</b><br/>which columns<br/>has each table?"] --> answer

@@ -61,7 +61,23 @@ The first of these that applies refuses the request:
 
 ## The response
 
-One answer for each write, in the order of the request. For the request above:
+One answer for each write, in the order of the request:
+
+```mermaid
+%% Drawn by hand
+flowchart LR
+response["<b>response</b><br/>protocol"] --> answer["<b>answer</b>, one for each write<br/>write, columns, expressions"]
+answer --> steps["<b>steps</b><br/>kind, name, place"]
+answer --> edges["<b>edges</b><br/>parent, child, kind"]
+edges --> paths["<b>paths</b>, each a list of hops<br/>step, column, kind"]
+paths -.->|index| steps
+answer --> clauses["<b>clauses</b><br/>keyword, place, end, reads"]
+answer --> mentions["<b>mentions</b><br/>relation, column"]
+answer --> gaps["<b>gaps</b><br/>reason, relation, column, detail"]
+answer --> refusal["<b>refusal</b><br/>null, or reason and detail"]
+```
+
+For the request above:
 
 ```json
 {

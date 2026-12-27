@@ -67,6 +67,19 @@ decode is told as `not_read`, and the others are read.
 
 ### What becomes of a statement
 
+```mermaid
+%% Drawn by hand
+flowchart TD
+statement["A statement"] --> what{"What do its<br/>first words say?"}
+what -->|"it fills a relation<br/>from a query"| parses{"Can it<br/>be read?"}
+what -->|"CREATE TABLE<br/>with columns"| declared["<b>a declaration</b><br/>its columns go to the catalog"]
+what -->|USE| defaults["<b>the defaults</b><br/>of the rest of the file"]
+what -->|"SQL made<br/>as it runs"| dynamic["<b>not_read</b>"]
+what -->|"anything else"| skipped["<b>skipped</b>, and counted"]
+parses -->|yes| write["<b>a write</b><br/>its edges are traced"]
+parses -->|no| refused["<b>refused</b>"]
+```
+
 | Statement | What it is read as |
 |---|---|
 | [a write](#statements-that-are-writes), but for a query alone | a write, whose id is its place, `<path>:<line>:<column>`: the path as it is given, or as it is found under a directory, then the place of its first word |
@@ -104,6 +117,18 @@ read otherwise than they should be.
 The catalog says which columns a relation has, from the lists and the writes given together, in whatever order. The
 entry of [Catalog](../../src/catalog/CONCEPT.md) defines it. A *list* is a relation of a request's `catalog`, or a
 `CREATE TABLE` with a column list in a script.
+
+```mermaid
+%% Drawn by hand
+flowchart TD
+start{"Do writes define<br/>the relation?"} -->|"no"| lists{"Does a list<br/>give its columns?"}
+start -->|"yes, and the columns<br/>of each are known"| agree{"Do all that count<br/>give the same columns?"}
+start -->|"yes, but one cannot<br/>tell its columns"| lists
+lists -->|yes| agree
+lists -->|no| unknown(["unknown: a gap"])
+agree -->|yes| known(["known"])
+agree -->|no| unknown
+```
 
 - **A relation has the output columns of its replace writes.**
   - **Where one of these is refused, or its output columns are not all known**, the lists count in their place.

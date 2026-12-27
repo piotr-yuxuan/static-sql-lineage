@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: EUPL-1.2
+# The documentation as a book: README.md, which is its index, then a part for each folder of docs/.  `make book`
+# renders it in target/book/, and refuses a page that is not listed here; the workflow book.yml publishes it.
+project:
+  type: book
+  output-dir: _book
+lang: en-US
+book:
+  title: "static-sql-lineage"
+  description: "Ask a folder of SQL where a column comes from, what breaks if you drop it, and what nothing uses."
+  site-url: https://piotr-yuxuan.github.io/static-sql-lineage/
+  repo-url: https://github.com/piotr-yuxuan/static-sql-lineage
+  open-graph:
+    image: docs/social-media-preview.png
+  page-navigation: true
+  chapters:
+    - file: index.md
+      text: "Home"
+    - part: "Tutorial"
+      chapters:
+        - docs/tutorials/follow-a-figure.md
+    - part: "How-to guides"
+      chapters:
+        - docs/how-to/prepare-your-sql.md
+        - docs/how-to/ask-about-a-dbt-project.md
+        - docs/how-to/settle-what-is-missing.md
+        - docs/how-to/find-where-a-column-comes-from.md
+        - docs/how-to/change-or-drop-a-column.md
+        - docs/how-to/find-what-to-delete.md
+        - docs/how-to/check-a-refactoring.md
+        - docs/how-to/find-the-order-of-the-writes.md
+        - docs/how-to/call-it-from-a-program.md
+        - docs/how-to/measure-a-change-in-cost.md
+        - docs/how-to/release-a-version.md
+    - part: "Reference"
+      chapters:
+        - docs/reference/commands.md
+        - docs/reference/protocol.md
+        - docs/reference/reading-sql.md
+        - docs/reference/differences.md
+        - docs/reference/concepts.md
+        - docs/reference/performance.md
+        - docs/reference/release-pipeline.md
+    - part: "Explanation"
+      chapters:
+        - docs/explanation/why-the-text-alone.md
+        - docs/explanation/how-a-column-reaches-another.md
+        - docs/explanation/what-an-answer-does-not-know.md
+        - docs/explanation/how-the-concepts-fit.md
+  appendices:
+    - docs/decisions.md
+
+filters: [filter.lua]
+# Headings get the anchors that GitHub gives them, which the links between the pages use.
+from: markdown+gfm_auto_identifiers
+# The address of a badge stays as it is written.
+default-image-extension: ""
+number-sections: false
+format:
+  html:
+    theme:
+      light: [cosmo, book.scss]
+      dark: [darkly, book.scss]
+    respect-user-color-scheme: true
+    toc-title: "On this page"
+    code-copy: true
+    code-overflow: wrap
+    link-external-newwindow: true
