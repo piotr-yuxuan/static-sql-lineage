@@ -91,6 +91,10 @@ pub trait Grammar: Sync {
     /// Whether `function`, in a select list, gives a row for each element of what it reads.
     fn repeats_rows(&self, function: &str) -> bool;
 
+    /// Whether the columns of `function`, in a `FROM`, are all computed from its arguments; one of a schema is the
+    /// user's own, whatever its last part.
+    fn computes_rows(&self, function: &str) -> bool;
+
     /// Whether `function`, of `count` arguments, an item of a select list, gives several columns, or may, `named` by
     /// one alias or not.
     fn gives_several(&self, function: &str, count: usize, named: bool) -> bool;

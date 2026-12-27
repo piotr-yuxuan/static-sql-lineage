@@ -4,7 +4,6 @@
 use polyglot_sql::expressions::{Expression, GroupBy, Literal, Select, Where};
 use polyglot_sql::is_aggregate;
 
-use crate::answer::uses::followed;
 use crate::answer::{GapReason, Kind, Missed, Use, Used, Uses};
 use crate::engine::query::{Body, Condition, Seen, Stand, Value};
 use crate::engine::steps::{ClauseHead, ClauseUse};
@@ -121,7 +120,7 @@ impl<'t> Uses<'_, 't> {
     /// `at` is: `nodes`, its arguments; and what is unknown, where it may read more than these.
     pub fn arguments(&mut self, at: usize, name: Option<&str>, nodes: &[&'t Expression]) -> Vec<Deciding> {
         let read = self.clause(&Stand::of(at, false), self.queries.all[at].clause, nodes.iter().copied());
-        let unread = name.filter(|name| !followed(name)).map(|name| {
+        let unread = name.filter(|name| !self.sql.dialect.computes_rows(name)).map(|name| {
             let detail = "a table function, which the tool does not read".to_string();
             let missed = Missed::of(GapReason::UnattributedUse, detail);
             let missed = Missed { relation: Some(name.to_string()), whole: true, ..missed };

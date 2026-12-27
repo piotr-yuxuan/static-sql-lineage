@@ -264,8 +264,7 @@ cases! {
         for (dialect, sql, function, column) in [
             ("duckdb", "select s.k, r.range from s join range(3) r on r.range = s.k", "range", "range"),
             ("duckdb", "select s.k, r.range from s join range (3) r on r.range = s.k", "range", "range"),
-            ("postgresql", "select s.k, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k",
-                "generate_series", "n"),
+            ("postgresql", "select s.k, g.n from s join a_series(1, 3) as g (n) on g.n = s.k", "a_series", "n"),
         ] {
             assert_eq!(trace_in(dialect, catalog, sql), [
                 "s.k -> t.k copy".to_string(), format!("s.k -> t.{column} rows"),
@@ -279,8 +278,8 @@ cases! {
             "gap unattributed_use dbo.udf -", "gap unresolved_reference - k",
         ]);
         traces_in("postgresql", catalog,
-            "select GENERATE_SERIES(1, 2) as m, g.n from s join generate_series(1, 3) as g (n) on g.n = s.k", &[
-            "s.k -> t.m rows", "s.k -> t.n rows", "gap unattributed_use generate_series -",
+            "select A_SERIES(1, 2) as m, g.n from s join a_series(1, 3) as g (n) on g.n = s.k", &[
+            "s.k -> t.m rows", "s.k -> t.n rows", "gap unattributed_use a_series -",
             "gap unresolved_reference - m", "gap unresolved_reference - n",
         ]);
         // SQL shows a function's alias to the query whose `FROM` holds the function, to its subqueries

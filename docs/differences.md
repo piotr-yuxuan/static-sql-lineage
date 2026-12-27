@@ -57,8 +57,9 @@ Told by a gap or a refusal; a later version may read them:
 - The columns of a pivot or an unpivot, under a `*`, outside Snowflake, or whose names Snowflake's
   documentation does not state, are a `wildcard` gap.
 - A table function in a `FROM` is an `unattributed_use` gap that names it, and each column of it an
-  `unresolved_reference`; but those that give the elements of a value, as `FLATTEN`, `EXPLODE` or
-  `SPLIT_TO_TABLE`, whose columns are a `wildcard` gap under a `*` alone.
+  `unresolved_reference`; but those of the product that compute all their columns from their arguments, as
+  Snowflake's `FLATTEN`, Databricks's `EXPLODE` or PostgreSQL's `generate_series`, whose columns are a `wildcard` gap
+  under a `*` alone.
 - `INSERT ALL`, `INSERT ... BY NAME`, `UPDATE SET *` and `INSERT *` of a `MERGE`, an `UPDATE` that sets
   a tuple of columns, a streaming table and other forms of `CREATE`, as `CREATE VOLATILE TABLE` or `CREATE RECURSIVE
   VIEW`, are refused `not_a_query`; in T-SQL, what writes through a CTE or a derived table, `other_target`. `graph`

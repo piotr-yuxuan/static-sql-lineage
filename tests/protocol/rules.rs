@@ -826,6 +826,16 @@ cases! {
     };
     a_function_over_literals_reads_nothing: rule("snowflake", S, "select f.value from table(split_to_table('x,y', ',')) f", "");
     redshift_a_walk_into_a_value: rule("redshift", S, "select o.k, f as item from s o, o.a f", "s.k -> k copy; s.a -> item derive; s.a -> k rows");
+    // PostgreSQL's *Set Returning Functions* and those of its strings: what each gives is computed from its arguments.
+    postgresql_a_function_of_rows_is_followed: {
+        rule("postgresql", S, "select s.k, r.w from s, regexp_split_to_table(s.a, ',') as r (w)", "s.k -> k copy; s.a -> w derive; s.a -> k rows");
+        rule("postgresql", S, "select g.n from s join generate_series(1, s.a) as g (n) on true", "s.a -> n derive");
+    };
+    // A function that the product lacks is the user's own, whatever another product has of this name.
+    a_function_of_another_product_is_a_gap: {
+        rule("postgresql", S, "select s.k from s, flatten(s.a) as f (x)", "s.k -> k copy; s.a -> k rows; gap unattributed_use flatten -");
+        rule("snowflake", S, "select s.k from s, lateral explode(s.a) f", "s.k -> k copy; s.a -> k rows; gap unattributed_use explode -");
+    };
     a_function_that_is_not_followed_is_a_gap: {
         rule("tsql", S, "select s.k, f.v as m from s join dbo.udf(1) as f on f.j = s.k",
             "s.k -> k copy; s.k -> m rows; gap unattributed_use dbo.udf -; gap unresolved_reference - k; gap unresolved_reference - m");

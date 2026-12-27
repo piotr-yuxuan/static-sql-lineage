@@ -393,6 +393,20 @@ impl Grammar for Dialect {
         named.iter().any(|named| function.eq_ignore_ascii_case(named))
     }
 
+    /// Those that repeat rows in a select list, with Snowflake's `FLATTEN`, `GENERATOR`, `SPLIT_TO_TABLE` and
+    /// `STRTOK_SPLIT_TO_TABLE` (*Table functions*), Databricks's `json_tuple`, `parse_url_tuple` and
+    /// `variant_explode` (*Table-valued functions*), and Redshift's `UNNEST` (*FROM clause*).
+    fn computes_rows(&self, function: &str) -> bool {
+        let named: &[&str] = match self {
+            Dialect::Snowflake => &["flatten", "generator", "split_to_table", "strtok_split_to_table"],
+            Dialect::Databricks => &["json_tuple", "parse_url_tuple", "variant_explode", "variant_explode_outer"],
+            Dialect::Redshift => &["unnest"],
+            Dialect::Duckdb | Dialect::Postgresql | Dialect::Tsql => &[],
+        };
+        let function = function.trim();
+        self.repeats_rows(function) || named.iter().any(|named| function.eq_ignore_ascii_case(named))
+    }
+
     /// Whether `function`, of `count` arguments, an item of a select list, gives several columns, or may, `named` by
     /// one alias or not: DuckDB's `UNNEST` (run), of the fields of a struct, whose names are their own, or, with an
     /// argument more, of what is nested; and Databricks's *Table-valued generator functions*, `EXPLODE` for the two

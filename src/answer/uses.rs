@@ -64,27 +64,6 @@ pub struct Missed {
     pub whole: bool,
 }
 
-/// The functions that give rows and whose columns are all computed from their arguments, whatever the
-/// product that has them; any other may read what its call does not say.
-const FOLLOWED: [&str; 16] = [
-    "explode",
-    "explode_outer",
-    "flatten",
-    "generator",
-    "inline",
-    "inline_outer",
-    "json_tuple",
-    "parse_url_tuple",
-    "posexplode",
-    "posexplode_outer",
-    "split_to_table",
-    "stack",
-    "strtok_split_to_table",
-    "unnest",
-    "variant_explode",
-    "variant_explode_outer",
-];
-
 /// What each query of a tree reads: for each query, what each of its output columns reads by its value;
 /// and what decides its rows. The rows of a query are read by each of its columns, and the columns of
 /// its sources with their rows, which is said once, by its rows. For each query whose rows another
@@ -235,7 +214,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// only decide its rows.
     pub fn given(&mut self, stand: &Stand, nodes: &[&'t Expression], kind: Kind, uses: &mut Vec<Use>) {
         let name = match &self.queries.all[stand.query].body {
-            Body::Function(Some(name), _) if !followed(name) => Some(name),
+            Body::Function(Some(name), _) if !self.sql.dialect.computes_rows(name) => Some(name),
             _ => None,
         };
         let read = if name.is_some() { Kind::Rows } else { kind };
@@ -629,10 +608,4 @@ impl Missed {
         let column = column.filter(|_| !self.whole).cloned();
         Gap { relation: self.relation.clone(), ..Gap::of(self.reason, column, self.detail.as_str()) }
     }
-}
-
-/// Whether the columns of the function `name` are all computed from its arguments: one of a schema is the
-/// user's own, whatever its last part.
-pub fn followed(name: &str) -> bool {
-    FOLLOWED.contains(&&*name.trim().to_lowercase())
 }

@@ -319,7 +319,7 @@ fn each_relation_that_nobody_describes_has_its_gap() {
 #[test]
 fn a_list_cures_each_unknown_relation_and_no_function() {
     // Claim: answer.AListCures
-    for (dialect, function) in [("postgresql", "generate_series"), ("duckdb", "range"), ("tsql", "dbo.udf")] {
+    for (dialect, function) in [("postgresql", "a_series"), ("duckdb", "range"), ("tsql", "dbo.udf")] {
         let sql = format!("select r.a, q.b from r join q on r.a = q.a join {function}(3) as f on r.a = q.b");
         let named = |catalog: &[(&str, &[&str])]| {
             let answer = answer_in(dialect, catalog, &sql);
