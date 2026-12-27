@@ -89,11 +89,11 @@ fn drawing(after: &str) -> Option<(&str, &str, &str)> {
     ["mermaid", "dot"].contains(&language).then_some((command, language, drawn.split_once("```")?.0))
 }
 
-/// The path of `name` in the tests' scratch directory, written with `sql`.
+/// The path of `name` in the tests' scratch directory, written with `sql`, as an answer gives it.
 pub(super) fn scratch(name: &str, sql: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, sql).expect("a scratch script");
-    path.display().to_string()
+    path.display().to_string().replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 /// A DuckDB script whose names hold a line break, `<` and `>`: a declaration, a view that

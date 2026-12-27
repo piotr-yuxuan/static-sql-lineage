@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: EUPL-1.2
 """Tests of scripts/release.py, ported from dbt-lsp-plus's.
 
-The release runs as CD runs it, in a checkout of a local bare `origin`, with tests/bin/fake-gh
+The release runs as CI/CD runs it, in checkouts of a local bare `origin`, with tests/bin/fake-gh
 as `gh`, which records each call and acts on that `origin` as GitHub does.  Each test makes
 its own repositories in a scratch home, with the identity tests@example.invalid.
 """
 
-import base64
 import importlib.util
 import json
 import os
@@ -125,67 +124,6 @@ class Notes(unittest.TestCase):
         self.assertIn(link, release.release_notes([], link))
 
 
-def commit(name, parents=("p",), message="Add a thing", changed=("docs/page.md",)):
-    return release.Commit(name, tuple(parents), message, frozenset(changed))
-
-
-VERSION_MESSAGE = "Version 1.2.4\n\n[skip ci]"
-VERSION_COMMIT = commit("made", ("c",), VERSION_MESSAGE, ("Cargo.toml", "Cargo.lock"))
-
-
-class Decide(unittest.TestCase):
-    """What a run decides, from what it finds, and with no input or output."""
-
-    def test_table(self):
-        c = commit("c")
-        h = commit("h")
-        for name, head, pending, released, tags, expected in (
-            ("at the commit", c, None, False, {}, ("1.2.4", "c", None)),
-            ("moved, no version commit", h, None, False, {}, (None, None, None)),
-            ("moved, cut short", h, VERSION_COMMIT, False, {}, ("1.2.4", "c", "made")),
-            ("moved, tag on it", h, VERSION_COMMIT, False, {"1.2.4": "made"}, ("1.2.4", "c", "made")),
-            ("moved, released", h, VERSION_COMMIT, True, {"1.2.4": "made"}, (None, None, None)),
-        ):
-            with self.subTest(name):
-                found = release.Found(c, head, pending, released, texts("1.2.3"), tags)
-                decision = release.decide(found, "patch")
-                self.assertEqual((decision.version, decision.base, decision.made), expected)
-
-    def test_at_a_version_commit(self):
-        made = VERSION_COMMIT
-        finish = release.decide(release.Found(made, made, made, False, texts("1.2.4"), {}), "major")
-        self.assertEqual((finish.version, finish.base, finish.made), ("1.2.4", "c", "made"))
-        found = release.Found(made, made, made, True, texts("1.2.4"), {"1.2.4": "made"})
-        raised = release.decide(found, "major")
-        self.assertEqual((raised.version, raised.base, raised.made), ("2.0.0", "made", None))
-
-    def test_a_tag_on_another_commit_stops_it(self):
-        found = release.Found(
-            commit("c"), commit("h"), VERSION_COMMIT, False, texts("1.2.3"), {"1.2.4": "o"}
-        )
-        with self.assertRaises(release.ReleaseError):
-            release.decide(found, "patch")
-
-    def test_nothing_to_do_reads_no_version(self):
-        found = release.Found(commit("c"), commit("h"), None, False, texts("banana"), {})
-        self.assertIsNone(release.decide(found, "patch").version)
-
-    def test_what_is_a_version_commit(self):
-        both = ("Cargo.toml", "Cargo.lock")
-        for name, candidate, expected in (
-            ("both files", VERSION_COMMIT, "1.2.4"),
-            ("Cargo.toml alone", commit("x", ("p",), VERSION_MESSAGE, ("Cargo.toml",)), None),
-            ("Cargo.lock alone", commit("x", ("p",), VERSION_MESSAGE, ("Cargo.lock",)), None),
-            ("another file", commit("x", ("p",), VERSION_MESSAGE, (*both, "docs/page.md")), None),
-            ("a merge", commit("x", ("p", "q"), VERSION_MESSAGE, both), None),
-            ("no marker", commit("x", ("p",), "Version 1.2.4", both), None),
-            ("more text", commit("x", ("p",), VERSION_MESSAGE + "\n\nMore.", both), None),
-            ("not a version", commit("x", ("p",), "Version 1.2\n\n[skip ci]", both), None),
-        ):
-            with self.subTest(name):
-                self.assertEqual(release.written_version(candidate), expected)
-
-
 class WithVersion(unittest.TestCase):
     def test_rewrites_the_package_version_and_nothing_else(self):
         for path, text, expected in (
@@ -204,39 +142,104 @@ class WithVersion(unittest.TestCase):
                 release.with_version(path, text, "1.2.3")
 
 
-FROM_HERE = "github.event_name == 'push' || github.event.pull_request.head.repo.fork"
+def jobs(workflow):
+    """Each job of `workflow`, by name: the lines indented under it."""
+    body = workflow[workflow.index("\njobs:\n") :]
+    return {
+        match[1]: match[2] for match in re.finditer(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)*)", body)
+    }
+
+
+FROM_HERE = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork"
 CARGO_CACHE = ["~/.cargo/registry", "~/.cargo/git", "target"]
-CD_GATE = """    if: >-
-      !github.event.repository.fork && (
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-        (github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.event == 'push' &&
-         github.event.workflow_run.head_repository.full_name == github.repository)
-      )
-"""
 
 
-class Workflows(unittest.TestCase):
-    """What ties the workflows to the script and to the checks, as no local run can trigger them."""
+class Workflow(unittest.TestCase):
+    """What ties the workflow to the script and to the checks, as no local run can trigger it."""
 
     def setUp(self):
-        self.cd = (ROOT / ".github/workflows/cd.yml").read_text()
-        self.ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        # Each job of CI, by name: the lines indented under it.
-        body = self.ci[self.ci.index("\njobs:\n") :]
-        self.jobs = {
-            match[1]: match[2] for match in re.finditer(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)*)", body)
-        }
+        self.text = (ROOT / ".github/workflows/ci-cd.yml").read_text()
+        self.jobs = jobs(self.text)
 
-    def test_ci_has_one_job_on_linux_that_runs_make_check(self):
-        self.assertEqual(list(self.jobs), ["check"])
-        self.assertRegex(self.jobs["check"], r"(?m)^    runs-on: ubuntu-24\.04$")
+    def test_the_checks_the_tests_and_the_builds_wait_for_the_version_alone(self):
+        self.assertEqual(list(self.jobs), ["version", "check", "test", "build", "publish"])
+        for name in ("check", "test", "build"):
+            with self.subTest(name):
+                self.assertIn("    needs: version\n", self.jobs[name])
+
+    def test_what_is_checked_built_and_published_is_the_version_commit(self):
+        for name in ("check", "test", "build", "publish"):
+            with self.subTest(name):
+                self.assertEqual(
+                    re.findall(r"(?m)^          ref: (.+)$", self.jobs[name]),
+                    ["${{ needs.version.outputs.commit }}"],
+                )
+
+    def test_a_version_is_prepared_on_main_alone_and_never_in_a_fork(self):
+        here = "github.ref == 'refs/heads/main' && !github.event.repository.fork"
+        self.assertIn(f"      - id: prepare\n        if: {here}\n", self.jobs["version"])
+        self.assertIn("      commit: ${{ steps.prepare.outputs.commit }}\n", self.jobs["version"])
+        self.assertIn("BUMP: ${{ inputs.bump || 'patch' }}\n", self.jobs["version"])
+
+    def test_nothing_is_published_without_a_version_or_before_all_else_passes(self):
+        self.assertIn("    needs: [version, check, test, build]\n", self.jobs["publish"])
+        self.assertIn("    if: needs.version.outputs.commit != ''\n", self.jobs["publish"])
+        released = self.jobs["publish"].index("run: python3 scripts/release.py publish ")
+        crate = "      - if: steps.release.outputs.version != ''\n        run: cargo publish "
+        self.assertLess(released, self.jobs["publish"].index(crate))
+
+    def test_a_push_or_a_fork_s_pull_request_is_checked_once(self):
+        self.assertIn(f"    if: {FROM_HERE}\n", self.jobs["version"])
+
+    def test_no_run_on_main_is_cancelled(self):
+        self.assertIn("  group: ci-cd-${{ github.ref }}\n", self.text)
+        self.assertIn("  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n", self.text)
+
+    def test_the_tests_run_on_three_systems(self):
+        self.assertIn("    runs-on: ubuntu-latest\n", self.jobs["check"])
         self.assertIn("      - run: nix develop -c make check\n", self.jobs["check"])
+        self.assertIn("        runner: [windows-latest, macos-latest]\n", self.jobs["test"])
+        self.assertIn("      - run: cargo +stable test --locked\n", self.jobs["test"])
 
-    def test_ci_checks_a_push_or_a_fork_s_pull_request(self):
-        self.assertRegex(self.jobs["check"], rf"(?m)^    if: {re.escape(FROM_HERE)}$")
+    def test_each_system_builds_its_own_binary(self):
+        self.assertEqual(
+            re.findall(r"- runner: (\S+)\n +target: (\S+)\n +binary: (\S+)\n", self.jobs["build"]),
+            [
+                ("ubuntu-latest", "x86_64-unknown-linux-gnu", "static-sql-lineage"),
+                ("windows-latest", "x86_64-pc-windows-msvc", "static-sql-lineage.exe"),
+                ("macos-latest", "aarch64-apple-darwin", "static-sql-lineage"),
+            ],
+        )
 
-    def test_ci_caches_cargo_s_downloads_and_target_keyed_on_its_job_and_lock_files(self):
+    def test_the_archives_are_those_that_cargo_binstall_finds(self):
+        # `{ name }-{ target }.tar.gz`, which holds a folder `{ name }-{ target }`: among the
+        # defaults of cargo-binstall's SUPPORT.md.
+        self.assertIn("NAME: static-sql-lineage-${{ matrix.target }}\n", self.jobs["build"])
+        self.assertIn('cp "$BINARY" LICENSE "$NAME"\n', self.jobs["build"])
+        self.assertIn('tar -czf "$NAME.tar.gz" "$NAME"\n', self.jobs["build"])
+
+    def test_the_release_takes_the_archives_that_the_builds_give(self):
+        given = "          name: ${{ env.NAME }}\n          path: ${{ env.NAME }}.tar.gz\n"
+        self.assertIn(given, self.jobs["build"])
+        # Without the merge, each archive would be in a folder of its own.
+        taken = "          path: archives\n          merge-multiple: true\n"
+        self.assertIn(taken, self.jobs["publish"])
+        self.assertIn("scripts/release.py publish archives/*.tar.gz\n", self.jobs["publish"])
+
+    def test_the_readme_links_to_an_archive_of_a_release(self):
+        given = re.findall(r"/releases/latest/download/(\S+)", (ROOT / "README.md").read_text())
+        self.assertEqual(given, ["static-sql-lineage-aarch64-apple-darwin.tar.gz"])
+
+    def test_what_may_write_builds_nothing(self):
+        # A build runs the code of the dependencies, which could read the tokens of its job.
+        self.assertIn("\npermissions:\n  contents: read\n\n", self.text)
+        build = r"make check|cargo (?:\+stable )?(?:build|test|package|publish(?!.* --no-verify))"
+        for name, job in self.jobs.items():
+            with self.subTest(name):
+                writes = re.search(r"contents: write|secrets\.|github\.token", job)
+                self.assertNotEqual(bool(re.search(build, job)), bool(writes))
+
+    def test_the_cache_of_cargo_is_keyed_on_its_job_and_lock_files(self):
         job = self.jobs["check"]
         blocks = re.findall(r"path: \|\n((?: {12}.*\n)+)", job)
         self.assertEqual([block.split() for block in blocks], [CARGO_CACHE])
@@ -246,66 +249,31 @@ class Workflows(unittest.TestCase):
         self.assertIn("hashFiles('Cargo.lock', 'flake.lock')", key)
         self.assertTrue(key.startswith(prefix))
 
-    def test_ci_restores_the_store_between_the_installer_and_the_first_shell(self):
+    def test_the_store_is_restored_between_the_installer_and_the_first_shell(self):
         job = self.jobs["check"]
         installer = job.index("uses: cachix/install-nix-action@")
         cache = job.index("uses: nix-community/cache-nix-action@")
         self.assertLess(installer, cache)
         self.assertLess(cache, job.index("run: nix develop"))
 
-    def test_ci_keys_the_store_on_the_flake_and_on_a_prefix_of_that_key(self):
-        key = re.search(r"primary-key: (.+)", self.ci)[1]
-        prefix = re.search(r"restore-prefixes-first-match: (.+)", self.ci)[1]
+    def test_the_store_is_keyed_on_the_flake_and_on_a_prefix_of_that_key(self):
+        key = re.search(r"primary-key: (.+)", self.text)[1]
+        prefix = re.search(r"restore-prefixes-first-match: (.+)", self.text)[1]
         self.assertIn("hashFiles('flake.nix', 'flake.lock')", key)
         self.assertTrue(key.startswith(prefix))
 
-    def test_ci_trusts_no_other_cache(self):
+    def test_no_other_cache_is_trusted(self):
         for word in ("substituters", "accept-flake-config"):
             with self.subTest(word):
-                self.assertNotIn(word, self.ci)
-
-    def test_ci_may_only_read(self):
-        self.assertRegex(self.ci, r"(?m)^permissions:\n  contents: read\n\n")
-
-    def test_cd_gives_the_script_what_the_runner_does_not(self):
-        for name in (
-            "GH_TOKEN",
-            *(name for name in release.SETTINGS if not name.startswith("GITHUB_")),
-        ):
-            with self.subTest(name):
-                self.assertRegex(self.cd, rf"(?m)^ +{name}: ")
-
-    def test_cd_raises_the_patch_part_unless_asked_by_hand(self):
-        self.assertIn("RELEASE_BUMP: ${{ inputs.bump || 'patch' }}", self.cd)
-
-    def test_cd_goes_on_only_after_a_success_of_a_push_here_or_by_hand_on_main(self):
-        self.assertIn(CD_GATE, self.cd)
-
-    def test_cd_releases_the_commit_that_ci_checked_one_run_at_a_time_never_cancelled(self):
-        self.assertIn(
-            "RELEASE_COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}", self.cd
-        )
-        self.assertRegex(self.cd, r"(?m)^  group: release\n  cancel-in-progress: false$")
-
-    def test_cd_may_read_the_runs_of_ci_and_write_a_release(self):
-        self.assertRegex(self.cd, r"(?m)^  actions: read$")
-        self.assertRegex(self.cd, r"(?m)^  contents: write$")
-
-    def test_cd_checks_out_what_ci_checked_and_follows_the_workflow_named_ci(self):
-        self.assertRegex(
-            self.cd, r"ref: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}"
-        )
-        self.assertRegex(self.cd, r"workflows: \[CI\]")
-        self.assertRegex(self.ci, r"(?m)^name: CI$")
+                self.assertNotIn(word, self.text)
 
     def test_every_action_is_pinned_by_a_full_commit(self):
-        for text in (self.ci, self.cd):
-            uses = re.findall(r"uses: (\S+)( # v\S+)?", text)
-            self.assertTrue(uses)
-            for action, version in uses:
-                with self.subTest(action):
-                    self.assertRegex(action, r"@[0-9a-f]{40}$")
-                    self.assertTrue(version)
+        uses = re.findall(r"uses: (\S+)( # v\S+)?", self.text)
+        self.assertTrue(uses)
+        for action, version in uses:
+            with self.subTest(action):
+                self.assertRegex(action, r"@[0-9a-f]{40}$")
+                self.assertTrue(version)
 
 
 class Bounds(unittest.TestCase):
@@ -343,10 +311,13 @@ class Pipeline(unittest.TestCase):
             "FAKE_GH_ORIGIN": str(self.origin),
             "GITHUB_REPOSITORY": "owner/name",
             "GITHUB_SERVER_URL": "https://github.example",
+            "GITHUB_OUTPUT": str(self.scratch / "outputs"),
         }
         self.work = self.scratch / "work"
         self.runs = 0
         self.git(self.scratch, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        # GitHub gives any commit that it holds, be it on a branch or not.
+        self.git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
         self.git(self.scratch, "init", "-q", "-b", "main", str(self.work))
         self.git(self.work, "remote", "add", "origin", str(self.origin))
 
@@ -375,27 +346,44 @@ class Pipeline(unittest.TestCase):
         self.git(self.work, "push", "-q", "origin", "main")
         return self.git(self.work, "rev-parse", "HEAD")
 
-    def release(self, commit, event="workflow_run", bump="patch", **settings):
-        """Run the release as CD does, in a new checkout of `commit`."""
+    def run_step(self, commit, *arguments):
+        """Run a step of the release as its job does, in a new checkout of `commit`."""
         self.runs += 1
         checkout = self.scratch / f"checkout-{self.runs}"
         self.git(self.scratch, "clone", "-q", str(self.origin), str(checkout))
+        self.git(checkout, "fetch", "-q", "origin", commit)
         self.git(checkout, "checkout", "-q", commit)
+        (self.scratch / "outputs").write_text("")
         return subprocess.run(
-            ["python3", str(SCRIPT)],
+            ["python3", str(SCRIPT), *arguments],
             cwd=checkout,
-            env={
-                **self.environment,
-                "GITHUB_EVENT_NAME": event,
-                "RELEASE_COMMIT": commit,
-                "RELEASE_BUMP": bump,
-                **settings,
-            },
+            env=self.environment,
             capture_output=True,
             text=True,
             timeout=120,
             check=False,
         )
+
+    def outputs(self):
+        """The outputs that the last step wrote, by name."""
+        lines = (self.scratch / "outputs").read_text().splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+    def prepare(self, commit, bump="patch"):
+        """The version commit that `prepare` makes on `commit`."""
+        done = self.run_step(commit, "prepare", bump)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return self.outputs()["commit"]
+
+    def publish(self, commit):
+        return self.run_step(commit, "publish", "archives/a.tar.gz", "archives/b.tar.gz")
+
+    def release(self, commit, bump="patch"):
+        """Prepare and publish a release of `commit`; return its version commit."""
+        made = self.prepare(commit, bump)
+        done = self.publish(made)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return made
 
     def calls(self):
         file = self.scratch / "gh" / "calls.jsonl"
@@ -403,19 +391,9 @@ class Pipeline(unittest.TestCase):
             return []
         return [json.loads(line) for line in file.read_text().splitlines()]
 
-    def writes(self):
-        """The calls that change something on GitHub, oldest first, each named."""
-        names = []
-        for call in self.calls():
-            if "createCommitOnBranch" in call["stdin"]:
-                names.append("commit")
-            elif call["arguments"][-3:-2] != ["GET"] and "/releases" in " ".join(call["arguments"]):
-                names.append("release")
-        return names
-
-    def release_body(self):
-        posted = [call for call in self.calls() if "/releases" in " ".join(call["arguments"])]
-        return json.loads(posted[-1]["stdin"])
+    def releases(self):
+        """The calls that create a release, oldest first."""
+        return [call for call in self.calls() if call["arguments"][:2] == ["release", "create"]]
 
     def origin_file(self, path, reference="main"):
         return (
@@ -436,53 +414,104 @@ class Pipeline(unittest.TestCase):
     def set_state(self, name, text):
         (self.scratch / "gh" / name).write_text(text)
 
-    def assert_nothing_written(self, done, head, tags=()):
-        self.assertEqual(self.writes(), [], done.stderr)
-        self.assertEqual(self.origin_head(), head)
-        self.assertEqual(self.origin_tags(), list(tags))
-
-    def assert_version(self, version):
-        self.assertEqual(self.origin_file("Cargo.toml"), manifest(version))
-        self.assertEqual(self.origin_file("Cargo.lock"), lock(version, other="0.1.0"))
+    def assert_version(self, version, reference="main"):
+        self.assertEqual(self.origin_file("Cargo.toml", reference), manifest(version))
+        self.assertEqual(self.origin_file("Cargo.lock", reference), lock(version, other="0.1.0"))
 
 
-class FirstAndNext(Pipeline):
-    def test_the_first_release_raises_the_version_with_no_compare_link(self):
+class Prepare(Pipeline):
+    def test_the_version_commit_adds_the_version_and_nothing_else_and_is_on_no_branch(self):
         commit = self.push(TREE)
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.writes(), ["commit", "release"])
-        self.assert_version("0.1.1")
-        self.assertEqual(
-            self.git(
-                self.scratch, "--git-dir", str(self.origin), "log", "-n", "1", "--format=%B", "main"
-            ),
-            "Version 0.1.1\n\n[skip ci]",
-        )
-        self.assertEqual(
-            self.git(self.scratch, "--git-dir", str(self.origin), "rev-parse", "main^"), commit
-        )
-        self.assertEqual(self.origin_tag("0.1.1"), self.origin_head())
-        body = self.release_body()
-        self.assertEqual(body["tag_name"], "0.1.1")
-        self.assertEqual(body["target_commitish"], self.origin_head())
-        self.assertNotIn("compare", body["body"])
+        made = self.prepare(commit)
+        self.assert_version("0.1.1", made)
+        described = ("log", "-n", "1", "--format=%P %B", made)
+        self.assertEqual(self.git(self.origin, *described), f"{commit} Version 0.1.1\n\n[skip ci]")
+        changed = self.git(self.origin, "diff", "--name-only", commit, made).split()
+        self.assertEqual(changed, ["Cargo.lock", "Cargo.toml"])
+        self.assertEqual(self.origin_head(), commit)
+        self.assertEqual(self.origin_tags(), [])
 
-    def test_from_0_0_0_the_first_release_is_0_1_0(self):
+    def test_the_part_asked_for_is_raised(self):
+        commit = self.push(TREE)
+        for bump, version in (("patch", "0.1.1"), ("minor", "0.2.0"), ("major", "1.0.0")):
+            with self.subTest(bump):
+                self.assert_version(version, self.prepare(commit, bump))
+
+    def test_from_0_0_0_the_first_version_is_0_1_0(self):
         commit = self.push({**TREE, "Cargo.toml": manifest("0.0.0"), "Cargo.lock": lock("0.0.0")})
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assert_version("0.1.0")
-        self.assertEqual(self.origin_tag("0.1.0"), self.origin_head())
-        self.assertEqual(self.release_body()["body"], "First release.\n")
+        self.assert_version("0.1.0", self.prepare(commit))
 
-    def test_the_next_is_a_patch_with_a_table_and_a_compare_link(self):
-        self.release(self.push(TREE))
-        commit = self.push({"docs/page.md": "Changed.\n", "docs/new.md": "New.\n"})
-        done = self.release(commit)
+    def test_what_cannot_be_raised_makes_no_call(self):
+        commit = self.push(TREE)
+        self.git(self.work, "push", "-q", "origin", f"{commit}:refs/tags/0.1.1")
+        for name, files, bump in (
+            ("the tag exists", {}, "patch"),
+            ("no such part", {}, "huge"),
+            (
+                "not a version",
+                {"Cargo.toml": manifest("banana"), "Cargo.lock": lock("banana")},
+                "minor",
+            ),
+            (
+                "the files disagree",
+                {"Cargo.toml": manifest("0.1.0"), "Cargo.lock": lock("9.9.9")},
+                "minor",
+            ),
+        ):
+            with self.subTest(name):
+                commit = self.push(files, name)
+                self.assertEqual(self.run_step(commit, "prepare", bump).returncode, 2)
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.outputs(), {})
+
+    def test_a_version_that_main_holds_without_its_release_is_not_made_again(self):
+        # As when all the jobs of a run cut short are run again, not the failed ones alone.
+        commit = self.push(TREE)
+        made = self.prepare(commit)
+        self.set_state("fail", "release create")
+        self.assertEqual(self.publish(made).returncode, 2)
+        self.push({"docs/page.md": "Newer.\n"})
+        calls = self.calls()
+        done = self.run_step(commit, "prepare", "patch")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("0.1.1", done.stderr)
+        self.assertEqual(self.calls(), calls)
+        self.assertEqual(self.outputs(), {})
+
+    def test_a_refusal_or_an_answer_that_is_no_commit_stops_it(self):
+        commit = self.push(TREE)
+        for state in ("fail", "garbage"):
+            for call in ("git/trees", "git/commits"):
+                with self.subTest(state=state, call=call):
+                    self.set_state(state, call)
+                    done = self.run_step(commit, "prepare", "patch")
+                    (self.scratch / "gh" / state).unlink()
+                    self.assertEqual(done.returncode, 2)
+                    self.assertEqual(self.outputs(), {})
+
+
+class Publish(Pipeline):
+    def test_main_moves_to_the_version_commit_which_the_release_tags(self):
+        made = self.prepare(self.push(TREE))
+        done = self.publish(made)
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.origin_head(), made)
+        self.assertEqual(self.origin_tag("0.1.1"), made)
+        self.assertEqual(self.outputs(), {"version": "0.1.1"})
+
+    def test_the_release_has_the_archives_and_a_first_one_no_compare_link(self):
+        made = self.release(self.push(TREE))
+        (created,) = self.releases()
+        named = ["--repo", "owner/name", "--target", made, "--title", "0.1.1", "--notes-file", "-"]
+        archives = ["archives/a.tar.gz", "archives/b.tar.gz"]
+        self.assertEqual(created["arguments"], ["release", "create", "0.1.1", *archives, *named])
+        self.assertEqual(created["stdin"], "First release.\n")
+
+    def test_the_next_has_a_table_and_a_compare_link(self):
+        self.release(self.push(TREE))
+        self.release(self.push({"docs/page.md": "Changed.\n", "docs/new.md": "New.\n"}))
         self.assert_version("0.1.2")
-        notes = self.release_body()["body"]
+        notes = self.releases()[-1]["stdin"]
         self.assertIn("| Changed | `docs/page.md` |", notes)
         self.assertIn("| Added | `docs/new.md` |", notes)
         # The version commit is the pipeline's, not a change to tell of.
@@ -491,243 +520,67 @@ class FirstAndNext(Pipeline):
 
     def test_the_notes_compare_with_the_highest_earlier_version_by_number(self):
         commit = self.push({**TREE, "Cargo.toml": manifest("0.1.10"), "Cargo.lock": lock("0.1.10")})
-        # As text, 0.1.3 would come after 0.1.10.
-        for tag in ("0.1.3", "0.1.10"):
-            self.git(self.work, "tag", tag, commit)
-            self.git(self.work, "push", "-q", "origin", tag)
-        changed = self.push({"docs/page.md": "Changed.\n"})
-        done = self.release(changed)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        notes = self.release_body()["body"]
+        # As text, 0.1.3 would come after 0.1.10; 9.9.9 comes later than the release.
+        for tag in ("0.1.3", "0.1.10", "9.9.9", "before-tidying"):
+            self.git(self.work, "push", "-q", "origin", f"{commit}:refs/tags/{tag}")
+        self.release(self.push({"docs/page.md": "Changed.\n"}))
+        notes = self.releases()[-1]["stdin"]
         self.assertIn("https://github.example/owner/name/compare/0.1.10...0.1.11", notes)
         self.assertIn("| Changed | `docs/page.md` |", notes)
-        self.assertNotIn("Cargo", notes)
 
-    def test_a_second_run_finds_nothing_to_do(self):
-        commit = self.push(TREE)
-        self.release(commit)
-        head = self.origin_head()
-        calls = len(self.writes())
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(self.writes()), calls)
-        self.assertEqual(self.origin_head(), head)
-
-
-class Bumps(Pipeline):
-    def test_a_manual_run_raises_the_part_it_names(self):
-        for bump, expected in (("patch", "1.2.4"), ("minor", "1.3.0"), ("major", "2.0.0")):
-            with self.subTest(bump=bump):
-                self.setUp()
-                self.push({**TREE, "Cargo.toml": manifest("1.2.3"), "Cargo.lock": lock("1.2.3")})
-                commit = self.push({"docs/page.md": "Changed.\n"})
-                self.set_state("ci.json", json.dumps([commit]))
-                done = self.release(commit, event="workflow_dispatch", bump=bump)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertEqual(self.origin_file("Cargo.toml"), manifest(expected))
-                self.assertEqual(self.origin_tag(expected), self.origin_head())
-
-    def test_a_manual_run_on_a_released_version_commit_reads_ci_of_its_parent(self):
-        commit = self.push(TREE)
-        self.release(commit)
-        self.set_state("ci.json", json.dumps([commit]))
-        done = self.release(self.origin_head(), event="workflow_dispatch", bump="minor")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assert_version("0.2.0")
-
-    def test_a_version_commit_with_no_success_on_its_parent_writes_nothing(self):
-        self.release(self.push(TREE))
-        head, before = self.origin_head(), len(self.writes())
-        done = self.release(head, event="workflow_dispatch", bump="minor")
-        self.assertNotEqual(done.returncode, 0)
-        self.assertEqual(len(self.writes()), before)
-        self.assertEqual(self.origin_head(), head)
-
-
-class Refusals(Pipeline):
-    def test_a_bad_version_writes_nothing(self):
-        for version in ("1.2", "banana"):
-            with self.subTest(version=version):
-                self.setUp()
-                commit = self.push(
-                    {**TREE, "Cargo.toml": manifest(version), "Cargo.lock": lock(version)}
-                )
-                done = self.release(commit)
-                self.assertEqual(done.returncode, 2)
-                self.assertIn("Cargo.toml", done.stderr)
-                self.assert_nothing_written(done, commit)
-
-    def test_files_that_disagree_write_nothing(self):
-        commit = self.push({**TREE, "Cargo.lock": lock("0.1.1")})
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("Cargo.lock", done.stderr)
-        self.assert_nothing_written(done, commit)
-
-    def test_a_lock_without_the_package_writes_nothing(self):
-        commit = self.push(
-            {**TREE, "Cargo.lock": lock("0.1.0").split('\n\n[[package]]\nname = "static')[0]}
-        )
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 2)
-        self.assertIn("Cargo.lock", done.stderr)
-        self.assert_nothing_written(done, commit)
-
-    def test_a_tag_on_the_next_version_writes_nothing(self):
-        commit = self.push(TREE)
-        self.git(self.work, "tag", "0.1.1")
-        self.git(self.work, "push", "-q", "origin", "0.1.1")
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 2)
-        self.assert_nothing_written(done, commit, ["0.1.1"])
-
-    def test_a_moved_main_writes_nothing(self):
-        commit = self.push(TREE)
+    def test_nothing_is_released_where_main_has_moved(self):
+        made = self.prepare(self.push(TREE))
         newer = self.push({"docs/page.md": "Newer.\n"})
-        done = self.release(commit)
+        done = self.publish(made)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assert_nothing_written(done, newer)
+        self.assertEqual(self.outputs(), {})
+        self.assertEqual(self.origin_head(), newer)
+        self.assertEqual(self.origin_tags(), [])
 
-    def test_a_commit_that_only_looks_like_a_version_commit_is_a_moved_main(self):
-        commit = self.push(TREE)
-        for files, message in (
-            (
-                {"docs/page.md": "Other.\n", "Cargo.toml": manifest("0.1.1")},
-                "Version 0.1.1\n\n[skip ci]",
-            ),
-            ({"Cargo.toml": manifest("0.1.2"), "Cargo.lock": lock("0.1.2")}, "Version 0.1.2"),
-            ({"docs/page.md": "Another.\n"}, "Version 0.1.3\n\n[skip ci]"),
+    def test_a_job_cut_short_is_finished_by_a_second_run(self):
+        self.push(TREE)
+        for name, failing, moved in (
+            ("before main moves", "git/refs", False),
+            ("before the release", "release create", True),
         ):
-            with self.subTest(message=message):
-                newer = self.push(files, message)
-                done = self.release(commit)
-                self.assertEqual(done.returncode, 0, done.stderr)
-                self.assert_nothing_written(done, newer)
-                commit = newer
-
-    def test_a_manual_run_without_a_successful_ci_writes_nothing(self):
-        commit = self.push(TREE)
-        done = self.release(commit, event="workflow_dispatch", bump="minor")
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn(commit, done.stderr)
-        self.assert_nothing_written(done, commit)
-
-    def test_a_success_on_another_commit_does_not_count(self):
-        older = self.push(TREE)
-        commit = self.push({"docs/page.md": "Newer.\n"})
-        self.set_state("ci.json", json.dumps([older]))
-        done = self.release(commit, event="workflow_dispatch")
-        self.assertNotEqual(done.returncode, 0)
-        self.assert_nothing_written(done, commit)
-
-    def test_malformed_settings_write_nothing(self):
-        head = self.push(TREE)
-        for settings in (
-            {"RELEASE_COMMIT": "main"},
-            {"RELEASE_BUMP": "huge"},
-            {"GITHUB_EVENT_NAME": "push"},
-            {"GITHUB_REPOSITORY": "no-slash"},
-            {"GITHUB_SERVER_URL": "http://insecure.example"},
-        ):
-            with self.subTest(settings=settings):
-                done = self.release(head, **settings)
+            with self.subTest(name):
+                commit = self.push({"docs/page.md": f"{name}\n"})
+                made = self.prepare(commit)
+                self.set_state("fail", failing)
+                done = self.publish(made)
+                (self.scratch / "gh" / "fail").unlink()
                 self.assertEqual(done.returncode, 2)
-                self.assertIn(next(iter(settings)), done.stderr)
-                self.assertEqual(self.calls(), [])
-                self.assertEqual(self.origin_head(), head)
+                self.assertEqual(self.outputs(), {})
+                self.assertEqual(self.origin_head(), made if moved else commit)
+                self.assertEqual(self.publish(made).returncode, 0)
+                version = self.outputs()["version"]
+                self.assertEqual(self.origin_tag(version), made)
+                self.assertEqual(self.origin_head(), made)
 
-    def test_an_answer_that_is_no_commit_stops_before_the_release(self):
-        commit = self.push(TREE)
-        self.set_state("garbage", "createCommitOnBranch")
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 2)
-        self.assertEqual(self.writes(), ["commit"])
-
-    def test_a_commit_refused_on_a_branch_that_moved_stops_before_the_release(self):
-        commit = self.push(TREE)
-        self.set_state("fail", "createCommitOnBranch")
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 2)
-        self.assertEqual(self.writes(), ["commit"])
-        self.assertEqual(self.origin_tags(), [])
-
-
-class CutShort(Pipeline):
-    def cut_short(self):
-        commit = self.push(TREE)
-        self.set_state("fail", "/releases")
-        self.assertEqual(self.release(commit).returncode, 2)
-        self.assertEqual(self.writes(), ["commit", "release"])
-        self.assertEqual(self.origin_tags(), [])
+    def test_a_second_run_finishes_even_if_main_moved_on_from_the_version_commit(self):
+        made = self.prepare(self.push(TREE))
+        self.set_state("fail", "release create")
+        self.publish(made)
         (self.scratch / "gh" / "fail").unlink()
-        (self.scratch / "gh" / "calls.jsonl").unlink()
-        return commit
-
-    def test_a_run_cut_short_after_the_commit_makes_only_the_release(self):
-        commit = self.cut_short()
-        made = self.origin_head()
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.writes(), ["release"])
-        self.assertEqual(self.origin_head(), made)
+        newer = self.push({"docs/page.md": "Newer.\n"})
+        self.assertEqual(self.publish(made).returncode, 0)
         self.assertEqual(self.origin_tag("0.1.1"), made)
+        self.assertEqual(self.origin_head(), newer)
 
-    def test_a_manual_run_finishes_it_too_and_does_not_raise_anything(self):
-        commit = self.cut_short()
-        made = self.origin_head()
-        self.set_state("ci.json", json.dumps([commit]))
-        done = self.release(made, event="workflow_dispatch", bump="major")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.writes(), ["release"])
-        self.assertEqual(self.origin_head(), made)
-        self.assertEqual(self.origin_tag("0.1.1"), made)
-
-    def test_it_finishes_even_if_main_moved_again(self):
-        commit = self.cut_short()
-        made = self.origin_head()
-        self.push({"docs/page.md": "Newer.\n"})
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(self.writes(), ["release"])
-        self.assertEqual(self.origin_tag("0.1.1"), made)
+    def test_a_second_run_after_the_release_makes_nothing_and_names_the_version(self):
+        made = self.release(self.push(TREE))
+        calls = self.calls()
+        self.assertEqual(self.publish(made).returncode, 0)
+        self.assertEqual(self.calls(), calls)
+        self.assertEqual(self.outputs(), {"version": "0.1.1"})
 
     def test_a_tag_on_another_commit_stops_it(self):
-        commit = self.cut_short()
-        self.git(self.work, "tag", "0.1.1", commit)
-        self.git(self.work, "push", "-q", "origin", "0.1.1")
-        done = self.release(commit)
-        self.assertEqual(done.returncode, 2)
-        self.assertEqual(self.writes(), [])
-
-
-class VersionFiles(Pipeline):
-    def test_only_the_package_version_is_rewritten(self):
-        self.release(self.push(TREE))
-        self.set_state("ci.json", json.dumps([self.push({"docs/page.md": "Changed.\n"})]))
-        before = self.origin_head()
-        done = self.release(before, event="workflow_dispatch", bump="minor")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assert_version("0.2.0")
-        changed = self.git(
-            self.scratch, "--git-dir", str(self.origin), "diff", "--name-only", before, "main"
-        )
-        self.assertEqual(set(changed.split("\n")), {"Cargo.toml", "Cargo.lock"})
-
-    def test_the_commit_sends_the_contents_in_base64(self):
-        self.release(self.push(TREE))
-        commit = next(call for call in self.calls() if "createCommitOnBranch" in call["stdin"])
-        change = json.loads(commit["stdin"])["variables"]["input"]
-        sent = {
-            addition["path"]: base64.b64decode(addition["contents"]).decode()
-            for addition in change["fileChanges"]["additions"]
-        }
-        self.assertEqual(
-            sent, {"Cargo.toml": manifest("0.1.1"), "Cargo.lock": lock("0.1.1", other="0.1.0")}
-        )
-        self.assertEqual(
-            change["branch"], {"repositoryNameWithOwner": "owner/name", "branchName": "main"}
-        )
-        self.assertEqual(change["message"], {"headline": "Version 0.1.1", "body": "[skip ci]"})
+        commit = self.push(TREE)
+        made = self.prepare(commit)
+        self.git(self.work, "push", "-q", "origin", f"{commit}:refs/tags/0.1.1")
+        self.assertEqual(self.publish(made).returncode, 2)
+        self.assertEqual(self.releases(), [])
+        self.assertEqual(self.outputs(), {})
 
 
 if __name__ == "__main__":

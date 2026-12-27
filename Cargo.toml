@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: EUPL-1.2
 [package]
 name = "static-sql-lineage"
-version = "0.1.29"
+version = "0.1.30"
 edition = "2024"
 rust-version = "1.99"
 description = "The column lineage of SQL that writes relations"
 license = "EUPL-1.2"
 repository = "https://github.com/piotr-yuxuan/static-sql-lineage"
-publish = false
+# crates.io links to it: docs.rs builds libraries alone.
+documentation = "https://piotr-yuxuan.github.io/static-sql-lineage/"
+# What builds the binary, and no more: neither the tests nor the entries of the concepts.
+include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
 [features]
 default = ["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"]

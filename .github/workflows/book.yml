@@ -23,7 +23,7 @@ jobs:
   publish:
     # Pages of a fork are not this project's, nor is a branch run by hand.
     if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read

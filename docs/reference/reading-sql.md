@@ -82,7 +82,7 @@ parses -->|no| refused["<b>refused</b>"]
 
 | Statement | What it is read as |
 |---|---|
-| [a write](#statements-that-are-writes), but for a query alone | a write, whose id is its place, `<path>:<line>:<column>`: the path as it is given, or as it is found under a directory, then the place of its first word |
+| [a write](#statements-that-are-writes), but for a query alone | a write, whose id is its place, `<path>:<line>:<column>`: the path as it is given, or as it is found under a directory, with `/` between its parts on every system, then the place of its first word |
 | `CREATE TABLE` with a column list and no query | a declaration: its relation and its columns, computed ones included, go to the catalog |
 | `USE` | the defaults of the rest of its file |
 | `EXEC` of a string or of a variable in parentheses, `sp_executesql`, `EXECUTE IMMEDIATE` | dynamic SQL, told as `not_read` |

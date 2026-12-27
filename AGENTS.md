@@ -102,7 +102,7 @@ docs/reference/      what the tool does, complete and dry: commands.md, the comm
                      functions for reuse, scenarios, what is kept apart; performance.md, release-pipeline.md
 docs/explanation/    why it is so
 docs/decisions.md    what the tool is for: users, rulings, scope, open questions
-docs/book/           what makes a Quarto book of these pages
+docs/book/           what makes a Quarto book of these pages, with `make book`
 docs/diagrams/       drawings of the concepts and of the use cases
 docs/work/           plans and their notes, not tracked
 src/dialect/         the dialects: how each reads a name, and what completes one

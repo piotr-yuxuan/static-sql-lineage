@@ -143,6 +143,21 @@ fn respond(request: &Value) -> Vec<Value> {
     response["answers"].as_array().expect("the response has answers").clone()
 }
 
+#[test]
+fn a_deep_query_is_answered_where_the_system_gives_little_stack() {
+    let sql = (0..200).fold("select a from s".to_string(), |query, depth| format!("select a from ({query}) x{depth}"));
+    let mut program = binary();
+    if cfg!(unix) {
+        // In KiB: the 1 MiB that Windows gives the first thread of a program by itself.
+        program = Command::new("sh");
+        program.args(["-c", "ulimit -s 1024 && exec \"$0\"", env!("CARGO_BIN_EXE_static-sql-lineage")]);
+    }
+    let output = fed(&mut program, request(&[("s", &["a"])], &[("t", &sql)]).to_string().as_bytes());
+    assert_succeeded(&output);
+    let response: Value = serde_json::from_slice(&output.stdout).expect("the response is JSON");
+    assert_eq!(outline(&response["answers"][0]), ["s.a -> t.a copy"]);
+}
+
 /// A request in `dialect` of `catalog`, each relation with its columns, and of
 /// `writes`, each a target, which is also its id, and its query.
 fn request_in(dialect: &str, catalog: &[(&str, &[&str])], writes: &[(&str, &str)]) -> Value {

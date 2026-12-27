@@ -220,7 +220,7 @@ m1>"vRegionReport.AverageOrder, filled by examples/legacy-estate/report.sql:1:1"
 m2>"skipped: 0"]
 ```
 
-Put your finger on `AverageOrder`, and follow the arrows backwards. There are three sorts of arrow, and they are
+Put your finger on `AverageOrder`, and follow the arrows backward. There are three sorts of arrow, and they are
 what we learn next.
 
 ## 3. Tell three kinds of edge
@@ -314,7 +314,7 @@ We turn round. Somebody wants to drop the column `Quantity` of `OrderLine`.
 
 </details>
 
-`uses` follows a column forwards:
+`uses` follows a column forward:
 
 ```console
 $ static-sql-lineage uses --dialect tsql OrderLine.Quantity examples/legacy-estate
@@ -553,7 +553,7 @@ skipped: 0
 
 </details>
 
-## What we have learnt
+## What we have learned
 
 | We want to know | We run | We read |
 |---|---|---|
