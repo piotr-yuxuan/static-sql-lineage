@@ -1040,11 +1040,19 @@ fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
     assert!(told(&["trace", "w.x"]).contains(&constant));
     assert!(!told(&["trace", "w.x", "--depth", "2"]).contains(&constant), "what is past the depth is not told");
     assert_eq!(told(&["trace", "n.n"])[1], "no column gives it its value, as of a constant or a count");
+    // Nothing is said of a column that no write fills, nor is a constant sure beside a statement that is not
+    // read, which may fill it from a column.
+    assert_eq!(told(&["trace", "s.a"]), ["s.a, which no write fills", "skipped: 0"]);
+    assert_eq!(told(&["trace", "s"]), ["s, which no write fills", "skipped: 0"]);
+    let path = &scratch("told-unread.sql", "create view t as select 1 as a;\nexec('update t set a = x from s');\n");
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    assert!(told(&["trace", "t"]).contains(&"no column found that gives a value to: t: a".to_string()));
+    let hidden = "but what is told below may hide one";
+    assert_eq!(told(&["trace", "t.a"])[1], format!("no column found that gives it its value, {hidden}"));
     // Where a gap may hide a column that the value reaches, or that gives it, nothing is denied.
     let sql = "create table s (a int);\ncreate table u (a int);\ncreate view v as select a as x from s, u;\n";
     let path = &scratch("told-hidden.sql", sql);
     let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
-    let hidden = "but what is told below may hide one";
     let gap = "gap: unresolved_reference in v (x)";
     assert_eq!(
         told(&["trace", "v.x"])[1..3],
@@ -1088,10 +1096,28 @@ fn a_graph_is_cut_to_what_a_relation_reaches_or_needs() {
     assert_eq!(filled("--after", "s"), ["raw.o", "f", "v", "w", "r"], "what no write fills has readers");
     assert_eq!(filled("--before", "v"), ["raw.o", "v"]);
     assert_eq!(filled("--before", "s"), [""; 0]);
+    let none = lines(&["graph", "--dialect", "duckdb", "--before", "s", path]);
+    assert_eq!(none, ["no write fills s", "skipped: 0"]);
     let both = command(&["graph", "--dialect", "duckdb", "--before", "v", "--after", "v", path]);
     assert_usage_error(&both, "--after");
     let unnamed = command(&["graph", "--dialect", "duckdb", "--after", "raw.oo", path]);
     assert_says(&unnamed, "no script names the relation raw.oo; did you mean raw.o?");
+}
+
+#[test]
+fn a_write_that_adds_to_a_replaced_relation_runs_again_after_it() {
+    // `r` did not change, but its rows of `t` go as `t` is made anew.
+    let sql = "create or replace table t as select x from s;\ninsert into t select x from r;\n\
+               create view w as select x from t;\ncreate view apart as select x from r;\n";
+    let path = &scratch("told-again.sql", sql);
+    let told = lines(&["graph", "--dialect", "duckdb", "--after", "s", path]);
+    let after =
+        [("1:1", "t <- s"), ("2:1", "t <- r"), ("3:1", "w <- t")].map(|(at, told)| format!("{path}:{at} {told}"));
+    assert_eq!(told, [&after[..], &["skipped: 0".to_string()]].concat());
+    // A change of `r` does not make `t` anew.
+    let told = lines(&["graph", "--dialect", "duckdb", "--after", "r", path]);
+    assert_eq!(told.len(), 4, "{told:?}");
+    assert!(!told[0].contains("t <- s"), "{told:?}");
 }
 
 #[test]

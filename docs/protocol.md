@@ -299,9 +299,10 @@ static-sql-lineage graph --dialect <name> [--database <name>] [--schema <name>] 
   as a request's `defaults` do; a database given without a schema takes the dialect's
   usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in
   PostgreSQL and Redshift, `default` in Databricks.
-- `--after`: only the writes that a change of this relation reaches, those that fill it, those that
-  read what these fill, and so on; `--before`: only those that it needs, those that fill it, those
-  that fill what these read, and so on. The two together are a usage error. The findings and the
+- `--after`: only the writes to run again once this relation changes, those that fill it, those that
+  read what these fill, those that add to a relation that one of these replaces, and so on;
+  `--before`: only those that it needs, those that fill it, those that fill what these read, and so
+  on. The two together are a usage error. Where there is none, the text says so. The findings and the
   statements skipped are those of all the scripts.
 - `--json` prints JSON, for a program, and `--mermaid` a drawing, as *The commands'
   formats* says; the two together are a usage error.
@@ -512,7 +513,7 @@ declaration, edge or answer's output column names, with the ids of the writes th
 of its relation unknown, and with the columns like it; or a step's column that no path of its
 write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
 <step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write has no step
-of that name; those with a name: <step>, ...`, `the paths of <n> of its edges are unknown`, and `the
+of that name; those with a name: <step>, ...`, or `; none has a name`, `the paths of <n> of its edges are unknown`, and `the
 step lacks the column, or the column reaches no column of the target`, with the reasons of the
 write's gaps, any of which may hide that it does.
 

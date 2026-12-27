@@ -145,10 +145,18 @@ impl Graph {
         layers
     }
 
-    /// Keeps those of its writes that `relation` needs, `upstream`, or that it reaches, those that fill it
-    /// included.
+    /// Keeps those of its writes that `relation` needs, `upstream`, or those to run again once it changes,
+    /// those that fill it included: every write that depends on one of them, so that a contribute write
+    /// follows the replace writes of its target.
     pub fn keep(&mut self, relation: &RelationName, upstream: bool) {
-        let kept = Graph::transitive(&self.writes, self.around(relation, upstream), upstream);
+        let read: Vec<&Write> = self.writes.iter().map(|scripted| &scripted.write).collect();
+        let mut next = Graph::dependencies(&read);
+        if !upstream {
+            let mut dependents = vec![Vec::new(); next.len()];
+            next.iter().enumerate().for_each(|(at, needs)| needs.iter().for_each(|&need| dependents[need].push(at)));
+            next = dependents;
+        }
+        let kept = Graph::closed(self.around(relation, upstream), &next);
         let writes = std::mem::take(&mut self.writes).into_iter().enumerate();
         self.writes = writes.filter(|(at, _)| kept.contains(at)).map(|(_, write)| write).collect();
     }
@@ -205,13 +213,17 @@ impl Graph {
     /// holds every write that one of its writes depends on, can be answered alone.
     pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
         let read: Vec<&Write> = writes.iter().map(|scripted| &scripted.write).collect();
-        let next = if upstream { Graph::dependencies(&read) } else { Graph::readers(&read) };
-        let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; writes.len()]);
+        Graph::closed(from, &if upstream { Graph::dependencies(&read) } else { Graph::readers(&read) })
+    }
+
+    /// The writes `from` and, transitively, those that `next` gives after each; by index, in order.
+    fn closed(from: impl IntoIterator<Item = usize>, next: &[Vec<usize>]) -> Vec<usize> {
+        let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; next.len()]);
         while let Some(at) = pending.pop() {
             if !std::mem::replace(&mut found[at], true) {
                 pending.extend(&next[at]);
             }
         }
-        (0..writes.len()).filter(|&at| found[at]).collect()
+        (0..next.len()).filter(|&at| found[at]).collect()
     }
 }

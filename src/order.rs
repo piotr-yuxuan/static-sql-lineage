@@ -5,13 +5,15 @@ use serde_json::Value;
 
 use crate::format::{Drawing, LIMIT, Line, PLAIN, Part, Printed};
 use crate::names::Names;
+use crate::shared::name::RelationName;
 use crate::shared::text::unrepeated;
 use crate::write::{Graph, Write};
 
-/// The graph of scripts as `graph` prints it, whether its text tells all, and the names of their
-/// relations.
+/// The graph of scripts as `graph` prints it; the relation that it is cut to, if any, and whether to what
+/// this needs; whether its text tells all; and the names of the scripts' relations.
 pub struct Ordered<'l> {
     pub graph: &'l Graph,
+    pub cut: Option<(&'l RelationName, bool)>,
     pub all: bool,
     pub names: &'l Names<'l>,
 }
@@ -50,10 +52,14 @@ impl Printed for Ordered<'_> {
     /// The lines of the writes, in migration order, or, where these are more than a text holds, those of
     /// their layers; then the parts that [`Ordered::found`] gives.
     fn parts(&self) -> Vec<Part> {
-        let lines: Vec<Line> = self.graph.writes.iter().map(|scripted| self.line(&scripted.write)).collect();
-        let size: usize = lines.iter().map(|line| line.text(usize::MAX).chars().count() + 1).sum();
-        let whole = self.all || size <= LIMIT;
-        let writes = if whole { Part { lines, noun: "writes" } } else { Part { lines: self.layers(), noun: "layers" } };
+        let lines = self.graph.writes.iter().map(|scripted| self.line(&scripted.write));
+        let none = self.cut.filter(|_| self.graph.writes.is_empty()).map(|(relation, upstream)| {
+            let reads = if upstream { "" } else { ", and none reads it" };
+            Line::from(format!("no write fills {}{reads}", self.names.short(relation)))
+        });
+        let writes = Part { lines: lines.chain(none).collect(), noun: "writes" };
+        let whole = self.all || writes.size() <= LIMIT;
+        let writes = if whole { writes } else { Part { lines: self.layers(), noun: "layers" } };
         std::iter::once(writes).chain(self.found()).collect()
     }
 

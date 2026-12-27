@@ -139,14 +139,18 @@ impl Line {
 }
 
 impl Part {
+    /// The characters that its lines take, whole.
+    pub fn size(&self) -> usize {
+        self.lines.iter().map(|line| printed_size(line.text(usize::MAX))).sum()
+    }
+
     /// The lines of `parts`, all whole without a `limit`, or where they hold in as many characters; else
     /// in as many at most: those aside are cut, then the parts that hold in an equal share of it are
     /// whole, and the others share the rest.
     pub fn fitted(parts: &[Part], limit: Option<usize>) -> Vec<String> {
         let whole: Vec<String> = parts.iter().flat_map(|part| &part.lines).map(|line| line.text(usize::MAX)).collect();
-        let Some(limit) = limit.filter(|limit| whole.iter().map(printed_size).sum::<usize>() > *limit) else {
-            return whole;
-        };
+        let size: usize = parts.iter().map(Part::size).sum();
+        let Some(limit) = limit.filter(|limit| size > *limit) else { return whole };
         let all: Vec<Vec<String>> =
             parts.iter().map(|part| part.lines.iter().map(|line| line.cut(usize::MAX)).collect()).collect();
         let sizes: Vec<Vec<usize>> = all.iter().map(|lines| lines.iter().map(printed_size).collect()).collect();

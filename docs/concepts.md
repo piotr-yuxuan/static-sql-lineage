@@ -662,6 +662,7 @@ is written.
   - `Followed::further`: what a walk leaves out as it stops at a depth.
   - `Followed::every`: the text of the whole lineage, edge by edge.
   - `Followed::whole`: the text of the whole lineage, in numbers of edges.
+  - `Followed::ended`: what a walk says where no edge of it bears a value.
   - `Followed::described`: what a walk tells of the columns that no edge joins, and of a whole relation's steps.
   - `Followed::unsourced`: the text of the columns that a write fills and that no column gives its value.
   - `Followed::unfed`: these columns, and those of relations that no write fills.
@@ -699,6 +700,7 @@ is written.
   - `Line::with`: a line, then items, each of which may be left out and counted.
   - `Line::under`: the same, under a label.
   - `Line::text`: a line cut to a width.
+  - `Part::size`: the characters that the lines of a part take, whole.
   - `Line::aside`: a line that only points to what an option tells, the first to be cut.
   - `Line::cut`: a line in a text that does not hold whole.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.

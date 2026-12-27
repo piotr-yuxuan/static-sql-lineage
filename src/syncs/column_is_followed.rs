@@ -146,16 +146,19 @@ impl<'w> Gathered<'w> {
         unrepeated(declared.chain(outputs))
     }
 
-    /// Whether the answers to the writes that fill the column `end` hide nothing of it, each with no
-    /// refusal, and no gap of the whole write nor of that column; none where no write is known to fill
-    /// it.
+    /// Whether nothing hides an edge to the column `end`: the answers to the writes that fill it have no
+    /// refusal, and no gap of the whole write nor of that column, and no finding bears on its relation;
+    /// none where no write is known to fill it.
     pub fn whole(&self, end: &End) -> Option<bool> {
         let answers = self.filling(&end.relation).map(|(_, answered)| &answered.answer);
         let fills = |answer: &&Answer| answer.columns.as_ref().is_none_or(|columns| columns.contains(&end.column));
         let mut answers = answers.filter(fills).peekable();
         answers.peek()?;
         let hides = |gap: &Gap| gap.column.as_ref().is_none_or(|column| *column == end.column);
-        Some(answers.all(|answer| !answer.gaps.iter().any(hides) && answer.refusal.is_none()))
+        let bears =
+            |hides: Hides| matches!(hides, Hides::Every) || matches!(hides, Hides::Relation(of) if *of == end.relation);
+        let found = Hiding::of_findings(self.findings).any(|(hides, _)| bears(hides));
+        Some(!found && answers.all(|answer| !answer.gaps.iter().any(hides) && answer.refusal.is_none()))
     }
 
     /// The writes that fill `relation`, each with its answer.
@@ -192,7 +195,9 @@ impl<'w> Gathered<'w> {
             (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
             (None, false) => {
                 let steps = briefly(unrepeated(steps.iter().flat_map(|step| &step.name)));
-                format!("the write has no step of that name; those with a name: {steps}")
+                let named =
+                    if steps.is_empty() { "none has a name".into() } else { format!("those with a name: {steps}") };
+                format!("the write has no step of that name; {named}")
             }
             (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
             (None, true) => {

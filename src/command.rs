@@ -116,7 +116,7 @@ pub struct Options {
 #[derive(Args)]
 pub struct Kept {
     /// Only the writes to run again once this relation changes: those that fill it, those that read what
-    /// they fill, and so on.
+    /// they fill, those that add to a relation that one of them replaces, and so on.
     #[arg(long, value_name = "RELATION")]
     after: Option<String>,
     /// Only the writes that this relation needs: those that fill it, those that fill what they read, and
@@ -282,12 +282,15 @@ impl Command {
     /// What `graph` prints: `graph`, cut as `kept` says, if at all; or why it is not, for a relation that no
     /// script names.
     pub fn kept(&self, mut graph: Graph, names: &Names, kept: &Kept) -> Result<String, String> {
+        let mut cut = None;
         if let Some((text, upstream)) = kept.from() {
             let relation = names.named(text, &self.defaults)?;
             let unnamed = || format!("no script names the relation {text}{}", names.meant(text));
-            graph.keep(&relation.ok_or_else(unnamed)?, upstream);
+            let (relation, _) = cut.insert((relation.ok_or_else(unnamed)?, upstream));
+            graph.keep(relation, upstream);
         }
-        Ok(self.printed(&Ordered { graph: &graph, all: kept.options.all, names }))
+        let cut = cut.as_ref().map(|(relation, upstream)| (relation, *upstream));
+        Ok(self.printed(&Ordered { graph: &graph, cut, all: kept.options.all, names }))
     }
 
     /// What `found` prints in the command's format, its text whole with `--all`.

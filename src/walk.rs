@@ -99,19 +99,30 @@ impl Followed<'_> {
         let sorted = Sorted::of(&self.walk, self.upstream);
         let mut opening = vec![self.opening(start)];
         if sorted.values.is_empty() {
-            let none = match (self.upstream, self.walk.hiding.is_empty()) {
-                (false, true) => "its value reaches no column",
-                (false, false) => "no column found that its value reaches, but what is told below may hide one",
-                (true, true) => "no column gives it its value, as of a constant or a count",
-                (true, false) => "no column found that gives it its value, but what is told below may hide one",
-            };
-            opening.push(Line::from(none.to_string()));
+            opening.extend(self.ended(start).map(|none| Line::from(none.to_string())));
         }
         let mut left = if self.all { self.all_behind(&sorted) } else { self.behind(&sorted).into_iter().collect() };
         left.extend(self.further());
         let (values, rows) = (self.pairs(&sorted.values), self.rows(&sorted, &sorted.rows));
         let parts = [(opening, "writes"), (values, "pairs"), (rows, "relations"), (left, "pairs")];
         parts.into_iter().map(|(lines, noun)| Part { lines, noun }).collect()
+    }
+
+    /// What a walk from `start` says where no edge of it bears a value: whether there is none, or one may be
+    /// hidden; nothing, upstream, of a column that no write fills, nor of a relation, whose columns
+    /// [`Followed::described`] tells.
+    pub fn ended(&self, start: &Start) -> Option<&'static str> {
+        let known = match start {
+            Start::Column(end) if self.upstream => self.gathered.whole(end)?,
+            Start::Relation { .. } if self.upstream => return None,
+            _ => self.walk.hiding.is_empty(),
+        };
+        Some(match (self.upstream, known) {
+            (false, true) => "its value reaches no column",
+            (false, false) => "no column found that its value reaches, but what is told below may hide one",
+            (true, true) => "no column gives it its value, as of a constant or a count",
+            (true, false) => "no column found that gives it its value, but what is told below may hide one",
+        })
     }
 
     /// What the walk leaves out as it stops at a depth: how many edges, how many things that may hide
