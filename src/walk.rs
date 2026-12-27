@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! How a walk over the lineage of scripts prints.
 
-use std::collections::hash_map::{Entry, HashMap};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
@@ -51,14 +50,14 @@ pub struct Sorted<'l> {
 impl<'l> Sorted<'l> {
     /// The edges of `walk`, which goes `upstream` or not, the nearest first.
     pub fn of(walk: &'l Walk<'l, Kind, Hiding<'l>>, upstream: bool) -> Sorted<'l> {
-        let (away, mut sorted) = (Sorted::away(walk, upstream), Sorted::default());
+        let mut sorted = Sorted::default();
         for (edge, depth) in &walk.edges {
             let (relation, column) = (&edge.child.relation, &edge.child.column);
             sorted.reached.entry(relation).or_default().insert(column);
             sorted.reaching.entry((edge.parent, relation)).or_default().push(column);
-            match Sorted::bears(&away, edge, upstream) {
+            match Sorted::bears(walk, edge, upstream) {
                 Some(away) => sorted.values.push((away, edge)),
-                None if away.contains_key(edge.ends(upstream).0) => sorted.rows.push(edge),
+                None if walk.away.contains_key(edge.ends(upstream).0) => sorted.rows.push(edge),
                 None => sorted.behind.push((*depth, edge)),
             }
         }
@@ -73,31 +72,10 @@ impl<'l> Sorted<'l> {
         if some.len() == self.reached[relation].len() { Vec::new() } else { some.clone() }
     }
 
-    /// How many edges that bear values lie between where a walk is from and the far end of `edge`, itself
-    /// included, `away` being what [`Sorted::away`] gives of it; none where it bears none from there.
-    pub fn bears(away: &HashMap<&End, usize>, edge: &Met, upstream: bool) -> Option<usize> {
-        away.get(edge.ends(upstream).0).filter(|_| edge.kind != Kind::Rows).map(|away| away + 1)
-    }
-
-    /// Each column that the first edges of `walk` leave, or that edges which bear values join to one,
-    /// with the fewest such edges between the two; past its depth too, so that it calls no column one that
-    /// only rows lead to where a longer way bears its value.
-    pub fn away(walk: &'l Walk<'l, Kind, Hiding<'l>>, upstream: bool) -> HashMap<&'l End, usize> {
-        let edges = walk.edges.iter().chain(&walk.further.edges);
-        let first = edges.clone().filter(|(_, depth)| *depth == 1).map(|(edge, _)| (edge.ends(upstream).0, 0));
-        let mut next: VecDeque<(&End, usize)> = first.collect();
-        let bearing = edges.map(|(edge, _)| *edge).filter(|edge| edge.kind != Kind::Rows);
-        let bearing = grouped(bearing, |edge| edge.ends(upstream).0);
-        let bearing: HashMap<&End, Vec<&Met>> = bearing.into_iter().collect();
-        let mut away = HashMap::new();
-        while let Some((column, distance)) = next.pop_front() {
-            if let Entry::Vacant(nearest) = away.entry(column) {
-                nearest.insert(distance);
-                let edges = bearing.get(column).into_iter().flatten();
-                next.extend(edges.map(|edge| (edge.ends(upstream).1, distance + 1)));
-            }
-        }
-        away
+    /// How many edges that bear values lie between where `walk` is from and the far end of `edge`, itself
+    /// included; none where it bears none from there.
+    pub fn bears(walk: &Walk<Kind, Hiding>, edge: &Met, upstream: bool) -> Option<usize> {
+        walk.away.get(edge.ends(upstream).0).filter(|_| edge.kind.bears_value()).map(|away| away + 1)
     }
 }
 
@@ -131,40 +109,23 @@ impl Followed<'_> {
         self.walk.hiding.is_empty() && self.graph.skipped.total() == 0
     }
 
-    /// The columns that a walk from `start`, downstream, meets by its value and that writes mention, each with
-    /// whether it is where the walk is from, and with these writes, by their ids.
-    pub fn mentioned(&self, start: &Start) -> Vec<(bool, &End, &[&str])> {
-        let away = Sorted::away(&self.walk, self.upstream);
-        let own = |end: &End| match start {
-            Start::Column(from) => end == from,
-            Start::Relation { relation } => end.relation == *relation,
-            Start::Step { .. } => false,
-        };
-        let mentions = self.walk.mentions.iter().map(|(end, writes)| (own(end), *end, *writes));
-        mentions.filter(|(own, end, _)| *own || away.contains_key(end)).collect()
-    }
-
     /// Adds to `value`, the JSON of a walk downstream from `start`, the writes that mention each column that it
     /// meets by its value and, from a relation, those that need it.
     pub fn needed_in(&self, value: &mut Value, start: &Start) {
-        let mentions = self.mentioned(start).into_iter();
+        let mentions = self.walk.mentions.iter();
         value["mentions"] = mentions.map(|(_, column, writes)| json!({"column": column, "writes": writes})).collect();
-        if let Start::Relation { relation } = start {
-            value["needed_by"] = json!(self.gathered.needing(relation));
+        if let Start::Relation { .. } = start {
+            value["needed_by"] = json!(self.walk.needing);
         }
     }
 
-    /// The writes that fail once what the walk is from, `start`, is dropped: those that mention the column, or that
-    /// need the relation, as [`Gathered::needing`] gives them; then the others that mention a column that its value reaches; each as a text calls it.
-    pub fn failing(&self, start: &Start) -> [Vec<String>; 2] {
+    /// The writes that fail once what the walk is from is dropped: those that mention the column, or that
+    /// need the relation, as [`Walk`] gives them; then the others that mention a column that its value reaches; each as a text calls it.
+    pub fn failing(&self) -> [Vec<String>; 2] {
         let alone = Graph::alone(&self.graph.writes);
-        let (own, others): (Vec<_>, Vec<_>) = self.mentioned(start).into_iter().partition(|(own, ..)| *own);
-        let [own, others] = [own, others].map(|mentions| mentions.into_iter().flat_map(|(_, _, writes)| writes));
-        let needing = match start {
-            Start::Relation { relation } => self.gathered.needing(relation),
-            _ => Vec::new(),
-        };
-        let own: Vec<&str> = unrepeated(needing.into_iter().chain(own.copied())).collect();
+        let (own, others): (Vec<_>, Vec<_>) = self.walk.mentions.iter().partition(|(own, ..)| *own);
+        let [own, others] = [own, others].map(|mentions| mentions.into_iter().flat_map(|(_, _, writes)| writes.iter()));
+        let own: Vec<&str> = unrepeated(self.walk.needing.iter().chain(own).copied()).collect();
         let others: Vec<&str> = unrepeated(others.copied()).filter(|write| !own.contains(write)).collect();
         [own, others].map(|writes| writes.into_iter().map(|id| self.called(id, &alone)).collect())
     }
@@ -188,7 +149,7 @@ impl Followed<'_> {
         if self.upstream {
             return Vec::new();
         }
-        let failing = self.failing(start);
+        let failing = self.failing();
         let none = self.unneeded(start).filter(|_| failing[0].is_empty());
         let heads = ["fail without it", "fail without a column that its value reaches"].into_iter();
         let lines = heads.zip(failing).filter(|(_, writes)| !writes.is_empty());
@@ -378,7 +339,7 @@ impl Followed<'_> {
 
     /// The lines of `ends`, columns that no edge leaves: those that a write mentions, then the others.
     pub fn idle(&self, ends: &[End]) -> Vec<Line> {
-        let named: HashSet<&End> = self.walk.mentions.iter().map(|(end, _)| *end).collect();
+        let named: HashSet<&End> = self.walk.mentions.iter().map(|(_, end, _)| *end).collect();
         let (named, unnamed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| named.contains(end));
         let heads = match self.sure() {
             true => ["named, but reach no column:", "reach no column, and no write names them:"],
@@ -404,8 +365,7 @@ impl Followed<'_> {
     /// Of `ends`, then of the columns that bear the value upstream, before the walk's depth, those that no
     /// edge bearing a value reaches.
     pub fn unfed<'a>(&'a self, ends: &'a [End]) -> Vec<&'a End> {
-        let away = Sorted::away(&self.walk, self.upstream);
-        let bears = |edge: &Met| Sorted::bears(&away, edge, self.upstream).is_some();
+        let bears = |edge: &Met| Sorted::bears(&self.walk, edge, self.upstream).is_some();
         let bearing: Vec<_> = self.walk.edges.iter().filter(|(edge, _)| bears(edge)).collect();
         let fed: HashSet<&End> = bearing.iter().map(|(edge, _)| edge.child).collect();
         let before = bearing.iter().filter(|(_, depth)| self.depth.is_none_or(|last| *depth < last));
@@ -432,7 +392,7 @@ impl Followed<'_> {
     /// that bears a value.
     pub fn apart(&self, relation: &RelationName) -> Vec<End> {
         let edges = self.walk.edges.iter().map(|(edge, _)| *edge);
-        let edges = edges.filter(|edge| !self.upstream || edge.kind != Kind::Rows);
+        let edges = edges.filter(|edge| !self.upstream || edge.kind.bears_value());
         let ends = edges.map(|edge| edge.ends(self.upstream).0).filter(|end| end.relation == *relation);
         let joined: HashSet<&Name> = ends.map(|end| &end.column).collect();
         End::of_columns(relation, self.gathered.columns(relation).filter(|column| !joined.contains(column)))

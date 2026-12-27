@@ -18,6 +18,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether an edge of this kind gives its child a value, rather than decide its rows.
+    pub fn bears_value(self) -> bool {
+        self != Kind::Rows
+    }
+
     /// The kinds with which the two sides of a key are read, where the key is read with this one, by the rows
     /// that its join keeps: that of the side whose rows are all kept gives the value, the other one deciding
     /// the rows; both give it, where only matches are kept; and it is computed from both, where all are.

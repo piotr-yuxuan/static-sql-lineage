@@ -17,6 +17,7 @@ use crate::engine::known::Known;
 use crate::format::{Format, LIMIT, Printed, advice};
 use crate::names::Names;
 use crate::order::Ordered;
+use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::unrepeated;
@@ -290,8 +291,9 @@ impl Command {
         let (lineage, gathered) = (gathered.lineage(), &gathered);
         let (walk, all) = (lineage.whole(), self.tells_all());
         let whole = Followed { from: None, upstream: true, depth: None, all, walk, gathered, graph, names };
+        let columns = |relation| End::of_columns(relation, gathered.columns(relation));
         match self.verb {
-            Verb::Unused(_) => self.printed(&Idle { unused: gathered.unused(&lineage), whole }),
+            Verb::Unused(_) => self.printed(&Idle { unused: lineage.unused(columns), whole }),
             _ => self.printed(&whole),
         }
     }

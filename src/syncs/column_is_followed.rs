@@ -2,8 +2,6 @@
 //! A column is followed: the edges of the answers to the writes of scripts are given to Lineage,
 //! with what may hide one, and a walk begins where the caller says.
 
-use std::collections::{HashMap, HashSet};
-
 use serde::Serialize;
 
 use crate::answer::{Answer, Gap, Kind, Refusal};
@@ -37,16 +35,6 @@ pub enum Hiding<'a> {
     Refusal(&'a str, &'a Refusal),
     PathsUnknown(&'a str, usize),
     Finding(&'a Finding),
-}
-
-/// What nothing in scripts uses, among what their writes fill: the relations that no other write reads; and,
-/// of the others, the columns from which no edges lead to one of these relations: those that no write
-/// mentions; those that one does; and those of which a gap or a refusal may hide a use.
-pub struct Unused<'a> {
-    pub relations: Vec<&'a RelationName>,
-    pub unnamed: Vec<End>,
-    pub named: Vec<End>,
-    pub untold: Vec<End>,
 }
 
 impl<'a> Hiding<'a> {
@@ -90,7 +78,7 @@ impl<'w> Gathered<'w> {
     /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the gaps
     /// and the refusal of each answer, then the findings that [`Hiding::of_findings`] gives.
     pub fn lineage(&self) -> Lineage<'_, Kind, Hiding<'_>> {
-        let mut lineage = Lineage::of(self.fillings().collect());
+        let mut lineage = Lineage::of(self.fillings().collect(), Kind::bears_value);
         for (at, Answered { write, answer, .. }) in self.answers.iter().enumerate() {
             answer.edges.iter().for_each(|edge| lineage.join(at, (&edge.parent, &edge.child), edge.kind));
             answer.mentions.iter().for_each(|column| lineage.mention(at, column));
@@ -113,56 +101,9 @@ impl<'w> Gathered<'w> {
         self.writes.iter().zip(&self.answers).map(|(write, Answered { answer, .. })| {
             let refused = write.mode == Mode::Contribute && answer.refusal.is_some();
             let reads = write.reads.iter().chain(refused.then_some(&write.target)).collect();
-            Filling { id: &write.id, target: &write.target, reads, unnamed: write.unnamed }
+            let replaces = write.mode == Mode::Replace;
+            Filling { id: &write.id, target: &write.target, replaces, reads, unnamed: write.unnamed }
         })
-    }
-
-    /// The relations that a write with a gap or a refusal may read, and use without telling; and whether it may be
-    /// any relation.
-    pub fn doubting(&self) -> (HashSet<&RelationName>, bool) {
-        let answers = self.answers.iter().map(|Answered { answer, .. }| answer);
-        let hiding = self.fillings().zip(answers).filter(|(_, told)| told.refusal.is_some() || !told.gaps.is_empty());
-        let (mut relations, mut any) = (HashSet::new(), false);
-        for (write, _) in hiding {
-            any |= write.unnamed;
-            relations.extend(write.reads);
-        }
-        (relations, any)
-    }
-
-    /// The relations that a write reads, but for its own target, each with whether a gap or a refusal may hide the
-    /// use of a column of it.
-    pub fn read(&self) -> HashMap<&RelationName, bool> {
-        let others = |write: &&'w Write| write.reads.iter().filter(|relation| **relation != write.target);
-        let (doubted, any) = self.doubting();
-        let read = self.writes.iter().flat_map(others);
-        read.map(|relation| (relation, any || doubted.contains(relation))).collect()
-    }
-
-    /// The writes, by their ids, that read `relation` or contribute to it, and so fail once it is dropped.
-    pub fn needing(&self, relation: &RelationName) -> Vec<&str> {
-        let fills = |write: &Write| write.mode == Mode::Contribute && write.target == *relation;
-        let writes = self.writes.iter().filter(|write| write.reads.contains(relation) || fills(write));
-        writes.map(|write| &*write.id).collect()
-    }
-
-    /// What nothing in the scripts uses, by `lineage`, that of these writes.
-    pub fn unused(&self, lineage: &Lineage<Kind, Hiding>) -> Unused<'_> {
-        let read = self.read();
-        let filled = unrepeated(self.writes.iter().map(|write| &write.target));
-        let (others, relations): (Vec<_>, Vec<_>) = filled.partition(|relation| read.contains_key(relation));
-        let (doubted, sure): (Vec<_>, Vec<_>) = others.into_iter().partition(|relation| read[relation]);
-        let [last, sure, doubted] = [&relations, &sure, &doubted].map(|relations| self.ends(relations));
-        let (used, hidden) = (lineage.leading(&last), lineage.leading(&doubted));
-        let idle = sure.iter().chain(&doubted).filter(|end| !used.contains(end)).cloned();
-        let (untold, told): (Vec<End>, Vec<End>) = idle.partition(|end| hidden.contains(end));
-        let (named, unnamed) = told.into_iter().partition(|end| lineage.mentions(end));
-        Unused { relations, unnamed, named, untold }
-    }
-
-    /// The columns of `relations`, as [`Gathered::columns`] gives those of each.
-    pub fn ends(&self, relations: &[&RelationName]) -> Vec<End> {
-        relations.iter().flat_map(|relation| End::of_columns(relation, self.columns(relation))).collect()
     }
 
     /// Where a walk over `lineage`, that of these writes, begins from `start`; or why it does not:

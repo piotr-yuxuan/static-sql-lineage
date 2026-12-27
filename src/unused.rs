@@ -6,9 +6,9 @@ use std::cmp::Reverse;
 use serde_json::{Value, json};
 
 use crate::format::{Drawing, Line, Part, Printed};
+use crate::lineage::Unused;
 use crate::shared::end::End;
 use crate::shared::text::grouped;
-use crate::syncs::column_is_followed::Unused;
 use crate::walk::Followed;
 
 /// What nothing in scripts uses, as `unused` prints it, with the whole lineage of the scripts, whose gaps,
@@ -38,7 +38,7 @@ impl Printed for Idle<'_> {
     /// of these, those that none names, those that one names, then those of which something hides a use; and
     /// what [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
-        let Unused { relations, unnamed, named, untold } = &self.unused;
+        let Unused { relations, unmentioned, mentioned, untold } = &self.unused;
         let graph = self.whole.graph;
         let unnamed_read = graph.writes.iter().any(|scripted| scripted.write.unnamed);
         let head = match graph.unread() > 0 || unnamed_read || !untold.is_empty() {
@@ -50,8 +50,8 @@ impl Printed for Idle<'_> {
         let read = Line::from(format!("relations that no other write reads ({}):", relations.len())).with(" ", short);
         let mut parts = vec![
             Part { lines: vec![Line::from(head.to_string()), Line::from(own.to_string()), read], noun: "lines" },
-            self.listed("columns that no write names, and that lead to none of these relations", unnamed),
-            self.listed("columns that a write names, but that lead to none of these relations", named),
+            self.listed("columns that no write names, and that lead to none of these relations", unmentioned),
+            self.listed("columns that a write names, but that lead to none of these relations", mentioned),
         ];
         if !untold.is_empty() {
             parts.push(self.listed("columns of which what is told below may hide a use", untold));
@@ -62,10 +62,10 @@ impl Printed for Idle<'_> {
     /// These relations and these columns, each kind under its name; and what may hide a use, as `lineage` gives
     /// it.
     fn json(&self) -> Value {
-        let Unused { relations, unnamed, named, untold } = &self.unused;
+        let Unused { relations, unmentioned, mentioned, untold } = &self.unused;
         let mut value = self.whole.hiding_json();
-        [value["relations"], value["unnamed"]] = [json!(relations), json!(unnamed)];
-        [value["named"], value["untold"]] = [json!(named), json!(untold)];
+        [value["relations"], value["unnamed"]] = [json!(relations), json!(unmentioned)];
+        [value["named"], value["untold"]] = [json!(mentioned), json!(untold)];
         value
     }
 
