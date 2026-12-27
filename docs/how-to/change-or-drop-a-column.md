@@ -23,8 +23,8 @@ change --> after["graph --after relation:<br/>run these again"]
 static-sql-lineage lineage --dialect duckdb examples/tpch
 ```
 
-If it prints a `gap`, a `refused` or a `not_read`, [settle it](settle-what-is-missing.md) first, or read these writes
-yourself.
+If it prints a `gap`, a `refused` or a `not_read`, [settle it](settle-what-is-missing.md) first, or read these
+writes yourself.
 
 ## Ask what uses the column
 
@@ -49,16 +49,16 @@ skipped: 0
 
 ## Mend what the answer names, in this order
 
-1. **The writes that fail without it**, one here: `stg_line`. They name the column, or take it by its place, even where
-   its value goes nowhere, as in an `ORDER BY`.
+1. **The writes that fail without it**, one here: `stg_line`. They name the column, or take it by its place, even
+   where its value goes nowhere, as in an `ORDER BY`.
 
 2. **The writes that fail without a column that its value reaches**, seven here. If `stg_line` keeps its columns,
-   computed otherwise, they need no change. If it loses one, follow the numbered lines: each names the columns to mend,
-   the nearest first.
+   computed otherwise, they need no change. If it loses one, follow the numbered lines: each names the columns to
+   mend, the nearest first.
 
-3. **The figures of the relations after `rows of`.** The column decides which rows they have, so that a new value, or a
-   filter taken away, changes them and nothing fails. If a line `behind these rows alone` follows, `--all` prints what
-   it counts.
+3. **The figures of the relations after `rows of`.** The column decides which rows they have, so that a new value,
+   or a filter taken away, changes them and nothing fails. If a line `behind these rows alone` follows, `--all`
+   prints what it counts.
 
 ## Run again what depends on it
 
@@ -84,8 +84,8 @@ static-sql-lineage uses --dialect duckdb --all stg_order examples/tpch
 static-sql-lineage graph --dialect duckdb --after stg_order examples/tpch
 ```
 
-`graph` lists writes that `uses` leaves out: those that depend on the relation and take no value from it, as a view over a
-view that counts its rows.
+`graph` lists writes that `uses` leaves out: those that depend on the relation and take no value from it, as a view
+over a view that counts its rows.
 
 ## If the column is made inside a query
 
@@ -97,8 +97,8 @@ static-sql-lineage uses --dialect duckdb customer_revenue/paid.amount sql/
 
 ## If you want your reviewers to see it
 
-Paste the drawing into the pull request, between a line that holds three backticks and the word `mermaid` and a line that
-holds three backticks. GitHub shows it as a picture.
+Paste the drawing into the pull request, between a line that holds three backticks and the word `mermaid` and a line
+that holds three backticks. GitHub shows it as a picture.
 
 ```console
 $ static-sql-lineage uses --dialect duckdb --mermaid lineitem.l_discount examples/tpch

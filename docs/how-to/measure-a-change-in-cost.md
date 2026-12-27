@@ -1,7 +1,7 @@
 # Measure a change in cost
 
-A plan that changes what `protocol1` or `trace` run says how much time it adds or takes away.
-[The benchmarks](../reference/performance.md) describe the shapes and the figures named here.
+A plan that changes what `protocol1` or `trace` run says how much time it adds or takes away. [The
+benchmarks](../reference/performance.md) describe the shapes and the figures named here.
 
 1. **Leave the machine idle.** Another program changes the medians.
 

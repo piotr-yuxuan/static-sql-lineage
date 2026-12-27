@@ -54,12 +54,13 @@ Every type in `columns.sql` is `int`, since only the names count.
 
 ## If you cannot run `dbt docs generate`
 
-Leave `columns.sql` out. Each model that reads a source, a seed or itself then has a gap, `unknown_relation`, in the place
-of the edges from it. Those between the models that name their columns stay.
+Leave `columns.sql` out. Each model that reads a source, a seed or itself then has a gap, `unknown_relation`, in the
+place of the edges from it. Those between the models that name their columns stay.
 
 ## If a column goes through an ephemeral model
 
-dbt copies an ephemeral model into each model that reads it, as a CTE named `__dbt__cte__<model>`. Start from that step:
+dbt copies an ephemeral model into each model that reads it, as a CTE named `__dbt__cte__<model>`. Start from that
+step:
 
 ```sh
 static-sql-lineage trace --dialect postgresql 'orders/__dbt__cte__payments.amount' models.sql columns.sql
@@ -67,8 +68,8 @@ static-sql-lineage trace --dialect postgresql 'orders/__dbt__cte__payments.amoun
 
 ## If a figure crosses several projects
 
-Make the two scripts in each project, then give them all. A source of one project that is a model of another has the same
-relation name in both, and joins them:
+Make the two scripts in each project, then give them all. A source of one project that is a model of another has the
+same relation name in both, and joins them:
 
 ```sh
 static-sql-lineage uses --dialect postgresql raw.orders.amount_cents core/models.sql core/columns.sql \
@@ -76,4 +77,5 @@ static-sql-lineage uses --dialect postgresql raw.orders.amount_cents core/models
 ```
 
 - **One command reads one dialect**: projects on two products cannot be joined.
-- **`graph` says `declared_twice`** for a relation that both files of columns give. Where they agree, nothing is lost.
+- **`graph` says `declared_twice`** for a relation that both files of columns give. Where they agree, nothing is
+  lost.

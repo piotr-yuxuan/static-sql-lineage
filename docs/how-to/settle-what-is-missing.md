@@ -1,7 +1,7 @@
 # Settle what is missing
 
-Some lines of an answer say that an edge may be missing. Give the tool what it lacks, or read the statement yourself,
-until you know what each line hides.
+Some lines of an answer say that an edge may be missing. Give the tool what it lacks, or read the statement
+yourself, until you know what each line hides.
 
 ```mermaid
 %% Drawn by hand
@@ -20,8 +20,8 @@ read --> rely
 
 ## List what is missing
 
-Ask `lineage`, over all your files. Here a file is read alone, and nothing in it says which columns `customer_revenue`
-has:
+Ask `lineage`, over all your files. Here a file is read alone, and nothing in it says which columns
+`customer_revenue` has:
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
@@ -53,9 +53,9 @@ commands refuse.
 
 Three things pass without a word:
 
-- **A name with more parts than another**, on every command but the one that starts from it: `m` and `public.m` are two
-  relations, so an answer about one may leave out the other. If your files write both, give `--schema`.
+- **A name with more parts than another**, on every command but the one that starts from it: `m` and `public.m` are
+  two relations, so an answer about one may leave out the other. If your files write both, give `--schema`.
 - **What `graph` leaves out**, as above.
-- **A few forms of SQL**, such as what a computed column of a `CREATE TABLE` reads.
-  [This list](../reference/differences.md#in-silence) holds those that are known. If your files use one of them, read
+- **A few forms of SQL**, such as what a computed column of a `CREATE TABLE` reads. [This
+  list](../reference/differences.md#in-silence) holds those that are known. If your files use one of them, read
   these statements yourself.

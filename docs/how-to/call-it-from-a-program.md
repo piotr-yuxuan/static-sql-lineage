@@ -1,7 +1,7 @@
 # Call it from a program
 
-Run the binary, read JSON on its standard output, and read its status. There are two ways in, and what you hold decides
-which one is yours.
+Run the binary, read JSON on its standard output, and read its status. There are two ways in, and what you hold
+decides which one is yours.
 
 ```mermaid
 %% Drawn by hand
@@ -64,15 +64,16 @@ status -> cents: rows
 
 [The protocol](../reference/protocol.md) gives each field of the request and of the response.
 
-- **Send all the writes of a project in one request**, in any order: each one gives its columns to those that read it.
+- **Send all the writes of a project in one request**, in any order: each one gives its columns to those that read
+  it.
 - **If your program knows the columns of a base table**, put them in `catalog`.
 
 ## Before your program says "nothing uses it"
 
 An empty list of edges is not an answer by itself. Check that nothing hides an edge:
 
-- **of a command**, that `gaps`, `refusals`, `not_read` and `replaced_twice` are empty, that `skipped` is 0 and, where the
-  field is there, that `told_apart` is empty:
+- **of a command**, that `gaps`, `refusals`, `not_read` and `replaced_twice` are empty, that `skipped` is 0 and,
+  where the field is there, that `told_apart` is empty:
 
   ```sh
   static-sql-lineage uses --dialect duckdb --json lineitem.l_comment examples/tpch \
@@ -83,8 +84,8 @@ An empty list of edges is not an answer by itself. Check that nothing hides an e
 
 ## So that a new version does not break it
 
-- **Ignore a field that you do not know**, and read a reason that you do not know as an unknown one: both may come within
-  protocol 1.
+- **Ignore a field that you do not know**, and read a reason that you do not know as an unknown one: both may come
+  within protocol 1.
 - **Do not read the text of a command, nor a `detail`**: their words may change.
-- **If you want the same answer twice**, send the same files or the same request to the same version. Nothing else, no
-  network and no cache, takes part.
+- **If you want the same answer twice**, send the same files or the same request to the same version. Nothing else,
+  no network and no cache, takes part.

@@ -22,7 +22,7 @@ first, and waits for the owner.
 - Where the code differs from a definition goes in `docs/reference/differences.md`, each classed
   as a defect of the code, a defect of the definition, an aspiration or an intended gap.
 - Tests take their expectations from the entries, the scenarios of `docs/reference/concepts.md`
-  and the protocol, never from the implementation. A scenario's row carries its
+  and the other pages of `docs/reference/`, never from the implementation. A scenario's row carries its
   identifier, and a failing row names it: the macro names its test after it, `.` and `-`
   becoming `_`. A test that holds a claim of a concept's entry says so on a line
   `// Claim: <concept>.<Name>`, and the concept check fails while a claim has none.
@@ -35,6 +35,10 @@ first, and waits for the owner.
   `src/engine/workaround.rs`, the code's general rule, as the gap that any unknown
   gives, a patch on the fork, or nowhere yet; it is active once it passes, and a version
   that passes it removes its workaround or patch, a mismatch going to the plan's notes.
+- A page of `docs/` is of one kind, by [Diátaxis](https://diataxis.fr/), and stands in that kind's folder. A new one
+  gets its line in `README.md` and in `docs/book/_quarto.yml`. A test runs each command that a `console` block shows,
+  and holds each drawing to the tool, but for one that opens with `%% Drawn by hand`. Such a drawing follows the text
+  that it stands beside: a change of the one redraws the other.
 - The diagrams in `docs/diagrams/` are derived from the entries and from
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.
@@ -89,13 +93,16 @@ a line of *Kept apart*.
 ## Layout
 
 ```
-README.md            what the tool tells a user; a test runs its examples, on examples/
+README.md            what the tool answers, and the way to every page; the first page of the book
+docs/tutorials/      a lesson, followed from start to end, with questions
+docs/how-to/         one guide for each task
+docs/reference/      what the tool does, complete and dry: commands.md, the command line; protocol.md, the request
+                     and the response; reading-sql.md, how SQL is read; differences.md, where the code differs
+                     from a definition, each difference classed; concepts.md, a guide to the concepts: homes,
+                     functions for reuse, scenarios, what is kept apart; performance.md, release-pipeline.md
+docs/explanation/    why it is so
 docs/decisions.md    what the tool is for: users, rulings, scope, open questions
-docs/reference/concepts.md     a guide to the concepts: homes, functions for reuse, scenarios, what is kept apart
-docs/reference/differences.md  where the code differs from a definition, each difference classed
-docs/reference/protocol.md     how a caller runs the binary, and what it answers
-docs/reference/performance.md, docs/reference/release-pipeline.md
-                     how time and memory are measured; what CI and a release do
+docs/book/           what makes a Quarto book of these pages
 docs/diagrams/       drawings of the concepts and of the use cases
 docs/work/           plans and their notes, not tracked
 src/dialect/         the dialects: how each reads a name, and what completes one

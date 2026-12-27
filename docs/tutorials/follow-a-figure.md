@@ -13,8 +13,8 @@ c --> d["4. Ask what<br/>breaks"] --> e["5. See what<br/>is missing"] --> f["6. 
 
 ## Before we start
 
-We need git, Rust 1.99 or later and a C linker. We take the repository, whose folder `examples/` holds our files, and
-build the tool from it:
+We need git, Rust 1.99 or later and a C linker. We take the repository, whose folder `examples/` holds our files,
+and build the tool from it:
 
 ```sh
 git clone https://github.com/piotr-yuxuan/static-sql-lineage
@@ -33,8 +33,8 @@ again. We stay in this folder for the whole lesson, and none of our questions ch
 
 ## 1. Meet the files
 
-A shop keeps its orders in SQL Server. Every month its managers read a report: for each region, what the shop earned and
-the value of an average order. This month the average looks too low, and somebody asks us what it is made of.
+A shop keeps its orders in SQL Server. Every month its managers read a report: for each region, what the shop earned
+and the value of an average order. This month the average looks too low, and somebody asks us what it is made of.
 
 The folder `examples/legacy-estate/` holds the whole story. We begin with `load.sql`:
 
@@ -65,9 +65,9 @@ examples/legacy-estate/report.sql:1:1 vRegionReport <- vRegionOrders, vRegionRev
 skipped: 0
 ```
 
-We read the first line from left to right: at line 1, column 1 of `load.sql`, a write fills `Sales` from `OrderLine`. The
-arrow points at the relation that is filled. Notice the order, too: each write comes after those that fill what it
-reads. The last line says that no statement was left out.
+We read the first line from left to right: at line 1, column 1 of `load.sql`, a write fills `Sales` from
+`OrderLine`. The arrow points at the relation that is filled. Notice the order, too: each write comes after those
+that fill what it reads. The last line says that no statement was left out.
 
 The same answer can be drawn. Add `--mermaid`, and the tool prints a drawing that GitHub shows as a picture:
 
@@ -133,8 +133,8 @@ FROM dbo.Sales
 GROUP BY Region
 ```
 
-**Question 3.** Take a pencil, and go back from `AverageOrder` to `OrderLine`, through these views and `load.sql`. Which
-columns of `OrderLine` give it its value?
+**Question 3.** Take a pencil, and go back from `AverageOrder` to `OrderLine`, through these views and `load.sql`.
+Which columns of `OrderLine` give it its value?
 
 <details><summary>Answer</summary>
 
@@ -220,8 +220,8 @@ m1>"vRegionReport.AverageOrder, filled by examples/legacy-estate/report.sql:1:1"
 m2>"skipped: 0"]
 ```
 
-Put your finger on `AverageOrder`, and follow the arrows backwards. There are three sorts of arrow, and they are what we
-learn next.
+Put your finger on `AverageOrder`, and follow the arrows backwards. There are three sorts of arrow, and they are
+what we learn next.
 
 ## 3. Tell three kinds of edge
 
@@ -235,8 +235,8 @@ An arrow from a column to a column that it reaches is an **edge**. It is of one 
 
 Go back to `load.sql`, at the top of this lesson.
 
-**Question 4.** Of which kind is the edge that leaves each of these columns of `OrderLine`: `OrderId`, `Quantity` and
-`Status`?
+**Question 4.** Of which kind is the edge that leaves each of these columns of `OrderLine`: `OrderId`, `Quantity`
+and `Status`?
 
 <details><summary>Answer</summary>
 
@@ -254,8 +254,8 @@ rows of Sales by OrderLine: Status
 skipped: 0
 ```
 
-`rows of Sales by OrderLine: Status` is how the text gives the edges of the third kind. The word `(contribute)` says that
-this write adds rows to a table that exists already.
+`rows of Sales by OrderLine: Status` is how the text gives the edges of the third kind. The word `(contribute)` says
+that this write adds rows to a table that exists already.
 
 </details>
 
@@ -263,8 +263,8 @@ this write adds rows to a table that exists already.
 
 <details><summary>Answer</summary>
 
-A **derive**. The count is a new value, made from the order numbers. Any function makes a `derive`, and so do a cast, an
-operator and a `CASE`. A column that is only renamed stays a `copy`.
+A **derive**. The count is a new value, made from the order numbers. Any function makes a `derive`, and so do a
+cast, an operator and a `CASE`. A column that is only renamed stays a `copy`.
 
 </details>
 
@@ -273,22 +273,22 @@ operator and a `CASE`. A column that is only renamed stays a `copy`.
 
 <details><summary>Answer</summary>
 
-It counts the rows of `Sales`, and `load.sql` puts one row there for each line of an order, not for each order. An order
-of three lines therefore counts three times, the revenue is divided by too much, and the average comes out too low.
-`COUNT(DISTINCT OrderId)` would count orders.
+It counts the rows of `Sales`, and `load.sql` puts one row there for each line of an order, not for each order. An
+order of three lines therefore counts three times, the revenue is divided by too much, and the average comes out too
+low. `COUNT(DISTINCT OrderId)` would count orders.
 
-The tool did not tell us this: it does not judge the SQL. It told us which three statements to read, out of all those of
-the folder.
+The tool did not tell us this: it does not judge the SQL. It told us which three statements to read, out of all
+those of the folder.
 
 </details>
 
-**Question 7.** This one is harder. In `vRegionRevenue`, `Region` is selected, and it is also in the `GROUP BY`. What does
-it give to the column `Region` of the view, and what to the column `Revenue`?
+**Question 7.** This one is harder. In `vRegionRevenue`, `Region` is selected, and it is also in the `GROUP BY`.
+What does it give to the column `Region` of the view, and what to the column `Revenue`?
 
 <details><summary>Answer</summary>
 
-To `Region`, its value: a **copy**. To `Revenue`, no value, but it decides which amounts are summed together: **rows**.
-One column can thus reach two others in two ways.
+To `Region`, its value: a **copy**. To `Revenue`, no value, but it decides which amounts are summed together:
+**rows**. One column can thus reach two others in two ways.
 
 ```console
 $ static-sql-lineage trace --dialect tsql vRegionRevenue --depth 1 examples/legacy-estate
@@ -370,23 +370,23 @@ behind these rows alone, 15 more edges (--all), which bring in vRegionOrders, vR
 skipped: 0
 ```
 
-**Question 9.** The third line says that its value reaches no column. Can `Status` be dropped, then? And what would become
-of the average order, were somebody to take the `WHERE` away as well?
+**Question 9.** The third line says that its value reaches no column. Can `Status` be dropped, then? And what would
+become of the average order, were somebody to take the `WHERE` away as well?
 
 <details><summary>Answer</summary>
 
 It cannot be dropped: `fail without it (1): Sales` says that the load names it.
 
-Without the `WHERE`, nothing would fail, and that is worse. Orders that never left the shop would enter `Sales`, and the
-report would show another average without a word. `rows of Sales by OrderLine: Status` is the line that warns us:
-**`fail` tells what stops, and `rows` tells what changes in silence.**
+Without the `WHERE`, nothing would fail, and that is worse. Orders that never left the shop would enter `Sales`, and
+the report would show another average without a word. `rows of Sales by OrderLine: Status` is the line that warns
+us: **`fail` tells what stops, and `rows` tells what changes in silence.**
 
 </details>
 
 ## 5. See what is missing
 
-An answer is only as good as the files that it comes from. We leave out `tables.sql`, which says which columns `OrderLine`
-and `Sales` have, and ask for everything that the tool can tell:
+An answer is only as good as the files that it comes from. We leave out `tables.sql`, which says which columns
+`OrderLine` and `Sales` have, and ask for everything that the tool can tell:
 
 ```console
 $ static-sql-lineage lineage --dialect tsql examples/legacy-estate/load.sql examples/legacy-estate/views.sql examples/legacy-estate/report.sql
@@ -395,11 +395,11 @@ gap: unknown_relation OrderLine in Sales; Sales in Sales, vRegionRevenue, vRegio
 skipped: 0
 ```
 
-Most of the lineage is gone. The line `gap` says why: `Sales` reads `OrderLine`, whose columns no file gives. A **gap** is
-a place where an edge may be missing.
+Most of the lineage is gone. The line `gap` says why: `Sales` reads `OrderLine`, whose columns no file gives. A
+**gap** is a place where an edge may be missing.
 
-**Question 10.** With these three files, `trace` says of `Revenue` that no column is found that gives it a value. Why would it
-be wrong to conclude that `Revenue` comes from no column?
+**Question 10.** With these three files, `trace` says of `Revenue` that no column is found that gives it a value.
+Why would it be wrong to conclude that `Revenue` comes from no column?
 
 <details><summary>Answer</summary>
 
@@ -416,9 +416,9 @@ gap: unknown_relation Sales in vRegionRevenue, vRegionOrders
 skipped: 0
 ```
 
-`gap: unknown_relation Sales` tells that the way goes on in `Sales`, where the tool cannot follow. **Not found is not the
-same as none.** Only an answer without such a line lets us say "none", but for
-[a few forms of SQL](../reference/differences.md#in-silence) that the tool is known to pass over.
+`gap: unknown_relation Sales` tells that the way goes on in `Sales`, where the tool cannot follow. **Not found is
+not the same as none.** Only an answer without such a line lets us say "none", but for [a few forms of
+SQL](../reference/differences.md#in-silence) that the tool is known to pass over.
 
 </details>
 
@@ -436,8 +436,8 @@ skipped: 0
 This is the command to begin with in any new folder. Each line counts the edges between two relations, and the lines
 after them, if there are any, say what may be missing.
 
-**Question 11.** One command is left, `unused`, which lists what nothing in the files uses. It names one relation. Which one
-do you expect, and may we delete it?
+**Question 11.** One command is left, `unused`, which lists what nothing in the files uses. It names one relation.
+Which one do you expect, and may we delete it?
 
 <details><summary>Answer</summary>
 
@@ -453,15 +453,16 @@ columns that a write mentions, but that lead to none of these relations (0)
 skipped: 0
 ```
 
-We may not delete it. The managers read it every month, and no file says so. The first line reminds us of it: the tool
-knows the files alone.
+We may not delete it. The managers read it every month, and no file says so. The first line reminds us of it: the
+tool knows the files alone.
 
 </details>
 
 ## 6. Try it on your own
 
-The folder `examples/tpch/` holds twelve writes in DuckDB: views over the orders of a wholesaler, reports, and a nightly
-load. You have not seen them, and you have every command that you need. Remember to write `--dialect duckdb`.
+The folder `examples/tpch/` holds twelve writes in DuckDB: views over the orders of a wholesaler, reports, and a
+nightly load. You have not seen them, and you have every command that you need. Remember to write
+`--dialect duckdb`.
 
 **Question 12.** Is anything missing from what the tool can tell of this folder?
 
@@ -513,8 +514,8 @@ skipped: 0
 
 <details><summary>Answer</summary>
 
-`stg_line` names it, and has to change first. It computes `gross_price` from it, and no write uses that column. So we may
-take `gross_price` out of the view, once we know that no dashboard reads it, and then let `l_tax` go.
+`stg_line` names it, and has to change first. It computes `gross_price` from it, and no write uses that column. So
+we may take `gross_price` out of the view, once we know that no dashboard reads it, and then let `l_tax` go.
 
 ```console
 $ static-sql-lineage uses --dialect duckdb lineitem.l_tax examples/tpch
@@ -556,6 +557,6 @@ skipped: 0
 | what runs again, and in which order | `graph --after` | the writes, from top to bottom |
 | what nothing uses here | `unused` | the lists, beside what people read outside the files |
 
-If a question stopped you, go back to its step: each stands on its own. If none did, you can now
-[prepare your own files](../how-to/prepare-your-sql.md) and ask about them. And if you wonder why an edge is what it is,
-read [How a column reaches another](../explanation/how-a-column-reaches-another.md).
+If a question stopped you, go back to its step: each stands on its own. If none did, you can now [prepare your own
+files](../how-to/prepare-your-sql.md) and ask about them. And if you wonder why an edge is what it is, read [How a
+column reaches another](../explanation/how-a-column-reaches-another.md).

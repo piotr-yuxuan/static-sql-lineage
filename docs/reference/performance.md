@@ -1,7 +1,7 @@
 # The benchmarks
 
-`scripts/bench.py` measures how the time and the memory of the binary grow with its input. To judge a change with them,
-see [Measure a change in cost](../how-to/measure-a-change-in-cost.md).
+`scripts/bench.py` measures how the time and the memory of the binary grow with its input. To judge a change with
+them, see [Measure a change in cost](../how-to/measure-a-change-in-cost.md).
 
 | Command | What it measures | Results |
 |---|---|---|
@@ -13,9 +13,9 @@ Neither is part of `make check`. The workflow `bench.yml` runs both, weekly and 
 
 ## The estates
 
-An estate is written from a seed, and is synthetic. It has three files: `tables.sql`, `writes.sql`, and `request.json`,
-which holds the same writes as a request. Every relation has 20 columns, and only the number of writes grows. The dialect
-is `tsql` for `wide`, and `duckdb` for the others.
+An estate is written from a seed, and is synthetic. It has three files: `tables.sql`, `writes.sql`, and
+`request.json`, which holds the same writes as a request. Every relation has 20 columns, and only the number of
+writes grows. The dialect is `tsql` for `wide`, and `duckdb` for the others.
 
 | Shape | Each write |
 |---|---|
@@ -43,5 +43,5 @@ Neither is committed or redistributed.
 | `trace`, `uses` | the command from the column `a` of the last write |
 | `whole` | `trace` of the last write |
 
-A figure is the median time of five runs, or of three from 6,000 writes on, and their largest peak of resident memory. A
-peak near `floor_kib`, the memory that the runner itself had, says little.
+A figure is the median time of five runs, or of three from 6,000 writes on, and their largest peak of resident
+memory. A peak near `floor_kib`, the memory that the runner itself had, says little.

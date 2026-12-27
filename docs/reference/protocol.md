@@ -1,15 +1,16 @@
 # The protocol
 
 A program sends one request in JSON on standard input, reads one response in JSON on standard output, and the tool
-exits. Status 0 comes with a response. Status 2 comes with none, for a request that is
-[refused as a whole](#a-request-refused-as-a-whole), and standard error says why on one line.
+exits. Status 0 comes with a response. Status 2 comes with none, for a request that is [refused as a
+whole](#a-request-refused-as-a-whole), and standard error says why on one line.
 
 ```sh
 static-sql-lineage < request.json
 ```
 
-A request and a script are read alike: [How SQL is read](reading-sql.md) says how names compare, which statements are
-writes and, under [*What the catalog knows*](reading-sql.md#what-the-catalog-knows), which columns each relation has.
+A request and a script are read alike: [How SQL is read](reading-sql.md) says how names compare, which statements
+are writes and, under [*What the catalog knows*](reading-sql.md#what-the-catalog-knows), which columns each relation
+has.
 
 ## The request
 
@@ -119,8 +120,8 @@ One answer for each write, in the order of the request. For the request above:
 }
 ```
 
-A *place* is `<line>:<column>` in the `sql` of the write, both from 1, counted in characters. An *end* is the place of a
-last character.
+A *place* is `<line>:<column>` in the `sql` of the write, both from 1, counted in characters. An *end* is the place
+of a last character.
 
 ### `write`
 
@@ -132,8 +133,8 @@ The output columns of the write, in order, each named as its query, or the colum
 
 - **`null` where they are not all known**, or where the write is refused. [An edge may exist all the
   same](reading-sql.md#a-star-over-a-relation-that-nobody-describes).
-- **For a statement that contributes to its target**, those columns of the target that it writes, in the target's order;
-  `null` where the catalog does not know the target.
+- **For a statement that contributes to its target**, those columns of the target that it writes, in the target's
+  order; `null` where the catalog does not know the target.
 
 ### `expressions`
 
@@ -153,8 +154,8 @@ places, those without one last.
 
 ### `edges`
 
-One edge for each pair of columns, in the order of the child columns, which `columns` gives where it is not `null`, then
-by the relation and the column of the parent.
+One edge for each pair of columns, in the order of the child columns, which `columns` gives where it is not `null`,
+then by the relation and the column of the parent.
 
 | Field | What it holds |
 |---|---|
@@ -207,14 +208,14 @@ A use belongs to the clause whose text holds it:
 
 ### `mentions`
 
-The columns that the write names, or takes by their places, of the relations that it reads and of its target. Without
-one of them, the write fails or takes another in its stead, whether an edge comes from it or not, as in `order by a` or
-`returning a`.
+The columns that the write names, or takes by their places, of the relations that it reads and of its target.
+Without one of them, the write fails or takes another in its stead, whether an edge comes from it or not, as in
+`order by a` or `returning a`.
 
 - **Each is a `relation` and a `column`**, spelled as the `parent` of an edge, in the order of relations, then of
   columns.
-- **A `*` mentions nothing by itself.** It mentions each of its columns under a list of names, in a branch of a `union`,
-  or in an `insert`.
+- **A `*` mentions nothing by itself.** It mentions each of its columns under a list of names, in a branch of a
+  `union`, or in an `insert`.
 - **An `INSERT` without a column list mentions every column of its target.**
 
 ### Gaps
@@ -238,8 +239,8 @@ The field `gaps` holds each place where an edge may be missing, ordered by these
 
 ### Refusals
 
-The field `refusal` is `null`, or holds a `reason` and a `detail`, text for a person. The lists of a refused answer are
-empty.
+The field `refusal` is `null`, or holds a `reason` and a `detail`, text for a person. The lists of a refused answer
+are empty.
 
 | Reason | Why nothing of the write is traced |
 |---|---|

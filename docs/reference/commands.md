@@ -47,8 +47,8 @@ These words are the project's own. The entry that each one links to defines it.
     and the usage; then a line that points to `--help`. Such are an unknown command or option, a missing argument, a
     dialect that the build lacks, `-v` before a command, or no argument at a terminal.
 
-`--help` shows how to read an answer. The help of a command lists its options and the dialects of the build, and gives
-two examples on the script that `--help` shows.
+`--help` shows how to read an answer. The help of a command lists its options and the dialects of the build, and
+gives two examples on the script that `--help` shows.
 
 ## Options
 
@@ -88,35 +88,36 @@ two examples on the script that `--help` shows.
 
 - **A relation is the one that its parts name, once the defaults complete them.** Else it is the only one whose name
   ends with these parts.
-- **From a step, the walk takes at depth 1 the edges of the write whose paths go through that column**, then goes on as
-  from a column.
+- **From a step, the walk takes at depth 1 the edges of the write whose paths go through that column**, then goes on
+  as from a column.
 - **The command is unable to run, and says why,** where:
   - several relations end with these parts, or `<start>` may be a relation as well as a column of another: it names
     them;
-  - no declaration, no edge and no output of a write names the column: it says what leaves the columns of the relation
-    unknown;
-  - no path of the write goes through the step's column: it says what of the write may hide one, be it refused, without
-    such a step, or with a gap.
+  - no declaration, no edge and no output of a write names the column: it says what leaves the columns of the
+    relation unknown;
+  - no path of the write goes through the step's column: it says what of the write may hide one, be it refused,
+    without such a step, or with a gap.
 
 ## The text
 
-**It holds 4,000 characters at most, unless `--all` is given.** Where it would hold more, each of its parts gets a fair
-share, and what a line or a part leaves out is counted, as `+<n> more (--all)`. JSON and a drawing leave out nothing.
+**It holds 4,000 characters at most, unless `--all` is given.** Where it would hold more, each of its parts gets a
+fair share, and what a line or a part leaves out is counted, as `+<n> more (--all)`. JSON and a drawing leave out
+nothing.
 
 **It shortens each name:**
 
-- a relation is given by the fewest of its last parts with which no other relation of the scripts ends, and which are
-  not those of another relation and its column;
+- a relation is given by the fewest of its last parts with which no other relation of the scripts ends, and which
+  are not those of another relation and its column;
 - a name loses its quotes where the dialect reads the same name without them;
 - an argument may be written in the same way.
 
-JSON, and the nodes of a drawing, give a name as a script spells it. Two relations of one spelling, as `dbo.Stage` after
-two `USE`, therefore read alike there. The text tells them apart.
+JSON, and the nodes of a drawing, give a name as a script spells it. Two relations of one spelling, as `dbo.Stage`
+after two `USE`, therefore read alike there. The text tells them apart.
 
 ## `graph`
 
-The writes, each after those that it depends on, with its id, the relation that it fills and those that it reads. The
-entry of [Write](../../src/write/CONCEPT.md) says which write comes before which. No column has to be known.
+The writes, each after those that it depends on, with its id, the relation that it fills and those that it reads.
+The entry of [Write](../../src/write/CONCEPT.md) says which write comes before which. No column has to be known.
 
 ```text
 load.sql:1:1 Fact <- Stage
@@ -134,14 +135,14 @@ queries without a target: 1; neither they nor the names of their files say which
 
 After the writes come [the lines on what is missing](#lines-on-what-may-be-missing).
 
-- **`--after` keeps what a change to the relation reaches**: the writes that fill it, those that read what these fill,
-  those that add to a relation that one of these replaces, and so on.
+- **`--after` keeps what a change to the relation reaches**: the writes that fill it, those that read what these
+  fill, those that add to a relation that one of these replaces, and so on.
 - **`--before` keeps what the relation needs**, in the other direction.
 - **Neither changes the lines on what is missing**, which are those of all the scripts.
 
 **Where the writes are more than a text holds, the text gives their layers instead.** A write is in the first layer
-where it depends on no other, else in the one after the last of those that it depends on. In a cycle, only the writes
-before the cycle count.
+where it depends on no other, else in the one after the last of those that it depends on. In a cycle, only the
+writes before the cycle count.
 
 ```text
 layer 1, 70 writes: stg_orders_tmp, stg_customers_tmp, +68 more (--all)
@@ -168,26 +169,27 @@ With `--json`:
 }
 ```
 
-- **`findings`**: first those of the reading, in reading order; then the cycles, in the order of the writes; then the
-  relations replaced twice. A `place` is the path alone for a file that does not decode. A `detail` is text for a
-  person, which the contract does not fix.
-- **`writes`**: a relation that a write reads is spelled as the last of its replace writes spells it, else as the last
-  of its declarations does, else as the write names it.
-- **`told_apart`**, with `--after` or `--before`: the relations that the scripts name with fewer or more parts than the
-  one given.
+- **`findings`**: first those of the reading, in reading order; then the cycles, in the order of the writes; then
+  the relations replaced twice. A `place` is the path alone for a file that does not decode. A `detail` is text for
+  a person, which the contract does not fix.
+- **`writes`**: a relation that a write reads is spelled as the last of its replace writes spells it, else as the
+  last of its declarations does, else as the write names it.
+- **`told_apart`**, with `--after` or `--before`: the relations that the scripts name with fewer or more parts than
+  the one given.
 
 The keys of each object are in the order of their names.
 
 ## `trace` and `uses`
 
-`trace` follows a column upstream, to relations that no write fills. `uses` follows it downstream, through the writes
-that read it.
+`trace` follows a column upstream, to relations that no write fills. `uses` follows it downstream, through the
+writes that read it.
 
-- **The walk is breadth first**: each column once and each edge once, at the depth at which it is first reached, from 1.
-- **From a whole relation it stops after one edge, unless `--depth` says otherwise.** From any other start it goes to
-  its end.
-- **Two columns are joined by one edge**, whichever writes give it: the first kind of `copy`, `derive` and `rows`, with
-  the ids of these writes.
+- **The walk is breadth first**: each column once and each edge once, at the depth at which it is first reached,
+  from 1.
+- **From a whole relation it stops after one edge, unless `--depth` says otherwise.** From any other start it goes
+  to its end.
+- **Two columns are joined by one edge**, whichever writes give it: the first kind of `copy`, `derive` and `rows`,
+  with the ids of these writes.
 - **Only the writes that the walk may need are answered.**
 - **A cycle is a set of columns that the walk follows and that all reach each other**, or one that reaches itself.
 
@@ -222,15 +224,15 @@ The parts of the text, in their order:
 
 From a whole relation, the text adds:
 
-- for `trace`, `steps:`, with the place of each CTE and derived table; then the columns that come from no column, as a
-  constant or a count;
+- for `trace`, `steps:`, with the place of each CTE and derived table; then the columns that come from no column, as
+  a constant or a count;
 - for `uses`, the columns that no edge leaves, those that a write mentions first.
 
-Each is worded otherwise where something told below may hide an edge. Then come
-[the lines on what may be missing](#lines-on-what-may-be-missing).
+Each is worded otherwise where something told below may hide an edge. Then come [the lines on what may be
+missing](#lines-on-what-may-be-missing).
 
-**`uses` of a whole relation does not list every write that depends on it.** A write further on may read no value of it,
-as a view over a view that counts its rows. `graph --after <relation>` lists them all.
+**`uses` of a whole relation does not list every write that depends on it.** A write further on may read no value of
+it, as a view over a view that counts its rows. `graph --after <relation>` lists them all.
 
 With `--json`:
 
@@ -294,9 +296,9 @@ skipped: 0
 
 ## `lineage`
 
-Every edge of the scripts, from each child to its parents, with every gap, refusal, finding and cycle. The text gives a
-line for each relation: the number of edges of each kind that it has from each parent. With `--all`, it gives the lines
-of `trace` instead.
+Every edge of the scripts, from each child to its parents, with every gap, refusal, finding and cycle. The text
+gives a line for each relation: the number of edges of each kind that it has from each parent. With `--all`, it
+gives the lines of `trace` instead.
 
 ```console
 $ static-sql-lineage lineage --dialect tsql tests/scripts/tsql/lineage
@@ -331,32 +333,32 @@ their first edge, and the writes in the order of `graph`.
 A walk gives those that may hide an edge of it. A relation is *on the way* when the walk follows a column of it, the
 start included.
 
-- **`trace`** gives the refusal of each write that fills a relation on the way, and those of its gaps that are on the
-  whole write or on a column that the walk follows.
+- **`trace`** gives the refusal of each write that fills a relation on the way, and those of its gaps that are on
+  the whole write or on a column that the walk follows.
 - **`uses`** gives the refusal and every gap of:
   - each write that reads a relation on the way;
   - each write that reads what the tool cannot name, which may be any relation;
   - each write that fills a relation on the way without replacing it and may mention any column of it: one that is
-    refused; or one whose relation nobody describes, but for an `INSERT` that lists the columns that it fills and reads
-    none of that relation.
+    refused; or one whose relation nobody describes, but for an `INSERT` that lists the columns that it fills and
+    reads none of that relation.
 - **Both** give every relation on the way that more than one write replaces, and follow all these writes.
-- **Both** give what was not read, wherever it stands: every refused statement, every `not_read` and the count of the
-  statements skipped. Any of them may read or fill the column.
+- **Both** give what was not read, wherever it stands: every refused statement, every `not_read` and the count of
+  the statements skipped. Any of them may read or fill the column.
 
 ## Drawings
 
 `--mermaid` draws what a command finds, as GitHub and most viewers of Markdown show it.
 
-- **An edge of a walk is an arrow from its parent to its child**, labeled with its kind: `copy` thick, `derive` plain,
-  `rows` dotted. Each end is a node labeled with its column, in a cluster of its relation.
+- **An edge of a walk is an arrow from its parent to its child**, labeled with its kind: `copy` thick, `derive`
+  plain, `rows` dotted. Each end is a node labeled with its column, in a cluster of its relation.
 - **A write of `graph` is an arrow from each relation that it reads to its target**, labeled with its id.
 - **Every other line of the text with `--all` is a note**, as a gap, a finding, or a write that reads nothing.
 - **Two ends that name the same under the dialect are one node**, labeled as first met.
 
-The lines are not indented, and come in this order: the header; each cluster with its nodes; the nodes in no cluster;
-the arrows, in the order of JSON; the notes, in that of the text. Nodes, clusters and notes are numbered from 1 as they
-appear, the parent of an arrow before its child. In a label, `"`, `#`, `&`, `<`, `>`, a backtick and a line break are
-written as Mermaid's codes for them, as `#34;`.
+The lines are not indented, and come in this order: the header; each cluster with its nodes; the nodes in no
+cluster; the arrows, in the order of JSON; the notes, in that of the text. Nodes, clusters and notes are numbered
+from 1 as they appear, the parent of an arrow before its child. In a label, `"`, `#`, `&`, `<`, `>`, a backtick and
+a line break are written as Mermaid's codes for them, as `#34;`.
 
 A walk of three edges, each a copy, with a write refused:
 
@@ -406,9 +408,10 @@ m2>"skipped: 0"]
 
 ## The log
 
-`-v` writes a log on standard error. It goes after a command or after `-`, or alone before a request on standard input.
+`-v` writes a log on standard error. It goes after a command or after `-`, or alone before a request on standard
+input.
 
 - **It gives, of the whole,** the dialect, the numbers of files and of writes, and the time taken.
-- **It gives, of each write answered,** its id, its mode, its numbers of edges and of gaps or its refusal, and its time.
-  Writes of which none depends on another are answered in parallel, and logged in any order.
+- **It gives, of each write answered,** its id, its mode, its numbers of edges and of gaps or its refusal, and its
+  time. Writes of which none depends on another are answered in parallel, and logged in any order.
 - **It says nothing of the lineage that the answer lacks**, and changes neither standard output nor the status.

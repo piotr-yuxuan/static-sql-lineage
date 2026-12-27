@@ -34,7 +34,8 @@ Give one path or several, in any order.
 
 ## Name what each query fills
 
-A file that holds a `SELECT` alone does not say which relation its rows go to. The tool counts it as skipped, and says so:
+A file that holds a `SELECT` alone does not say which relation its rows go to. The tool counts it as skipped, and
+says so:
 
 ```text
 skipped: 1 (SELECT 1)
@@ -53,8 +54,8 @@ done > writes.sql
 
 ## Give the columns of the base tables
 
-A base table is one that none of your files fills. Without its columns, the tool cannot tell what a `*` stands for, nor
-whose a bare name is, and it says `gap: unknown_relation`.
+A base table is one that none of your files fills. Without its columns, the tool cannot tell what a `*` stands for,
+nor whose a bare name is, and it says `gap: unknown_relation`.
 
 - **If you can dump the schema**, add the dump to the files, as `pg_dump --schema-only` or the scripts of SQL Server
   Management Studio give it. What is not a `CREATE TABLE` there is read as any other statement.
@@ -68,8 +69,8 @@ whose a bare name is, and it says `gap: unknown_relation`.
 
 ## Complete the short names
 
-`orders` and `public.orders` are two relations, unless something says that `public` is the usual schema. If your files
-write both, say it:
+`orders` and `public.orders` are two relations, unless something says that `public` is the usual schema. If your
+files write both, say it:
 
 ```sh
 static-sql-lineage lineage --dialect postgresql --schema public sql/
@@ -85,5 +86,5 @@ static-sql-lineage lineage --dialect postgresql --schema public sql/
 static-sql-lineage lineage --dialect postgresql --schema public sql/
 ```
 
-If a line still begins with `gap`, `refused` or `not_read`, or if statements are skipped, see
-[Settle what is missing](settle-what-is-missing.md).
+If a line still begins with `gap`, `refused` or `not_read`, or if statements are skipped, see [Settle what is
+missing](settle-what-is-missing.md).

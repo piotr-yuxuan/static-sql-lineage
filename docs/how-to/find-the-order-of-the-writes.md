@@ -1,7 +1,7 @@
 # Find the order to run or migrate writes in
 
-`graph` puts each write after those that fill what it reads, whatever the order of your files. It is the order to run
-them in, and the order to migrate them in.
+`graph` puts each write after those that fill what it reads, whatever the order of your files. It is the order to
+run them in, and the order to migrate them in.
 
 ```mermaid
 %% Drawn by hand
@@ -31,8 +31,8 @@ skipped: 0
 
 It needs no list of columns: a dump without its tables will do.
 
-If the project is large, the text gives layers in the place of writes. The writes of one layer do not depend on each other,
-and can run or be migrated side by side. `--all` lists every write.
+If the project is large, the text gives layers in the place of writes. The writes of one layer do not depend on each
+other, and can run or be migrated side by side. `--all` lists every write.
 
 ## Get what to run again after a change
 
@@ -67,11 +67,11 @@ The base tables are on the right of the arrows, and no line fills them: load the
 
 ## Settle what has no order
 
-- **`cycle: a.sql:1:1, a.sql:4:1 of v1, v2`**: these writes read each other, and none can come first. If they
-  are views, one of the files is out of date, since no database holds two views that read each other. If one is a load
+- **`cycle: a.sql:1:1, a.sql:4:1 of v1, v2`**: these writes read each other, and none can come first. If they are
+  views, one of the files is out of date, since no database holds two views that read each other. If one is a load
   that adds rows, run it first: it can start from what its target holds.
-- **`replaced_twice: v by a.sql:2:1, b.sql:1:1`**: two writes define `v`. Leave out the file whose definition no longer
-  holds.
+- **`replaced_twice: v by a.sql:2:1, b.sql:1:1`**: two writes define `v`. Leave out the file whose definition no
+  longer holds.
 - **`refused: load.sql:2:1 ...`**: this statement has no place in the order. Read it yourself, and add it by hand.
 - **`skipped: 3 (CREATE PROCEDURE 3)`**: the writes inside a procedure are not in the order.
 
