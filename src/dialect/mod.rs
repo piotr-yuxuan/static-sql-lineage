@@ -319,20 +319,22 @@ impl Grammar for Dialect {
     }
 
     /// Whether `word`, unquoted, means something of the language even where a column has this name: the words of
-    /// the standard for the time and for who runs the query, which each product but DuckDB (run) and Databricks
-    /// (*Name resolution*) reserves; and those that PostgreSQL and Redshift alone do.
+    /// the standard for the time and for who runs the query that the product reserves, as Snowflake's *Reserved &
+    /// limited keywords*, Redshift's *Reserved words*, T-SQL's *Reserved keywords* and PostgreSQL's *SQL Key
+    /// Words* list them. DuckDB (run) and Databricks (*Name resolution*) read the column.
     fn reserves(&self, word: &str) -> bool {
-        const STANDARD: [&str; 5] =
-            ["current_date", "current_time", "current_timestamp", "current_user", "session_user"];
-        const LOCAL: [&str; 6] =
-            ["localtime", "localtimestamp", "current_role", "current_catalog", "current_schema", "user"];
-        let of = |words: &[&str]| words.iter().any(|reserved| word.eq_ignore_ascii_case(reserved));
-        match self {
-            Dialect::Duckdb | Dialect::Databricks => false,
-            Dialect::Postgresql | Dialect::Redshift => of(&STANDARD) || of(&LOCAL),
-            Dialect::Snowflake => of(&STANDARD[..4]) || of(&LOCAL[..2]),
-            Dialect::Tsql => of(&STANDARD) || of(&["system_user", "user"]),
-        }
+        const NOW: [&str; 4] = ["current_date", "current_time", "current_timestamp", "current_user"];
+        const LOCAL: [&str; 2] = ["localtime", "localtimestamp"];
+        const USERS: [&str; 2] = ["session_user", "user"];
+        const OWN: [&str; 4] = ["system_user", "current_role", "current_catalog", "current_schema"];
+        let words: &[&[&str]] = match self {
+            Dialect::Duckdb | Dialect::Databricks => &[],
+            Dialect::Snowflake => &[&NOW, &LOCAL],
+            Dialect::Redshift => &[&NOW, &LOCAL, &USERS],
+            Dialect::Tsql => &[&NOW, &USERS, &OWN[..1]],
+            Dialect::Postgresql => &[&NOW, &LOCAL, &USERS, &OWN],
+        };
+        words.iter().copied().flatten().any(|reserved| word.eq_ignore_ascii_case(reserved))
     }
 
     /// Whether `ARRAY[...]` makes an array, and is no element of a column of this name: where the word is
@@ -388,8 +390,9 @@ impl Grammar for Dialect {
         *self == Dialect::Duckdb
     }
 
-    /// Whether `IDENTIFIER('...')` is what the text in it names: Snowflake's (*Literals and Variables as
-    /// Identifiers*) and Databricks's (*IDENTIFIER clause*).
+    /// Whether `IDENTIFIER('...')` is what the text in it names: Databricks's (*IDENTIFIER
+    /// clause*) and Snowflake's, whose page (*Literals and variables as identifiers*) shows it for relations and
+    /// functions, and says nothing of a column.
     fn names_by_text(&self) -> bool {
         matches!(self, Dialect::Snowflake | Dialect::Databricks)
     }

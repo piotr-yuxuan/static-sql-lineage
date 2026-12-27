@@ -298,8 +298,8 @@ cases! {
     postgresql_arrow_in_a_function: {
         assert!(!printed("select f(a -> 'k') from t", PostgreSQL).contains("Lambda"));
     };
-    // The index of an element in a path is an expression (Snowflake's *Querying Semi-structured Data*:
-    // `src:vehicle[0]`), a column here, whose name stands at the offset 11. Not filed.
+    // The index of an element stands in square brackets (Snowflake's *Accessing elements of an array*); it is a
+    // name here, at the offset 11. Not filed.
     #[ignore = "src/engine/workaround.rs indexed"]
     snowflake_index_in_a_path: {
         assert!(printed("select a:x[b] from t", Snowflake).contains("start: 11,"));
