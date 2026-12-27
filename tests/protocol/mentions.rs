@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The columns that a write mentions, and what the commands make of them: which statements fail without a
-//! column. A column is mentioned where the write cannot run once it is dropped, which
+//! column, and what nothing uses. A column is mentioned where the write cannot run once it is dropped, which
 //! each case that DuckDB runs was seen to do there, its column renamed.
 
 use serde_json::json;
@@ -88,4 +88,48 @@ fn uses_tells_which_statements_fail_without_a_column() {
     // Up to a depth, only the statements that far.
     let near = lines(&["uses", "--depth", "1", "--dialect", "duckdb", "orders.placed_at", path]);
     assert!(!near.iter().any(|line| line.starts_with("fail without a column")), "{near:?}");
+}
+
+#[test]
+fn unused_tells_what_leads_to_no_last_relation() {
+    let path = &scratch("shop-unused.sql", SHOP);
+    let told = lines(&["unused", "--dialect", "duckdb", path]);
+    let expected = [
+        "no statement of these files uses what follows, but a dashboard or another query may",
+        "relations that no other statement reads (5): stg_orders, recent, late, later, latest",
+        "columns that no statement names, and that lead to none of these relations (3)",
+        "  starred: id, amount, source",
+        "columns that a statement names, but that lead to none of these relations (1)",
+        "  dated: placed_at",
+        "skipped: 0",
+    ];
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn a_column_that_leads_only_to_unused_ones_is_unused_too() {
+    let sql = "create table r (k int, a int);\ncreate view one as select k, a from r;\n\
+               create view two as select k, a + 1 as b from one;\ncreate view last as select k from two;\n";
+    let path = &scratch("unused-chain.sql", sql);
+    let json = printed_json(&["unused", "--json", "--dialect", "duckdb", path]);
+    let columns = (&json["relations"], &json["unnamed"], &json["named"], &json["untold"]);
+    assert_eq!(columns, (&json!(["last"]), &json!([end("two", "b")]), &json!([end("one", "a")]), &json!([])));
+}
+
+#[test]
+fn what_a_gap_or_a_refusal_may_use_is_told_apart() {
+    let sql = "create table r (k int, a int);\ncreate view one as select k, a from r;\n\
+               create view two as select one.k from one;\ncreate view last as select x.k from two x;\n\
+               create view other as select one.k from one, missing where b > 1;\n";
+    let path = &scratch("unused-gap.sql", sql);
+    let told = lines(&["unused", "--dialect", "duckdb", path]);
+    let hidden = "columns of which what is told below may hide a use (1)".to_string();
+    let at = told.iter().position(|line| *line == hidden).unwrap_or_else(|| panic!("{told:?}"));
+    assert_eq!(told[at + 1], "  one: a");
+    assert!(told[at + 2].starts_with("gap: unknown_relation missing in other"), "{told:?}");
+    // A statement that is not read may read anything: the first line says so.
+    let path = &scratch("unused-unread.sql", "create view v as select 1 as a;\nexec('select a from v');\n");
+    let told = lines(&["unused", "--dialect", "duckdb", path]);
+    let head = "no statement that is read uses what follows, but what is told below as not read may, or a dashboard";
+    assert_eq!(told[0], head);
 }

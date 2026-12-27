@@ -32,9 +32,9 @@ another tool column lineage over JSON.
   SQLCMD lines, bracketed names and statements without semicolons; UTF-8, or UTF-16
   after a byte order mark; `USE`, and `--database` and `--schema`, to complete short
   names; `CREATE TABLE` declarations for the columns of base tables.
-- **Four commands, one question each**: `trace`, where a column comes from; `uses`, what a
-  change to a column reaches; `graph`, the order to run or to migrate the writes in;
-  `lineage`, every write's edges at once. `trace` and `uses` also start from a whole table
+- **Five commands, one question each**: `trace`, where a column comes from; `uses`, what a
+  change to a column reaches, and which statements fail without it; `unused`, what could go;
+  `graph`, the order to run or to migrate the writes in; `lineage`, every write's edges at once. `trace` and `uses` also start from a whole table
   or view, or from a column of a CTE.
 - **Short answers**: 4,000 characters at most, the nearest first, with what is left out
   counted; `--all` prints everything.
@@ -190,6 +190,26 @@ skipped: 0
 Where its query has CTEs or derived tables, a line `steps:` names them, each with its
 place in the file; `customer_revenue/paid.amount` would start from the column `amount` of
 a CTE `paid`.
+
+### What could go?
+
+```console
+$ static-sql-lineage unused --dialect duckdb examples/tpch
+no statement of these files uses what follows, but a dashboard or another query may
+relations that no other statement reads (5): revenue_by_day, region_report, top_customers, supplier_margin, nation_party
+columns that no statement names, and that lead to none of these relations (7)
+  order_revenue: order_date, line_count
+  stg_line: gross_price
+  stg_order: priority
+  stg_customer: segment
+  customer_revenue: customer_key
+  nation_revenue: nation
+columns that a statement names, but that lead to none of these relations (0)
+skipped: 0
+```
+
+A column that leads, one statement after another, to a table that nothing here reads is
+kept, since what reads that table is not known.
 
 ### In what order should the statements run?
 

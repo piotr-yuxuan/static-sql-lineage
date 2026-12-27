@@ -507,6 +507,8 @@ column and a walk are.
 - home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Further`, `Way`.
 - operations:
   - `Lineage::mention`: records that a write mentions a column.
+  - `Lineage::mentions`: whether a write does.
+  - `Lineage::leading`: the columns from which edges lead to one of some.
   - `Lineage::join`: an edge of a write joined to the lineage, one kept for each pair of columns, of the first kind, with every write that gives it.
   - `Lineage::hide`: what may hide an edge, kept with the walks that it bears on.
   - `Lineage::joins`: whether a column is an end of an edge.
@@ -527,8 +529,11 @@ In [`src/syncs/`](../src/syncs/), a file for each tie: a script is read, a write
 answered, a column is followed. Each calls what the concepts decide, and hands what one
 gives to the next.
 
-- home: `Given`, `Gathered`, `Hiding`, `Start`, `Answered`, `Listed`, `Fields`.
+- home: `Given`, `Gathered`, `Hiding`, `Start`, `Answered`, `Listed`, `Fields`, `Unused`.
 - operations:
+  - `Gathered::read`: the relations that a write reads, each with whether one that reads it has a gap or is refused.
+  - `Gathered::unused`: what nothing in the scripts uses.
+  - `Gathered::ends`: the columns of several relations.
   - `Answered::given`: the answers to the writes of a request, in its order, the refusal of each that is not read among them.
   - `Answered::all`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
   - `Answered::of`: the answer to one write against the catalog, with the places of its steps, its clauses and its output columns' expressions.
@@ -663,7 +668,7 @@ is written.
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
-| command | `graph`, `trace`, `uses` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Kept`, `Argument`, `Followed`, `Met`, `Sorted`, `Ordered` |
+| command | `graph`, `trace`, `uses`, `unused` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Kept`, `Argument`, `Followed`, `Met`, `Sorted`, `Ordered`, `Idle` |
 | format | how a command prints what it finds: as text, its parts cut to 4,000 characters, as JSON, or drawn in Mermaid | `Format`, `Printed`, `Part`, `Line`, `Drawing` |
 | short name | the fewest last parts of a relation's name with which no other relation of the scripts ends, each without its quotes where the dialect reads the same name so | `Names` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |
@@ -680,6 +685,7 @@ is written.
   - `Followed::failing`: the writes that fail without the column that a walk is from, then those that fail without one that its value reaches.
   - `Followed::breaking`: the text of these.
   - `Followed::idle`: the text of the columns of a relation that no edge leaves.
+  - `Idle::listed`: the text of columns that nothing uses, by relation.
   - `Followed::pairs`: a line for each two relations that edges bearing values join at one distance.
   - `Followed::copied`: the columns copied between two relations.
   - `Followed::derived`: the columns derived between two relations, those of the same parents together.

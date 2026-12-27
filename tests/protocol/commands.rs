@@ -1610,7 +1610,7 @@ fn help_shows_examples_that_run() {
     };
     let printed = printed.lines().map_while(|line| line.strip_prefix("  ")).map(|line| line.replace("shop.sql", path));
     assert_eq!(run(command), printed.collect::<Vec<_>>());
-    for verb in ["graph", "trace", "uses", "lineage"] {
+    for verb in ["graph", "trace", "uses", "unused", "lineage"] {
         let help = stdout(&["help", verb]);
         let commands: Vec<&str> = help.lines().filter_map(|line| line.strip_prefix("  $ ")).collect();
         assert_eq!(commands.len(), 2, "{help}");
@@ -1656,7 +1656,7 @@ fn readme_shows_what_the_binary_prints() {
         assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{command}");
         shown.extend(arguments.first().copied());
     }
-    for verb in ["graph", "trace", "uses", "lineage"] {
+    for verb in ["graph", "trace", "uses", "unused", "lineage"] {
         assert!(shown.contains(&verb), "the README shows no {verb}");
     }
     assert_eq!(drawn, readme.matches("```mermaid\n").count());

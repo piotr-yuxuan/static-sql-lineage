@@ -14,6 +14,7 @@ mod order;
 mod request;
 mod shared;
 mod syncs;
+mod unused;
 mod walk;
 mod write;
 

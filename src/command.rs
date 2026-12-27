@@ -22,6 +22,7 @@ use crate::shared::parallel::in_parallel;
 use crate::shared::text::unrepeated;
 use crate::syncs::column_is_followed::{Gathered, Start};
 use crate::syncs::script_is_read::graph_and_catalog;
+use crate::unused::Idle;
 use crate::walk::Followed;
 use crate::write::{Graph, Mode, Script, Scripted, Write};
 
@@ -193,6 +194,15 @@ pub enum Verb {
         "$ static-sql-lineage uses --dialect duckdb orders shop.sql"
     ))]
     Uses(Argument),
+    /// What nothing in the scripts uses: the relations that no statement reads, and the columns that lead to
+    /// none of these.
+    #[command(after_help = examples!(
+        "What could go?",
+        "$ static-sql-lineage unused --dialect duckdb shop.sql",
+        "The same, for a program:",
+        "$ static-sql-lineage unused --dialect duckdb --json shop.sql"
+    ))]
+    Unused(Options),
     /// What fills each relation, in numbers of edges, then everything that may hide an edge in the
     /// scripts; with `--all`, each edge by its columns.
     #[command(after_help = examples!(
@@ -212,7 +222,7 @@ impl Verb {
     fn options(&self) -> &Options {
         match self {
             Verb::Graph(kept) => &kept.options,
-            Verb::Lineage(options) => options,
+            Verb::Lineage(options) | Verb::Unused(options) => options,
             Verb::Trace(given) | Verb::Uses(given) => &given.options,
             Verb::Request => unreachable!("main reads a request"),
         }
@@ -265,17 +275,22 @@ impl Command {
         let names = Names::of(&named, &self.dialect);
         match &self.verb {
             Verb::Graph(kept) => self.kept(graph, &names, kept),
-            Verb::Lineage(_) => {
-                let gathered = Gathered::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
-                let lineage = gathered.lineage();
-                let (walk, all) = (lineage.whole(), self.verb.options().all);
-                let (from, depth, upstream) = (None, None, true);
-                let (gathered, graph, names) = (&gathered, &graph, &names);
-                Ok(self.printed(&Followed { from, upstream, depth, all, walk, gathered, graph, names }))
-            }
-            Verb::Trace(given) => self.walked(&graph, &names, catalog, given, true),
-            Verb::Uses(given) => self.walked(&graph, &names, catalog, given, false),
+            Verb::Lineage(_) | Verb::Unused(_) => Ok(self.whole(&graph, &names, catalog)),
+            Verb::Trace(given) | Verb::Uses(given) => self.walked(&graph, &names, catalog, given),
             Verb::Request => unreachable!("main reads a request"),
+        }
+    }
+
+    /// What `lineage` prints, the whole lineage of the writes of `graph`, or, for `unused`, what nothing in it
+    /// uses, against `catalog`.
+    pub fn whole(&self, graph: &Graph, names: &Names, catalog: Catalog) -> String {
+        let gathered = Gathered::of(graph, 0..graph.writes.len(), catalog, &self.dialect, false);
+        let (lineage, gathered) = (gathered.lineage(), &gathered);
+        let (walk, all) = (lineage.whole(), self.verb.options().all);
+        let whole = Followed { from: None, upstream: true, depth: None, all, walk, gathered, graph, names };
+        match self.verb {
+            Verb::Unused(_) => self.printed(&Idle { unused: gathered.unused(&lineage), whole }),
+            _ => self.printed(&whole),
         }
     }
 
@@ -383,14 +398,8 @@ impl Command {
     /// those that read it and every write that reads what one of them fills, transitively. From a whole
     /// relation, it stops after an edge unless told otherwise. An argument that names nothing is told
     /// with what to do of the queries that fill nothing, if any.
-    pub fn walked(
-        &self,
-        graph: &Graph,
-        names: &Names,
-        catalog: Catalog,
-        given: &Argument,
-        upstream: bool,
-    ) -> Result<String, String> {
+    pub fn walked(&self, graph: &Graph, names: &Names, catalog: Catalog, given: &Argument) -> Result<String, String> {
+        let upstream = matches!(self.verb, Verb::Trace(_));
         let advised =
             |why| graph.skipped.advice().map_or_else(|| String::clone(&why), |advice| format!("{why}; {advice}"));
         let from =

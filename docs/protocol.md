@@ -16,6 +16,7 @@ or refusal, in the terms that `docs/concepts.md` leads to.
 | `static-sql-lineage -h` or `--help`, or `static-sql-lineage help` and a command | 0 | the help | nothing |
 | `static-sql-lineage -V` or `--version` | 0 | `static-sql-lineage <version>` | nothing |
 | `static-sql-lineage graph`, its options and paths | 0 | the graph of the scripts' writes, as text, as JSON or drawn in Mermaid | nothing |
+| `static-sql-lineage unused`, its options and paths | 0 | what nothing in the scripts uses, as text, as JSON or drawn in Mermaid | nothing |
 | `static-sql-lineage trace` or `static-sql-lineage uses`, its options, a column, a relation or a step's column, and paths | 0 | its edges upstream or downstream, as text, as JSON or drawn in Mermaid | nothing |
 | `static-sql-lineage lineage`, its options and paths | 0 | the lineage of every write, with every gap and refusal, as text, as JSON or drawn in Mermaid | nothing |
 | any of these commands, unable to run | 2 | nothing | one line, naming the reason |
@@ -34,7 +35,7 @@ argument other than a path that is not UTF-8 is one too.
 before a command; after a command, `-h` and `--help` print that command's help, and `-V`
 and `--version` are an unknown option.
 `--` ends the options: what follows it is an argument or a path, even if it starts with
-`-`. The help lists the commands, the options and the build's dialects. The help of `graph`, `trace`, `uses` and `lineage` ends with two or three
+`-`. The help lists the commands, the options and the build's dialects. The help of `graph`, `trace`, `uses`, `unused` and `lineage` ends with two or three
 examples, after the line `Examples, from the root of a clone of the repository:`, each a
 question and, on the next line, the command that answers it, `$ static-sql-lineage ...`;
 each runs from the root of a clone of the repository, on `examples/`, and succeeds.
@@ -608,6 +609,36 @@ things that may be `hiding` one, and the `relations` that only these edges join:
 }
 ```
 
+## `unused`
+
+```
+static-sql-lineage unused --dialect <name> [--database <name>] [--schema <name>] [--all | --json | --mermaid] <path>...
+```
+
+What nothing in the scripts uses, among what their writes fill, each with its number:
+
+- the relations that no write reads but those that fill them;
+- of the other relations, the columns from which no edges lead, one after another, to a column of one of these: first
+  those that no write mentions, then those that one does and that cannot be dropped before its text changes;
+- `columns of which what is told below may hide a use`, where there are some: those from which edges lead to a
+  relation that a write with a gap or a refusal reads.
+
+It cannot know what reads them elsewhere, such as a dashboard, and its first line says so. The columns stand by
+relation, the one that has the most of them first. Then come the lines that `lineage` gives of what may hide an edge.
+Its JSON gives `relations`, `unnamed`, `named` and `untold`, the last three lists of a `relation` and a `column`, and
+the fields of a walk's that tell what may hide a use. Its drawing is these lines, each a note.
+
+```
+no statement of these files uses what follows, but a dashboard or another query may
+relations that no other statement reads (2): orders, customers
+columns that no statement names, and that lead to none of these relations (3)
+  stg_orders: source, loaded_at
+  stg_customers: loaded_at
+columns that a statement names, but that lead to none of these relations (1)
+  stg_orders: placed_at
+skipped: 0
+```
+
 ## `lineage`
 
 ```
@@ -656,7 +687,7 @@ it.
 
 ## The commands' drawings
 
-Mermaid draws `graph`, `trace`, `uses` and `lineage`, as GitHub and most viewers of Markdown
+Mermaid draws what a command finds, as GitHub and most viewers of Markdown
 show it; its renderers refuse a diagram past a size by default. A drawing shows:
 
 - each edge of a walk, as an arrow from its parent to its child, labeled with its kind and

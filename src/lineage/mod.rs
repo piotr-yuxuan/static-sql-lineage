@@ -182,6 +182,17 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
         self.hiding.push((hides, what));
     }
 
+    /// Whether a write mentions the column `end`.
+    pub fn mentions(&self, end: &End) -> bool {
+        self.mentions.contains_key(end)
+    }
+
+    /// The columns of `ends`, and each from which edges lead to one of them, one after another.
+    pub fn leading<'l>(&'l self, ends: &'l [End]) -> HashSet<&'l End> {
+        let ends = unrepeated(ends).map(|end| (end, 0)).collect();
+        self.search(ends, true).1.into_iter().map(|(end, _)| end).collect()
+    }
+
     /// Whether the column `end` is an end of an edge.
     pub fn joins(&self, end: &End) -> bool {
         self.edges.iter().any(|edge| edge.parent == end || edge.child == end)
@@ -227,7 +238,9 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
         match origin {
             Origin::Column(end) => (&[], vec![(*end, 0)]),
             Origin::Relation(relation) => {
-                let ends = self.edges.iter().map(|edge| edge.ends(upstream).0);
+                let mut mentioned: Vec<&End> = self.mentions.keys().copied().collect();
+                mentioned.sort_by_cached_key(|end| end.key());
+                let ends = self.edges.iter().map(|edge| edge.ends(upstream).0).chain(mentioned);
                 let ends = unrepeated(ends.filter(|end| end.relation == **relation));
                 (&[], ends.map(|end| (end, 0)).collect())
             }
