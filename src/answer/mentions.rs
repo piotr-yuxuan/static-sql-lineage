@@ -16,7 +16,7 @@ impl<'t> Uses<'_, 't> {
     /// leaves out, renames or replaces. What is unknown of these, or refused, is not told.
     pub fn unread(&mut self, at: usize) {
         let (gaps, unknown, refused) = (self.gaps.len(), self.unknown.len(), self.refused.clone());
-        let (stand, mut uses) = (self.stand(at, self.sql.dialect.reads_aliases()), Vec::new());
+        let (stand, mut uses) = (self.stand(at), Vec::new());
         let ordered = self.queries.tails(at).into_iter().flat_map(|tail| tail.keys);
         ordered.for_each(|key| self.key(&stand, key, true, Kind::Rows, &mut uses));
         self.keys_apart(at).into_iter().for_each(|key| self.read(&stand, key, Kind::Rows, &mut uses));

@@ -201,8 +201,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let Heading { known, all } = joining.from.starred(&self.found);
         self.found.all[index].from = joining.from;
-        let known = known.into_iter().map(|(name, seen)| Output::of(name, Value::Listed(seen, false)));
-        Heading { known: known.collect(), all }
+        Heading { known: known.iter().map(Shown::listed).collect(), all }
     }
 
     /// Whether the query that `held` says what it is, a CTE, may read itself by its name.
@@ -297,30 +296,25 @@ impl<'r, 't> Nesting<'r, 't> {
     /// parentheses around it: first those of the conditions of its joins, then of the items of its select list,
     /// each of which reads the aliases before it, where the dialect lets it.
     pub fn inner(&mut self, index: usize, nodes: Vec<&'t Expression>) {
-        let joins = self.found.all[index].from.joins.iter().map(|joined| (joined.sees.clone(), joined.join));
-        self.conditions(index, joins.collect());
         let reads = self.sql.dialect.reads_aliases();
-        let stand = |items: usize| Stand { query: index, items: if reads { items } else { 0 }, ..Stand::default() };
+        let joins = self.found.all[index].from.joins.iter().map(|joined| (joined.stand(index, reads), joined.join));
+        self.conditions(joins.collect());
+        let stand = Stand::of(index, reads);
         for node in nodes {
             if let Expression::Select(select) = node {
                 let items = select.expressions.iter().enumerate();
-                items.for_each(|(at, item)| self.subqueries(&stand(at), vec![item]));
+                items.for_each(|(at, item)| self.subqueries(&stand.in_item(at), vec![item]));
             }
             if let Expression::TableSample(sampled) = node {
                 self.sampled(sampled.sample.as_deref());
             }
-            self.subqueries(&stand(usize::MAX), node.children());
+            self.subqueries(&stand, node.children());
         }
     }
 
-    /// Reads the queries that the conditions of `joins`, those of the query at `index`, hold, each of which reads
-    /// the sources that its join sees.
-    pub fn conditions(&mut self, index: usize, joins: Vec<(Range<usize>, &'t Join)>) {
-        let items = if self.sql.dialect.reads_aliases() { usize::MAX } else { 0 };
-        for (sees, join) in joins {
-            let stand = Stand { query: index, sees: Some(sees), items, ..Stand::default() };
-            self.subqueries(&stand, join.on.iter().collect());
-        }
+    /// Reads the queries that the conditions of `joins` hold, each where it stands.
+    pub fn conditions(&mut self, joins: Vec<(Stand, &'t Join)>) {
+        joins.into_iter().for_each(|(stand, join)| self.subqueries(&stand, join.on.iter().collect()));
     }
 
     /// Reads the queries that `nodes`, which stand at `stand`, are or hold, but those that are read, as a step of
@@ -330,7 +324,7 @@ impl<'r, 't> Nesting<'r, 't> {
             if self.found.at(node).is_some() {
                 continue;
             }
-            if matches!(node, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(node).is_some() {
+            if Queries::is(node) {
                 let (kind, parent, within) = (Some(StepKind::Subquery), Some(stand.query), Some(stand.clone()));
                 self.query(node, Held { kind, parent, within, ..Held::default() });
                 continue;
@@ -425,7 +419,8 @@ impl<'r, 't> Nesting<'r, 't> {
             let within = self.found.all[step].within.iter_mut();
             within.filter(|stand| stand.query == index).for_each(|stand| stand.query = to);
         }
-        self.conditions(to, taken.from.joins.iter().map(|joined| (joined.sees.clone(), joined.join)).collect());
+        let reads = self.sql.dialect.reads_aliases();
+        self.conditions(taken.from.joins.iter().map(|joined| (joined.stand(to, reads), joined.join)).collect());
     }
 
     /// Reads `joined`, a join in parentheses in the clause `clause` of the query at `index`, into `joining`.
@@ -520,9 +515,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// Adds `source` to `joining`, which shows its columns after the others.
     pub fn add(&mut self, source: Source, joining: &mut Joining<'t>) {
         let at = self.found.sources.len();
-        let columns = source.columns.known.iter().enumerate();
-        let shown = columns.map(|(column, name)| Shown { name: name.clone(), seen: Seen::Column(at, column) });
-        joining.from.shown.extend(shown);
+        joining.from.shown.extend(source.shown(at));
         joining.from.sources.push(at);
         self.found.sources.push(source);
     }

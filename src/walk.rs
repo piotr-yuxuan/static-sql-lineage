@@ -386,8 +386,7 @@ impl Followed<'_> {
         let edges = edges.filter(|edge| !self.upstream || edge.kind != Kind::Rows);
         let ends = edges.map(|edge| edge.ends(self.upstream).0).filter(|end| end.relation == *relation);
         let joined: HashSet<&Name> = ends.map(|end| &end.column).collect();
-        let apart = self.gathered.columns(relation).filter(|column| !joined.contains(column));
-        apart.map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
+        End::of_columns(relation, self.gathered.columns(relation).filter(|column| !joined.contains(column)))
     }
 
     /// The parts that tell what may hide an edge of the walk: its gaps, its refusals, its findings and

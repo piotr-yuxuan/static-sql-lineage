@@ -144,11 +144,11 @@ impl<'q, 't> Uses<'q, 't> {
         self.columns.push(Vec::new());
         for column in &queries.all[at].columns.known {
             let mut uses = Vec::new();
-            self.valued(&self.stand(at, false), &column.value, kind, &mut uses);
+            self.valued(&self.stand(at), &column.value, kind, &mut uses);
             self.columns[at].push(uses);
         }
         if queries.collects(at) {
-            let (stand, mut ordered) = (self.stand(at, self.sql.dialect.reads_aliases()), Vec::new());
+            let (stand, mut ordered) = (self.stand(at), Vec::new());
             let keys = queries.tails(at).into_iter().flat_map(|tail| tail.keys);
             keys.for_each(|key| self.key(&stand, key, true, kind, &mut ordered));
             self.columns[at].iter_mut().for_each(|uses| uses.extend(&ordered));
@@ -159,10 +159,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// reads, where it is taken with `kind`.
     pub fn valued(&mut self, stand: &Stand, value: &Value<'t>, kind: Kind, uses: &mut Vec<Use>) {
         match value {
-            Value::Item(item, node) => {
-                let items = if self.sql.dialect.reads_aliases() { *item } else { 0 };
-                self.read(&Stand { items, ..stand.clone() }, node, kind, uses);
-            }
+            Value::Item(item, node) => self.read(&stand.in_item(*item), node, kind, uses),
             Value::Listed(seen, part) => self.seen(seen, if *part { kind.max(Kind::Derive) } else { kind }, uses),
             Value::Branches(columns) => self.branches(stand.query, columns, uses),
             Value::Each(nodes) => self.given(stand, nodes, kind, uses),

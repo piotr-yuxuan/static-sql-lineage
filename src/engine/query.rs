@@ -139,6 +139,14 @@ pub struct Condition<'t> {
     pub keys: Vec<Paired>,
 }
 
+impl Condition<'_> {
+    /// Where the condition of this join of the query at `query` stands, which reads the aliases of its items if it
+    /// reads `aliases`.
+    pub fn stand(&self, query: usize, aliases: bool) -> Stand {
+        Stand { sees: Some(self.sees.clone()), ..Stand::of(query, aliases) }
+    }
+}
+
 /// A key of a join: what it is on the left and on the right; and why it is not known what it is on a
 /// side whose columns are known, if it is not.
 pub struct Paired {
@@ -223,6 +231,17 @@ pub enum Named {
 }
 
 impl Stand {
+    /// Where an expression of the query at `query` stands, which reads the aliases of its items if it reads
+    /// `aliases`.
+    pub fn of(query: usize, aliases: bool) -> Stand {
+        Stand { query, items: if aliases { usize::MAX } else { 0 }, ..Stand::default() }
+    }
+
+    /// The same place in the item at `item` of the select list, which reads the aliases before its own alone.
+    pub fn in_item(&self, item: usize) -> Stand {
+        Stand { items: self.items.min(item), ..self.clone() }
+    }
+
     /// Whether `named`, what a name is among the columns of the sources there, comes before an alias.
     pub fn first(&self, named: &Named) -> bool {
         match (&self.grouped, named) {
@@ -283,29 +302,25 @@ impl<'t> Queries<'t> {
         };
         let except = star.except.iter().flatten().map(|other| workaround::qualified(other, sql));
         let except: Vec<Vec<Name>> = except.collect();
-        let columns = known.into_iter().filter_map(|(name, seen)| {
-            let part = self.stars(from, (star, &except), (&name, &seen))?;
-            Some(Output::restarred((at, star), name, Value::Listed(seen, part), sql))
+        let columns = known.into_iter().filter_map(|shown| {
+            let part = self.stars(from, (star, &except), &shown)?;
+            Some(Output::restarred((at, star), shown.name, Value::Listed(shown.seen, part), sql))
         });
         Heading { known: columns.collect(), all }
     }
 
-    /// Whether `star`, over `from`, lists the column `seen`, whose name is `name`, without a part of its value,
-    /// `except` being the names that it leaves out; none where it lists nothing of it.
-    pub fn stars(
-        &self,
-        from: &From,
-        (star, except): (&Star, &[Vec<Name>]),
-        (name, seen): (&Option<Name>, &Seen),
-    ) -> Option<bool> {
-        let liked = star.ilike.as_ref().is_none_or(|like| name.as_ref().is_some_and(|name| name.ilike(like)));
-        let said: Vec<bool> = except.iter().filter_map(|parts| self.excepts(from, parts, (name, seen))).collect();
+    /// Whether `star`, over `from`, lists the column `shown` without a part of its value, `except` being the names
+    /// that it leaves out; none where it lists nothing of it.
+    pub fn stars(&self, from: &From, (star, except): (&Star, &[Vec<Name>]), shown: &Shown) -> Option<bool> {
+        let liked = |like: &String| shown.name.as_ref().is_some_and(|name| name.ilike(like));
+        let liked = star.ilike.as_ref().is_none_or(liked);
+        let said: Vec<bool> = except.iter().filter_map(|parts| self.excepts(from, parts, shown)).collect();
         (liked && !said.contains(&true)).then_some(!said.is_empty())
     }
 
-    /// Whether `parts`, a name that a `*` over `from` leaves out, is the column `seen`, whose name is `name`, or
-    /// only a part of its value; none where it is neither.
-    pub fn excepts(&self, from: &From, parts: &[Name], (name, seen): (&Option<Name>, &Seen)) -> Option<bool> {
+    /// Whether `parts`, a name that a `*` over `from` leaves out, is the column `shown`, or only a part of its
+    /// value; none where it is neither.
+    pub fn excepts(&self, from: &From, parts: &[Name], Shown { name, seen }: &Shown) -> Option<bool> {
         let (last, qualifier) = parts.split_last()?;
         let is = |part: &Name| name.as_ref() == Some(part);
         if qualifier.is_empty() {
@@ -326,6 +341,11 @@ impl<'t> Queries<'t> {
             Expression::TableSample(held) => held.this.as_deref(),
             _ => None,
         })
+    }
+
+    /// Whether `node` is a query: a `SELECT`, a set operation, or one of these in parentheses.
+    pub fn is(node: &Expression) -> bool {
+        matches!(node, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(node).is_some()
     }
 
     /// The queries that the rows of the one at `index` come from, by its sources or its branches.
@@ -633,21 +653,27 @@ fn unlimited(count: &Expression) -> bool {
 
 impl From<'_> {
     /// The columns that a `*` over all the sources lists.
-    pub fn starred(&self, found: &Queries) -> Heading<(Option<Name>, Seen)> {
+    pub fn starred(&self, found: &Queries) -> Heading<Shown> {
         let shown = self.shown.iter().filter(|shown| !found.hides(&shown.seen));
         let sources = self.sources.iter().map(|at| &found.sources[*at]).filter(|source| !source.hidden);
         let all = sources.map(|source| source.columns.all.clone()).find(Result::is_err).unwrap_or(Ok(()));
-        Heading { known: shown.map(|shown| (shown.name.clone(), shown.seen.clone())).collect(), all }
+        Heading { known: shown.cloned().collect(), all }
     }
 
     /// The columns that a `*` over the source that `parts` names lists, none known where it names none, or one of
     /// several.
-    pub fn starred_of(&self, parts: &[Name], found: &Queries) -> Heading<(Option<Name>, Seen)> {
+    pub fn starred_of(&self, parts: &[Name], found: &Queries) -> Heading<Shown> {
         let sources = self.sources.iter().map(|at| (*at, &found.sources[*at])).filter(|(_, source)| !source.hidden);
         let Some(Ok((at, source))) = found.qualifying(sources, parts) else { return Heading::default() };
-        let known = source.columns.known.iter().enumerate();
-        let known = known.map(|(column, name)| (name.clone(), Seen::Column(at, column))).collect();
-        Heading { known, all: source.columns.all.clone() }
+        Heading { known: source.shown(at).collect(), all: source.columns.all.clone() }
+    }
+}
+
+impl Source {
+    /// The columns of this source, the one at `at`, as it shows them.
+    pub fn shown(&self, at: usize) -> impl Iterator<Item = Shown> {
+        let columns = self.columns.known.iter().enumerate();
+        columns.map(move |(column, name)| Shown { name: name.clone(), seen: Seen::Column(at, column) })
     }
 }
 

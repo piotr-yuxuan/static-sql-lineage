@@ -30,7 +30,7 @@ impl<'t> Uses<'_, 't> {
             Body::Select(select) => deciding.extend(self.clauses(at, select)),
             Body::Function(name, nodes) => deciding.extend(self.arguments(at, name.as_deref(), nodes)),
             Body::Pivot(grouping, listed) => {
-                let mut clause = self.clause(&self.stand(at, false), query.clause, listed.iter().copied());
+                let mut clause = self.clause(&Stand::of(at, false), query.clause, listed.iter().copied());
                 grouping.iter().for_each(|seen| self.seen(seen, Kind::Rows, &mut clause.uses));
                 deciding.push(clause);
             }
@@ -79,14 +79,14 @@ impl<'t> Uses<'_, 't> {
     }
 
     /// Where a clause of the query at `at` stands, which reads its aliases where the dialect lets it.
-    pub fn stand(&self, at: usize, aliases: bool) -> Stand {
-        Stand { query: at, items: if aliases { usize::MAX } else { 0 }, ..Stand::default() }
+    pub fn stand(&self, at: usize) -> Stand {
+        Stand::of(at, self.sql.dialect.reads_aliases())
     }
 
     /// What decides the rows of the function `name`, or of a walk into a value without one, that the query at
     /// `at` is: `nodes`, its arguments; and what is unknown, where it may read more than these.
     pub fn arguments(&mut self, at: usize, name: Option<&str>, nodes: &[&'t Expression]) -> Vec<Deciding> {
-        let read = self.clause(&self.stand(at, false), self.queries.all[at].clause, nodes.iter().copied());
+        let read = self.clause(&Stand::of(at, false), self.queries.all[at].clause, nodes.iter().copied());
         let unread = name.filter(|name| !followed(name)).map(|name| {
             let detail = "a table function, which the tool does not read".to_string();
             let missed = Missed::of(GapReason::UnattributedUse, detail);
@@ -99,7 +99,7 @@ impl<'t> Uses<'_, 't> {
     /// The conditions of `joined`, a join of the query at `at`: its `ON`, and the keys that it pairs, each
     /// read on both sides.
     pub fn joined(&mut self, at: usize, joined: &Condition<'t>) -> Vec<Deciding> {
-        let stand = Stand { sees: Some(joined.sees.clone()), ..self.stand(at, self.sql.dialect.reads_aliases()) };
+        let stand = joined.stand(at, self.sql.dialect.reads_aliases());
         let nearest = joined.join.nearest.iter().flat_map(|nearest| [&nearest.count, &nearest.metric]);
         let on = self.clause(&stand, joined.clause.condition("ON"), &joined.join.on);
         let own = self.clause(&stand, joined.clause, joined.join.match_condition.iter().chain(nearest));
@@ -179,7 +179,7 @@ impl<'t> Uses<'_, 't> {
             (settings.is_some(), "settings"),
         ];
         self.unknown.extend(unknown.into_iter().filter(|(stands, _)| *stands).map(|(_, form)| form));
-        let stand = self.stand(at, self.sql.dialect.reads_aliases());
+        let stand = self.stand(at);
         let grouped = Some(self.grouping(at, group_by.as_ref()));
         let mut found = self.conditions(&stand, where_clause.as_ref());
         found.extend([
@@ -217,12 +217,12 @@ impl<'t> Uses<'_, 't> {
     pub fn repeating(&mut self, at: usize, items: &'t [Expression]) -> Deciding {
         let held = items.iter().flat_map(|item| self.queries.outside(item, |_| false));
         let calls: Vec<&Expression> = held.filter(|node| self.sql.repeats_rows(node)).collect();
-        self.clause(&self.stand(at, false), "SELECT", calls)
+        self.clause(&Stand::of(at, false), "SELECT", calls)
     }
 
     /// The list of the output columns of the query at `at`, as a clause that reads those of `columns`.
     pub fn listed(&mut self, at: usize, columns: Vec<usize>) -> Deciding {
-        let mut listed = self.clause(&self.stand(at, false), "SELECT", []);
+        let mut listed = self.clause(&Stand::of(at, false), "SELECT", []);
         columns.into_iter().for_each(|column| self.output(at, column, Kind::Rows, &mut listed.uses));
         listed
     }
@@ -230,7 +230,7 @@ impl<'t> Uses<'_, 't> {
     /// The keys of `group`, by which the query at `at` groups its rows; and its columns that are no aggregate,
     /// for an `ALL`, which stands alone.
     pub fn grouped(&mut self, at: usize, group: &'t GroupBy) -> Vec<Deciding> {
-        let stand = self.stand(at, self.sql.dialect.groups_by_aliases());
+        let stand = Stand::of(at, self.sql.dialect.groups_by_aliases());
         let mut grouped = self.clause(&stand, "GROUP BY", []);
         let all = group.all == Some(true) || group.expressions.iter().any(is_all);
         if !all {
@@ -301,7 +301,7 @@ impl<'t> Uses<'_, 't> {
     fn kept(&mut self, at: usize) -> Vec<Deciding> {
         let (mut order, mut keys, mut found) = ("", Vec::new(), Vec::new());
         let (mut unread, mut replaced) = (false, false);
-        let stand = self.stand(at, self.sql.dialect.reads_aliases());
+        let stand = self.stand(at);
         for tail in self.queries.tails(at) {
             if !tail.keys.is_empty() {
                 (order, keys, replaced, unread) = (tail.order, tail.keys, replaced || unread, true);

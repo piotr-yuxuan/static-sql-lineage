@@ -9,6 +9,7 @@ use polyglot_sql::expressions::{
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
+use crate::engine::query::Queries;
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -281,14 +282,7 @@ impl<'a> Reading<'a> {
     /// the `SELECT` or in the left branch of a set operation, if any; none for a statement that is
     /// no query, or an `INTO` that names no table.
     pub fn of_query(query: &'a Expression) -> Option<Reading<'a>> {
-        let queries = matches!(
-            query,
-            Expression::Select(_)
-                | Expression::Union(_)
-                | Expression::Intersect(_)
-                | Expression::Except(_)
-                | Expression::Subquery(_)
-        );
+        let queries = Queries::is(query);
         let mut selects = query.dfs().filter(|_| queries).filter_map(Expression::as_select);
         let table = match selects.find_map(|select| select.into.as_ref()).map(|into| &into.this) {
             Some(Expression::Table(table)) => Some(&**table),

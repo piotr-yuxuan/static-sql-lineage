@@ -134,8 +134,7 @@ impl<'w> Gathered<'w> {
 
     /// The columns of `relations`, as [`Gathered::columns`] gives those of each.
     pub fn ends(&self, relations: &[&RelationName]) -> Vec<End> {
-        let columns = relations.iter().flat_map(|relation| self.columns(relation).map(|column| (*relation, column)));
-        columns.map(|(relation, column)| End { relation: relation.clone(), column: column.clone() }).collect()
+        relations.iter().flat_map(|relation| End::of_columns(relation, self.columns(relation))).collect()
     }
 
     /// Where a walk over `lineage`, that of these writes, begins from `start`; or why it does not:
