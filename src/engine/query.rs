@@ -294,32 +294,35 @@ impl<'t> Queries<'t> {
 
     /// The output columns that `star`, the item at `at` of a select list over `from`, or an argument in one,
     /// stands for, as `sql` writes it: all that the sources show, or those of the one that it names, but for those
-    /// that it leaves out.
+    /// that it leaves out. They are not known in their order where it leaves out the first side of a merged key
+    /// alone, which then stands where another side does.
     pub fn starred(&self, from: &From<'t>, (at, star): (usize, &'t Star), sql: &Sql) -> Heading<Output<'t>> {
-        let Heading { known, all } = match &star.table {
+        let Heading { known, mut all } = match &star.table {
             None => from.starred(self),
             Some(table) => from.starred_of(&workaround::qualified(table, sql), self),
         };
         let except = star.except.iter().flatten().map(|other| workaround::qualified(other, sql));
         let except: Vec<Vec<Name>> = except.collect();
         let columns = known.into_iter().filter_map(|shown| {
-            let part = self.stars(from, (star, &except), &shown)?;
+            let (part, first) = self.stars(from, (star, &except), &shown)?;
+            all = all.clone().and(if first { Ok(()) } else { Err(None) });
             Some(Output::restarred((at, star), shown.name, Value::Listed(shown.seen, part), sql))
         });
         Heading { known: columns.collect(), all }
     }
 
     /// Whether `star`, over `from`, lists the column `shown` without a part of its value, `except` being the names
-    /// that it leaves out; none where it lists nothing of it.
-    pub fn stars(&self, from: &From, (star, except): (&Star, &[Vec<Name>]), shown: &Shown) -> Option<bool> {
+    /// that it leaves out, and whether it lists the first side of it, a key; none where it lists no side of it.
+    pub fn stars(&self, from: &From, (star, except): (&Star, &[Vec<Name>]), shown: &Shown) -> Option<(bool, bool)> {
         let liked = |like: &String| shown.name.as_ref().is_some_and(|name| name.ilike(like));
-        let liked = star.ilike.as_ref().is_none_or(liked);
-        let said: Vec<bool> = except.iter().filter_map(|parts| self.excepts(from, parts, shown)).collect();
-        (liked && !said.contains(&true)).then_some(!said.is_empty())
+        let said = |side: &Shown| except.iter().filter_map(|parts| self.excepts(from, parts, side)).collect();
+        let said: Vec<Vec<bool>> = shown.sides().iter().map(said).collect();
+        let listed = star.ilike.as_ref().is_none_or(liked) && said.iter().any(|said| !said.contains(&true));
+        listed.then(|| (said.iter().any(|said| said.contains(&false)), !said[0].contains(&true)))
     }
 
-    /// Whether `parts`, a name that a `*` over `from` leaves out, is the column `shown`, or only a part of its
-    /// value; none where it is neither.
+    /// Whether `parts`, a name that a `*` over `from` leaves out, is `shown`, a column of one source, or only a part
+    /// of its value; none where it is neither.
     pub fn excepts(&self, from: &From, parts: &[Name], Shown { name, seen }: &Shown) -> Option<bool> {
         let (last, qualifier) = parts.split_last()?;
         let is = |part: &Name| name.as_ref() == Some(part);
@@ -742,6 +745,12 @@ impl Heading<Option<Name>> {
 }
 
 impl Shown {
+    /// This column alone or, for a key that joins merge, each of those that they merge, the left one first.
+    pub fn sides(&self) -> Vec<Shown> {
+        let Seen::Merged(_, sides) = &self.seen else { return vec![self.clone()] };
+        sides.iter().flat_map(|side| Shown { name: self.name.clone(), seen: side.clone() }.sides()).collect()
+    }
+
     /// The output column of a query that lists this one.
     pub fn listed<'t>(&self) -> Output<'t> {
         Output::of(self.name.clone(), Value::Listed(self.seen.clone(), false))

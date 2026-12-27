@@ -559,6 +559,16 @@ cases! {
             "s.k -> k copy; s.a -> a copy; s.b -> b copy; u.x -> x copy; u.z -> z copy; \
              s.k -> a, b, x, z rows; u.k -> k, a, b, x, z rows");
     };
+    // DuckDB (run): the merged key goes only where the `*` leaves out both its sides; without the first one alone it
+    // stands among the columns of the other, so that nobody here can tell the order.
+    duckdb_a_star_keeps_a_key_of_which_it_leaves_out_a_side: {
+        rule("duckdb", "s(k, a) u(k, x)", "select * exclude (u.k) from s join u using (k)",
+            "s.k, u.k -> k copy; s.a -> a copy; u.x -> x copy; s.k, u.k -> a, x rows");
+        rule("duckdb", "s(k, a) u(k, x)", "select k from (select * exclude (u.k) from s natural join u) d", "s.k, u.k -> k copy");
+        rule("duckdb", "s(k, a) u(k, x)", "select * exclude (s.k, u.k) from s join u using (k)",
+            "s.a -> a copy; u.x -> x copy; s.k, u.k -> a, x rows");
+        rule("duckdb", "s(k, a) u(k, x)", "select * exclude (s.k) from s join u using (k)", "gap wildcard - -");
+    };
     // Databricks' *Star clause*: the field that `EXCEPT` names goes from its struct.
     a_star_that_leaves_out_a_field_computes_its_column: rule("databricks", S, "select * except (a.f) from s",
         "s.k -> k copy; s.a -> a derive; s.b -> b copy");
