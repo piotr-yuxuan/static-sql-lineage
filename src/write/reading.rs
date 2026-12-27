@@ -79,15 +79,30 @@ impl<'a> Reading<'a> {
         found.ok_or_else(|| Unread::of(UnreadReason::OtherTarget, detail()))
     }
 
-    /// The name that its target, in `sql`, shares with a CTE or a derived table of its pieces, if it does.
+    /// The name that the target of a statement that contributes, parsed from `sql`, shares with a CTE of the
+    /// statement's own `WITH`, or with a derived table among the sources beside which it stands, if it does.
     pub fn through(&self, sql: &Sql) -> Option<Name> {
-        let name = sql.name_alone(self.table?)?;
-        let named = |alias: &Identifier| sql.name(alias).as_ref() == Some(&name);
-        let holds = |node: &Expression| match node {
-            Expression::Subquery(held) => held.alias.as_ref().is_some_and(named),
-            node => Queries::with(node).is_some_and(|with| with.ctes.iter().any(|cte| named(&cte.alias))),
-        };
-        self.pieces.iter().any(|(tree, ..)| tree.dfs().any(holds)).then_some(name)
+        let name = sql.name_alone(self.table.filter(|_| self.mode == Mode::Contribute)?)?;
+        let mut held = self.pieces.iter().flat_map(|(tree, _, own)| {
+            let ctes = Queries::with(tree).into_iter().flat_map(|with| &with.ctes).map(|cte| &cte.alias);
+            let select = tree.as_select().filter(|_| *own);
+            ctes.chain(select.map(Reading::derived).into_iter().flatten())
+        });
+        held.any(|alias| sql.name(alias).as_ref() == Some(&name)).then_some(name)
+    }
+
+    /// The aliases of the derived tables among the sources of `select`, those of a join in parentheses too.
+    pub fn derived(select: &Select) -> Vec<&Identifier> {
+        let froms = select.from.iter().flat_map(|from| &from.expressions);
+        let mut pending: Vec<_> = froms.chain(select.joins.iter().map(|join| &join.this)).collect();
+        let mut aliases = Vec::new();
+        while let Some(source) = pending.pop() {
+            match source {
+                Expression::Subquery(held) => aliases.extend(&held.alias),
+                source => pending.extend(source.children()),
+            }
+        }
+        aliases
     }
 
     /// The first of `tables`, those that a statement parsed from `sql` reads, that `named`, its target, calls by its

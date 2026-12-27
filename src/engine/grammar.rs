@@ -132,7 +132,8 @@ pub trait Grammar: Sync {
     /// Whether a name that a key merged by a join and a column of another source have means this key.
     fn prefers_merged_keys(&self) -> bool;
 
-    /// Whether a statement whose target has the name of one of its CTEs or derived tables writes through it.
+    /// Whether a statement that contributes to a target that has the name of one of its CTEs or derived tables writes
+    /// through it.
     fn writes_through_queries(&self) -> bool;
 
     /// The names by which what a statement gives back calls the rows of its target, besides that of the target.

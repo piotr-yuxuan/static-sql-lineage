@@ -508,6 +508,35 @@ fn a_tsql_statement_names_its_target_by_the_alias_of_a_source() {
     assert_eq!(told, expected);
 }
 
+#[test]
+fn a_tsql_name_of_a_step_is_no_target_that_it_writes_through() {
+    // SQL Server's *WITH common_table_expression*: the name of a CTE may be that of a table, which it hides in its
+    // statement alone. Only an `INSERT`, an `UPDATE`, a `DELETE` and a `MERGE` write through a query, that of their
+    // own `WITH` or of their own `FROM`.
+    let sql = "create table s (k int, a int);\ncreate table t (k int, a int);\ngo\n\
+               create view v as with v as (select a from s) select a from v;\ngo\n\
+               select a into w from (select a from s) as w;\ngo\n\
+               insert into t select k, a from (select k, a from s) as t;\ngo\n\
+               delete from t where k in (select k from (select k from s) as t);\ngo\n\
+               update x set a = 1 from (t join (select k from s) x on t.k = x.k);\ngo\n";
+    let path = &scratch("tsql-named-alike.sql", sql);
+    let id = |line: usize| format!("{path}:{line}:1");
+    let through = "the statement writes through the query x, which the tool does not follow";
+    let mut expected = vec![
+        format!("{} v <- s", id(4)),
+        format!("{} w <- s", id(6)),
+        format!("{} t <- s", id(8)),
+        format!("{} t <- s, t", id(10)),
+        format!("refused: {} {through}", id(12)),
+        "skipped: 0".to_string(),
+    ];
+    let mut told = lines(&["graph", "--dialect", "tsql", path]);
+    told.sort();
+    expected.sort();
+    assert_eq!(told, expected);
+    assert!(lines(&["uses", "--dialect", "tsql", "s.a", path]).contains(&"1 s -> v: copy a".to_string()));
+}
+
 /// The scripts whose statements are skipped under each keyword that the protocol names.
 const SKIPPED: [&str; 2] = ["tests/scripts/tsql/27-skipped.sql", "tests/scripts/snowflake/10-skipped.sql"];
 
