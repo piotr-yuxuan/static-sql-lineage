@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What is said of one write: its output columns, its edges, its gaps and its refusal.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use polyglot_sql::expressions::Expression;
 use polyglot_sql::validation::ValidationSchema;
@@ -10,19 +10,26 @@ use serde::Serialize;
 
 use crate::engine::known::Known;
 use crate::engine::naming::projected_as;
+use crate::engine::query::Queries;
 use crate::engine::scoped::{ClauseUse, ScopePath, Scoped};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 
+mod deciding;
 mod edge;
 mod reach;
 mod routes;
+mod uses;
+mod ways;
 
+pub use deciding::Deciding;
 pub use edge::{Edge, Hop, Kind, Paths};
 pub use reach::{Holder, Key, Reach, Reaching, filters};
 pub use routes::Routes;
+pub use uses::{Missed, Use, Used, Uses};
+pub use ways::{Reached, Ways};
 
 /// The answer to one query that a write is read into, then to the whole write.
 #[derive(Default)]
@@ -69,6 +76,24 @@ pub struct Query<'q> {
     pub outputs: Result<Result<Vec<Name>, Option<String>>, Refusal>,
     pub mapped: bool,
     pub target: &'q RelationName,
+    pub own: Option<&'q RelationName>,
+    pub clause: &'q dyn Fn(&ClauseUse) -> Option<usize>,
+}
+
+/// A query whose columns are followed by the walk, with what is read of it in its write: the queries
+/// that it holds, itself the first, and what these read; the step that each is, by its index among the
+/// write's, none where nobody asks for paths; the names of its output columns, or the relation whose
+/// `*` leaves them unknown, if any, or why they make the write refused; the write's target, with its
+/// columns, where the write does not define them and they are known, and as the statement names it, where
+/// the query reads the target's own row, none elsewhere; and the index of the clause of the write that
+/// holds a use, none where nobody asks for clauses.
+pub struct Question<'q, 't> {
+    pub queries: &'q Queries<'t>,
+    pub uses: &'q Uses<'q, 't>,
+    pub steps: Option<&'q [Option<usize>]>,
+    pub outputs: Result<Result<Vec<Name>, Option<String>>, Refusal>,
+    pub target: &'q RelationName,
+    pub known: Option<&'q [Name]>,
     pub own: Option<&'q RelationName>,
     pub clause: &'q dyn Fn(&ClauseUse) -> Option<usize>,
 }
@@ -148,6 +173,38 @@ impl Refusal {
     }
 }
 
+impl Question<'_, '_> {
+    /// The gaps of the relations that `catalog` does not know, and of the forms that nothing here reads.
+    pub fn unread(&self, catalog: &dyn Known) -> Vec<Gap> {
+        let forms = self.queries.unknown.iter().chain(&self.uses.unknown);
+        let forms =
+            forms.map(|form| Gap::of(GapReason::AnalysisFailed, None, format!("the tool does not read {form}")));
+        Gap::unknown(self.queries.relations(), catalog).chain(forms).collect()
+    }
+
+    /// The gap of a `*` whose columns are unknown, by `relation` if it is one, with those of the functions
+    /// that decide the rows, which `rows` reach.
+    pub fn starred(&self, relation: Option<String>, rows: &Reached) -> Vec<Gap> {
+        let star = Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") };
+        let unread = self.uses.met(&Reached::new(), rows).1.into_iter().filter(|missed| missed.relation.is_some());
+        unread.map(|missed| missed.gap(None)).chain([star]).collect()
+    }
+
+    /// The edges to `child`, an output column, from `ends`, those that it reaches, each with its kind, by
+    /// `paths`; but for the conditions on the target's own row.
+    pub fn edges(&self, ends: Vec<(usize, Kind)>, child: &End, paths: &HashMap<usize, Paths>) -> Vec<Edge> {
+        let own = |end: usize| self.own.is_some_and(|own| *own == self.uses.ends[end].relation);
+        let ends = ends.into_iter().filter(|(end, kind)| *kind != Kind::Rows || !own(*end));
+        let edge = |(end, kind): (usize, Kind)| Edge {
+            parent: self.uses.ends[end].clone(),
+            child: child.clone(),
+            kind,
+            paths: paths.get(&end).cloned().flatten(),
+        };
+        ends.map(edge).collect()
+    }
+}
+
 impl Answer {
     /// The answer to `query` against `catalog`: its output columns, its edges and its gaps, with
     /// their paths and its clauses where it gives what they need; or why its write is refused.
@@ -190,6 +247,38 @@ impl Answer {
             |(used, edge)| Some(ClauseReads { clause: (query.clause)(&used)?, reads: Vec::new(), edges: vec![edge] });
         let clauses = uses.into_iter().filter_map(read).collect();
         Ok(Answer { columns: Some(outputs), traced: true, edges, clauses, ..Answer::default() }.ended(gaps))
+    }
+
+    /// The answer to `asked` against `catalog`, by the walk: its output columns, its edges and its gaps,
+    /// with their paths and its clauses where it gives what they need; or why its write is refused.
+    pub fn walked(asked: &Question, catalog: &dyn Known) -> Result<Answer, Refusal> {
+        if let Some(detail) = &asked.uses.refused {
+            return Err(Refusal { reason: "invalid".to_string(), detail: detail.clone() });
+        }
+        let ways = Ways { uses: asked.uses, steps: asked.steps };
+        let rows = ways.reached(&[Use::rows(0)], false);
+        let mut gaps = asked.unread(catalog);
+        let outputs = match asked.outputs.clone()? {
+            Ok(outputs) => outputs,
+            Err(relation) => {
+                gaps.extend(asked.starred(relation, &rows));
+                return Ok(Answer::default().ended(gaps));
+            }
+        };
+        let (mut edges, mut read) = (Vec::new(), HashSet::new());
+        for (index, child) in End::of_columns(asked.target, &outputs).iter().enumerate() {
+            let values = ways.reached(&asked.uses.columns[0][index], false);
+            let (ends, unknown) = asked.uses.met(&values, &rows);
+            edges.extend(asked.edges(ends, child, &ways.paths(index)).into_iter().map(|edge| (Some(index), edge)));
+            gaps.extend(unknown.into_iter().map(|missed| missed.gap(Some(&child.column))));
+            // A column that the target lacks has a gap, and no edge for a clause to give.
+            if asked.known.is_none_or(|known| known.contains(&child.column)) {
+                read.extend(values.into_keys().chain(rows.keys().copied()));
+            }
+        }
+        let clauses = ways.clauses(&read, asked.clause);
+        Ok(Answer { columns: Some(outputs), traced: true, edges: Edge::ordered(edges), clauses, ..Answer::default() }
+            .ended(gaps))
     }
 
     /// The answer to a write that is refused: nothing of it is traced.
@@ -321,8 +410,8 @@ impl Answer {
 
     /// This answer with `gaps`, in their order, each once; and its clauses in their order,
     /// each once with the edges of all its uses whose ends are those of one of its
-    /// edges, and their parents as what it reads, ordered as edges' parents are, each once, a
-    /// clause that reads none left out.
+    /// edges, and their parents as what it reads, or those of the columns that the walk says that it
+    /// reads, ordered as edges' parents are, each once, a clause that reads none left out.
     fn ended(mut self, mut gaps: Vec<Gap>) -> Answer {
         gaps.sort_by_cached_key(Gap::key);
         gaps.dedup_by_key(|gap| gap.key());
@@ -332,7 +421,9 @@ impl Answer {
         let alike = self.clauses.chunk_by(|one, other| one.clause == other.clause).map(|alike| {
             let edges = alike.iter().flat_map(|listed| listed.edges.clone());
             let edges: Vec<Edge> = edges.filter(|edge| ends.contains(&(&edge.parent, &edge.child))).collect();
-            let mut reads: Vec<End> = edges.iter().map(|edge| edge.parent.clone()).collect();
+            let walked = alike.iter().filter(|listed| listed.edges.is_empty()).flat_map(|listed| &listed.reads);
+            let walked = walked.filter(|end| self.edges.iter().any(|edge| edge.parent == **end));
+            let mut reads: Vec<End> = edges.iter().map(|edge| &edge.parent).chain(walked).cloned().collect();
             reads.sort_by_cached_key(End::key);
             reads.dedup();
             ClauseReads { clause: alike[0].clause, reads, edges }

@@ -7,13 +7,14 @@ use serde::Serialize;
 
 use crate::answer::{Gap, GapReason, Reach, Reaching, Routes};
 use crate::engine::known::Known;
+use crate::engine::query::Unmatched;
 use crate::engine::scoped::ClauseUse;
 use crate::shared::end::End;
 use crate::shared::name::Name;
 
 /// How a parent column reaches a child column, in the order in which one is kept when
 /// several apply.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Copy,
@@ -22,6 +23,18 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kinds with which the two sides of a key are read, where the key is read with this one, by the rows
+    /// that its join keeps: that of the side whose rows are all kept gives the value, the other one deciding
+    /// the rows; both give it, where only matches are kept; and it is computed from both, where all are.
+    pub fn of_sides(self, kept: Unmatched) -> [Kind; 2] {
+        match kept {
+            Unmatched::Neither => [self, self],
+            Unmatched::Left => [self, Kind::Rows],
+            Unmatched::Right => [Kind::Rows, self],
+            Unmatched::Both => [self.max(Kind::Derive); 2],
+        }
+    }
+
     /// The kind of a projection's upstream reference, by the strongest transform on its
     /// path; none for a constant.
     pub fn of(transform: TransformKind) -> Option<Kind> {
@@ -73,7 +86,7 @@ pub type Paths = Option<Vec<Vec<Hop>>>;
 /// A hop of a path: the index of its step among its answer's steps, the step's column,
 /// none where it has no name or the hop reaches the step's rows, and the kind with which
 /// the column is reached.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct Hop {
     pub step: usize,
     pub column: Option<Name>,

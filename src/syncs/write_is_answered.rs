@@ -5,9 +5,9 @@
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::answer::{Answer, Query, Refusal};
+use crate::answer::{Answer, Query, Question, Refusal, Uses};
 use crate::catalog::Catalog;
-use crate::engine::grammar::Grammar;
+use crate::engine::grammar::{Grammar, WALK};
 use crate::engine::known::Known;
 use crate::engine::scoped::Scoped;
 use crate::engine::sql::Sql;
@@ -15,7 +15,7 @@ use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::spelled;
-use crate::write::{Clause, Graph, Location, Mode, Piece, Place, Position, Step, Unread, Write};
+use crate::write::{Clause, Graph, Location, Mode, Nesting, Piece, Place, Position, Step, Unread, Write};
 
 /// A write of a request, read before it is answered: its id and its target; the write, or why it is
 /// not read; and whether it hides the columns of its target, so that nobody can tell them by the
@@ -158,6 +158,9 @@ impl Answered {
         dialect: &dyn Grammar,
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
+        if *WALK {
+            return Answered::walked(write, found, piece, catalog, dialect, location);
+        }
         let tree = piece.query(dialect)?;
         let sql = Sql::of(&piece.text, dialect, &write.defaults, Some(catalog));
         let root = dialect.scope(&tree);
@@ -181,6 +184,39 @@ impl Answered {
         let count = answer.columns.as_deref().map_or(0, <[Name]>::len);
         let expressions = location.filter(|_| answer.traced);
         let expressions = expressions.and_then(|location| location.expressions(written.1, count));
+        Ok(Answered { write: write.id.clone(), steps, expressions, answer, clauses: Vec::new() })
+    }
+
+    /// The answer that [`Answered::of_piece`] gives, by the walk.
+    pub fn walked(
+        write: &Write,
+        found: &RelationName,
+        piece: &Piece,
+        catalog: &dyn Known,
+        dialect: &dyn Grammar,
+        location: Option<&Location>,
+    ) -> Result<Answered, Refusal> {
+        let (text, tree) = piece.written(&write.sql);
+        let sql = Sql::of(text, dialect, &write.defaults, Some(catalog));
+        let queries = Nesting::queries(tree, &sql);
+        let uses = Uses::of(&queries, &sql);
+        let (steps, indices) = location.map(|_| Step::of_queries(&queries, &sql)).unzip();
+        let steps = steps.unwrap_or_default();
+        let known = (write.mode == Mode::Contribute).then(|| catalog.get(&write.target)).flatten();
+        let asked = Question {
+            queries: &queries,
+            uses: &uses,
+            steps: indices.as_deref(),
+            outputs: Write::mapped(queries.all[0].names().told(), piece.columns.as_deref()).map_err(Refusal::from),
+            target: &write.target,
+            known: known.map(|(_, columns)| columns),
+            own: piece.own.then_some(found),
+            clause: &|used| location?.clause(used, &steps, piece.index),
+        };
+        let answer = Answer::walked(&asked, catalog)?;
+        let count = answer.columns.as_deref().map_or(0, <[Name]>::len);
+        let expressions = location.filter(|_| answer.traced);
+        let expressions = expressions.and_then(|location| location.expressions(tree, count));
         Ok(Answered { write: write.id.clone(), steps, expressions, answer, clauses: Vec::new() })
     }
 
