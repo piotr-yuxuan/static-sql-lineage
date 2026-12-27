@@ -9,7 +9,7 @@ use std::ops::Range;
 use polyglot_sql::expressions::{
     Cte, Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Sample,
 };
-use polyglot_sql::expressions::{Select, TableRef, Values, With};
+use polyglot_sql::expressions::{Select, Star, TableRef, Values, With};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::query::{
@@ -208,8 +208,8 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let Heading { known, placed, all } = joining.from.starred(&self.found);
         let mut known: Vec<Output> = known.iter().map(Shown::listed).collect();
-        self.doubt(&mut known, &joining.from, &Heading::whole(Vec::new()));
-        self.found.all[index].unsaid = self.unsaid(&joining.from, usize::MAX);
+        self.doubt(&mut known, &joining.from.sources, &Heading::whole(Vec::new()));
+        self.found.all[index].unsaid = self.unsaid(&joining.from.sources, usize::MAX);
         self.found.all[index].from = joining.from;
         Heading { known, placed, all }
     }
@@ -543,9 +543,9 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// Names each of `columns`, those of a source, that is one of those before it, where the dialect tells them apart by a
     /// number: the first that no other has, `k`, then `k_1`. Where one of them has a name that nobody can tell, nor can
-    /// anybody tell this number.
+    /// anybody tell this number, nor whether a name after it is this one.
     pub fn numbered(&self, columns: &mut Heading<Option<Name>>) {
-        let (mut taken, told) = (HashSet::new(), !columns.lacks_names());
+        let (mut taken, mut untold, told) = (HashSet::new(), HashSet::new(), !columns.lacks_names());
         for column in columns.known.iter_mut().filter(|_| self.sql.dialect.numbers_names()) {
             let Some(name) = column.take() else { continue };
             let (text, quoted) = (name.unquoted().map(str::to_string), name.unquoted().is_some());
@@ -553,8 +553,12 @@ impl<'r, 't> Nesting<'r, 't> {
             let numbers = (1..).map(|number| self.sql.dialect.name_kept(&format!("{text}_{number}"), quoted));
             let mut others = std::iter::once(Some(name.clone())).chain(numbers).flatten();
             let given = others.find(|other| !taken.contains(other)).expect("a number that no name has");
-            taken.insert(given.clone());
-            *column = Some(given).filter(|given| told || *given == name);
+            if told || given == name && !self.numbered_from(&name).flatten().any(|name| untold.contains(&name)) {
+                taken.insert(given.clone());
+                *column = Some(given);
+            } else {
+                untold.insert(name);
+            }
         }
     }
 
@@ -745,22 +749,23 @@ impl<'r, 't> Nesting<'r, 't> {
             // Without the comment that the parser keeps with it.
             let item = if let Expression::Annotated(annotated) = item { &annotated.this } else { item };
             let mut given = self.given(from, (at, item));
-            self.doubt(&mut given.known, from, &chosen);
+            let all = self.starring(item).is_some_and(|star| star.table.is_none());
+            self.doubt(&mut given.known, if all { &from.sources } else { &[] }, &chosen);
             if !given.ordered() {
-                chosen = chosen.then(self.chosen_names(from, item)).then(self.unsaid(from, usize::MAX));
+                chosen = chosen.then(self.chosen_names(from, item)).then(self.unsaid(&from.sources, usize::MAX));
             }
             listed = listed.then(given);
         }
         (listed, chosen)
     }
 
-    /// Takes its name, outside the query, from each of `given`, columns over `from`, that one before it may have too, so
-    /// that nobody can tell which of them a name means: one of `chosen`, or one of the sources before its own, the first
-    /// one for a key.
-    pub fn doubt(&self, given: &mut [Output<'t>], from: &From<'t>, chosen: &Heading<Option<Name>>) {
+    /// Takes its name, outside the query, from each of `given` that a column before it may have too, so that nobody can
+    /// tell which of them a name means: one of `chosen`, or one of those of `sources`, which a `*` lists, before its own,
+    /// the first one for a key.
+    pub fn doubt(&self, given: &mut [Output<'t>], sources: &[usize], chosen: &Heading<Option<Name>>) {
         for column in given {
             let own = if let Value::Listed(seen, _) = &column.value { seen.first() } else { None };
-            let before = [chosen, &self.unsaid(from, own.unwrap_or(0))];
+            let before = [chosen, &self.unsaid(sources, own.unwrap_or(0))];
             let untold = before.iter().any(|given| given.lacks_names());
             let held = |name| before.iter().any(|given| given.known.contains(&name));
             if untold || column.name.iter().flat_map(|name| self.numbered_from(name)).any(held) {
@@ -769,29 +774,39 @@ impl<'r, 't> Nesting<'r, 't> {
         }
     }
 
-    /// The names that the columns may have whose names nobody can tell, of the sources of `from` before the one at
-    /// `until`, where the dialect lets two columns share a name and tells them apart by a number: any, where a list
-    /// names some of them.
-    pub fn unsaid(&self, from: &From, until: usize) -> Heading<Option<Name>> {
-        let before = from.sources.iter().filter(|at| **at < until && self.sql.dialect.numbers_names());
-        let names = before.map(|at| &self.found.sources[*at]).filter_map(|source| {
+    /// The names that the columns may have whose names nobody can tell, of those of `sources` before the one at `until`,
+    /// where the dialect lets two columns share a name and tells them apart by a number: any, where a list names some of
+    /// them; and else those of the others too, which a number may tell apart.
+    pub fn unsaid(&self, sources: &[usize], until: usize) -> Heading<Option<Name>> {
+        let before = sources.iter().filter(|at| **at < until && self.sql.dialect.numbers_names());
+        let untold = before.map(|at| &self.found.sources[*at]).filter(|source| source.columns.lacks_names());
+        let names = untold.filter(|source| !source.hidden).filter_map(|source| {
             let Origins::Query(query) = source.what else { return None };
-            let query = Some(&self.found.all[query]).filter(|_| !source.hidden)?;
-            let named = source.taken.max(query.taken) > 0 && !source.columns.ordered();
-            Some(if named { Heading::default() } else { query.unsaid.clone() })
+            let query = &self.found.all[query];
+            let others = source.columns.known.iter().filter(|name| name.is_some()).cloned().collect();
+            // Of a relation whose columns are unknown, a gap says so already.
+            let listed = source.taken.max(query.taken) > 0 && source.columns.all == Err(None);
+            Some(if listed { Heading::default() } else { query.unsaid.clone().then(Heading::whole(others)) })
         });
         names.fold(Heading::whole(Vec::new()), Heading::then)
+    }
+
+    /// The `*` that `item`, of a select list, is, as DuckDB's `COLUMNS(*)` is too, if it is one.
+    pub fn starring(&self, item: &'t Expression) -> Option<&'t Star> {
+        match (item, self.sql.chosen(item)) {
+            (Expression::Star(star), _) | (_, Some(Chosen::Star(star))) => Some(star),
+            _ => None,
+        }
     }
 
     /// The output columns that `item`, the one at `at` of a select list over `from`, gives: those of a `*`, as DuckDB's
     /// `COLUMNS(*)` is too, which names each by an alias; or the one that it is.
     pub fn given(&self, from: &From<'t>, (at, item): (usize, &'t Expression)) -> Heading<Output<'t>> {
-        if let Expression::Star(star) = item {
-            return self.found.starred(from, (at, star), self.sql);
-        }
-        if let Some(Chosen::Star(star)) = self.sql.chosen(item) {
+        if let Some(star) = self.starring(item) {
             let mut listed = self.found.starred(from, (at, star), self.sql);
-            listed.known.iter_mut().for_each(|column| column.alias = Some(at));
+            if !matches!(item, Expression::Star(_)) {
+                listed.known.iter_mut().for_each(|column| column.alias = Some(at));
+            }
             return listed;
         }
         let placed = if self.sql.spreads(item) { 0 } else { 1 };
