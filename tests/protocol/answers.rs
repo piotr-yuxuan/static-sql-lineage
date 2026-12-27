@@ -17,12 +17,16 @@ cases! {
     minus_without_its_dialect_is_a_name: for dialect in ["tsql", "duckdb", "postgresql"] {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("u", &["a"])];
         traces_in(dialect, catalog, "select a minus from s", &["s.a -> t.minus copy"]);
+        traces_in(dialect, catalog, "SELECT a MINUS FROM s", &["s.a -> t.MINUS copy"]);
         traces_in(dialect, catalog, "select a from s minus select a from u", &["refused unparsed"]);
         // That of a derived table, as any other: it is a step.
         let joined = "select s.a from s join (select a from u) minus on s.a = minus.a";
         let step = json!([{"kind": "derived_table", "name": "minus", "place": "1:25"}]);
         assert_eq!(answer_in(dialect, catalog, joined)["steps"], step, "{dialect}");
     };
+    // The engine takes no text longer than 16 MiB: one is refused, and the program goes on.
+    a_text_longer_than_the_engine_takes_is_refused:
+        traces(&[("s", &["a"])], &format!("select a, '{}' as c from s", "x".repeat(17 << 20)), &["refused unparsed"]);
     sql_that_does_not_parse_is_refused: {
         traces(&[("s", &["a"])], "select from where", &["refused unparsed"]);
         traces(&[("s", &["a"])], "select a from s; select a from s", &["refused unparsed"]);

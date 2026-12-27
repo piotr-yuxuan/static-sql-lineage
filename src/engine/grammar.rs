@@ -2,9 +2,11 @@
 //! What polyglot-sql is asked by the rules of the product that a text of SQL is written for.
 
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
+use polyglot_sql::guard::enforce_input;
 use polyglot_sql::parser::{Parser, ParserConfig};
-use polyglot_sql::{DialectType, Error, Token, TokenType, generate, parse_one};
+use polyglot_sql::{DialectType, Error, Token, TokenType, generate};
 
+use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 
 /// The rules by which one product reads SQL, which the concept Dialect alone gives, and what
@@ -139,22 +141,28 @@ pub trait Grammar: Sync {
     /// `MINUS`, where the product gives it as `EXCEPT`, else none.
     fn minus(&self) -> Option<&'static str>;
 
-    /// polyglot-sql's tokens of `text`.
+    /// polyglot-sql's tokens of `text`, each `MINUS` as [`workaround::minus_as_a_name`] gives it.
     fn tokens(&self, text: &str) -> Result<Vec<Token>, Error> {
-        polyglot_sql::Dialect::get(self.polyglot()).tokenize(text)
+        let mut tokens = polyglot_sql::Dialect::get(self.polyglot()).tokenize(text)?;
+        workaround::minus_as_a_name(&mut tokens, self.minus());
+        Ok(tokens)
     }
 
-    /// The tree of `text`, one statement.
+    /// The tree of `text`, one statement, no longer than the engine takes.
     fn parse(&self, text: &str) -> Result<Expression, Error> {
-        parse_one(text, self.polyglot())
+        enforce_input(text, &ParserConfig::default().complexity_guard)?;
+        self.parse_tokens(self.tokens(text)?, text)
     }
 
     /// The tree of `tokens`, one statement, those of `text` or others at their places.
     fn parse_tokens(&self, tokens: Vec<Token>, text: &str) -> Result<Expression, Error> {
         let config = ParserConfig { dialect: Some(self.polyglot()), ..ParserConfig::default() };
         let mut trees = Parser::with_source(tokens, config, text.to_string()).parse()?;
-        // The engine's own refusal of a text that is not one statement.
-        if trees.len() == 1 { Ok(trees.remove(0)) } else { self.parse(text) }
+        match trees.len() {
+            1 => Ok(trees.remove(0)),
+            // As the engine's own `parse_one` refuses it.
+            count => Err(Error::parse(format!("Expected 1 statement, found {count}"), 0, 0, 0, 0)),
+        }
     }
 
     /// The text that polyglot-sql writes for `tree`.

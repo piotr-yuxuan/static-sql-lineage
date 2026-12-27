@@ -152,6 +152,15 @@ fn paired(text: &str, words: &Words, dialect: &dyn Grammar) -> Option<Vec<Token>
     Some(tokens.collect())
 }
 
+/// polyglot-sql takes `MINUS` for the word of a set operation in every dialect (row `minus_is_a_name`): each one of
+/// `tokens` as a name, where `minus`, the dialect's own word for `EXCEPT`, is none.
+pub fn minus_as_a_name(tokens: &mut [Token], minus: Option<&str>) {
+    let mistaken = |token: &&mut Token| {
+        minus.is_none() && token.token_type == TokenType::Except && token.text.eq_ignore_ascii_case("minus")
+    };
+    tokens.iter_mut().filter(mistaken).for_each(|token| token.token_type = TokenType::Var);
+}
+
 /// The names of `words`, a text under `dialect`, that polyglot-sql takes for a word of the language, by its text
 /// alone: a quoted one of [`WORDS`], but where it calls a function; and before a `[`, `list`, and `array` with one
 /// index where the dialect makes no array so (row `name_that_is_a_word`).
