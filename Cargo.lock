@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "static-sql-lineage"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "clap",
  "polyglot-sql",
