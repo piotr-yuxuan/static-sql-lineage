@@ -6,7 +6,7 @@
 use serde_json::json;
 
 use super::commands::{end, scratch};
-use super::{lines, printed_json, request_in, respond, text};
+use super::{all_of, lines, printed_json, request_in, respond, text};
 
 /// Asserts that `sql`, a query or a statement that fills `t`, mentions all of `expected`, separated by spaces,
 /// and nothing else, against `s(k, a, b)`, `u(k, x)` and `t(k, a)`.
@@ -174,14 +174,14 @@ fn what_a_gap_or_a_refusal_may_use_is_told_apart() {
 }
 
 #[test]
-fn what_a_refused_statement_may_use_is_told_apart() {
+fn what_a_statement_that_is_refused_or_has_a_gap_may_use_is_told_apart() {
     // Refused, a reader may use any column of what it reads, and an `UPDATE`, a `DELETE` or an `INSERT` any of its
     // target; what makes a relation anew uses none of it.
     let script = |target: &str, last: &str| {
         let sql = format!("create table s (k int, a int);\n{target};\ncreate view f as select k from t;\n{last};\n");
         let path = &scratch("unused-refused.sql", &sql);
         let json = printed_json(&["unused", "--json", "--dialect", "duckdb", path]);
-        assert_eq!(json["refusals"].as_array().map(Vec::len), Some(1), "{last}: {json}");
+        assert_eq!(all_of(&json["refusals"]).chain(all_of(&json["gaps"])).count(), 1, "{last}: {json}");
         (json["unnamed"].clone(), json["untold"].clone())
     };
     let (column, none) = (json!([end("t", "a")]), json!([]));
@@ -190,6 +190,8 @@ fn what_a_refused_statement_may_use_is_told_apart() {
         "delete from t where nosuch.q = a",
         "update t set k = nosuch.q where a > 0",
         "insert into t (k, a) select nosuch.q, 1 from s",
+        // A gap: `a` may be of `missing`, which nobody describes.
+        "delete from t using missing where a > 0",
     ] {
         assert_eq!(script("create view t as select k, a from s", last), (none.clone(), column.clone()), "{last}");
     }
