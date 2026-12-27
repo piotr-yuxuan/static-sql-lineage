@@ -107,6 +107,17 @@ fn unused_tells_what_leads_to_no_last_relation() {
 }
 
 #[test]
+fn a_column_that_its_replace_write_does_not_give_is_not_told_unused() {
+    // Claim: catalog.Story
+    // The view replaces the relation that the list describes, and has its query's columns alone. No statement fills
+    // `s`, of which nothing is told.
+    let sql = "create table s (a int);\ncreate table t (a int, b int);\ncreate view t as select a from s;\n\
+               create view u as select 1 as c from t;\n";
+    let json = printed_json(&["unused", "--json", "--dialect", "duckdb", &scratch("unused-replaced.sql", sql)]);
+    assert_eq!((&json["unnamed"], &json["named"]), (&json!([end("t", "a")]), &json!([])));
+}
+
+#[test]
 fn a_column_that_leads_only_to_unused_ones_is_unused_too() {
     let sql = "create table r (k int, a int);\ncreate view one as select k, a from r;\n\
                create view two as select k, a + 1 as b from one;\ncreate view last as select k from two;\n";

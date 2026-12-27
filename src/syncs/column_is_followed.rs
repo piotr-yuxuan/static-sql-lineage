@@ -19,12 +19,13 @@ use crate::syncs::write_is_answered::Answered;
 use crate::write::{Finding, Graph, Scripted, Write};
 
 /// Writes of scripts in migration order, each with its answer; what the scripts' reading and their
-/// order find; and the catalog as the scripts' declarations give it.
+/// order find; and the catalog, as the scripts' declarations give it, then as these writes leave it.
 pub struct Gathered<'w> {
     writes: Vec<&'w Write>,
     pub answers: Vec<Answered>,
     findings: &'w [Finding],
     declared: Catalog,
+    catalog: Catalog,
 }
 
 /// What may hide an edge of a lineage: a gap or the refusal of a write, with the write's id; the
@@ -82,7 +83,7 @@ impl<'w> Gathered<'w> {
         let declared = catalog.clone();
         let mut answers = Answered::all(&writes, &mut catalog, dialect, full);
         needed.iter().zip(&mut answers).for_each(|(&at, answer)| answer.place_in(&graph.writes[at].position));
-        Gathered { writes, answers, findings: &graph.findings, declared }
+        Gathered { writes, answers, findings: &graph.findings, declared, catalog }
     }
 
     /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the gaps
@@ -179,15 +180,16 @@ impl<'w> Gathered<'w> {
 
     /// Whether a declaration or an answer's output names the column `end`.
     pub fn knows(&self, end: &End) -> bool {
-        self.columns(&end.relation).any(|column| *column == end.column)
+        let declared = self.declared.named(&end.relation).into_iter().flat_map(|(_, known)| known);
+        declared.chain(self.columns(&end.relation)).any(|column| *column == end.column)
     }
 
-    /// The columns of `relation` that a declaration names, then those of the answers to the writes that
-    /// fill it, each once.
+    /// The columns of `relation` as the catalog knows them, then those of the answers to the writes that fill it,
+    /// where it cannot tell them all, each once.
     pub fn columns<'a>(&'a self, relation: &'a RelationName) -> impl Iterator<Item = &'a Name> {
-        let declared = self.declared.named(relation).into_iter().flat_map(|(_, known)| known);
+        let known = self.catalog.named(relation).into_iter().flat_map(|(_, known)| known);
         let outputs = self.filling(relation).flat_map(|(_, answered)| answered.answer.columns.iter().flatten());
-        unrepeated(declared.chain(outputs))
+        unrepeated(known.chain(outputs))
     }
 
     /// Whether nothing hides an edge to the column `end`: the answers to the writes that fill it have no
