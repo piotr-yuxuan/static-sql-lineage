@@ -228,7 +228,7 @@ A text holds 4,000 characters at most, unless `--all` is given: where it would h
 fair share, and what a line or a part leaves out is counted, as `+<n> more (--all)`. JSON and a drawing leave out
 nothing. A text gives a relation by the fewest of its last parts that no other relation of the scripts ends with, and
 that are not those of another and a column, and a name without its quotes where the dialect reads the same name so; an
-argument is read back alike. JSON and a drawing give every name in full.
+argument is read back alike. JSON, and the nodes of a drawing, give every name in full.
 
 ### How scripts are read
 
@@ -495,8 +495,9 @@ end
 n1 ==>|"copy"| n2
 n3 ==>|"copy"| n1
 n4 ==>|"copy"| n1
-m1>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
-m2>"skipped: 0"]
+m1>"vBase.Total, filled by tests/scripts/tsql/lineage/3-views.sql:3:1"]
+m2>"refused: tests/scripts/tsql/lineage/2-load.sql:4:1 invalid"]
+m3>"skipped: 0"]
 ```
 
 A view `s`, which reads nothing, a `MERGE` into `t`, and a view over `t`:

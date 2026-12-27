@@ -286,7 +286,7 @@ impl Command {
     pub fn whole(&self, graph: &Graph, names: &Names, catalog: Catalog) -> String {
         let gathered = Gathered::of(graph, 0..graph.writes.len(), catalog, &self.dialect, false);
         let (lineage, gathered) = (gathered.lineage(), &gathered);
-        let (walk, all) = (lineage.whole(), self.verb.options().all);
+        let (walk, all) = (lineage.whole(), self.tells_all());
         let whole = Followed { from: None, upstream: true, depth: None, all, walk, gathered, graph, names };
         match self.verb {
             Verb::Unused(_) => self.printed(&Idle { unused: gathered.unused(&lineage), whole }),
@@ -305,12 +305,17 @@ impl Command {
             graph.keep(relation, upstream);
         }
         let cut = cut.as_ref().map(|(relation, upstream)| (relation, *upstream));
-        Ok(self.printed(&Ordered { graph: &graph, cut, all: kept.options.all, names }))
+        Ok(self.printed(&Ordered { graph: &graph, cut, all: self.tells_all(), names }))
     }
 
     /// What `found` prints in the command's format, its text whole with `--all`.
     fn printed(&self, found: &impl Printed) -> String {
-        found.printed(self.format, (!self.verb.options().all).then_some(LIMIT))
+        found.printed(self.format, (!self.tells_all()).then_some(LIMIT))
+    }
+
+    /// Whether what the command prints leaves out nothing, as with `--all`; so does a drawing.
+    fn tells_all(&self) -> bool {
+        self.verb.options().all || self.format == Format::Mermaid
     }
 
     /// The scripts of the command's paths, read in the order given, the files of each in the order
@@ -414,7 +419,7 @@ impl Command {
         let mut lineage = gathered.lineage();
         let origin = gathered.origin(&from, &mut lineage, names)?;
         let walk = lineage.walk(&origin, upstream, depth);
-        let (from, gathered, all) = (Some(&from), &gathered, given.options.all);
+        let (from, gathered, all) = (Some(&from), &gathered, self.tells_all());
         Ok(self.printed(&Followed { from, upstream, depth, all, walk, gathered, graph, names }))
     }
 }

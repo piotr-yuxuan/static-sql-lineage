@@ -142,7 +142,8 @@ n15 ==>|"copy"| n6
 n14 -.->|"rows"| n6
 n16 ==>|"copy"| n7
 n14 -.->|"rows"| n7
-m1>"skipped: 0"]
+m1>"order_revenue.revenue, filled by examples/tpch/marts.sql:3:1"]
+m2>"skipped: 0"]
 ```
 </details>
 

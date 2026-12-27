@@ -104,16 +104,19 @@ impl Followed<'_> {
     /// or further than the walk goes.
     pub fn followed(&self, start: &Start) -> Vec<Part> {
         let sorted = Sorted::of(&self.walk, self.upstream);
-        let mut opening = vec![self.opening(start)];
-        opening.extend(self.breaking(start));
-        if sorted.values.is_empty() {
-            opening.extend(self.ended(start).map(|none| Line::from(none.to_string())));
-        }
+        let opening = self.opened(start, &sorted);
         let mut left = if self.all { self.all_behind(&sorted) } else { self.behind(&sorted).into_iter().collect() };
         left.extend(self.further());
         let (values, rows) = (self.pairs(&sorted.values), self.rows(&sorted, &sorted.rows));
         let parts = [(opening, "writes"), (values, "pairs"), (rows, "relations"), (left, "pairs")];
         parts.into_iter().map(|(lines, noun)| Part { lines, noun }).collect()
+    }
+
+    /// The lines that open a walk from `start`, whose edges are `sorted`: where it starts; downstream, which
+    /// writes fail without it; and that no edge bears a value, where none does.
+    pub fn opened(&self, start: &Start, sorted: &Sorted) -> Vec<Line> {
+        let ended = self.ended(start).filter(|_| sorted.values.is_empty()).map(|none| Line::from(none.to_string()));
+        std::iter::once(self.opening(start)).chain(self.breaking(start)).chain(ended).collect()
     }
 
     /// The columns that a walk from `start`, downstream, meets by its value and that writes mention, each with
@@ -320,10 +323,11 @@ impl Followed<'_> {
         Part { lines: grouped(edges, |edge| &edge.child.relation).into_iter().map(line).collect(), noun: "relations" }
     }
 
-    /// The part that tells the rest of a walk, from the whole `relation` if any: upstream, the steps of
-    /// the writes that fill it, then the columns met that no edge bearing a value reaches; downstream,
-    /// its columns that no edge leaves, those that a write mentions first.
-    pub fn described(&self, relation: Option<&RelationName>) -> Part {
+    /// The part that tells the rest of a walk: upstream, the steps of the writes that fill the whole relation that it
+    /// is from, if it is, then the columns met that no edge bearing a value reaches; downstream, the columns of this
+    /// relation that no edge leaves, those that a write mentions first.
+    pub fn described(&self) -> Part {
+        let relation = if let Some(Start::Relation { relation }) = self.from { Some(relation) } else { None };
         let ends = relation.into_iter().flat_map(|relation| self.apart(relation)).collect::<Vec<_>>();
         let lines = if self.upstream {
             relation.into_iter().flat_map(|relation| self.steps(relation)).chain(self.unsourced(ends)).collect()
@@ -508,10 +512,7 @@ impl Printed for Followed<'_> {
             None if self.all => vec![self.every()],
             None => vec![self.whole()],
         };
-        let described = self.from.map(|start| match start {
-            Start::Relation { relation } => self.described(Some(relation)),
-            _ => self.described(None),
-        });
+        let described = self.from.map(|_| self.described());
         edges.into_iter().chain(described).chain(self.hidden()).collect()
     }
 
@@ -557,13 +558,18 @@ impl Printed for Followed<'_> {
     }
 
     /// The walk drawn: each edge an arrow from its parent's node to its child's, labeled with its kind
-    /// and marked by it; and each line of what [`Followed::hidden`] tells a note.
+    /// and marked by it; and each other line of its text a note.
     fn drawing(&self) -> Drawing<'_> {
         let mut drawing = Drawing::default();
         for (edge, _) in &self.walk.edges {
             let ends = [edge.parent, edge.child].map(|end| (&end.relation, Some(&end.column)));
             // The arrows are in the order of the kinds.
             drawing.arrow(ends, spelled(&edge.kind), edge.kind as usize);
+        }
+        if let Some(start) = self.from {
+            let mut opening = self.opened(start, &Sorted::of(&self.walk, self.upstream));
+            opening.extend(self.further());
+            drawing.notes(&[Part { lines: opening, noun: "lines" }, self.described()]);
         }
         drawing.notes(&self.hidden());
         drawing
