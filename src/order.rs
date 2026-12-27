@@ -43,8 +43,7 @@ impl Ordered<'_> {
     /// The parts that tell what the scripts' reading and their order find, and the statements skipped.
     pub fn found(&self) -> [Part; 2] {
         let findings = self.graph.findings.iter().map(|finding| Line::of_finding(finding, self.names)).collect();
-        let skipped = self.graph.skipped.lines().into_iter().map(Line::from).collect();
-        [Part { lines: findings, noun: "findings" }, Part { lines: skipped, noun: "lines" }]
+        [Part { lines: findings, noun: "findings" }, Part::of_skipped(&self.graph.skipped)]
     }
 }
 
@@ -80,7 +79,7 @@ impl Printed for Ordered<'_> {
                 drawing.note(self.line(write).text(usize::MAX));
             }
         }
-        Part::fitted(&self.found(), None).into_iter().for_each(|line| drawing.note(line));
+        drawing.notes(&self.found());
         drawing
     }
 }

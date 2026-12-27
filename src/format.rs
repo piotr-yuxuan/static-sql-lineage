@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::names::Names;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::one_line;
-use crate::write::Finding;
+use crate::write::{Finding, Skipped};
 
 /// How a command prints what it finds: as text; as JSON, one object; or as a drawing of its text, in
 /// Mermaid.
@@ -139,6 +139,11 @@ impl Line {
 }
 
 impl Part {
+    /// The part that tells `skipped`, the statements that scripts do not read.
+    pub fn of_skipped(skipped: &Skipped) -> Part {
+        Part { lines: skipped.lines().into_iter().map(Line::from).collect(), noun: "lines" }
+    }
+
     /// The characters that its lines take, whole.
     pub fn size(&self) -> usize {
         self.lines.iter().map(|line| printed_size(line.text(usize::MAX))).sum()
@@ -258,6 +263,11 @@ impl<'a> Drawing<'a> {
     /// Adds a note that holds `line`.
     pub fn note(&mut self, line: String) {
         self.notes.push(line);
+    }
+
+    /// Adds each line of `parts`, whole, as a note.
+    pub fn notes(&mut self, parts: &[Part]) {
+        self.notes.extend(Part::fitted(parts, None));
     }
 
     /// `label`, each character that Mermaid reads as its own written as the code of that character.

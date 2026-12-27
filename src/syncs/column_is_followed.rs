@@ -203,13 +203,15 @@ impl<'w> Gathered<'w> {
         Some(!hidden && !self.doubted(&end.relation))
     }
 
+    /// Whether a finding of the scripts may hide any edge, as a statement that is not read does.
+    pub fn unread(&self) -> bool {
+        Hiding::of_findings(self.findings).any(|(hides, _)| matches!(hides, Hides::Every))
+    }
+
     /// Whether a finding of the scripts may hide an edge to a column of `relation`.
     pub fn doubted(&self, relation: &RelationName) -> bool {
-        Hiding::of_findings(self.findings).any(|(hides, _)| match hides {
-            Hides::Every => true,
-            Hides::Relation(of) => of == relation,
-            Hides::Write(..) => false,
-        })
+        let of = |hides| matches!(hides, Hides::Relation(of) if of == relation);
+        self.unread() || Hiding::of_findings(self.findings).any(|(hides, _)| of(hides))
     }
 
     /// The writes that fill `relation`, each with its answer.

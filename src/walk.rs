@@ -55,9 +55,9 @@ impl<'l> Sorted<'l> {
             let (relation, column) = (&edge.child.relation, &edge.child.column);
             sorted.reached.entry(relation).or_default().insert(column);
             sorted.reaching.entry((edge.parent, relation)).or_default().push(column);
-            match away.get(edge.ends(upstream).0) {
-                Some(_) if edge.kind == Kind::Rows => sorted.rows.push(edge),
-                Some(away) => sorted.values.push((away + 1, edge)),
+            match Sorted::bears(&away, edge, upstream) {
+                Some(away) => sorted.values.push((away, edge)),
+                None if away.contains_key(edge.ends(upstream).0) => sorted.rows.push(edge),
                 None => sorted.behind.push((*depth, edge)),
             }
         }
@@ -70,6 +70,12 @@ impl<'l> Sorted<'l> {
     pub fn some(&self, parent: &'l End, relation: &'l RelationName) -> Vec<&'l Name> {
         let some = &self.reaching[&(parent, relation)];
         if some.len() == self.reached[relation].len() { Vec::new() } else { some.clone() }
+    }
+
+    /// How many edges that bear values lie between where a walk is from and the far end of `edge`, itself
+    /// included, `away` being what [`Sorted::away`] gives of it; none where it bears none from there.
+    pub fn bears(away: &HashMap<&End, usize>, edge: &Met, upstream: bool) -> Option<usize> {
+        away.get(edge.ends(upstream).0).filter(|_| edge.kind != Kind::Rows).map(|away| away + 1)
     }
 
     /// Each column that the first edges of `walk` leave, or that edges which bear values join to one,
@@ -356,7 +362,7 @@ impl Followed<'_> {
     /// edge bearing a value reaches.
     pub fn unfed<'a>(&'a self, ends: &'a [End]) -> Vec<&'a End> {
         let away = Sorted::away(&self.walk, self.upstream);
-        let bears = |edge: &Met| edge.kind != Kind::Rows && away.contains_key(edge.child);
+        let bears = |edge: &Met| Sorted::bears(&away, edge, self.upstream).is_some();
         let bearing: Vec<_> = self.walk.edges.iter().filter(|(edge, _)| bears(edge)).collect();
         let fed: HashSet<&End> = bearing.iter().map(|(edge, _)| edge.child).collect();
         let before = bearing.iter().filter(|(_, depth)| self.depth.is_none_or(|last| *depth < last));
@@ -407,15 +413,9 @@ impl Followed<'_> {
         let cycle =
             |ends: &Vec<&End>| Line::from("cycle:".to_string()).with(" ", ends.iter().map(|end| self.names.end(end)));
         let cycles = self.walk.cycles.iter().map(cycle).collect();
-        let skipped = self.graph.skipped.lines().into_iter().map(Line::from).collect();
-        let parts = [
-            (self.gaps(), "gaps"),
-            (refusals, "refusals"),
-            (findings, "findings"),
-            (cycles, "cycles"),
-            (skipped, "lines"),
-        ];
-        parts.into_iter().map(|(lines, noun)| Part { lines, noun }).collect()
+        let parts =
+            [(self.gaps(), "gaps"), (refusals, "refusals"), (findings, "findings"), (cycles, "cycles")].into_iter();
+        parts.map(|(lines, noun)| Part { lines, noun }).chain([Part::of_skipped(&self.graph.skipped)]).collect()
     }
 
     /// The gaps that may hide an edge of the walk, a line for those of one reason, by relation, as
@@ -565,7 +565,7 @@ impl Printed for Followed<'_> {
             // The arrows are in the order of the kinds.
             drawing.arrow(ends, spelled(&edge.kind), edge.kind as usize);
         }
-        Part::fitted(&self.hidden(), None).into_iter().for_each(|line| drawing.note(line));
+        drawing.notes(&self.hidden());
         drawing
     }
 }

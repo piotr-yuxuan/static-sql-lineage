@@ -39,8 +39,7 @@ impl Printed for Idle<'_> {
     /// what [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
         let Unused { relations, unnamed, named, untold } = &self.unused;
-        let unread = ["refused", "not_read"].iter().any(|kind| !self.whole.found(kind).is_empty());
-        let head = match unread {
+        let head = match self.whole.gathered.unread() {
             true => {
                 "no statement that is read uses what follows, but what is told below as not read may, or a dashboard"
             }
@@ -75,7 +74,7 @@ impl Printed for Idle<'_> {
     /// Each line of its text, a note.
     fn drawing(&self) -> Drawing<'_> {
         let mut drawing = Drawing::default();
-        Part::fitted(&self.parts(), None).into_iter().for_each(|line| drawing.note(line));
+        drawing.notes(&self.parts());
         drawing
     }
 }
