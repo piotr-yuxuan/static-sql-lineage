@@ -152,9 +152,9 @@ impl<'a> Reading<'a> {
     }
 
     /// The reading of `create`, a `CREATE TABLE ... AS` parsed from `sql`: one piece, its query,
-    /// onto its column list, if any; none for a `CREATE TABLE` without a query.
+    /// onto its column list, if any; none for a `CREATE TABLE` without a query, or for one that [`with`] refuses.
     pub fn of_table(create: &'a CreateTable, sql: &Sql) -> Option<Reading<'a>> {
-        let query = with(create.as_select.clone()?, create.with_cte.clone());
+        let query = with(create.as_select.clone()?, create.with_cte.clone())?;
         let columns = create.columns.iter().map(|column| sql.name(&column.name));
         let columns = columns.collect::<Option<Vec<Name>>>().filter(|columns| !columns.is_empty());
         let pieces = vec![(query, Columns::Named(Ok(columns)), false)];
@@ -164,9 +164,9 @@ impl<'a> Reading<'a> {
     /// The reading of `insert`, parsed from `sql`, into a target of `width` columns: its query, onto its column
     /// list; then the rows of the target that its `REPLACE USING` removes, those whose keys the query gives; and
     /// what a conflict decides, as [`Reading::of_conflict`] reads it. None for an `INSERT` without a query or `BY
-    /// NAME`, or whose `ON CONFLICT` sets what is not a column.
+    /// NAME`, for one that [`with`] refuses, or whose `ON CONFLICT` sets what is not a column.
     pub fn of_insert(insert: &'a Insert, sql: &Sql, width: usize) -> Option<Reading<'a>> {
-        let query = with(insert.query.clone().filter(|_| !insert.by_name)?, insert.with.clone());
+        let query = with(insert.query.clone().filter(|_| !insert.by_name)?, insert.with.clone())?;
         let mut pieces = vec![(query.clone(), Columns::Listed(insert.columns.clone()), false)];
         if !insert.replace_using.is_empty() {
             let table = Expression::Table(Box::new(insert.table.clone()));
@@ -505,29 +505,29 @@ fn table(source: &Expression) -> Option<&TableRef> {
     if let Expression::Table(table) = source { Some(table) } else { None }
 }
 
-/// `query` under `with`, the `WITH` that its statement writes before it, whose CTEs its own come after.
-fn with(mut query: Expression, with: Option<With>) -> Expression {
+/// `query` under `with`, the `WITH` that its statement writes before it, if any, whose CTEs its own come after; none
+/// where the tree of `query`, as that of an `UNPIVOT`, has no place for it.
+fn with(mut query: Expression, with: Option<With>) -> Option<Expression> {
+    let Some(mut with) = with else { return Some(query) };
     let own = match &mut query {
         Expression::Select(select) => &mut select.with,
         Expression::Union(set) => &mut set.with,
         Expression::Intersect(set) => &mut set.with,
         Expression::Except(set) => &mut set.with,
+        Expression::Pivot(pivot) => &mut pivot.with,
         Expression::Subquery(held) => {
-            held.this = self::with(std::mem::replace(&mut held.this, Expression::Null(Null)), with);
-            return query;
+            held.this = self::with(std::mem::replace(&mut held.this, Expression::Null(Null)), Some(with))?;
+            return Some(query);
         }
-        _ => return query,
+        _ => return None,
     };
-    *own = match (with, own.take()) {
-        (Some(mut with), Some(own)) => {
-            with.recursive |= own.recursive;
-            with.search = with.search.or(own.search);
-            with.ctes.extend(own.ctes);
-            Some(with)
-        }
-        (with, own) => own.or(with),
-    };
-    query
+    if let Some(own) = own.take() {
+        with.recursive |= own.recursive;
+        with.search = with.search.or(own.search);
+        with.ctes.extend(own.ctes);
+    }
+    *own = Some(with);
+    Some(query)
 }
 
 /// `query` as the source `excluded` of a synthetic `SELECT`, whose first columns `list` names: the rows that an

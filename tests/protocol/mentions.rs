@@ -33,6 +33,12 @@ cases! {
     a_name_that_a_star_of_a_step_gives: mentions("duckdb", "with c as (select * from s) select a from c", "s.a");
     a_name_that_both_stars_of_a_union_give: mentions("duckdb",
         "select a from (select * from s union all select * from s) d", "s.a");
+    // The CTEs of a statement are steps of its write, whatever the form of its query.
+    a_step_before_an_insert_of_a_pivot: mentions("duckdb",
+        "with c as (select k, a, b from s) insert into t (k, a) pivot c on b in ('1') using sum(a) group by k",
+        "s.a s.b s.k t.a t.k");
+    a_step_before_an_insert_of_an_unpivot: mentions("duckdb",
+        "with c as (select k, a from s) insert into t (k, a) unpivot c on a into name n value v", "s.a s.k t.a t.k");
     // Taken by their places: without one of them, the others would move, or be too few.
     a_list_of_names_over_a_star: mentions("postgresql", "with c (p, q) as (select * from s) select p from c", "s.a s.k");
     a_list_of_names_over_a_relation: mentions("postgresql", "select p from s as d (p, q)", "s.a s.k");
