@@ -6,10 +6,12 @@
 
 use std::ops::Range;
 
-use polyglot_sql::expressions::{Expression, Identifier, Literal, ParameterStyle, TableRef, ViewColumn};
+use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, Literal, ParameterStyle};
+use polyglot_sql::expressions::{TableRef, ViewColumn};
 use polyglot_sql::{DialectType, Token, TokenType};
 
 use crate::engine::grammar::{Grammar, literal};
+use crate::engine::query::Queries;
 use crate::engine::sql::Sql;
 use crate::engine::words::{COMPARED, QUERIES, SETS, Words, covered, first_at};
 use crate::shared::name::Name;
@@ -316,6 +318,20 @@ pub fn walked<'e>(node: &'e Expression, dialect: &dyn Grammar) -> Option<(&'e Ex
 pub fn pivoted(input: &Expression) -> Option<TableRef> {
     let Expression::Column(column) = input else { return None };
     Some(TableRef { schema: column.table.clone(), ..TableRef::from_identifier(column.name.clone()) })
+}
+
+/// What `join` joins, and the pivots and unpivots after it, where they read the whole join, as `whole` says that
+/// they do in the dialect: where the join has no condition, polyglot-sql gives them what it joins alone to read
+/// (row `a_pivot_after_a_cross_join_reads_the_join`). A comma binds looser than they do.
+pub fn joined_and_pivots(join: &Join, whole: bool) -> (&Expression, Vec<&Expression>) {
+    let (mut joined, mut pivots) = (&join.this, Vec::new());
+    let alone = join.on.is_none() && join.using.is_empty() && join.kind != JoinKind::Implicit;
+    while let Some(input) = Queries::pivoted(joined).filter(|_| whole && alone) {
+        pivots.push(joined);
+        joined = input;
+    }
+    pivots.reverse();
+    (joined, pivots.into_iter().chain(&join.pivots).collect())
 }
 
 /// T-SQL's alias written as a national string before its expression, `N'<name>' = <expression>` in a

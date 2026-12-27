@@ -348,6 +348,15 @@ impl<'t> Queries<'t> {
         matches!(node, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(node).is_some()
     }
 
+    /// What `node`, a pivot or an unpivot, reads; none for any other expression.
+    pub fn pivoted(node: &Expression) -> Option<&Expression> {
+        match node {
+            Expression::Pivot(pivot) => Some(&pivot.this),
+            Expression::Unpivot(unpivot) => Some(&unpivot.this),
+            _ => None,
+        }
+    }
+
     /// The queries that the rows of the one at `index` come from, by its sources or its branches.
     pub fn inputs(&self, index: usize) -> Vec<usize> {
         if let Body::Set { branches, .. } = &self.all[index].body {

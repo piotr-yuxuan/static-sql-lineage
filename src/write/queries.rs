@@ -382,7 +382,8 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         use JoinKind as Kind;
         joining.lateral = matches!(join.kind, Kind::CrossApply | Kind::OuterApply | Kind::Lateral | Kind::LeftLateral);
-        self.source(index, &join.this, clause, joining);
+        let (joined, pivots) = workaround::joined_and_pivots(join, self.sql.dialect.pivots_joins());
+        self.source(index, joined, clause, joining);
         joining.lateral = false;
         joining.from.sources[count..].iter().for_each(|at| self.found.sources[*at].hidden = hides);
         let names = if natural {
@@ -393,7 +394,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let keys = joining.keys(names, (count, right), kept, self.sql.dialect.keys_first(), &self.found);
         let sees = joining.since.0..self.found.sources.len();
         joining.from.joins.push(Condition { join, clause, sees, keys });
-        for pivot in &join.pivots {
+        for pivot in pivots {
             let since = joining.since;
             let taken = joining.taken();
             let held = Held { parent: Some(index), clause, ..Held::default() };
@@ -475,8 +476,10 @@ impl<'r, 't> Nesting<'r, 't> {
             return self.function(index, value, alias, clause);
         }
         let held = Held { parent: Some(index), clause, ..Held::default() };
-        if matches!(node, Expression::Pivot(_) | Expression::Unpivot(_)) {
-            let step = self.query(node, held);
+        if let Some(input) = Queries::pivoted(node) {
+            // What it reads may read the names of the sources before it.
+            let lateral = lateral || matches!(input, Expression::Subquery(read) if read.lateral);
+            let step = self.query(node, Held { within: lateral.then(|| self.before(index)), ..held });
             return self.pivot_source(step, node);
         }
         let Some((node, held)) = self.derived(node, held, lateral) else { return self.called(index, node, clause) };

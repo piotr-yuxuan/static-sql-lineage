@@ -447,6 +447,23 @@ cases! {
         rule("snowflake redshift", "s(k, a) u(j, x)", "select k from s join u on s.k = u.j pivot (sum(x) for a in ('p' as p))",
             "s.k, u.j -> k rows; gap analysis_failed - -; gap unresolved_reference - k");
     };
+    // DuckDB (run), and SQL Server's and Databricks's grammars: a pivot reads all that is joined on its left,
+    // but for what a comma parts.
+    a_pivot_after_a_join_without_a_condition_reads_the_whole_join: {
+        rule("tsql databricks duckdb", "s(k, a, b) w(y)", "select k, y, p from s cross join w pivot (sum(a) for b in ('p' as p)) as d",
+            "s.k -> k copy; w.y -> y copy; s.a, s.b -> p derive; s.k, w.y -> p rows; w.y -> k rows; s.k -> y rows");
+        rule("duckdb", "s(k, a, b) w(k, y)", "select y from s natural join w pivot (sum(a) for b in ('p' as p)) as d",
+            "w.y -> y copy; s.k, w.k -> y rows");
+        rule("databricks duckdb", "s(k) u(x, y, z)", "select z, p from s, u pivot (sum(x) for y in ('p' as p)) as d",
+            "u.z -> z copy; u.x, u.y -> p derive; u.z -> p rows");
+        rule("databricks duckdb", "s(k, a, b) w(y)", "select k, y, v from s cross join w unpivot (v for n in (a, b)) as d",
+            "s.k -> k copy; w.y -> y copy; s.a, s.b -> v copy; s.a, s.b -> k, y rows");
+    };
+    a_pivot_after_a_lateral_reads_what_stands_before_it: {
+        rule("tsql", S, "select p.k, p.[x] as v from s cross apply (values ('x', s.a), ('y', s.b)) c(col, val) pivot (max(val) for col in ([x], [y])) p",
+            "s.k -> k copy; s.a, s.b -> k rows; s.a, s.b -> v derive; s.k -> v rows");
+        rule("snowflake", S, "select l.v from s, lateral (select s.a as q, s.b as r) pivot (max(q) for r in ('1' as v)) l", "s.a, s.b -> v derive");
+    };
     duckdb_a_pivot_statement_in_a_query: {
         rule("duckdb", S, "with p as (pivot s on a in (1, 2) using sum(k) group by b) select b from p", "s.b -> b copy");
         rule("duckdb", S, "with d as (pivot s on b in ('p') using sum(a) group by k) select k, p from d", "s.k -> k copy; s.k -> p rows; s.a, s.b -> p derive");

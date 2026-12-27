@@ -147,6 +147,16 @@ cases! {
     ] {
         assert!(parse_one(sql, TSQL).is_ok(), "{sql}");
     };
+    // As above: `s.t cross join s.u` is a `table_source`, so that the pivot after it reads both. So it does in
+    // Databricks and in DuckDB, where `select * from s cross join u pivot (max(a) for b in (1))` gives the columns
+    // of `s` too. Not filed.
+    #[ignore = "src/engine/workaround.rs joined_and_pivots"]
+    a_pivot_after_a_cross_join_reads_the_join: for dialect in [TSQL, Databricks, DuckDB] {
+        let sql = "select * from s.t cross join s.u pivot (sum(x) for a in ([1]))";
+        let sql = if dialect == TSQL { sql.to_string() } else { sql.replace("[1]", "1") };
+        let Ok(Expression::Select(select)) = parse_one(&sql, dialect) else { panic!("{sql} is no select") };
+        assert!(matches!(select.joins[0].this, Expression::Table(_)), "{sql}");
+    };
     // SQL Server's CREATE TABLE takes `SPARSE` and `FILESTREAM` columns, `FILESTREAM_ON`, and
     // `ON` a filegroup, before `WITH` its options or named `Date`, which is no reserved word.
     #[ignore = "src/engine/workaround.rs declared_list, without_sparse_or_filestream, without_storage_clauses"]
