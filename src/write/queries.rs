@@ -858,6 +858,9 @@ impl<'t> Joining<'t> {
                 keys.push(Paired { sides: [Seen::Unknown, Seen::Unknown], missing: Some(missing) });
                 continue;
             };
+            if merged.iter().any(|(key, _)| *key == name) {
+                continue;
+            }
             let (left, lacks) = self.side(&name, (self.since.1..right, since..count), found);
             let shown = (right..self.from.shown.len(), count..self.from.sources.len());
             let (other, missing) = self.side(&name, shown, found);
@@ -870,8 +873,9 @@ impl<'t> Joining<'t> {
         keys
     }
 
-    /// What the key `name` is on a side of a join, by the places of what this side shows and of its sources; and why it is not known, but where a relation is, whose gap says so, or a function gives the
-    /// rows of this side, which reads what they are computed from.
+    /// What the key `name` is on a side of a join, by the places of what this side shows and of its sources; and why
+    /// it is not known, but where a relation is not, whose gap says so, or a function gives the rows of this side,
+    /// which reads what they are computed from.
     pub fn side(
         &self,
         name: &Name,

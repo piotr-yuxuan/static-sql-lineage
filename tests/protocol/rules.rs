@@ -425,7 +425,6 @@ cases! {
     a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
         "s.a -> a copy; s.k -> a rows; gap unresolved_reference - -");
-    // DuckDB (run): a source that shows a name twice numbers the second one. Elsewhere, the name is ambiguous.
     // DuckDB (run). Elsewhere the name is ambiguous.
     a_merged_key_wins_over_another_column_of_its_name: {
         for sql in ["select k from s join u using (k) join w on true", "select k from w join (s join u using (k)) on true",
@@ -445,6 +444,9 @@ cases! {
         rule("duckdb", S, "select * replace (1 as k) from s join u on true", "s.a -> a copy; s.b -> b copy; u.x -> x copy; u.z -> z copy");
         rule("duckdb", S, "select k from (select * replace (s.a as k), z as v from s join u on true) d", "s.a -> k copy");
     };
+    // DuckDB (run): a key that is named twice is one key.
+    a_key_named_twice_is_one: rule("duckdb", S, "select * from s join u using (k, k)",
+        "s.k, u.k -> k copy; s.a -> a copy; s.b -> b copy; u.x -> x copy; u.z -> z copy; s.k, u.k -> a, b, x, z rows");
     // DuckDB (run).
     a_key_that_the_hidden_side_of_a_join_merges_is_hidden: {
         rule("duckdb", S, "select * from w semi join (s join u using (k)) on true", "w.k -> k copy; w.y -> y copy; s.k, u.k -> k, y rows");
@@ -455,6 +457,7 @@ cases! {
             "s.k, w.k -> k copy; s.a -> a copy; s.b -> b copy; w.y -> y copy; w.y, u.x -> k rows; s.k, w.k, w.y, u.x -> a, b rows; s.k, w.k, u.x -> y rows");
         rule("duckdb", S, "select k from w anti join (s join u using (k)) on y = u.k", "w.k -> k copy; w.y, s.k, u.k -> k rows");
     };
+    // DuckDB (run): a source that shows a name twice numbers the second one. Elsewhere, the name is ambiguous.
     a_name_that_a_source_shows_twice_is_numbered: {
         rule("duckdb", S, "select k, k_1 from (select k, a as k from s) d", "s.k -> k copy; s.a -> k_1 copy");
         rule("duckdb", S, "select * exclude (k) from (select s.k, s.a, x, u.k from s join u on s.k = u.k) d",
