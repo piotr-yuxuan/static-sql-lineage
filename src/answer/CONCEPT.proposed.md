@@ -20,7 +20,8 @@ unknown is not none.
   answer, which depends on the write, on the catalog and on the dialect.
 - For each edge: its kind, and its paths, the columns of steps through which the parent reaches the child, in order,
   each with the kind of that hop.
-- For each write: its output columns, when all are known; for a contribute write, the target's columns that it reaches.
+- For each write: its output columns, when all are known; for a contribute write, which adds rows to its target, or
+  changes or removes some, the target's columns that it reaches.
 - For each write: its clauses that hold a use from which a `rows` edge comes, each by its first words, such as `WHERE`,
   with the columns of relations that it reads.
 - For each write: the columns that it mentions, of the relations that it reads and of its target.
@@ -58,9 +59,12 @@ unknown is not none.
 - rows: the parent column decides which rows the child has, or how they group, and its value does not reach the child:
   `WHERE`, the condition of a join, `GROUP BY` and `DISTINCT` towards the other columns, `HAVING`, `QUALIFY`, an `ORDER
   BY` that decides which rows are kept, under a limit or a `DISTINCT ON`, `IN` and `EXISTS`, the input of a lateral
-  table function. Where a query keeps only some of the rows that a step gives it in an order, the step's `ORDER BY`
-  counts as one of the query's own, though some products promise no such order. Where a window that has no order numbers
-  these rows, it counts as the window's.
+  table function. A `UNION` without `ALL`, an `INTERSECT` and an `EXCEPT` compare whole rows: there every column of
+  both branches decides which rows are kept, as under a `DISTINCT`. Where a query keeps only some of the rows that a
+  step gives it in an order, the step's `ORDER BY` counts as one of the query's own, though some products promise no
+  such order. Where a window that has no order numbers these rows, it counts as the window's. Where an `INSERT` says
+  what becomes of a row whose key the target has already, as by an `ON CONFLICT`, the columns of that key decide which
+  rows come in; a statement that does not name them has a gap.
 - path: the columns of steps through which an edge's parent reaches its child.
 - gap: a place where an edge may be missing, with its reason: a `*` whose columns are unknown; a relation that the
   catalog does not know; a reference that resolves to nothing known; a clause whose reach the analysis cannot place, or
@@ -90,8 +94,9 @@ is never an end; the paths of an edge name the steps between its ends. No edge c
 `ORDER BY` that decides no more than the order, nor from a literal, `count(*)` or `current_date`, which have no parent
 column. The clauses of a contribute write reach the columns that it writes, those of a `WHEN` the columns of its own
 action alone, but what the condition of a `DELETE` and the `ON` of a `MERGE` read of other relations reaches every
-column of the target. The target's own columns, in a condition of an `UPDATE`, a `DELETE` or a `MERGE`, give no edge;
-but the value that a `SET` gives comes from a column of the target as from any other, as in `set a = a + 1`.
+column of the target. The target's own columns, in a condition of an `UPDATE`, a `DELETE` or a `MERGE`, or in the key
+by which an `INSERT` finds a row that is there, give no edge: the key's edges come from the columns that fill it; but
+the value that a `SET` gives comes from a column of the target as from any other, as in `set a = a + 1`.
 
 ## Done here and nowhere else
 
