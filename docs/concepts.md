@@ -86,6 +86,13 @@ are, and when two spellings are one name.
 - accept `column.defined-through-star`: with
   `create view u as with c as (select a as "Total" from s) select * from c` first, the
   same edge.
+- accept `relation.named-by-a-string`: query `select k from identifier('raw.o')`: the edge
+  `raw.o.k -> t.k`, `copy`; no gap.
+- accept `relation.usual-schema`: the script `create table db.public.s (a int); use db;
+  create view v as select a from s;`: the view reads `db.public.s`.
+- accept `relation.search-path-names-nothing`: dialect `postgresql`; the script
+  `set search_path = z; create view v as select a from s;`: the view reads `s`, and one
+  statement is skipped.
 - accept `dialect.not-built`: a request in `bigquery`, to a build of `snowflake`,
   `tsql` and `duckdb`: refused as a whole, with exit status 2 and no response.
 - reject `dialect.generic-fallback`: a response to that request, read as generic SQL.
@@ -155,6 +162,9 @@ Its entry is in [`src/catalog/`](../src/catalog/).
   `copy`, and `trace t."B"` the edge `s."B" -> t."B"`, `copy`; no gap.
 - reject `catalog.declaration-as-a-write`: for that script, `s` traced as a write's target,
   or an `unknown_relation` gap for `s`.
+- accept `catalog.computed-column-declared`: dialect `tsql`; the script
+  `create table s (a int sparse, b as (a * 2)); create view t as select a, b from s;`: the
+  edges `s.a -> t.a` and `s.b -> t.b`, `copy`; no gap.
 
 ## Write
 
@@ -275,6 +285,13 @@ a step and a place are, and in which order writes are told.
 - accept `write.condition-ends-placed`: catalog `o` with `id` and `cid`, `c` with `id`
   and `region`; query `select o.id from o left join c on o.cid = c.id where o.id > 0`:
   among its clauses, `ON` from 1:49 to 1:63 and `WHERE` from 1:65 to 1:78.
+- accept `write.step-begins-with-from`: dialect `duckdb`; query
+  `select d.k from (from s select k) as d`: the step `d`, a derived table at 1:35; the edge
+  `s.k -> t.k`, `copy`; no gap.
+- accept `write.run-by-sp-executesql`: dialect `tsql`; the script
+  `exec dbo.sp_executesql @statement = N'create view v as select a from s'`: `v` reads `s`.
+- reject `write.run-in-another-database`: the same of `other.sys.sp_executesql`, whose
+  statement is told as not read.
 
 ## Answer
 
@@ -416,6 +433,49 @@ tests, which are its home (`decisions.md`, R7).
   `select a from s where a in (select k from u)`: the step, a subquery at 1:46; the
   edges `s.a -> t.a`, `copy`, and `u.k -> t.a`, `rows`; the clause at 1:34 reads `s.a`
   and `u.k`, and no other clause is listed; no gap.
+
+- accept `answer.unknown-target`: catalog `s` with `x`; write `insert into t (a) select x from s`:
+  the edge `s.x -> t.a`, `copy`, and an `unknown_relation` gap for `t`.
+- accept `answer.star-by-place`: catalog `t` with `a` and `b`; write
+  `insert into t select * from r`: an `unknown_relation` gap for `r` and a `wildcard` gap; no
+  edge, since an `INSERT` maps its columns by their places.
+- accept `answer.star-as-an-argument`: query `select array_construct(*) as x from s`: an
+  `unattributed_use` gap, never a `wildcard` one.
+- accept `answer.function-not-followed`: dialect `postgresql`; query
+  `select f.v from f(1) as f`: an `unattributed_use` gap for `f` and an
+  `unresolved_reference` gap for `v`; no edge, and no `unknown_relation` gap.
+- accept `answer.order-read-in-part`: each of these is the `copy` edges of what it selects and
+  an `unattributed_use` gap, since the order of `x` may decide which rows are kept, or how
+  they are numbered: `select k from d limit 3`, `select k from d union all select k from u
+  limit 3`, `(select k from d) limit 3`, `select distinct on (k) k from d` and `select k,
+  row_number() over () as n from d`, where `d` is `(select k from s order by x) d`; the two
+  last in `duckdb`.
+- accept `answer.order-read-whole`: for the same `d`, `select k from d`, and `select k,
+  row_number() over w as n from d window w as (order by k)`: no gap, and no edge from `s.x`.
+- accept `edge.own-row`: catalog `t` with `a`; write `update t set a = a + 1`: the edge
+  `t.a -> t.a`, `derive`; no gap.
+- accept `edge.when-reaches-its-action`: write `merge into t using s on t.k = s.k when matched
+  and s.f > 0 then update set a = s.x when not matched and s.g > 0 then insert (b) values
+  (s.y)`: `s.f` gives `rows` to `t.a` alone, `s.g` to `t.b` alone, `s.k` to each column of `t`.
+- accept `edge.second-branch-decides-rows`: query `select a, b from s except select k, x from u`,
+  and with `intersect`: `s.a -> t.a` and `s.b -> t.b`, `copy`; `u.k` and `u.x` to `t.a` and to
+  `t.b`, `rows`; no gap.
+- accept `edge.branch-in-parentheses`: query `select a from s union all (select x from u where
+  k > 0)`: `s.a` and `u.x` to `t.a`, `copy`; `u.k -> t.a`, `rows`; no gap.
+- accept `edge.no-branch-lost`: query `select a from s where a in (select k from u) union all
+  select x from u`: `s.a` and `u.x` to `t.a`, `copy`; `u.k -> t.a`, `rows`; no gap.
+- accept `edge.limit-on-parentheses`: query `(select a from s order by b) limit 3`, and with
+  `limit 5` inside: `s.a -> t.a`, `copy`; `s.b -> t.a`, `rows`; no gap.
+- accept `edge.window-by-name`: with `window w as (partition by b)`, the queries `select sum(a)
+  over v as n from s`, where `v as (w order by k)`: `s.a`, `s.b` and `s.k` to `t.n`, `derive`;
+  `select a from s qualify row_number() over w = 1` and `select a from s order by row_number()
+  over w limit 1`: `s.b -> t.a`, `rows`; no gap.
+- accept `edge.window-of-its-own-query`: query `select sum(a) over w as n from s where k in
+  (select max(k) over w from u window w as (partition by x)) window w as (partition by b)`:
+  `s.a` and `s.b` to `t.n`, `derive`; `s.k`, `u.k` and `u.x`, `rows`; no gap.
+- accept `edge.query-in-an-array`: dialect `duckdb`; query `select array(select k from u) as x
+  from s`: `u.k -> t.x`, `derive`; dialect `postgresql`; query `select a from s where a =
+  any(array(select k from u))`: `s.a -> t.a`, `copy`, and `u.k -> t.a`, `rows`; no gap.
 
 ## Lineage
 
