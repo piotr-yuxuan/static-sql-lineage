@@ -176,7 +176,7 @@ impl<'t> Uses<'_, 't> {
             with: _,
             into: _,
             kind: _,
-            // What `Uses::tails` and `Uses::windows` read.
+            // What `Queries::tails` and `Uses::windows` read.
             order_by: _,
             distribute_by: _,
             cluster_by: _,
