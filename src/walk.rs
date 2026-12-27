@@ -7,7 +7,7 @@ use std::collections::{HashSet, VecDeque};
 use serde_json::{Value, json};
 
 use crate::answer::{Gap, GapReason, Kind};
-use crate::format::{Drawing, Line, Part, Printed};
+use crate::format::{Drawing, Line, Part, Printed, with_skipped};
 use crate::lineage::{Further, Joined, Walk};
 use crate::names::Names;
 use crate::shared::end::End;
@@ -520,9 +520,10 @@ impl Followed<'_> {
         found.collect()
     }
 
-    /// The gaps, the refusals of writes and of statements, and the writes of a step whose paths are
-    /// unknown, as JSON gives them.
-    pub fn unread(&self) -> [Vec<Value>; 3] {
+    /// What may hide an edge of the walk, as JSON gives it, each kind under its name: its gaps; the refusals of writes
+    /// and of statements; its findings; its cycles; from a step, the write whose paths are unknown; and what
+    /// [`with_skipped`] adds.
+    pub fn hiding_json(&self) -> Value {
         let [mut gaps, mut refusals, mut unknown] = [const { Vec::new() }; 3];
         for hiding in &self.walk.hiding {
             match hiding {
@@ -536,7 +537,17 @@ impl Followed<'_> {
             }
         }
         refusals.extend(self.found("refused"));
-        [gaps, refusals, unknown]
+        let mut value = json!({
+            "gaps": gaps,
+            "refusals": refusals,
+            "not_read": self.found("not_read"),
+            "replaced_twice": self.found("replaced_twice"),
+            "cycles": self.walk.cycles,
+        });
+        if let Some(Start::Step { .. }) = self.from {
+            value["paths_unknown"] = json!(unknown);
+        }
+        with_skipped(value, &self.graph.skipped)
     }
 }
 
@@ -556,46 +567,32 @@ impl Printed for Followed<'_> {
     }
 
     /// The column, relation or step that the walk is from, `null` for the whole lineage, with the other relations that
-    /// may be its own; its edges,
-    /// its gaps, its refusals, its findings, each kind under its name; its cycles; from a step, its
-    /// write's edges of unknown paths; from a relation, the writes that fill it, with their answers;
-    /// up to a depth, what it leaves out; and the fields of [`Skipped::told_in`].
+    /// may be its own; its edges; from a relation, the writes that fill it, with their answers; up to a depth, what it
+    /// leaves out; and what [`Followed::hiding_json`] gives.
     fn json(&self) -> Value {
         let edges = self.walk.edges.iter().map(|(edge, depth)| {
             let (parent, child, kind, writes) = (edge.parent, edge.child, edge.kind, &edge.writes);
             json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
         });
-        let [gaps, refusals, unknown] = self.unread();
-        let mut value = json!({
-            "column": self.from,
-            "edges": edges.collect::<Vec<_>>(),
-            "gaps": gaps,
-            "refusals": refusals,
-            "not_read": self.found("not_read"),
-            "replaced_twice": self.found("replaced_twice"),
-            "cycles": self.walk.cycles,
-        });
+        let mut value = self.hiding_json();
+        (value["column"], value["edges"]) = (json!(self.from), edges.collect());
         if let Some(start) = self.from.filter(|_| !self.upstream) {
             self.needed_in(&mut value, start);
         }
         if let Some(relation) = self.from.and_then(Start::relation) {
             value["told_apart"] = json!(self.names.alike(relation));
         }
-        match self.from {
-            Some(Start::Step { .. }) => value["paths_unknown"] = json!(unknown),
-            Some(Start::Relation { relation }) => {
-                let writes = self.gathered.filling(relation).map(|(Write { id, target, mode, .. }, answer)| {
-                    json!({"id": id, "target": target, "mode": spelled(mode), "answer": answer})
-                });
-                value["writes"] = writes.collect();
-            }
-            _ => {}
+        if let Some(Start::Relation { relation }) = self.from {
+            let writes = self.gathered.filling(relation).map(|(Write { id, target, mode, .. }, answer)| {
+                json!({"id": id, "target": target, "mode": spelled(mode), "answer": answer})
+            });
+            value["writes"] = writes.collect();
         }
         if self.depth.is_some() {
             let Further { edges, hiding, relations } = &self.walk.further;
             value["further"] = json!({"edges": edges.len(), "hiding": hiding, "relations": relations});
         }
-        self.graph.skipped.told_in(value)
+        value
     }
 
     /// The walk drawn: each edge an arrow from its parent's node to its child's, labeled with its kind

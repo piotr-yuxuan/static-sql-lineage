@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use crate::format::{Drawing, LIMIT, Line, PLAIN, Part, Printed};
+use crate::format::{Drawing, LIMIT, Line, PLAIN, Part, Printed, with_skipped};
 use crate::names::Names;
 use crate::shared::name::RelationName;
 use crate::shared::text::unrepeated;
@@ -78,14 +78,14 @@ impl Printed for Ordered<'_> {
         std::iter::once(writes).chain(self.found()).collect()
     }
 
-    /// The fields of the graph; where it is cut to a relation, the others that may be this one; and the fields of
-    /// [`Skipped::told_in`].
+    /// The fields of the graph; where it is cut to a relation, the others that may be this one; and what
+    /// [`with_skipped`] adds.
     fn json(&self) -> Value {
         let mut value = serde_json::to_value(self.graph).expect("a graph serializes");
         if let Some((relation, _)) = self.cut {
             value["told_apart"] = json!(self.names.alike(relation));
         }
-        self.graph.skipped.told_in(value)
+        with_skipped(value, &self.graph.skipped)
     }
 
     /// The graph drawn: each write that reads relations a plain arrow from each of them to its target,

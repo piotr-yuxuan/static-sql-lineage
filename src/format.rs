@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::names::Names;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::one_line;
+use crate::shared::text::{listing, one_line};
 use crate::write::{Finding, Skipped};
 
 /// How a command prints what it finds: as text; as JSON, one object; or as a drawing of its text, in
@@ -55,6 +55,23 @@ pub trait Printed {
 pub struct Part {
     pub lines: Vec<Line>,
     pub noun: &'static str,
+}
+
+/// `value`, a command's JSON object, with the fields that `skipped`, the statements that scripts do not read, give it:
+/// `skipped`, their number, and `skipped_by`, each keyword with its count.
+pub fn with_skipped(mut value: Value, skipped: &Skipped) -> Value {
+    value["skipped"] = json!(skipped.total());
+    value["skipped_by"] =
+        skipped.counts().map(|(keyword, count)| json!({"keyword": keyword, "count": count})).collect();
+    value
+}
+
+/// What to do with the queries among `skipped`; none where there is none.
+pub fn advice(skipped: &Skipped) -> Option<String> {
+    let queries = skipped.queries();
+    let advice = "neither they nor the names of their files say which relation they fill, so give each as `create \
+                  view <relation> as <query>;`; `static-sql-lineage --help` does it for a dbt project";
+    (queries > 0).then(|| format!("queries without a target: {queries}; {advice}"))
 }
 
 /// A line of a text: what opens it, then its items, each with what separates it from what is before;
@@ -139,9 +156,13 @@ impl Line {
 }
 
 impl Part {
-    /// The part that tells `skipped`, the statements that scripts do not read.
+    /// The part that tells `skipped`, the statements that scripts do not read: their number, with the count of each
+    /// keyword, and what [`advice`] says.
     pub fn of_skipped(skipped: &Skipped) -> Part {
-        Part { lines: skipped.lines().into_iter().map(Line::from).collect(), noun: "lines" }
+        let listed = listing(skipped.counts().map(|(keyword, count)| format!("{keyword} {count}")));
+        let listed = if listed.is_empty() { listed } else { format!(" ({listed})") };
+        let told = Line::from(format!("skipped: {}{listed}", skipped.total()));
+        Part { lines: std::iter::once(told).chain(advice(skipped).map(Line::from)).collect(), noun: "lines" }
     }
 
     /// The characters that its lines take, whole.

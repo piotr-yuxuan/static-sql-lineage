@@ -9,14 +9,12 @@ use std::sync::Arc;
 use polyglot_sql::expressions::{CreateTable, ExecuteStatement, Expression, Literal, TableConstraint, Use};
 use polyglot_sql::{Token, TokenType};
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
 use crate::engine::words::{QUERIES, Words, covered, nesting, word};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::listing;
 use crate::write::{Place, Reading, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
@@ -121,31 +119,14 @@ impl Skipped {
         self.counts.values().sum()
     }
 
-    /// `value`, a command's JSON object, with the fields that these statements give it: `skipped`,
-    /// their number, and `skipped_by`, each keyword with its count.
-    pub fn told_in(&self, mut value: Value) -> Value {
-        let by = self.counts.iter().map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
-        value["skipped"] = json!(self.total());
-        value["skipped_by"] = by.collect();
-        value
+    /// How many there are under each keyword, the keywords in their byte order.
+    pub fn counts(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.counts.iter().map(|(keyword, count)| (keyword.as_str(), *count))
     }
 
-    /// The lines that these statements give a command's text: their number, with the count of
-    /// each keyword, and what [`Skipped::advice`] says.
-    pub fn lines(&self) -> Vec<String> {
-        let listed = listing(self.counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
-        let listed = (!listed.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
-        let skipped = format!("skipped: {}{listed}", self.total());
-        std::iter::once(skipped).chain(self.advice()).collect()
-    }
-
-    /// What to do with the queries among these statements, those that begin with one of [`QUERIES`],
-    /// which fill nothing; none where there is none.
-    pub fn advice(&self) -> Option<String> {
-        let queries: usize = QUERIES.iter().filter_map(|keyword| self.counts.get(*keyword)).sum();
-        let advice = "neither they nor the names of their files say which relation they fill, so give each as `create \
-                      view <relation> as <query>;`; `static-sql-lineage --help` does it for a dbt project";
-        (queries > 0).then(|| format!("queries without a target: {queries}; {advice}"))
+    /// How many of them are queries, which begin with one of [`QUERIES`] and fill nothing.
+    pub fn queries(&self) -> usize {
+        self.counts().filter(|(keyword, _)| QUERIES.contains(keyword)).map(|(_, count)| count).sum()
     }
 }
 

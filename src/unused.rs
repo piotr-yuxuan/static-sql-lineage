@@ -63,11 +63,9 @@ impl Printed for Idle<'_> {
     /// it.
     fn json(&self) -> Value {
         let Unused { relations, unnamed, named, untold } = &self.unused;
-        let mut value = json!({"relations": relations, "unnamed": unnamed, "named": named, "untold": untold});
-        let whole = self.whole.json();
-        for field in ["gaps", "refusals", "not_read", "replaced_twice", "cycles", "skipped", "skipped_by"] {
-            value[field] = whole[field].clone();
-        }
+        let mut value = self.whole.hiding_json();
+        [value["relations"], value["unnamed"]] = [json!(relations), json!(unnamed)];
+        [value["named"], value["untold"]] = [json!(named), json!(untold)];
         value
     }
 

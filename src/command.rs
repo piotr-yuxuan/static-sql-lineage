@@ -14,7 +14,7 @@ use tracing::field::Empty;
 use crate::catalog::Catalog;
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::known::Known;
-use crate::format::{Format, LIMIT, Printed};
+use crate::format::{Format, LIMIT, Printed, advice};
 use crate::names::Names;
 use crate::order::Ordered;
 use crate::shared::name::{Name, RelationName};
@@ -408,7 +408,7 @@ impl Command {
     pub fn walked(&self, graph: &Graph, names: &Names, catalog: Catalog, given: &Argument) -> Result<String, String> {
         let upstream = matches!(self.verb, Verb::Trace(_));
         let advised =
-            |why| graph.skipped.advice().map_or_else(|| String::clone(&why), |advice| format!("{why}; {advice}"));
+            |why| advice(&graph.skipped).map_or_else(|| String::clone(&why), |advice| format!("{why}; {advice}"));
         let from =
             Start::read(&given.argument, &graph.writes, names, &self.dialect, &self.defaults).map_err(advised)?;
         let depth = given.depth.map(NonZeroUsize::get);
