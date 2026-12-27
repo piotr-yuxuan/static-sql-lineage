@@ -942,6 +942,8 @@ cases! {
         // DuckDB (run): of two rows with one key, the first comes in, in the order of the query.
         rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s order by b on conflict (k) do nothing",
             "s.k -> k copy; s.a -> a copy; s.k -> a rows; s.b -> k, a rows");
+        rule("postgresql duckdb", T, "insert into t (k, a) select k, a from (select * from s order by b) d on conflict (k) do nothing",
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows; s.b -> k, a rows");
         rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s order by b", "s.k -> k copy; s.a -> a copy");
         // The rows that it reads from its own target decide as any others do.
         rule("postgresql duckdb", T, "insert into t (k, a) select k + 1, a from t on conflict (k) do nothing",
