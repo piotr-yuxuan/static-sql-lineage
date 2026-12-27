@@ -3,7 +3,7 @@
 
 use polyglot_sql::expressions::{Expression, Function, Identifier, Star, TableRef};
 
-use crate::engine::grammar::{Grammar, literal};
+use crate::engine::grammar::{Grammar, literal, parts_of};
 use crate::engine::known::Known;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -62,6 +62,16 @@ impl<'a> Sql<'a> {
         }
     }
 
+    /// The name that `table`, parsed from this text, writes where it is of one part, as that of a CTE is.
+    pub fn name_alone(&self, table: &TableRef) -> Option<Name> {
+        self.name(&table.name).filter(|_| parts_of(table).count() == 1)
+    }
+
+    /// Whether `function`, called on a text, is what this text names.
+    pub fn identifies(&self, function: &str) -> bool {
+        function.eq_ignore_ascii_case("identifier") && self.dialect.names_by_text()
+    }
+
     /// The names of the parts of the name that `text` spells, if it is one.
     pub fn parts_spelled(&self, text: &str) -> Option<Vec<Name>> {
         Some(self.dialect.relation_spelled(text, &[]).ok()?.parts().to_vec())
@@ -72,7 +82,7 @@ impl<'a> Sql<'a> {
         Some(match node {
             Expression::Identifier(identifier) => vec![identifier],
             Expression::Column(column) => column.table.iter().chain([&column.name]).collect(),
-            Expression::Table(table) => table.catalog.iter().chain(&table.schema).chain([&table.name]).collect(),
+            Expression::Table(table) => parts_of(table).collect(),
             Expression::Dot(dot) => {
                 let mut parts = self.parts(&dot.this)?;
                 parts.push(&dot.field);
@@ -142,7 +152,7 @@ impl<'a> Sql<'a> {
         if is("columns") && self.dialect.chooses_columns() {
             return Some(self.listed(argument));
         }
-        if !is("identifier") || !self.dialect.names_by_text() {
+        if !self.identifies(function) {
             return None;
         }
         let parts = literal(argument).and_then(|text| self.parts_spelled(text));

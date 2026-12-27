@@ -219,11 +219,7 @@ fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: &dyn Gram
 /// of the alias of a `VALUES` without parentheses (row `alias_of_values_without_parentheses`), or where the
 /// statement leaves the name unsaid.
 pub fn unplaced_name(identifier: &Identifier, sql: &Sql) -> Option<Name> {
-    let spelled = || match identifier.quoted {
-        true => sql.dialect.name_quoted(&identifier.name),
-        false => sql.dialect.name_spelled(&identifier.name).ok(),
-    };
-    sql.name(identifier).or_else(spelled)
+    sql.name(identifier).or_else(|| sql.dialect.name_kept(&identifier.name, identifier.quoted))
 }
 
 /// The parts of the name that `identifier`, parsed from `sql`, is, where polyglot-sql keeps those of a qualified

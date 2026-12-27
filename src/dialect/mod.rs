@@ -5,7 +5,7 @@ use polyglot_sql::DialectType;
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::engine::grammar::{Grammar, literal};
+use crate::engine::grammar::{Grammar, literal, parts_of};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 
@@ -215,7 +215,7 @@ impl Grammar for Dialect {
         let after = self.alias_in_pivot(aggregate, alone)?.map(Some);
         let said = values.iter().map(|value| Dialect::text_of_pivoted(value)).chain(after);
         let text = said.collect::<Option<Vec<&str>>>()?.join("_");
-        self.name_spelled(&text).ok().or_else(|| self.name_quoted(&text))
+        self.name_said(&text)
     }
 
     /// The name of the column at `at` of a list of `VALUES` that nothing names: `column1`, as Snowflake
@@ -247,8 +247,7 @@ impl Grammar for Dialect {
     /// missing database taken from `defaults`, the names that complete a name of one
     /// part, outermost first.
     fn relation_of(&self, table: &TableRef, sql: &[char], defaults: &[Name]) -> Option<RelationName> {
-        let parts = [table.catalog.as_ref(), table.schema.as_ref(), Some(&table.name)].into_iter().flatten();
-        let written: Vec<Name> = parts.map(|part| self.name_of(part, sql)).collect::<Option<_>>()?;
+        let written: Vec<Name> = parts_of(table).map(|part| self.name_of(part, sql)).collect::<Option<_>>()?;
         let missing = defaults.len().saturating_sub(written.len() - 1);
         Some(RelationName::of(&defaults[..missing], written))
     }

@@ -126,7 +126,7 @@ impl<'t> Nesting<'_, 't> {
                     Some(Expression::UnpivotColumns(into)) => {
                         (self.worded(&into.this), into.expressions.iter().map(|value| self.worded(value)).collect())
                     }
-                    _ => (self.spelled("name", false), vec![self.spelled("value", false)]),
+                    _ => (self.sql.dialect.name_kept("name", false), vec![self.sql.dialect.name_kept("value", false)]),
                 };
                 (&pivot.expressions, pivot.include_nulls, name, values)
             }
@@ -143,7 +143,7 @@ impl<'t> Nesting<'_, 't> {
     /// The name that `node`, one that DuckDB's `INTO` gives, is.
     fn worded(&self, node: &Expression) -> Option<Name> {
         match node {
-            Expression::Var(word) => self.spelled(&word.this, false),
+            Expression::Var(word) => self.sql.dialect.name_kept(&word.this, false),
             _ => self.sql.path(node)?.pop(),
         }
     }

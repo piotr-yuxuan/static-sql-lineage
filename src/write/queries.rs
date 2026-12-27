@@ -221,7 +221,7 @@ impl<'r, 't> Nesting<'r, 't> {
         seen.push(at);
         for node in ctes[at].this.dfs() {
             let Expression::Table(table) = node else { continue };
-            let name = self.sql.name(&table.name).filter(|_| table.schema.is_none());
+            let name = self.sql.name_alone(table);
             let read = ctes.iter().position(|other| name.is_some() && self.sql.name(&other.alias) == name);
             read.into_iter().for_each(|read| self.ctes(ctes, read, seen, ordered));
         }
@@ -474,8 +474,7 @@ impl<'r, 't> Nesting<'r, 't> {
     pub fn held(&mut self, index: usize, node: &'t Expression, clause: ClauseHead, lateral: bool) -> Source {
         let lateral = lateral || self.sql.dialect.lateral_unmarked();
         if let Some((value, names)) = workaround::walked(node, self.sql.dialect) {
-            let name = |name| self.spelled(name, false).or_else(|| self.spelled(name, true));
-            let mut names = names.into_iter().map(name);
+            let mut names = names.into_iter().map(|name| self.sql.dialect.name_said(name));
             let parts = names.next().flatten().into_iter().collect();
             let alias = Alias { parts, listed: names.collect(), at: None };
             return self.function(index, value, alias, clause);
@@ -562,9 +561,8 @@ impl<'r, 't> Nesting<'r, 't> {
     /// The source that the name `table` names: the CTE in scope of that name, where it is of one part, or a
     /// relation; none where the parser made it.
     pub fn relation(&self, table: &TableRef) -> Option<Source> {
-        let named = self.sql.name(&table.name);
-        let one = table.schema.is_none() && table.catalog.is_none();
-        let cte = self.ctes.iter().rev().find(|(name, _)| one && Some(name) == named.as_ref());
+        let named = self.sql.name_alone(table);
+        let cte = self.ctes.iter().rev().find(|(name, _)| Some(name) == named.as_ref());
         if let Some((name, step)) = cte {
             let columns = self.found.all[*step].names();
             return Some(Source { parts: vec![name.clone()], what: Origins::Step(*step), columns, hidden: false });
@@ -586,8 +584,8 @@ impl<'r, 't> Nesting<'r, 't> {
     /// The relation that `call`, the `IDENTIFIER` or the `TABLE` of a string, names, if it is one.
     fn identified(&self, call: &Expression) -> Option<Source> {
         let Expression::Function(function) = call else { return None };
-        let named = ["identifier", "table"].contains(&&*function.name.to_lowercase());
-        let named = named && self.sql.dialect.names_by_text();
+        let table = function.name.eq_ignore_ascii_case("table") && self.sql.dialect.names_by_text();
+        let named = table || self.sql.identifies(&function.name);
         let [Expression::Literal(literal)] = &function.args[..] else { return None };
         let Literal::String(text) = &**literal else { return None };
         let relation = self.sql.dialect.relation_spelled(text, self.sql.defaults);
@@ -615,20 +613,15 @@ impl<'r, 't> Nesting<'r, 't> {
                 (&alias.this, Alias { parts, listed, at: alias.alias.span.map(|span| span.start) })
             }
             Expression::Lateral(lateral) => {
-                let alias = lateral.alias.iter().filter_map(|alias| self.spelled(alias, lateral.alias_quoted));
+                let name = |text: &String, quoted| self.sql.dialect.name_kept(text, quoted);
+                let alias = lateral.alias.iter().filter_map(|alias| name(alias, lateral.alias_quoted));
                 let quoted = lateral.column_aliases_quoted.iter().chain(std::iter::repeat(&false));
                 let listed = lateral.column_aliases.iter().zip(quoted);
-                let listed = listed.map(|(name, quoted)| self.spelled(name, *quoted)).collect();
+                let listed = listed.map(|(text, quoted)| name(text, *quoted)).collect();
                 (&lateral.this, Alias { parts: alias.collect(), listed, at: None })
             }
             _ => (node, Alias::default()),
         }
-    }
-
-    /// The name that `text` spells, which the parser keeps without its quotes, and whether it had some.
-    pub fn spelled(&self, text: &str, quoted: bool) -> Option<Name> {
-        let dialect = self.sql.dialect;
-        if quoted { dialect.name_quoted(text) } else { dialect.name_spelled(text).ok() }
     }
 
     /// The source that `call`, a function that gives rows, or a walk into a value, in the clause `clause` of
@@ -646,8 +639,9 @@ impl<'r, 't> Nesting<'r, 't> {
         let step = self.hold(call, &held);
         let (name, reads) = self.reads(step, call, at);
         if parts.is_empty() {
-            let last = name.iter().flat_map(|name| name.rsplit('.').next());
-            parts = last.filter_map(|name| self.sql.dialect.name_spelled(name).ok()).collect();
+            let dialect = self.sql.dialect;
+            let last = |name: &String| dialect.parts(name).map_or_else(|| name.clone(), |(_, last)| last);
+            parts = name.iter().filter_map(|name| dialect.name_kept(&last(name), false)).collect();
         }
         let outputs = listed.into_iter().chain([None]);
         let known = outputs.map(|name| Output::of(name, Value::Computed(reads.clone()))).collect();

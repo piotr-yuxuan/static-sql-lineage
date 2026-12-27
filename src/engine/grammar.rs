@@ -148,6 +148,16 @@ pub trait Grammar: Sync {
         generate(tree, self.polyglot())
     }
 
+    /// The name that `text` spells, which the parser keeps without its quotes, and whether it was `quoted`.
+    fn name_kept(&self, text: &str, quoted: bool) -> Option<Name> {
+        if quoted { self.name_quoted(text) } else { self.name_spelled(text).ok() }
+    }
+
+    /// The name that `text`, which is not written as a name, gives: as it is or, where it does not read so, quoted.
+    fn name_said(&self, text: &str) -> Option<Name> {
+        self.name_kept(text, false).or_else(|| self.name_kept(text, true))
+    }
+
     /// The two sides of the last `.` of `named` outside its quoted names; none
     /// where it has none.
     fn parts(&self, named: &str) -> Option<(String, String)> {
@@ -156,6 +166,11 @@ pub trait Grammar: Sync {
         let chars: Vec<char> = named.chars().collect();
         Some((chars[..dot.start].iter().collect(), chars[dot.end..].iter().collect()))
     }
+}
+
+/// The parts of the name of `table`, the outermost first.
+pub fn parts_of(table: &TableRef) -> impl Iterator<Item = &Identifier> {
+    table.catalog.iter().chain(&table.schema).chain([&table.name])
 }
 
 /// The text of `node`, where it is a text or a number written as it is.
