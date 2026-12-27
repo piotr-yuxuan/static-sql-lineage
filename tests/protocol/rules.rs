@@ -420,6 +420,8 @@ cases! {
             rule("duckdb", S, sql, &format!("gap unresolved_reference - {named}"));
         }
         rule("duckdb", S, "select k_1 from (select columns(['a']), b as k_1 from s) d", "s.b -> k_1 copy");
+        // The number of the second `k` is certain where all names are known alone.
+        rule("duckdb", "s(k, a, b) v(k, k_1)", "select k_1 from (select columns('k_1'), s.k, v.k from v, s) d", "gap unresolved_reference - k_1");
         rule("duckdb", S, "select k_b from (select columns('k'), b as k_b from s) d", "s.b -> k_b copy");
     };
     // DuckDB (run): of two columns of a `*` that have one name, the first keeps it, and the second gets a number.
@@ -434,9 +436,22 @@ cases! {
         rule("duckdb", S, "select k from (select * from (select columns('k|a') from s union all select k, x from u) x, u) d",
             &gap("k"));
         rule("duckdb", S, &format!("select j.k from ({CHOICE} join u on true) j"), &gap("k"));
+        // A key that a join merges stands where its left side does.
+        rule("duckdb", S, &format!("select k from (select * from {CHOICE}, u join w using (k)) d"), &format!("u.k, w.k -> k rows; {}", gap("k")));
+        rule("duckdb", S, &format!("select k from (select * from {CHOICE}, u natural join w) d"), &format!("u.k, w.k -> k rows; {}", gap("k")));
+        // In a CTE that reads itself, the first branch names the columns.
+        let looped = "(select columns('k|a') from s) union all select k, x from (select * from c, u) d where k < 0";
+        rule("duckdb", S, &format!("with recursive c as ({looped}) select 1 as one from c"),
+            "gap unresolved_reference - one");
+        // A list may give its first names to the columns that nobody works out.
+        rule("duckdb", S, "select k from (select * from (select columns('a') from s) x(k), u) d", &gap("k"));
+        rule("duckdb", S, "with c(k) as (select columns('a') from s) select k from (select * from c, u) d", &gap("k"));
+        rule("duckdb", S, "with c as (select columns('a') from s) select k from (select * from c as x(k), u) d", &gap("k"));
         // One that stands before it, or that it cannot have, is known.
         rule("duckdb", S, &format!("select x from (select * from {CHOICE}, u) d"), "u.x -> x copy");
         rule("duckdb", S, &format!("select k from (select * from u, {CHOICE}) d"), "u.k -> k copy");
+        rule("duckdb", S, "select k from (select * from w semi join (select columns('k|a') from s) x on true join u on true) d",
+            "w.k -> k copy");
         rule("duckdb", S, "select k from (select * from (select x from (select columns('x') from u) c) x, s) d",
             "s.k -> k copy");
     };

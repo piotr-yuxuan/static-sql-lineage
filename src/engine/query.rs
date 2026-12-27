@@ -973,6 +973,15 @@ impl Seen {
         if let Seen::Column(source, column) = self { Some((*source, *column)) } else { None }
     }
 
+    /// The index of its source, the first one for a key that joins merge, if it is known.
+    pub fn first(&self) -> Option<usize> {
+        match self {
+            Seen::Column(source, _) => Some(*source),
+            Seen::Merged(_, sides) => sides[0].first(),
+            Seen::Unknown => None,
+        }
+    }
+
     /// What of it the sources at `sees` show, if any.
     pub fn among(&self, sees: &Range<usize>) -> Option<Seen> {
         match self {

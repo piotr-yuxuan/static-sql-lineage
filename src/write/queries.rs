@@ -104,6 +104,7 @@ impl<'r, 't> Nesting<'r, 't> {
             self.read(index, core, held.list);
             for (set, list) in first.sets {
                 self.found.all[set].columns = self.branches(index, None, (false, list));
+                self.found.all[set].unsaid = self.found.all[index].unsaid.clone();
             }
         }
         self.inner(index, nodes);
@@ -534,23 +535,26 @@ impl<'r, 't> Nesting<'r, 't> {
     /// Adds `source` to `joining`, which shows its columns after the others.
     pub fn add(&mut self, mut source: Source, joining: &mut Joining<'t>) {
         let at = self.found.sources.len();
-        self.numbered(&mut source.columns.known);
+        self.numbered(&mut source.columns);
         joining.from.shown.extend(source.shown(at));
         joining.from.sources.push(at);
         self.found.sources.push(source);
     }
 
-    /// Names each of `names`, those of the columns of a source, that is one of those before it, where the dialect tells
-    /// them apart by a number: the first that no other has, `k`, then `k_1`.
-    pub fn numbered(&self, names: &mut [Option<Name>]) {
-        let mut taken = HashSet::new();
-        for name in names.iter_mut().flatten().filter(|_| self.sql.dialect.numbers_names()) {
+    /// Names each of `columns`, those of a source, that is one of those before it, where the dialect tells them apart by a
+    /// number: the first that no other has, `k`, then `k_1`. Where one of them has a name that nobody can tell, nor can
+    /// anybody tell this number.
+    pub fn numbered(&self, columns: &mut Heading<Option<Name>>) {
+        let (mut taken, told) = (HashSet::new(), !columns.lacks_names());
+        for column in columns.known.iter_mut().filter(|_| self.sql.dialect.numbers_names()) {
+            let Some(name) = column.take() else { continue };
             let (text, quoted) = (name.unquoted().map(str::to_string), name.unquoted().is_some());
             let text = text.unwrap_or_else(|| name.to_string());
             let numbers = (1..).map(|number| self.sql.dialect.name_kept(&format!("{text}_{number}"), quoted));
             let mut others = std::iter::once(Some(name.clone())).chain(numbers).flatten();
-            *name = others.find(|other| !taken.contains(other)).expect("a number that no name has");
-            taken.insert(name.clone());
+            let given = others.find(|other| !taken.contains(other)).expect("a number that no name has");
+            taken.insert(given.clone());
+            *column = Some(given).filter(|given| told || *given == name);
         }
     }
 
@@ -596,7 +600,7 @@ impl<'r, 't> Nesting<'r, 't> {
         };
         source.parts = alias.unwrap_or(source.parts);
         // The names that a CTE gives are told apart before the list names some of them.
-        self.numbered(&mut source.columns.known);
+        self.numbered(&mut source.columns);
         source.columns = self.relisted(source.columns, list, |column, name| *column = name);
         source.taken = list.len();
         source
@@ -751,26 +755,31 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// Takes its name, outside the query, from each of `given`, columns over `from`, that one before it may have too, so
-    /// that nobody can tell which of them a name means: one of `chosen`, or one of the sources before its own.
+    /// that nobody can tell which of them a name means: one of `chosen`, or one of the sources before its own, the first
+    /// one for a key.
     pub fn doubt(&self, given: &mut [Output<'t>], from: &From<'t>, chosen: &Heading<Option<Name>>) {
         for column in given {
-            let place = if let Value::Listed(seen, _) = &column.value { seen.place() } else { None };
-            let before = self.unsaid(from, place.map_or(0, |(source, _)| source));
-            let names: Vec<_> = column.name.iter().flat_map(|name| self.numbered_from(name)).collect();
-            let may = |given: &Heading<_>| given.lacks_names() || names.iter().any(|name| given.known.contains(name));
-            if may(chosen) || may(&before) {
+            let own = if let Value::Listed(seen, _) = &column.value { seen.first() } else { None };
+            let before = [chosen, &self.unsaid(from, own.unwrap_or(0))];
+            let untold = before.iter().any(|given| given.lacks_names());
+            let held = |name| before.iter().any(|given| given.known.contains(&name));
+            if untold || column.name.iter().flat_map(|name| self.numbered_from(name)).any(held) {
                 column.renamed(None);
             }
         }
     }
 
     /// The names that the columns may have whose names nobody can tell, of the sources of `from` before the one at
-    /// `until`, where the dialect lets two columns share a name and tells them apart by a number.
+    /// `until`, where the dialect lets two columns share a name and tells them apart by a number: any, where a list
+    /// names some of them.
     pub fn unsaid(&self, from: &From, until: usize) -> Heading<Option<Name>> {
         let before = from.sources.iter().filter(|at| **at < until && self.sql.dialect.numbers_names());
-        let query =
-            |at: usize| if let Origins::Query(query) = self.found.sources[at].what { Some(query) } else { None };
-        let names = before.filter_map(|at| query(*at)).map(|query| self.found.all[query].unsaid.clone());
+        let names = before.map(|at| &self.found.sources[*at]).filter_map(|source| {
+            let Origins::Query(query) = source.what else { return None };
+            let query = Some(&self.found.all[query]).filter(|_| !source.hidden)?;
+            let named = source.taken.max(query.taken) > 0 && !source.columns.ordered();
+            Some(if named { Heading::default() } else { query.unsaid.clone() })
+        });
         names.fold(Heading::whole(Vec::new()), Heading::then)
     }
 

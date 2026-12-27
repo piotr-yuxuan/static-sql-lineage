@@ -70,7 +70,8 @@ Told by a gap or a refusal; a later version may read them:
   around it, is known by its name, unless `COLUMNS` may give this name first, or one of which DuckDB would make it by
   a number, as `k_1` of `k`, though only one column has it; and by its place it is a gap, unless the items are as
   many as the columns that they fill, one each. The same goes for a column after a DuckDB `PIVOT` whose columns the
-  data name. `COLUMNS(['a'])` is one column even where two sources joined give an `a`, **in silence**.
+  data name. After a list that names some of such columns, as `d(k)`, no name of a later source is known.
+  `COLUMNS(['a'])` is one column even where two sources joined give an `a`, **in silence**.
 - In DuckDB, what orders a set operation by a name that its second branch alone gives is an `unresolved_reference` gap.
 - In DuckDB, after a second branch that begins with `FROM`, a set operation of another kind than the one before it is an
   `analysis_failed` gap (`from_first_branch_takes_what_follows`).
