@@ -32,9 +32,9 @@ Read otherwise than the entries say:
 - What DuckDB's `COLUMNS` of a pattern or of a lambda takes in an `ORDER BY` that decides no rows, or in a window that
   nothing reads, is not mentioned, **in silence**.
 - PostgreSQL 18's `old.a` and `new.a` in a `RETURNING` are not mentioned, **in silence**.
-- What names a column of the target in another clause than its query, as `distkey(a)`, `partitioned by (a)` or
-  `cluster by (a)`, is not mentioned, nor are the columns before the one that Snowflake's `$2` takes, or those that a
-  `MERGE` fills by an `INSERT` without a list, **in silence**.
+- What names a column of the target in another clause than its query, as `distkey(a)`, `partitioned by (a)`,
+  `cluster by (a)` or the `partition (p = 1)` of an `INSERT`, is not mentioned, nor are the columns before the one that
+  Snowflake's `$2` takes, or those that a `MERGE` fills by an `INSERT` without a list, **in silence**.
 - `percent(a)`, which no product has, is read as a parameter: its argument is lost **in silence**.
 - `GROUP BY ALL` groups by an aggregate that the parser does not know, as Databricks's `try_sum`, which gives
   `rows` edges too many, **in silence** (`aggregates_of_one_product`).

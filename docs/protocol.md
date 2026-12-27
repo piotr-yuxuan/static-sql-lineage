@@ -358,8 +358,8 @@ relation is on the way when the walk follows a column of it, the first one inclu
   every gap for `uses`, and for `trace` those on the whole write or on a column that the walk follows. For `uses`, so
   does a write that reads what the tool cannot name, which may be any relation; and one that fills a relation on the
   way without replacing it, and may mention any column of it: one that is refused, or one whose relation nobody
-  describes, but for an `INSERT` with a list. The write of the step that a walk is from also gives the number of its
-  edges whose paths are unknown.
+  describes, but for an `INSERT` that lists the columns that it fills and reads none of the relation. The write of the
+  step that a walk is from also gives the number of its edges whose paths are unknown.
 - A relation on the way that more than one write replaces is told with those writes, and the walk follows them all.
 - What was not read, wherever it stands: every refused statement, every finding `not_read`, and the count of the
   statements skipped. Any of them may read or write the column.

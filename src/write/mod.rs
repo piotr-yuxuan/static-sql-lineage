@@ -139,7 +139,7 @@ impl Piece {
     }
 
     /// Whether the statement names each column that it mentions of its target, one that nobody describes: it lists those
-    /// that it fills, and reads nothing beside the target's row, where a name alone may be a column of it.
+    /// that it fills, and reads nothing of the target's row, where a name alone may be a column of it.
     pub fn names_all(pieces: &[Piece]) -> bool {
         pieces.iter().all(|piece| piece.listed && !piece.own)
     }
