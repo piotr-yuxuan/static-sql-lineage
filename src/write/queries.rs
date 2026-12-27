@@ -552,6 +552,19 @@ impl<'r, 't> Nesting<'r, 't> {
         }
     }
 
+    /// `name`, and each name that a number would make it of where the dialect tells two alike apart by one, as
+    /// [`Nesting::numbered`] does: `k_1_1`, `k_1`, then `k`.
+    pub fn numbered_from(&self, name: &Name) -> impl Iterator<Item = Option<Name>> {
+        let (text, quoted) = (name.unquoted().map(str::to_string), name.unquoted().is_some());
+        let shorter = |text: &String| {
+            let (name, number) = text.rsplit_once('_')?;
+            number.parse::<usize>().ok().map(|_| name.to_string())
+        };
+        let texts = std::iter::successors(Some(text.unwrap_or_else(|| name.to_string())), shorter).skip(1);
+        let numbered = texts.filter(|_| self.sql.dialect.numbers_names());
+        std::iter::once(Some(name.clone())).chain(numbered.map(move |text| self.sql.dialect.name_kept(&text, quoted)))
+    }
+
     /// The source that `node`, the table `table` in the clause `clause` of the query at `index`, is, by its
     /// alias and the list after it: in Redshift, a walk into a value of a source before it in `joining`,
     /// which its first part names; the relation that Snowflake's `IDENTIFIER` names; else what its name names.
@@ -724,7 +737,10 @@ impl<'r, 't> Nesting<'r, 't> {
         let (mut listed, mut chosen) = (Heading::whole(Vec::new()), Heading::<Option<Name>>::whole(Vec::new()));
         for (at, item) in items.iter().enumerate() {
             let mut given = self.given(from, (at, unannotated(item)));
-            let doubted = |column: &&mut Output| chosen.lacks_names() || chosen.known.contains(&column.name);
+            let doubted = |column: &&mut Output| {
+                let mut names = column.name.iter().flat_map(|name| self.numbered_from(name));
+                chosen.lacks_names() || names.any(|name| chosen.known.contains(&name))
+            };
             given.known.iter_mut().filter(doubted).for_each(|column| column.renamed(None));
             if !given.ordered() {
                 chosen = chosen.then(self.chosen_names(from, item));

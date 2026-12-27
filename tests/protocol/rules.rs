@@ -413,6 +413,14 @@ cases! {
         assert_eq!(answer["gaps"][0]["detail"], "nobody can tell whether k is a column");
         rule("duckdb", S, "select k from (select columns(['b', 'a']), k from s) d", "s.k -> k copy");
         rule("duckdb", S, "select k from (select columns(*) as x, k from s) d", "s.k -> k copy");
+        // The second of two alike has a number, which may be the name of a column after it.
+        for sql in ["select k_1 from (select columns('k|a') as k, b as k_1 from s) d", "select k_1 from (select k, columns(['k', 'a']), b as k_1 from s) d",
+            "select k_1_1 from (select k, columns(['k', 'a']), a as k_1, b as k_1_1 from s) d"] {
+            let named = sql.split(' ').nth(1).expect("a name");
+            rule("duckdb", S, sql, &format!("gap unresolved_reference - {named}"));
+        }
+        rule("duckdb", S, "select k_1 from (select columns(['a']), b as k_1 from s) d", "s.b -> k_1 copy");
+        rule("duckdb", S, "select k_b from (select columns('k'), b as k_b from s) d", "s.b -> k_b copy");
     };
     a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
