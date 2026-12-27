@@ -12,7 +12,7 @@ BASE ?= main
 PYTHON := scripts/commands.py scripts/release.py scripts/bench.py tests/tools tests/bin/fake-gh
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: check fmt clippy licence python workflows four-loops test-python test size bench bench-corpora
+.PHONY: check fmt clippy licence python workflows four-loops test-python test size bench bench-corpora book
 
 check: fmt clippy licence python workflows four-loops test-python test
 
@@ -68,7 +68,7 @@ size:
 	@tokei tests -t Rust -o json | $(TOKEI_CODE) tests
 	@tokei scripts tests/tools -t Python -o json | $(TOKEI_CODE) python
 
-# The benchmarks of docs/performance.md, on the release build, outside `make check`:
+# The benchmarks of docs/reference/performance.md, on the release build, outside `make check`:
 # `make bench SIZES="1000 6000"` compares a plan with its base.  The corpora need the
 # network and `nix develop .#bench`, which has duckdb.
 SIZES ?= 100 1000 6000
@@ -79,3 +79,21 @@ bench:
 bench-corpora:
 	@cargo build --release --locked -j $(CARGO_JOBS)
 	@python3 scripts/bench.py corpora
+
+# The documentation as a Quarto book, target/book/_book/index.html, in the shell that has
+# Quarto: `nix develop .#book -c make book`.  README.md is its index, without its title, which
+# is the book's.  Each page is written there under `.qmd`, the ending in which Quarto draws
+# Mermaid.  Quarto says nothing of a link to a file or a heading that does not exist, so lychee
+# refuses it first, and a page that docs/book/_quarto.yml does not list is refused too.
+AS_QMD := sed 's/^```mermaid$$/```{mermaid}/'
+PAGES := docs/decisions.md docs/tutorials/*.md docs/how-to/*.md docs/reference/*.md docs/explanation/*.md
+book:
+	@lychee --offline --include-fragments --no-progress README.md AGENTS.md $(PAGES)
+	@mkdir -p target/book/docs && tail -n +2 README.md | $(AS_QMD) > target/book/index.qmd
+	@for page in $(PAGES); do \
+		grep -q -- "- $$page$$" docs/book/_quarto.yml || { echo "$$page: not listed in docs/book/_quarto.yml"; exit 1; }; \
+		mkdir -p "target/book/$${page%/*}" && $(AS_QMD) "$$page" > "target/book/$${page%.md}.qmd"; \
+	done
+	@cp docs/social-media-preview.png target/book/docs/ && cp docs/book/book.scss docs/book/filter.lua target/book/
+	@sed 's/\.md$$/.qmd/' docs/book/_quarto.yml > target/book/_quarto.yml
+	@cd target/book && quarto render

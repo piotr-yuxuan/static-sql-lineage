@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The scenarios of `docs/concepts.md`, each test named after its identifier, with the
+//! The scenarios of `docs/reference/concepts.md`, each test named after its identifier, with the
 //! defaults of its section Scenarios: Snowflake, one write whose target is `t`, and a
 //! catalog of what the query names.
 

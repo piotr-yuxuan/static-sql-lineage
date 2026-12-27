@@ -12,7 +12,7 @@
 
 The version and the notes are pure functions; the rest reads git and calls gh.  It needs
 Python 3.11 or later, git and gh, and runs at the root of a checkout with every tag.
-docs/release-pipeline.md describes it.
+docs/reference/release-pipeline.md describes it.
 
 The environment: GH_TOKEN, for gh; GITHUB_REPOSITORY, GITHUB_SERVER_URL and GITHUB_OUTPUT,
 from the runner.  `prepare` writes the output `commit`, and `publish` the output `version`

@@ -27,11 +27,18 @@
         inputsFrom = [ (shell pkgs) ];
         packages = [ pkgs.duckdb ];
       };
+      # For `make book`: lychee, for the links, and Quarto, without the R and the Python that it
+      # runs in documents, for no page here has any.
+      book = pkgs: pkgs.mkShellNoCC {
+        packages = [ pkgs.gnumake pkgs.lychee (pkgs.quarto.override { rWrapper = null; python3 = null; }) ];
+      };
     in
     {
       devShells.x86_64-linux.default = shell nixpkgs.legacyPackages.x86_64-linux;
       devShells.aarch64-darwin.default = shell nixpkgs.legacyPackages.aarch64-darwin;
       devShells.x86_64-linux.bench = bench nixpkgs.legacyPackages.x86_64-linux;
       devShells.aarch64-darwin.bench = bench nixpkgs.legacyPackages.aarch64-darwin;
+      devShells.x86_64-linux.book = book nixpkgs.legacyPackages.x86_64-linux;
+      devShells.aarch64-darwin.book = book nixpkgs.legacyPackages.aarch64-darwin;
     };
 }

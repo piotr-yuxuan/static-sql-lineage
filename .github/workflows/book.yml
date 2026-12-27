@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: EUPL-1.2
+#
+# The documentation as a book on GitHub Pages, at each push to main that changes it, and by
+# hand.  How it is made is in the Makefile, and docs/reference/release-pipeline.md describes
+# this file.
+name: Book
+
+on:
+  push:
+    branches: [main]
+    paths: [README.md, "docs/**", Makefile, flake.nix, flake.lock, .github/workflows/book.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and the newest last.
+concurrency:
+  group: book
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Pages of a fork are not this project's, nor is a branch run by hand.
+    if: ${{ !github.event.repository.fork && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - run: nix develop .#book -c make book
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: target/book/_book
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy

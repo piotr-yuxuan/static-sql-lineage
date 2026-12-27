@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: EUPL-1.2
-"""Measure how the binary's time and memory grow with its input; docs/performance.md says how.
+"""Measure how the binary's time and memory grow with its input; docs/reference/performance.md says how.
 
     generate --seed S --size N --out DIR
              write one synthetic estate of N writes of each shape into DIR/<shape>: its
@@ -53,7 +53,7 @@ DIALECT = "duckdb"
 # each in a batch of its own, ended by GO.
 DIALECTS = {"wide": "tsql"}
 # The SQL of sql-server-samples, never its data, at one commit; and what trace, uses and
-# the trace of a whole relation are given there, as docs/performance.md pins them.
+# the trace of a whole relation are given there, as docs/reference/performance.md pins them.
 SAMPLES = "https://github.com/microsoft/sql-server-samples.git"
 SAMPLES_COMMIT = "26dc1258b431470f515775b8c98ae77e1d66e39a"
 SAMPLES_PATTERNS = (

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 #
 # Every check, on every branch; on main, a release once they pass.  It holds no rule: the
-# checks are in the Makefile, the release in scripts/release.py, and docs/release-pipeline.md
+# checks are in the Makefile, the release in scripts/release.py, and docs/reference/release-pipeline.md
 # describes this file.
 name: CI/CD
 

@@ -5,7 +5,7 @@ polyglot-sql. For each SQL write, it answers which columns of which relations re
 which columns of the write's target, and how. It knows SQL and nothing of dbt.
 `docs/decisions.md` says what it is for and what it leaves out, and holds the owner's
 rulings, R1 and on. The entry in each concept's folder defines the concept;
-`docs/concepts.md` is a guide to their types, functions and scenarios.
+`docs/reference/concepts.md` is a guide to their types, functions and scenarios.
 
 ## Workflow
 
@@ -13,16 +13,16 @@ Every change follows the skill `workflow:plans`; load it before the first edit. 
 this repository: plans are `docs/work/plans/NNN-slug.md`, not tracked; the check is
 `make check`, run in `nix develop`.
 
-Each plan says which concepts it extends, and which operations of `docs/concepts.md` it
+Each plan says which concepts it extends, and which operations of `docs/reference/concepts.md` it
 calls or extends. A plan that needs another meaning proposes the text of the entry
 first, and waits for the owner.
 
-- Every type has a `home` in `docs/concepts.md`: the concept check, the test
+- Every type has a `home` in `docs/reference/concepts.md`: the concept check, the test
   `tests/concepts.rs` that `make check` runs, fails otherwise.
-- Where the code differs from a definition goes in `docs/differences.md`, each classed
+- Where the code differs from a definition goes in `docs/reference/differences.md`, each classed
   as a defect of the code, a defect of the definition, an aspiration or an intended gap.
-- Tests take their expectations from the entries, the scenarios of `docs/concepts.md`
-  and the protocol, never from the implementation. A scenario's row carries its
+- Tests take their expectations from the entries, the scenarios of `docs/reference/concepts.md`
+  and the other pages of `docs/reference/`, never from the implementation. A scenario's row carries its
   identifier, and a failing row names it: the macro names its test after it, `.` and `-`
   becoming `_`. A test that holds a claim of a concept's entry says so on a line
   `// Claim: <concept>.<Name>`, and the concept check fails while a claim has none.
@@ -35,6 +35,12 @@ first, and waits for the owner.
   `src/engine/workaround.rs`, the code's general rule, as the gap that any unknown
   gives, a patch on the fork, or nowhere yet; it is active once it passes, and a version
   that passes it removes its workaround or patch, a mismatch going to the plan's notes.
+- A page of `docs/` is of one kind, by [Diátaxis](https://diataxis.fr/), and stands in that
+  kind's folder. A new one gets its line in `README.md` and in `docs/book/_quarto.yml`.
+- A test runs each command that a `console` block of a page shows, and holds each drawing to
+  the tool, but for one that opens with `%% Drawn by hand`, which follows the text beside it:
+  a change of the one redraws the other. No test runs an `sh` or a `text` block, and only dbt's recipe is compared, with `--help`:
+  run what one says before you write it.
 - The diagrams in `docs/diagrams/` are derived from the entries and from
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.
@@ -47,7 +53,7 @@ first, and waits for the owner.
 ## Reuse before repetition
 
 - Before writing a function or a type, look for one with the same job in the code at
-  the base: `four-loops ask <word>`, then the `operations` lists of `docs/concepts.md`,
+  the base: `four-loops ask <word>`, then the `operations` lists of `docs/reference/concepts.md`,
   then codegraph's index where it is available, else the signatures of the modules
   concerned. A worktree has an index of its own, made by `codegraph init` when the
   worktree is added, so the index answers from the branch, not from the primary checkout.
@@ -65,7 +71,7 @@ first, and waits for the owner.
   Dialect says.
 - Each plan's acceptance criteria include one for the review, manual since no command
   can check it: no new function or type repeats behavior that exists at the base,
-  unless *Kept apart* in `docs/concepts.md` lists the two, or the plan's notes propose
+  unless *Kept apart* in `docs/reference/concepts.md` lists the two, or the plan's notes propose
   them for it, with why; a repetition only proposed blocks the merge until the owner
   rules. This rule prevails over the reviewer's default preference for duplication
   over a wrong abstraction.
@@ -89,13 +95,16 @@ a line of *Kept apart*.
 ## Layout
 
 ```
-README.md            what the tool tells a user; a test runs its examples, on examples/
+README.md            what the tool answers, and the way to every page; the first page of the book
+docs/tutorials/      a lesson, followed from start to end, with questions
+docs/how-to/         one guide for each task
+docs/reference/      what the tool does, complete and dry: commands.md, the command line; protocol.md, the request
+                     and the response; reading-sql.md, how SQL is read; differences.md, where the code differs
+                     from a definition, each difference classed; concepts.md, a guide to the concepts: homes,
+                     functions for reuse, scenarios, what is kept apart; performance.md, release-pipeline.md
+docs/explanation/    why it is so
 docs/decisions.md    what the tool is for: users, rulings, scope, open questions
-docs/concepts.md     a guide to the concepts: homes, functions for reuse, scenarios, what is kept apart
-docs/differences.md  where the code differs from a definition, each difference classed
-docs/protocol.md     how a caller runs the binary, and what it answers
-docs/performance.md, docs/release-pipeline.md
-                     how time and memory are measured; what CI and a release do
+docs/book/           what makes a Quarto book of these pages, with `make book`
 docs/diagrams/       drawings of the concepts and of the use cases
 docs/work/           plans and their notes, not tracked
 src/dialect/         the dialects: how each reads a name, and what completes one

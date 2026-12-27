@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! A request read from standard input, or refused as a whole, as `docs/protocol.md`
+//! A request read from standard input, or refused as a whole, as `docs/reference/protocol.md`
 //! says; each refusal a valid request with one defect.
 
 use serde_json::{Value, json};

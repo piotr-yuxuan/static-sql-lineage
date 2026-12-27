@@ -36,7 +36,7 @@ cases! {
     };
     // A view's first branch in parentheses is read, after `AS` as after dbt's `(`; one that
     // holds its own `LIMIT`, `ORDER BY`, `WITH` or set operation stays refused, as
-    // `docs/differences.md` says, since without its parentheses it would mean another query.
+    // `docs/reference/differences.md` says, since without its parentheses it would mean another query.
     a_view_whose_first_branch_is_parenthesized_is_read: {
         let expected = ["s.k -> t.k copy", "u.k -> t.k copy", "s.x -> t.x copy", "u.z -> t.x copy"];
         let union = "(select k, x from s) union all (select k, z from u)";
@@ -238,7 +238,7 @@ cases! {
         let found = outlines(&request(&[("s", &["a", "b"])], &named));
         assert_eq!(found[..], [["refused other_target"], ["s.b -> v.b copy"], ["v.b -> w.b copy"]]);
     };
-    // `docs/protocol.md`, *What the catalog knows*, as the next row: the write given first is answered
+    // `docs/reference/reading-sql.md`, *What the catalog knows*, as the next row: the write given first is answered
     // first, and what it reads of the others is unknown but for the lists.
     a_cycle_is_answered_in_the_order_given: {
         let (named, star) = (("a", "select x from b"), ("b", "select * from a"));

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The concept check: every type in `src/` has a home in `docs/concepts.md`, every home
+//! The concept check: every type in `src/` has a home in `docs/reference/concepts.md`, every home
 //! names a type, no type's name is defined twice, every operation names a function, and
 //! every filling is in its shape; and every claim of a concept's entry, `src/<concept>/`,
 //! has a test that names it.  A type is a struct, an enum, a union, a trait or a
@@ -143,7 +143,7 @@ fn undeclared(sources: &[String], concepts: &str) -> Undeclared {
     }
 }
 
-/// What `docs/concepts.md` lists: the names of its homes, the functions that its operations
+/// What `docs/reference/concepts.md` lists: the names of its homes, the functions that its operations
 /// name, and the lines that would fill either but are not in their shape.
 #[derive(Default)]
 struct Listed {
@@ -196,7 +196,7 @@ fn is_identifier(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// The repository's sources, and its `docs/concepts.md`.
+/// The repository's sources, and its `docs/reference/concepts.md`.
 fn repository() -> (Vec<String>, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut sources = Vec::new();
@@ -211,7 +211,8 @@ fn repository() -> (Vec<String>, String) {
             }
         }
     }
-    let concepts = std::fs::read_to_string(root.join("docs/concepts.md")).expect("docs/concepts.md reads");
+    let concepts =
+        std::fs::read_to_string(root.join("docs/reference/concepts.md")).expect("docs/reference/concepts.md reads");
     (sources, concepts)
 }
 
@@ -279,23 +280,23 @@ fn checked() -> Undeclared {
 #[test]
 fn every_type_has_a_home() {
     let found = checked();
-    assert!(found.types.is_empty(), "types with no home in docs/concepts.md: {:?}", found.types);
+    assert!(found.types.is_empty(), "types with no home in docs/reference/concepts.md: {:?}", found.types);
     assert!(found.duplicates.is_empty(), "type names defined twice: {:?}", found.duplicates);
 }
 
 cases! {
     every_home_names_a_type: {
         let found = checked();
-        assert!(found.homes.is_empty(), "homes in docs/concepts.md that name no type: {:?}", found.homes);
+        assert!(found.homes.is_empty(), "homes in docs/reference/concepts.md that name no type: {:?}", found.homes);
     };
     every_operation_names_a_function: {
         let found = checked();
         assert!(found.operations.is_empty(),
-            "operations in docs/concepts.md that name no function: {:?}", found.operations);
+            "operations in docs/reference/concepts.md that name no function: {:?}", found.operations);
     };
     every_filling_has_its_shape: {
         let found = checked();
-        assert!(found.malformed.is_empty(), "lines of docs/concepts.md out of their shape: {:?}", found.malformed);
+        assert!(found.malformed.is_empty(), "lines of docs/reference/concepts.md out of their shape: {:?}", found.malformed);
     };
 }
 

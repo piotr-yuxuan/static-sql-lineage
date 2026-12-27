@@ -1,18 +1,17 @@
-# Concepts
+# The concepts, for whoever changes the code
 
-A guide to the concepts of `static-sql-lineage`. Each concept has a folder of `src/`, and its entry there,
-`CONCEPT.md`, alone defines it. This page holds what an entry has no place for, and the concept check,
-`tests/concepts.rs`, holds it to the code:
+Each concept has a folder of `src/`, and the entry in that folder, `CONCEPT.md`, alone defines it. This page holds what
+an entry has no place for. [How the concepts fit together](../explanation/how-the-concepts-fit.md) says why there are
+five of them.
 
-- a `home` line, or a Home cell, lists the types that serve a concept or a term. Every type outside tests has one
-  home, and one name;
-- an `operations` line lists the functions through which other modules act on the concept, so that code elsewhere
-  calls them and does not repeat them, and the methods with one caller that R28 allows. The comment of each, in the
-  code, says what it does.
+| Line | What it lists |
+|---|---|
+| `home`, or a Home cell | the types that serve a concept or a term. Every type outside tests has one home, and one name |
+| `operations` | the functions through which other modules act on the concept, so that code elsewhere calls them and does not repeat them, and the methods with one caller that R28 of [the decisions](../decisions.md) allows. The comment of each, in the code, says what it does |
+| `accept`, `reject` | a scenario with its verdict. The test that checks it carries its identifier; nothing checks that each has one |
 
-Each scenario has a verdict, and the test that checks it carries its identifier; nothing checks that each has one.
-
-Where the code differs from an entry goes in `docs/differences.md`.
+The concept check, `tests/concepts.rs`, holds the homes and the operations to the code.
+[Where the tool differs from its definitions](differences.md) lists where the code differs from an entry.
 
 ## Scenarios
 
@@ -28,7 +27,7 @@ have. A reject scenario names an answer that must not be given.
 
 ## Dialect
 
-Its entry, in [`src/dialect/`](../src/dialect/), also says what a relation and a column
+Its entry, in [`src/dialect/`](../../src/dialect/), also says what a relation and a column
 are, and when two spellings are one name.
 
 - home: `Dialect`, `Rules`, `Case`, `Defaults`.
@@ -92,7 +91,7 @@ are, and when two spellings are one name.
 
 ## Catalog
 
-Its entry is in [`src/catalog/`](../src/catalog/).
+Its entry is in [`src/catalog/`](../../src/catalog/).
 
 - home: `Catalog`, `Told`.
 - operations: `Catalog::declare`, `Catalog::define`, `Catalog::record_refused`, `Catalog::get`, `Catalog::named_by_any`, `Catalog::alone`.
@@ -135,7 +134,7 @@ Its entry is in [`src/catalog/`](../src/catalog/).
 
 ## Write
 
-Its entry, in [`src/write/`](../src/write/), also says what a script, a target, a mode,
+Its entry, in [`src/write/`](../../src/write/), also says what a script, a target, a mode,
 a step and a place are, and in which order writes are told.
 
 - home: `Write`, `Graph`, `Clause`, `Location`, `Mode`, `Unread`, `UnreadReason`, `Piece`, `Step`, `Place`, `Columns`, `Reading`, `Position`, `Scripted`, `Finding`, `Skipped`, `FileText`, `Script`, `Nesting`, `First`, `Held`, `Joining`, `Alias`, `Unpivoted`.
@@ -176,7 +175,7 @@ a step and a place are, and in which order writes are told.
 
 ## Answer
 
-Its entry, in [`src/answer/`](../src/answer/), also says what an edge, its kinds, its
+Its entry, in [`src/answer/`](../../src/answer/), also says what an edge, its kinds, its
 paths, a gap and a refusal are. The whole catalogue of clauses and their kinds, with the
 reach of a clause inside a scalar subquery, is carried over from the proof of concept as
 tests, which are its home (`decisions.md`, R7).
@@ -322,7 +321,7 @@ tests, which are its home (`decisions.md`, R7).
 
 ## Lineage
 
-Its entry, in [`src/lineage/`](../src/lineage/), also says what a trace, the uses of a
+Its entry, in [`src/lineage/`](../../src/lineage/), also says what a trace, the uses of a
 column and a walk are.
 
 - home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Further`, `Unused`, `Way`.
@@ -330,7 +329,7 @@ column and a walk are.
 
 ## What ties the concepts
 
-In [`src/syncs/`](../src/syncs/), a file for each tie: a script is read, a write is
+In [`src/syncs/`](../../src/syncs/), a file for each tie: a script is read, a write is
 answered, a column is followed. Each calls what the concepts decide, and hands what one
 gives to the next.
 
@@ -339,7 +338,7 @@ gives to the next.
 
 ## Names and other shared values
 
-In [`src/shared/`](../src/shared/): what every concept may use, and which decides nothing
+In [`src/shared/`](../../src/shared/): what every concept may use, and which decides nothing
 that one of them decides.
 
 - home: `Name`, `End`, `RelationName`, `Search`.
@@ -347,7 +346,7 @@ that one of them decides.
 
 ## The engine
 
-In [`src/engine/`](../src/engine/): every text that polyglot-sql's parser is given, the words of a text of SQL, and
+In [`src/engine/`](../../src/engine/): every text that polyglot-sql's parser is given, the words of a text of SQL, and
 what a query of its tree is made of. Write and Answer read that tree too, each for what it decides.
 `Grammar` is what reads SQL by one product's rules, which Dialect alone implements;
 `Known` is what tells a relation's columns, which Catalog implements.
@@ -357,8 +356,8 @@ what a query of its tree is made of. Write and Answer read that tree too, each f
 
 ## How a caller speaks to the tool
 
-The words of the interface, on which no answer depends; `docs/protocol.md` says how each
-is written.
+The words of the interface, on which no answer depends; [the command line](commands.md) and
+[the protocol](protocol.md) say how each is written.
 
 | Term | Defined as | Home |
 |---|---|---|

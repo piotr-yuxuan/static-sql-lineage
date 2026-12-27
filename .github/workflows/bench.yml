@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 #
 # The benchmarks, by hand and weekly, on the release build.  It holds no rule: they are in
-# scripts/bench.py, and docs/performance.md describes them.  It publishes nothing and is
+# scripts/bench.py, and docs/reference/performance.md describes them.  It publishes nothing and is
 # outside the release path: the figures are the run's artifact.
 name: Bench
 

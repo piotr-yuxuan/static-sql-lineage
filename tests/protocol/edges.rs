@@ -294,7 +294,7 @@ cases! {
         stepped(&[("s", &["id"])], "select s.id from s, (select 1) x, (select 1) y")[0],
         ["derived_table x -", "derived_table y -"]);
     // A derived table of `VALUES` with an alias stands at its `VALUES`, as one of a `SELECT` at its
-    // `SELECT` (`docs/protocol.md`, `steps`), and twins each at its own, as the Write entry places each
+    // `SELECT` (`docs/reference/protocol.md`, `steps`), and twins each at its own, as the Write entry places each
     // step, whether its rows read a column, as T-SQL's `CROSS APPLY` of one does, or not; the view's
     // query starts at the offset 17.
     a_derived_table_of_values_is_placed: {
@@ -344,7 +344,7 @@ cases! {
         let writes = request_in(dialect, catalog, &[(target, &format!("{write} (select k from u)"))]);
         assert_eq!(outlines(&writes), [[format!("u.k -> {target}.k copy")]], "{dialect}: {write}");
     };
-    // A step stands at the word that opens it (`docs/protocol.md`, `steps`), here after each `^`, in
+    // A step stands at the word that opens it (`docs/reference/protocol.md`, `steps`), here after each `^`, in
     // the order of the places: DuckDB's may be its `FROM`, which `TRIM`, `EXTRACT`, `SUBSTRING` and
     // `IS DISTINCT FROM` write too, where no query opens; and Databricks's `EXCEPT` after a `*` opens
     // no branch.

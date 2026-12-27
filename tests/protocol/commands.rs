@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The commands `graph`, `trace`, `uses` and `lineage`, run as a caller runs them on the scripts of
-//! `tests/scripts/`, as `docs/protocol.md` gives them. Expectations from plans 008 and 009,
+//! `tests/scripts/`, as `docs/reference/commands.md` gives them. Expectations from plans 008 and 009,
 //! the probe's observations of the scripts of SQL Server's tools, the rulings and the Answer
-//! entry; and the README's examples.
+//! entry; and the examples of the documents.
 
 use std::collections::HashSet;
 use std::process::Output;
@@ -79,14 +79,13 @@ fn transcript(text: &str) -> Option<(&str, &str)> {
     Some((first.strip_prefix("$ static-sql-lineage ")?, printed))
 }
 
-/// The command of a `console` block that holds it alone, after `$ static-sql-lineage `, with
-/// the language and the text of the `mermaid` or `dot` block right after it, from `after`, the
-/// text after the `console` block's first line; none for any other block.
-fn drawing(after: &str) -> Option<(&str, &str, &str)> {
-    let (command, rest) = after.split_once("\n```\n\n```")?;
+/// The command of a `console` block that holds it alone, after `$ static-sql-lineage `, with the
+/// text of the `mermaid` block right after it, from `after`, the text after the `console` block's
+/// first line; none for any other block.
+fn drawing(after: &str) -> Option<(&str, &str)> {
+    let (command, rest) = after.split_once("\n```\n\n```mermaid\n")?;
     let command = command.strip_prefix("$ static-sql-lineage ").filter(|command| !command.contains('\n'))?;
-    let (language, drawn) = rest.split_once('\n')?;
-    ["mermaid", "dot"].contains(&language).then_some((command, language, drawn.split_once("```")?.0))
+    Some((command, rest.split_once("```")?.0))
 }
 
 /// The path of `name` in the tests' scratch directory, written with `sql`, as an answer gives it.
@@ -621,13 +620,13 @@ fn graph_says_a_query_without_a_target_becomes_a_write() {
         told(&said[said.find("queries without").expect("the queries are told")..], count);
     }
     let recipe = stdout(&["--help"]);
-    let readme = read("README.md");
+    let guide = read("docs/how-to/ask-about-a-dbt-project.md");
     // Each filter of jq is the same in both, but for its spaces.
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let filters = |text: &str| -> Vec<String> {
         text.split("jq -r ").skip(1).map(|rest| words(rest.split('\'').nth(1).expect("jq's filter"))).collect()
     };
-    assert_eq!(filters(&recipe), filters(&readme));
+    assert_eq!(filters(&recipe), filters(&guide));
     assert_eq!(filters(&recipe).len(), 2);
     // None where no statement skipped is a query.
     let found = lines(&["graph", "--dialect", "tsql", "tests/scripts/tsql/02-views.sql"]);
@@ -774,12 +773,12 @@ fn view(line: usize) -> String {
     format!("{LINEAGE}/3-views.sql:{line}:1")
 }
 
-/// An end of a walk's edge, as `docs/protocol.md` gives it.
+/// An end of a walk's edge, as `docs/reference/commands.md` gives it.
 pub(super) fn end(relation: &str, column: &str) -> Value {
     json!({"relation": relation, "column": column})
 }
 
-/// A walk's edge, as `docs/protocol.md` gives it.
+/// A walk's edge, as `docs/reference/commands.md` gives it.
 fn edge(parent: Value, child: Value, kind: &str, writes: &[String], depth: usize) -> Value {
     json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
 }
@@ -1866,9 +1865,11 @@ fn help_shows_examples_that_run() {
     }
     // Each reason of a gap that the protocol names is explained, and no other; so is each other line that may hide
     // an edge.
-    let protocol = read("docs/protocol.md");
-    let (_, reasons) = protocol.split_once("where an edge may be missing, each a `reason`: ").expect("the reasons");
-    let reasons = reasons.split(';').next().expect("the reasons end").split('`').skip(1).step_by(2);
+    let protocol = read("docs/reference/protocol.md");
+    let (_, gaps) = protocol.split_once("\n### Gaps\n").expect("the gaps");
+    let (_, reasons) = gaps.split_once("\n| Reason |").expect("the table of the reasons");
+    let reasons = reasons.lines().skip(1).take_while(|line| line.starts_with('|'));
+    let reasons = reasons.filter_map(|line| line.strip_prefix("| `")?.split('`').next());
     let told = help.lines().filter_map(|line| line.strip_prefix("  gap: ")?.split(' ').next());
     assert_eq!(told.collect::<HashSet<_>>(), reasons.collect::<HashSet<_>>());
     for hiding in ["refused, not_read ", "skipped, other than 0 ", "replaced_twice: "] {
@@ -1887,45 +1888,54 @@ fn all_leaves_json_and_a_drawing_as_they_are() {
     }
 }
 
-#[test]
-fn readme_shows_what_the_binary_prints() {
-    // Claim: catalog.Story
-    // Each `console` block of the README whose first line runs the binary is followed by what
-    // that command prints from the repository's root: on the block's other lines or, after a
-    // command alone, in a drawing right after it or in the next `console` block. Every command
-    // is shown.
-    let readme = read("README.md");
-    let blocks: Vec<&str> = readme.split("```console\n").skip(1).collect();
-    let console = |at: usize| blocks[at].split("```").next().expect("a console block ends");
-    let mut shown = Vec::new();
-    let mut drawn = 0;
-    for (at, block) in blocks.iter().enumerate() {
-        if let Some((command, _, printed)) = drawing(block) {
-            assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), printed, "{command}");
-            drawn += 1;
-            continue;
-        }
-        let Some((command, printed)) = transcript(console(at)) else { continue };
-        let printed = if printed.is_empty() { console(at + 1) } else { printed };
-        let arguments: Vec<&str> = command.split_whitespace().collect();
-        assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{command}");
-        shown.extend(arguments.first().copied());
+/// Each page of the documents, the README's first, with its text.
+fn documents() -> Vec<(String, String)> {
+    let mut pages = vec!["README.md".to_string()];
+    for folder in ["docs/tutorials", "docs/how-to", "docs/reference", "docs/explanation"] {
+        let entries = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder));
+        let names = entries.expect("a folder of pages").map(|entry| entry.expect("a page").file_name());
+        pages.extend(names.map(|name| format!("{folder}/{}", name.display())));
     }
-    for verb in ["graph", "trace", "uses", "unused", "lineage"] {
-        assert!(shown.contains(&verb), "the README shows no {verb}");
-    }
-    assert_eq!(drawn, readme.matches("```mermaid\n").count());
+    pages.into_iter().map(|page| (page.clone(), read(&page))).collect()
 }
 
 #[test]
-fn drawings_as_the_protocol_gives() {
-    // D6: each drawing of *Drawings* after the command that prints it.
-    let protocol = read("docs/protocol.md");
-    let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
-    for (command, _, drawn) in &drawings {
-        assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");
+fn documents_show_what_the_binary_prints() {
+    // Claim: catalog.Story
+    // A `console` block whose first line runs the binary holds on its other lines what that command
+    // prints from the repository's root; one that holds the command alone is the next test's. No other
+    // line shows a command, and every command is shown.
+    let mut shown = HashSet::new();
+    for (page, text) in &documents() {
+        let blocks = text.split("```console\n").skip(1).map(|block| block.split("```").next().expect("a block"));
+        let transcripts: Vec<_> = blocks.filter_map(transcript).collect();
+        assert_eq!(transcripts.len(), text.matches("$ static-sql-lineage").count(), "{page}: a command not run");
+        for (command, printed) in transcripts.into_iter().filter(|(_, printed)| !printed.is_empty()) {
+            let arguments: Vec<&str> = command.split_whitespace().collect();
+            assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{page}: {command}");
+            shown.extend(arguments.first().map(ToString::to_string));
+        }
     }
-    assert_eq!(drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), ["mermaid", "mermaid"]);
+    for verb in ["graph", "trace", "uses", "unused", "lineage"] {
+        assert!(shown.contains(verb), "no page shows {verb}");
+    }
+}
+
+#[test]
+fn documents_draw_what_the_binary_draws() {
+    // A command alone in its `console` block is followed by the drawing that it prints, and every other
+    // drawing says that it was drawn by hand.
+    for (page, text) in &documents() {
+        let blocks: Vec<&str> = text.split("```console\n").skip(1).collect();
+        let alone = blocks.iter().filter_map(|block| transcript(block)).filter(|(_, rest)| rest.starts_with("```"));
+        let drawings: Vec<_> = blocks.iter().filter_map(|block| drawing(block)).collect();
+        assert_eq!(alone.count(), drawings.len(), "{page}: a command without what it prints");
+        for (command, drawn) in &drawings {
+            assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{page}: {command}");
+        }
+        let by_hand = text.matches("```mermaid\n%% Drawn by hand").count();
+        assert_eq!(drawings.len() + by_hand, text.matches("```mermaid\n").count(), "{page}: a drawing of no origin");
+    }
 }
 
 #[test]
