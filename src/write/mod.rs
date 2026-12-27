@@ -213,9 +213,7 @@ impl Write {
     /// The tree of `sql`, a request's statement, whose places are those of `sql`; refused when it does not
     /// parse.
     pub fn parsed(sql: &str, dialect: &dyn Grammar) -> Result<Expression, Unread> {
-        let (words, chars) = workaround::given(sql, dialect);
-        let parsed = workaround::parsed(&String::from_iter(chars), &words, dialect);
-        parsed.map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
+        workaround::parsed(sql, dialect).map_err(|error| Unread::of(UnreadReason::Unparsed, error.to_string()))
     }
 
     /// The pieces that the write's statement is read into, and its target as the statement

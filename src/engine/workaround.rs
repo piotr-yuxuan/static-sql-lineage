@@ -70,7 +70,7 @@ pub fn uncommented(chars: &mut [char], tokens: &[Token]) {
 /// The characters of `text`, a statement, as polyglot-sql is given them under `dialect`, without what
 /// [`uncommented`], [`unparenthesized`] and [`without_grants_and_tags`] read as spaces, and their
 /// words, those of the grants and tags among them.
-pub fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
+fn given(text: &str, dialect: &dyn Grammar) -> (Words, Vec<char>) {
     let (mut words, mut chars) = (Words::read(text, dialect), text.chars().collect::<Vec<char>>());
     uncommented(&mut chars, &words.tokens);
     let hint = |words: &Words| words.tokens.iter().any(|token| token.token_type == TokenType::Hint);
@@ -116,11 +116,18 @@ fn branch(words: &Words, open: usize, close: usize) -> bool {
     after.is_some_and(|word| operations.contains(&word)) || !read && operations.contains(&words.word(close + 1))
 }
 
-/// The tree under `dialect` of `text`, what [`given`] gives for a statement, whose words are `words`,
-/// as [`paired`] has it read.
-pub fn parsed(text: &str, words: &Words, dialect: &dyn Grammar) -> Result<Expression, polyglot_sql::Error> {
-    let tokens = paired(text, words, dialect);
-    tokens.map_or_else(|| dialect.parse(text), |tokens| dialect.parse_tokens(tokens, text))
+/// The tree under `dialect` of `text`, a statement, as [`given`] reads it, and, for a T-SQL declaration that
+/// [`declared_list`] finds, as [`without_sparse_or_filestream`] and [`without_storage_clauses`] do, then as [`paired`]
+/// has it read. Words in strings and quoted names are no clauses' words; comments, newlines and every place are kept.
+pub fn parsed(text: &str, dialect: &dyn Grammar) -> Result<Expression, polyglot_sql::Error> {
+    let (words, mut chars) = given(text, dialect);
+    if let Some(list) = declared_list(&words, dialect) {
+        without_sparse_or_filestream(&mut chars, &words, list);
+        without_storage_clauses(&mut chars, &words, list);
+    }
+    let text = String::from_iter(chars);
+    let tokens = paired(&text, &words, dialect);
+    tokens.map_or_else(|| dialect.parse(&text), |tokens| dialect.parse_tokens(tokens, &text))
 }
 
 /// The tokens under `dialect` of `text`, a statement whose words are `words`, those of its grants and
@@ -455,7 +462,7 @@ pub fn view_columns(columns: &[ViewColumn], view: &TableRef, sql: &Sql) -> Resul
 /// parentheses, that holds a storage clause, though none bears on lineage (row
 /// `tsql_storage_clauses`): in T-SQL, where `words` are such a declaration's, the place of the `)`
 /// of its column list, its first parentheses; none otherwise.
-pub fn declared_list(words: &Words, dialect: &dyn Grammar) -> Option<usize> {
+fn declared_list(words: &Words, dialect: &dyn Grammar) -> Option<usize> {
     let first: Vec<TokenType> = words.tokens.iter().take(2).map(|token| token.token_type).collect();
     let declaration = dialect.polyglot() == DialectType::TSQL && first == [TokenType::Create, TokenType::Table];
     words.outside(&[")"]).filter(|_| declaration && words.outside(&["AS"]).is_none())
@@ -464,7 +471,7 @@ pub fn declared_list(words: &Words, dialect: &dyn Grammar) -> Option<usize> {
 /// The same fault (row `tsql_storage_clauses`): `chars`, whose words are `words`, with `SPARSE` and
 /// `FILESTREAM` after a column's first token, in the column list that ends at `list`, as
 /// [`declared_list`] places it, as spaces.
-pub fn without_sparse_or_filestream(chars: &mut [char], words: &Words, list: usize) {
+fn without_sparse_or_filestream(chars: &mut [char], words: &Words, list: usize) {
     for at in 0..list {
         let attribute = words.depth(at) > 0 && ["SPARSE", "FILESTREAM"].contains(&words.word(at));
         if attribute && !["(", ","].contains(&words.word(at - 1)) {
@@ -479,7 +486,7 @@ pub fn without_sparse_or_filestream(chars: &mut [char], words: &Words, list: usi
 /// with its options, and `ON` before a bare word that polyglot-sql takes for a keyword, as
 /// `PRIMARY` or `Date`, but not `ON` before a quoted name, an identifier or a partition scheme,
 /// which polyglot-sql reads.
-pub fn without_storage_clauses(chars: &mut [char], words: &Words, list: usize) {
+fn without_storage_clauses(chars: &mut [char], words: &Words, list: usize) {
     let mut blanked = false;
     for at in list + 1..words.tokens.len() {
         let keyword = words.word(at) == "ON"

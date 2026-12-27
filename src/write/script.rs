@@ -323,10 +323,10 @@ impl<'g> Script<'g> {
                 continue;
             }
             let (window, position) = text.statement(from..to);
-            let parsed = parse(&window, self.dialect);
+            let parsed = workaround::parsed(&window, self.dialect);
             if let Some(cut) = text.stop(&parsed, from..to) {
                 let (head, position) = text.statement(from..cut);
-                self.statement(parse(&head, self.dialect), &head, position);
+                self.statement(workaround::parsed(&head, self.dialect), &head, position);
                 (from, next) = (cut, next - 1);
             } else if hard || !text.runs_out(&parsed, from..to) {
                 self.statement(parsed, &window, position);
@@ -499,7 +499,7 @@ impl<'g> Script<'g> {
             *next += 1 + usize::from(char == '\'');
             Some(offset)
         });
-        Some((parse(statement, dialect).ok()?, statement.clone(), offsets.collect()))
+        Some((workaround::parsed(statement, dialect).ok()?, statement.clone(), offsets.collect()))
     }
 
     /// Whether `create`, a `CREATE TABLE` without a query, gives its relation a list of columns, as
@@ -514,18 +514,4 @@ impl<'g> Script<'g> {
     pub fn declared(create: &CreateTable, sql: &Sql) -> Option<(RelationName, Vec<Name>)> {
         sql.relation(&create.name).zip(create.columns.iter().map(|column| sql.name(&column.name)).collect())
     }
-}
-
-/// The parse of `text`, a statement, under `dialect`, read as [`workaround::given`] reads it, and,
-/// in a T-SQL declaration that
-/// [`workaround::declared_list`] finds, as [`workaround::without_sparse_or_filestream`] and
-/// [`workaround::without_storage_clauses`] read it. Words in strings and quoted names are no
-/// clauses' words; comments, newlines and every place are kept.
-fn parse(text: &str, dialect: &dyn Grammar) -> Result<Expression, polyglot_sql::Error> {
-    let (words, mut chars) = workaround::given(text, dialect);
-    if let Some(list) = workaround::declared_list(&words, dialect) {
-        workaround::without_sparse_or_filestream(&mut chars, &words, list);
-        workaround::without_storage_clauses(&mut chars, &words, list);
-    }
-    workaround::parsed(&String::from_iter(chars), &words, dialect)
 }
