@@ -547,9 +547,7 @@ impl<'t> Queries<'t> {
     fn named_in(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
         let query = &self.all[stand.query];
         if matches!(query.body, Body::Set { .. }) {
-            let named = |column: &Output| column.called() == Some(&parts[0]);
-            let at = query.columns.known.iter().position(named)?;
-            return Some(Named::Alias(stand.query, at, parts.len() > 1));
+            return Some(Named::Alias(stand.query, query.first(&parts[0])?, parts.len() > 1));
         }
         let alias = || Some(Named::Alias(stand.query, self.alias(stand, &parts[0])?, parts.len() > 1));
         let shown = || self.shown(stand, parts);
@@ -925,9 +923,9 @@ impl<'t> Output<'t> {
 }
 
 impl<'t> Queried<'t> {
-    /// The last of its output columns that it knows as `name`.
-    pub fn last(&self, name: &Name) -> Option<usize> {
-        self.columns.known.iter().rposition(|column| column.called() == Some(name))
+    /// The first of its output columns that it knows as `name`.
+    pub fn first(&self, name: &Name) -> Option<usize> {
+        self.columns.known.iter().position(|column| column.called() == Some(name))
     }
 
     /// The names of its output columns.

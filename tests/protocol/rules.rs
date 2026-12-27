@@ -427,6 +427,9 @@ cases! {
         rule("duckdb", S, "select k from (select a as q, b as q, k from s order by q limit 1) d", "s.k -> k copy; s.b -> k rows");
         rule("duckdb", S, "select c from (select a as q, b as q, q + 1 as c from s) d", "s.b -> c derive");
     };
+    duckdb_a_name_of_two_columns_of_a_set_operation_is_the_first_one: rule("duckdb", S,
+        "select k from (select a as q, b as q, k from s union all select x, z, k from u order by q limit 1) d",
+        "s.k, u.k -> k copy; s.a, u.x -> k rows");
     an_alias_is_read_where_no_column_has_its_name: {
         rule("snowflake databricks redshift duckdb", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p, q derive");
         rule("postgresql tsql", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p derive; gap unresolved_reference - q");
