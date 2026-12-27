@@ -11,7 +11,7 @@
 use DialectType::{Databricks, DuckDB, PostgreSQL, Redshift, Snowflake, TSQL};
 use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
-use polyglot_sql::{DialectType, parse, parse_one};
+use polyglot_sql::{DialectType, is_aggregate, parse, parse_one};
 
 #[macro_use]
 #[path = "protocol/rows.rs"]
@@ -283,6 +283,18 @@ cases! {
     name_after_connect_by_root: {
         let sql = "select connect_by_root a as r from s.t connect by prior k = p";
         assert!(printed(sql, Snowflake).contains("start: 23,"));
+    };
+    // Functions that each product lists among its aggregate ones: Databricks' *Built-in functions*, Snowflake's
+    // *Aggregate functions*. Not filed.
+    #[ignore = "nowhere yet: `GROUP BY ALL` groups by them, which gives `rows` edges too many"]
+    aggregates_of_one_product: for (dialect, names) in [
+        (Databricks, "try_sum percentile_approx some first_value histogram_numeric count_min_sketch hll_sketch_agg"),
+        (Snowflake, "minhash array_union_agg bitor_agg"),
+    ] {
+        for name in names.split(' ') {
+            let Ok(Expression::Select(select)) = parse_one(&format!("select {name}(a) from t"), dialect) else { panic!("{name}") };
+            assert!(is_aggregate(&select.expressions[0]), "{name}");
+        }
     };
     // The key of JSON_OBJECTAGG is an expression (PostgreSQL's *Aggregate Functions*), a column here,
     // whose name stands at the offset 22. Not filed.

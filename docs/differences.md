@@ -27,6 +27,8 @@ Read otherwise than the entries say:
 - An alias that the parser drops, after `LIKE ANY` or as Databricks's `posexplode(a) AS (p, e)`, leaves
   the column without a name, and the write is refused.
 - `percent(a)`, which no product has, is read as a parameter: its argument is lost **in silence**.
+- `GROUP BY ALL` groups by an aggregate that the parser does not know, as Databricks's `try_sum`, which gives
+  `rows` edges too many, **in silence** (`aggregates_of_one_product`).
 - A subquery in `VALUES`, as in `insert into t values (1, (select max(x) from s))`, is no write.
 - An `ORDER BY` without a limit in a step whose rows another query numbers or takes in that order by
   another function than `ROW_NUMBER`, as `ntile(4) over ()` or `array_agg(a)`, gives no gap, **in
