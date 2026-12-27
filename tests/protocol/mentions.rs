@@ -222,6 +222,13 @@ fn unused_tells_what_leads_to_no_last_relation() {
 }
 
 #[test]
+fn a_relation_that_only_its_own_write_reads_is_read_by_no_other() {
+    let sql = "create table s (k int);\ncreate table t as select k from s;\ninsert into t select k + 1 as k from t;\n";
+    let json = printed_json(&["unused", "--json", "--dialect", "duckdb", &scratch("unused-itself.sql", sql)]);
+    assert_eq!((&json["relations"], &json["named"]), (&json!(["t"]), &json!([])));
+}
+
+#[test]
 fn a_column_that_its_replace_write_does_not_give_is_not_told_unused() {
     // Claim: catalog.Story
     // The view replaces the relation that the list describes, and has its query's columns alone. No statement fills
