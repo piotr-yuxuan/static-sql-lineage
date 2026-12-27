@@ -29,9 +29,11 @@ unknown is not none.
 
 - give (write, parent, child, kind): the write has an edge from the parent to the child. The child is a column of the
   write's target; the parent is a column of a relation that the write reads. A write gives at most one edge per pair of
-  columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept. Where a `*` over one relation alone
-  gives a relation its listed columns, each comes from the column of the same name. This is for a `*` over a relation
-  that nobody describes, and the gap that says so stays.
+  columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept, but a `UNION` that copies in one
+  branch and computes in another gives a `derive`, as the word *copy* says. Where a `*` over one relation alone gives a
+  relation its listed columns, each comes from the column of the same name. This is for a `*` over a relation that
+  nobody describes, and the gap that says so stays. An `INSERT` takes its columns by their places and not by their
+  names, so that its `*` tells none of them.
 - mention (write, column): the text of the write names this column of a relation, wherever the name stands, so that
   the write cannot run once the column is dropped. A `*` mentions none, but a name that finds its column through the
   `*` of a step mentions the column that this `*` takes. The column list of an `INSERT`, a `SET` and a condition on the
@@ -42,7 +44,7 @@ unknown is not none.
 
 ## Words to use
 
-- answer: what the tool says of one write: its edges, its gaps and its refusal.
+- answer: what the tool says of one write: its edges, its gaps, its refusal, and the columns that it mentions.
 - edge: `(parent relation, parent column) -> (child relation, child column)`, with a kind.
 - copy: on every row that takes the parent's value, it comes unchanged, perhaps renamed: a column selected or aliased,
   through `*`, CTEs and subqueries, in each branch of a `UNION` that reads it. Where one branch copies a parent and
@@ -57,14 +59,14 @@ unknown is not none.
   these rows, it counts as the window's.
 - path: the columns of steps through which an edge's parent reaches its child.
 - gap: a place where an edge may be missing, with its reason: a `*` whose columns are unknown; a relation that the
-  catalog does not know; a reference that resolves to nothing known; two relations whose names differ only in case,
-  which the engine cannot tell apart; a clause whose reach the analysis cannot place, or a function that gives rows and
-  that the analysis does not follow; an analysis that failed. A gap names an unknown relation only where a list or a
-  write could tell its columns.
+  catalog does not know; a reference that resolves to nothing known; a clause whose reach the analysis cannot place, or
+  a function that gives rows and that the analysis does not follow; an analysis that failed. A gap names an unknown
+  relation only where a list or a write could tell its columns.
 - refusal: the write is not one query or statement that the tool reads, is a statement whose target is not the write's,
   has an output column that nothing names, or two named alike, or is not valid against the catalog, such as an `INSERT`
   whose query gives more or fewer columns than its column list, or than the target where it has no such list. A name
-  that the catalog does not know, of a relation or of a column, is a gap instead.
+  that the catalog does not know, of a relation or of a column, refuses nothing: it is a gap, where an edge may be
+  missing for it.
 
 ## Words to avoid
 
@@ -82,10 +84,10 @@ upstream, unless the answer has no gap and no refusal.
 An edge is not the dependency of one relation on another as a whole, which holds whether or not a column flows. A step
 is never an end; the paths of an edge name the steps between its ends. No edge comes from a column read only by an
 `ORDER BY` that decides no more than the order, nor from a literal, `count(*)` or `current_date`, which have no parent
-column. The clauses of a contribute write reach the columns that it writes, but what the condition of a `DELETE` and
-the `ON` of a `MERGE` read of other relations reaches every column of the target. The target's own columns, in a
-condition of an `UPDATE`, a `DELETE` or a `MERGE`, give no edge; but the value that a `SET` gives comes from each column
-that it reads, one of the target too, as in `set a = a + 1`.
+column. The clauses of a contribute write reach the columns that it writes, those of a `WHEN` the columns of its own
+action alone, but what the condition of a `DELETE` and the `ON` of a `MERGE` read of other relations reaches every
+column of the target. The target's own columns, in a condition of an `UPDATE`, a `DELETE` or a `MERGE`, give no edge;
+but the value that a `SET` gives comes from a column of the target as from any other, as in `set a = a + 1`.
 
 ## Done here and nowhere else
 

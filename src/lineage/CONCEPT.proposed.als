@@ -132,6 +132,20 @@ assert NotForItsRowsAlone {
 }
 check NotForItsRowsAlone for 4
 
+-- The relations that writes fill and that no other write reads; and what is told as unused, where nothing is hidden.
+fun final: set Relation { { r: Write.fills | no w: Write | r in w.reads and w.fills != r } }
+pred unused[s: State, c: Column] {
+  c.of in Write.fills - final
+  no d: c.^({ a, b: Column | some s.kind[a][b] }) | d.of in final
+}
+
+-- "a column is told as unused where no way along the edges leads from it to a column of a final one"
+assert OnlyToTheUnused {
+  all s: State, c, d: Column |
+    unused[s, c] and some s.kind[c][d] and d.of in Write.fills implies unused[s, d]
+}
+check OnlyToTheUnused for 4
+
 -- "Follow a column back to where it comes from, or on to what it reaches"
 assert NothingElse {
   all s: State, pre, post: Walk, a, b: Column |

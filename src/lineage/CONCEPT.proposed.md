@@ -9,12 +9,13 @@ change a column, need not read every script on the way.
 
 After writes are given, from one project or from several, somebody names a column. A column is followed back to the
 columns that no write fills, or on to the last ones that it reaches. The way back ends sooner at a column that its
-writes fill from no column, as with a constant, and where it comes again to a column that it has met. Where several
-writes fill one relation, each of them is followed. Where nobody can tell what lies further, the walk says so, with the
-write that hides it. What a column reaches is told with every gap of the writes that read a relation on the way, and
-with every write that mentions the column, or one that its value reaches, even where no edge leads further: once the
-column is dropped, that write may no longer run. What was not read is told with every walk, so that an empty one is not
-taken for a column that nothing uses.
+writes fill from no column, as with a constant, and where it comes again to a column that it has met. Either way ends
+sooner too after a number of edges, where somebody gives one, and what lies further is counted. Where several writes
+fill one relation, each of them is followed. Where nobody can tell what lies further, the walk says so, with the write
+that hides it. What a column reaches is told with every gap of the writes that read a relation on the way, and with
+every write that mentions the column, or one that its value reaches, even where no edge leads further: once the column
+is dropped, that write may no longer run. What was not read is told with every walk, so that an empty one is not taken
+for a column that nothing uses.
 
 ## State
 
@@ -32,12 +33,16 @@ taken for a column that nothing uses.
 - trace (column): the column is followed upstream, from child to parent, each edge once. Columns that reach each other are
   told as a cycle.
 - uses (column): the column is followed downstream, from parent to child, in the same way.
-- end (walk): no edge leads further. A relation is on the way when a column of it was met, the first one included.
-  `uses` tells each write that mentions the column from which it began, or a column that this one's value reaches, by
-  `copy` and `derive` edges alone. It tells the refusal and every gap of each write that reads a relation on the way.
-  `trace` tells the refusal of each write that fills one, and its gaps on the whole write or on a column that was met.
-  Both tell each relation on the way that more than one write replaces, and all that was not read: statements that do
-  not parse with their places, the others counted.
+- end (walk): no edge leads further, or the walk is as long as somebody asked. A relation is on the way when a column of
+  it was met, the first one included. `uses` tells each write that mentions the column from which it began, or a column
+  that this one's value reaches, by `copy` and `derive` edges alone. It tells the refusal and every gap of each write
+  that reads a relation on the way. `trace` tells the refusal of each write that fills one, and its gaps on the whole
+  write or on a column that was met. Both tell each relation on the way that more than one write replaces, and all that
+  was not read: statements that do not parse with their places, the others counted.
+- unused: each final relation is told. Of the other relations that writes fill, a column is told as unused where no way
+  along the edges leads from it to a column of a final one; those that a write mentions are told apart from the rest.
+  Where a write that has a gap or is refused may use the column, this is told instead. What was not read is told too.
+  Who reads a relation without a write, such as a dashboard, the writes do not say.
 
 A walk may also begin at every column of one relation at once. It may begin at a column of a step, named by its write
 and by the step's name: it takes the edges whose paths go through that column. Where several steps of the write have
@@ -47,8 +52,9 @@ this name, the edges of each are taken. The write of the step counts among those
 
 - lineage: the edges of all the writes given; where several writes give one pair of columns, the first of `copy`,
   `derive`, `rows`.
-- trace: a column's edges upstream, followed from write to write as far as they lead.
+- trace: a column's edges upstream, followed from write to write.
 - uses: a column's edges downstream.
+- final relation: one that writes fill, and that none reads but to fill it again.
 - walk: the edges met from where it begins, in one direction, each with how many edges away it lies.
 
 ## What it is not
@@ -58,4 +64,5 @@ that it is given, and nothing of the projects that they come from.
 
 ## Done here and nowhere else
 
-Joining the edges of several writes, and following a column from one write to the next.
+Joining the edges of several writes, following a column from one write to the next, and telling which columns lead to no
+final relation.
