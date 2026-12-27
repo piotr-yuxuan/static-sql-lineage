@@ -85,10 +85,10 @@ pub struct Tail<'t> {
 pub enum Body<'t> {
     /// A `SELECT`.
     Select(&'t Select),
-    /// A set operation: its word, where it compares the rows of its branches, as all do but a `UNION ALL`; whether
-    /// its second branch only decides which rows of the first one stay; whether it pairs the columns of its branches
-    /// by their names; and its branches.
-    Set { compares: Option<&'static str>, filters: bool, by_name: bool, branches: [usize; 2] },
+    /// A set operation: its word and the queries whose rows it compares, as all do but a `UNION ALL`; whether its
+    /// second branch only decides which rows of the first one stay; whether it pairs the columns of its branches by
+    /// their names; and its branches.
+    Set { compares: Option<(&'static str, [usize; 2])>, filters: bool, by_name: bool, branches: [usize; 2] },
     /// A list of `VALUES`, or a join in parentheses: nothing of its own decides its rows.
     Plain,
     /// A function that gives rows, by its name as it is written, or, without one, a walk into a value; and

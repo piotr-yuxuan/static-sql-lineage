@@ -412,6 +412,22 @@ pub fn overreaching(operation: &Operation) -> bool {
     matches!(second, Expression::Union(_) | Expression::Except(_)) && Operation::of(second).is_some_and(unlike)
 }
 
+/// polyglot-sql gives an `INTERSECT` all that stands before it for its first branch, though it takes its branches
+/// before any other set operation does (row `intersect_takes_its_branches_first`): the query whose rows `operation`
+/// compares with those of its second branch: for an `INTERSECT` after another set operation, in no parentheses, the
+/// second branch of this one, else its first one. The columns that it gives are the same.
+pub fn compared<'t>(operation: &Operation<'t>) -> &'t Expression {
+    let [first, _] = operation.branches;
+    let mut before = first;
+    while let Expression::Intersect(set) = before {
+        before = &set.left;
+    }
+    match Operation::of(before) {
+        Some(before) if operation.compares == Some("INTERSECT") => before.branches[1],
+        _ => first,
+    }
+}
+
 /// The names of `columns`, the column list of the view `view`, read from the tokens of
 /// `sql` that follow its name, since the parser keeps neither their spans nor their
 /// quotes: the token that opens each item of the list; none for no list (row

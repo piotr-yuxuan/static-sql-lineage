@@ -381,6 +381,14 @@ cases! {
         let tree = parse_one("select k from s union all from u except select k from w", DuckDB).expect("it parses");
         assert!(matches!(tree, Expression::Except(_)));
     };
+    // INTERSECT takes its branches before UNION and EXCEPT do (DuckDB's *Set Operations*, run; PostgreSQL's
+    // *Combining Queries*; SQL Server's, Snowflake's, Redshift's and Databricks's set operators): the UNION is the
+    // outermost. Not filed.
+    #[ignore = "src/engine/workaround.rs compared"]
+    intersect_takes_its_branches_first: for dialect in [DuckDB, PostgreSQL, TSQL, Snowflake, Redshift, Databricks] {
+        let tree = parse_one("select k from s union all select k from u intersect select k from w", dialect).expect("it parses");
+        assert!(matches!(tree, Expression::Union(_)), "{dialect:?}");
+    };
     // DuckDB's PIVOT statement reads a relation, `PIVOT <dataset> ON ...`, `s.t` here (DuckDB's
     // *Pivot Statement*). Not filed.
     #[ignore = "src/engine/workaround.rs pivoted"]

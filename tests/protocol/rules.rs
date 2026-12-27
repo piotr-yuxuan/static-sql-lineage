@@ -267,6 +267,16 @@ cases! {
         // Of three branches, the last operation compares what those before it give.
         rule(ALL, S, "select count(*) as n from (select a from s union all select b from s union select x from u) d", "s.a, s.b, u.x -> n rows");
         rule(ALL, S, "select count(*) as n from (select a from s union select b from s union all select x from u) d", "s.a, s.b -> n rows");
+        // An INTERSECT takes its branches before any other operation does, unless parentheses say otherwise.
+        for (sql, compared) in [
+            ("select a, b from s union all select k, x from u intersect select k, y from w", "u.x, w.k, w.y -> a rows; u.k, w.k, w.y -> b rows"),
+            ("select a, b from s union all select k, x from u intersect select k, y from w intersect select z, k from u",
+                "u.x, u.z, w.k, w.y -> a rows; u.k, u.z, w.k, w.y -> b rows"),
+            ("(select a, b from s union all select k, x from u) intersect select k, y from w",
+                "s.b, u.x, w.k, w.y -> a rows; s.a, u.k, w.k, w.y -> b rows"),
+        ] {
+            rule(ALL, S, sql, &format!("s.a, u.k -> a copy; s.b, u.x -> b copy; {compared}"));
+        }
         // The parser gives the first branch all that follows it.
         rule("duckdb", S, "select count(*) as n from (from s select a union all from s select b union from u select x) d",
             "s.b, u.x -> n rows; gap analysis_failed - -");

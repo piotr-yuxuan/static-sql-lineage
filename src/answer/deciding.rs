@@ -32,8 +32,8 @@ impl<'t> Uses<'_, 't> {
                 grouping.iter().for_each(|seen| self.seen(seen, Kind::Rows, &mut clause.uses));
                 deciding.push(clause);
             }
-            Body::Set { compares: Some(word), branches, .. } if !self.existing.contains(&at) => {
-                deciding.push(self.compared(word, *branches));
+            Body::Set { compares: Some((word, compared)), .. } if !self.existing.contains(&at) => {
+                deciding.push(self.compared(word, *compared));
             }
             Body::Set { .. } | Body::Plain | Body::Unread => {}
         }
@@ -42,9 +42,9 @@ impl<'t> Uses<'_, 't> {
         deciding
     }
 
-    /// The columns of the queries at `compared`, the branches of the set operation `word`, which decide its rows,
-    /// as those of a `DISTINCT` do: of two alike, one is kept, or, by an `INTERSECT` or an `EXCEPT`, those that the
-    /// second one has, or has not. Its clause is found by where the second one begins.
+    /// The columns of the queries at `compared`, those whose rows the set operation `word` compares, which decide
+    /// its own, as those of a `DISTINCT` do: of two alike, one is kept, or, by an `INTERSECT` or an `EXCEPT`, those
+    /// that the second one has, or has not. Its clause is found by where the second one begins.
     pub fn compared(&self, word: &'static str, compared: [usize; 2]) -> Deciding {
         let mut first = compared[1];
         while let Body::Set { branches, .. } = &self.queries.all[first].body {

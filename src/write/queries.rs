@@ -280,7 +280,9 @@ impl<'r, 't> Nesting<'r, 't> {
         self.ctes.extend(recursive);
         let branches = [left, self.query(operation.branches[1], held)];
         self.found.all[index].columns = self.branches(branches[0], Some(branches[1]), (operation.by_name, list));
-        let Operation { compares, filters, by_name, .. } = operation;
+        let compared = self.found.at(workaround::compared(&operation)).unwrap_or(left);
+        let compares = operation.compares.map(|word| (word, [compared, branches[1]]));
+        let Operation { filters, by_name, .. } = operation;
         self.found.all[index].body = Body::Set { compares, filters, by_name, branches };
     }
 
