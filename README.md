@@ -3,7 +3,7 @@
 **Ask a folder of SQL where a column comes from, what breaks if you drop it, and what
 nothing uses.** The answer comes from the text of the SQL alone: no database, no warehouse,
 no running pipeline. The answer says what it could not trace, but for
-[some known forms](#is-anything-missing-from-an-answer).
+[some known cases](#is-anything-missing-from-an-answer).
 
 It is for whoever must change SQL that already runs, such as a dbt project, through the SQL
 that it compiles to, or a SQL Server estate to port to Snowflake. People and agents read its
@@ -194,7 +194,8 @@ skipped: 0
 - **`behind these rows alone` counts the edges that lead only to such columns.** `--all`
   prints them.
 - **`skipped` counts the statements that are no write**, or that the tool does not read yet,
-  such as a procedure. A write that does not parse is `refused` instead.
+  such as a procedure. A write that does not parse, or whose form the tool does not read, is
+  `refused` instead.
 
 </details>
 
@@ -506,10 +507,10 @@ skipped: 0
 
 ### Is anything missing from an answer?
 
-An answer tells what it could not trace, each thing on a line of its own: `gap`, `refused`,
-`not_read`, `replaced_twice`, `told apart`, or a `skipped` other than 0. `lineage` checks every
-write at once: it counts the edges between each two relations, then prints these lines. Here
-`reports.sql` is read alone, and nothing in it says which columns `customer_revenue` has.
+`lineage`, over all your files, tells what could not be traced: `gap`, `refused`, `not_read`,
+`replaced_twice`, or a `skipped` other than 0. Before these lines, it counts the edges between
+each two relations. Here `reports.sql` is read alone, and nothing in it says which columns
+`customer_revenue` has.
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
@@ -518,11 +519,14 @@ gap: unknown_relation customer_revenue in nation_revenue, top_customers
 skipped: 0
 ```
 
-Two cases have no such line:
+Run it before you rely on another command, since three things may pass without a word:
 
 - **`graph` works without columns**: it tells no gap, and it lists writes that the other
   commands refuse.
-- **Some forms pass in silence**, such as what a computed column of a `CREATE TABLE` reads.
+- **`uses` and `graph --after` take `m` and `public.m` for two relations**, and may leave out
+  what reads the other one. `lineage` prints a gap for the one that nothing describes, and
+  `--schema public` makes them one.
+- **No command tells some forms**, such as what a computed column of a `CREATE TABLE` reads.
   [The differences](docs/differences.md) list those that are known.
 
 <details><summary>The lines that say what may be missing, and what to do</summary>
@@ -536,7 +540,7 @@ Two cases have no such line:
 | `not_read:` | dynamic SQL, what `OUTPUT ... INTO` puts elsewhere, or a file that is not text | read it yourself |
 | `skipped: 3 (EXEC 1, SET 2)` | statements that are no write, or not read yet, by their first words | see whether one of them fills a table |
 | `replaced_twice: x by y, z` | two writes define `x` | leave out the one that no longer holds |
-| `told apart, though public.s may be the same relation: s` | the files give one name with more parts than the other, and what reads `s` is not in the answer | complete the short names with `--schema` and `--database` |
+| `told apart, though public.s may be the same relation: s` | the files give one name with more parts than the other, and what reads or fills `s` is not in the answer | complete the short names with `--schema` and `--database` |
 
 </details>
 
