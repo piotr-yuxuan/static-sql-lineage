@@ -72,12 +72,13 @@ status -> cents: rows
 
 An empty list of edges is not an answer by itself. Check that nothing hides an edge:
 
-- **of a command**, that `gaps`, `refusals`, `not_read` and `replaced_twice` are empty, that `skipped` is 0 and,
-  where the field is there, that `told_apart` is empty:
+- **of a command**, that `gaps`, `refusals`, `not_read` and `replaced_twice` are empty and that `skipped` is 0; and,
+  where these fields are there, that `told_apart` and `paths_unknown` are empty, and that `further.hiding` is 0:
 
   ```sh
   static-sql-lineage uses --dialect duckdb --json lineitem.l_comment examples/tpch \
-    | jq '[.gaps, .refusals, .not_read, .replaced_twice, .told_apart] == [[], [], [], [], []] and .skipped == 0'
+    | jq '([.gaps, .refusals, .not_read, .replaced_twice, .told_apart, .paths_unknown] | add | length) == 0
+             and .skipped == 0 and (.further.hiding // 0) == 0'
   ```
 
 - **of a response**, that the `gaps` of each answer are empty and that its `refusal` is `null`.

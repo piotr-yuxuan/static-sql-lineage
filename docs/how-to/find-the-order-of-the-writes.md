@@ -31,8 +31,9 @@ skipped: 0
 
 It needs no list of columns: a dump without its tables will do.
 
-If the project is large, the text gives layers in the place of writes. The writes of one layer do not depend on each
-other, and can run or be migrated side by side. `--all` lists every write.
+If the project is large, the text gives layers in the place of writes. The writes of one layer can run or be
+migrated side by side, but for those that fill the same relation and those of a cycle: keep their order. `--all`
+lists every write.
 
 ## Get what a change reaches
 

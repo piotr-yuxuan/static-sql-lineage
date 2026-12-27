@@ -6,13 +6,14 @@ yourself, until you know what each line hides.
 ```mermaid
 %% Drawn by hand
 flowchart TD
-run["lineage, over all your files"] --> line{"Which line<br/>does it print?"}
+parts{"Do your files write<br/>both m and public.m?"} -->|yes| names["Add --schema and --database"]
+parts -->|no| run["lineage, over all your files"]
+names --> run
+run --> line{"Which line<br/>does it print?"}
 line -->|"gap: unknown_relation<br/>gap: wildcard"| add["Add the file that defines it,<br/>or a CREATE TABLE"]
-line -->|"told apart<br/>one name, more or fewer parts"| names["Add --schema and --database"]
 line -->|"replaced_twice"| leave["Leave out the definition<br/>that no longer holds"]
 line -->|"another gap<br/>refused, not_read, skipped"| read["Read that statement yourself"]
 add --> run
-names --> run
 leave --> run
 line -->|none of them| rely(["Rely on the answer,<br/>but for the known differences"])
 read --> rely
@@ -47,7 +48,7 @@ commands refuse.
 | `skipped: 3 (EXEC 1, SET 2)` | these statements are no write, or are not read yet, by their first words | see whether one of them fills a table: an `EXEC` or a `CREATE PROCEDURE` may, a `SET` does not |
 | `queries without a target: 2` | these queries do not say which relation they fill | [name what each one fills](prepare-your-sql.md#name-what-each-query-fills) |
 | `replaced_twice: x by y, z` | two writes define `x` | leave out the one that no longer holds |
-| `told apart, though public.s may be the same relation: s` | the files name one relation with more parts here and fewer there, and what reads or fills the other name is not in the answer | [complete the short names](prepare-your-sql.md#complete-the-short-names) |
+| `told apart, though public.s may be the same relation: s` | the files name one relation with more parts here and fewer there, and what reads or fills the other name is not in the answer. Only `trace`, `uses`, `graph --after` and `graph --before` print it, of the name that they start from | [complete the short names](prepare-your-sql.md#complete-the-short-names) |
 
 ## Find the name that is not resolved
 
@@ -63,8 +64,8 @@ static-sql-lineage trace --dialect snowflake --json stg_orders sql/ \
 
 Three things pass without a word:
 
-- **A name with more parts than another**, on every command but the one that starts from it: `m` and `public.m` are
-  two relations, so an answer about one may leave out the other. If your files write both, give `--schema`.
+- **A relation that your files write under two names**, unless a command starts from one of them: `m` and `public.m`
+  are two relations, so that an answer about one may leave out the other. If your files write both, give `--schema`.
 - **What `graph` leaves out**, as above.
 - **A few forms of SQL**, such as what a computed column of a `CREATE TABLE` reads. [This
   list](../reference/differences.md#in-silence) holds those that are known. If your files use one of them, read

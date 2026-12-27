@@ -1,8 +1,8 @@
 # The release pipeline
 
-Two workflows of GitHub Actions, which hold no rule of their own: the checks and the book are in the `Makefile`, and
-the release in `scripts/release.py`, which says what it writes. [Release a version](../how-to/release-a-version.md)
-says what is done by hand.
+Two workflows of GitHub Actions, beside [that of the benchmarks](performance.md), which hold no rule of their own:
+the checks and the book are in the `Makefile`, and the release in `scripts/release.py`, which says what it writes.
+[Release a version](../how-to/release-a-version.md) says what is done by hand.
 
 - **CI/CD** runs on a push to any branch and on a pull request from a fork. On a push to `main`, never in a fork, it
   also releases.

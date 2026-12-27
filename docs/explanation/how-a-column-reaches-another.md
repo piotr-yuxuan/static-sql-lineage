@@ -51,7 +51,7 @@ aggregate, a `CASE` and any function.
 ## What only decides rows
 
 `WHERE`, the condition of a join, `HAVING`, `QUALIFY`, `IN` and `EXISTS` keep some rows and drop others. The columns
-that they read reach every column of the target, since each row that is there is there because of them.
+that they read reach every column that their query gives, since each row that is there is there because of them.
 
 - **`GROUP BY` gives two kinds at once.** In `select region, sum(amount) from sales group by region`, the column
   `region` is copied to `region`, and decides which rows are summed in the other.
@@ -65,7 +65,8 @@ that they read reach every column of the target, since each row that is there is
 
 `count(*)` counts rows, and reads no column. So the edge that one might look for from `orders` to a view of
 `select count(*) from orders` does not exist, though the view depends on the table. `graph` shows this dependence,
-since it joins relations; `trace` and `uses` do not, since they join columns.
+since it joins relations. So does `uses` of the whole table, under `fail without it`. No edge does, since an edge
+joins columns.
 
 A constant and `current_date` have no parent either.
 
@@ -77,7 +78,8 @@ is what a reader needs to know, and the weaker one adds nothing to it. There is 
 Where a `union` copies a column in one branch and computes from it in another, the edge is a `derive`, since the
 second column is no longer equal to the first on every row.
 
-Across writes the rule is the same: where two loads fill one table, the lineage of the table is that of both.
+Where two loads fill one table, the lineage of the table is that of both. Of two edges for one pair, the first kind
+is kept, without this exception: each load has its own rows.
 
 ## Steps inside a write
 

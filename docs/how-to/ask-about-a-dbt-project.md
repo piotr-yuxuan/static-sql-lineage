@@ -68,6 +68,8 @@ step:
 static-sql-lineage trace --dialect snowflake 'orders/__dbt__cte__payments.amount' models.sql columns.sql
 ```
 
+If a source has the same name as the model, give the schema too: `public.orders/__dbt__cte__payments.amount`.
+
 ## If a figure crosses several projects
 
 Make the two scripts in each project, then give them all. A source of one project that is a model of another has the

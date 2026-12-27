@@ -533,7 +533,7 @@ skipped: 0
 
 <details><summary>Answer</summary>
 
-`l_discount` and `l_extendedprice`, of `lineitem`. They are on the line with the highest number.
+`l_discount` and `l_extendedprice`, of `lineitem`. No line fills `lineitem`, so the way ends there.
 
 ```console
 $ static-sql-lineage trace --dialect duckdb customer_revenue.revenue examples/tpch
@@ -597,7 +597,7 @@ again adds the right ones beside them. The wrong ones have to be deleted first.
 | We want to know | We run | We read |
 |---|---|---|
 | whether we can rely on the answers | `lineage` | the lines after the counts: `gap`, `refused`, `not_read`, `skipped` |
-| where a column comes from | `trace` | the numbered lines, up to the highest number |
+| where a column comes from | `trace` | the numbered lines, back to the relations that none of them fills |
 | what breaks without a column | `uses` | the two lines that begin with `fail`; then `rows of`, for what changes without failing |
 | what depends on a relation, and in which order | `graph --after` | the writes, from top to bottom; a view follows by itself, a load has to run again |
 | what nothing uses here | `unused` | the lists, beside what people read outside the files |

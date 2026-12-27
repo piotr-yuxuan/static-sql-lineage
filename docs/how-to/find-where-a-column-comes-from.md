@@ -10,7 +10,7 @@ have -->|"one column"| column["trace relation.column"]
 have -->|"a whole table or view"| relation["trace relation"]
 have -->|"a column of a CTE"| step["trace relation/cte.column"]
 relation -->|"one edge away by default"| depth["--depth 2, 3, ..."]
-column --> read["Read the line<br/>with the highest number"]
+column --> read["Look for the relations<br/>that no line fills"]
 depth --> read
 step --> read
 read --> gap{"Is there a gap?"}
@@ -32,8 +32,9 @@ skipped: 0
 ```
 
 - **The first line** gives the write that fills the relation, by its file, its line and its column. Open it there.
-- **A numbered line** joins two relations. The number is the distance from your column, and the highest one is the
-  source: here `l_discount` and `l_extendedprice` of `lineitem`.
+- **A numbered line** joins two relations. The number is the distance from your column. The sources are the
+  relations that no numbered line fills, at whatever distance: here `lineitem`, by `l_discount` and
+  `l_extendedprice`.
 - **`rows of`** names the columns that only decide which rows there are, by a filter, a join, a grouping, or an
   order under a limit. If a figure has too many rows or too few, look there.
 - **`behind these rows alone`** counts the edges that lead only to such columns. `--all` prints them.

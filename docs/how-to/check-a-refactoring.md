@@ -17,7 +17,7 @@ diff -->|a line| read(["Read what moved"])
 1. **Print the edges before the change.**
 
    ```sh
-   static-sql-lineage lineage --dialect duckdb --all examples/tpch > before.txt
+   static-sql-lineage lineage --dialect duckdb --all examples/tpch | sort > before.txt
    ```
 
 2. **Refactor.**
@@ -25,12 +25,13 @@ diff -->|a line| read(["Read what moved"])
 3. **Print them again, and compare.**
 
    ```sh
-   static-sql-lineage lineage --dialect duckdb --all examples/tpch > after.txt
+   static-sql-lineage lineage --dialect duckdb --all examples/tpch | sort > after.txt
    diff before.txt after.txt
    ```
 
-A line that differs names the relations and the columns whose edges moved. Here a `count(o.order_key)` became a
-`count(*)` in `customer_revenue`:
+`sort` leaves out what the names of the files alone decide, which is the order of some lines. A line that differs
+names the relations and the columns whose edges moved. Here a `count(o.order_key)` became a `count(*)` in
+`customer_revenue`:
 
 ```text
 < customer_revenue <- order_revenue: derive revenue from revenue; derive orders from order_key

@@ -6,7 +6,8 @@ static-sql-lineage trace   --dialect <name> [options] [--depth <n>] <start> <pat
 static-sql-lineage uses    --dialect <name> [options] [--depth <n>] <start> <path>...
 static-sql-lineage unused  --dialect <name> [options] <path>...
 static-sql-lineage lineage --dialect <name> [options] <path>...
-static-sql-lineage [-v] [-]
+static-sql-lineage [-v]
+static-sql-lineage - [-v]
 ```
 
 | Command | What it finds |
@@ -146,11 +147,13 @@ After the writes come [the lines on what is missing](#lines-on-what-may-be-missi
 - **`--after` keeps what a change to the relation reaches**: the writes that fill it, those that read what these
   fill, those that add to a relation that one of these replaces, and so on.
 - **`--before` keeps what the relation needs**, in the other direction.
+- **Both add a line `told apart, though <x> may be the same relation: <y>`**, after the writes, where the scripts
+  also name the relation with fewer or more parts.
 - **Neither changes the lines on what is missing**, which are those of all the scripts.
 
 **Where the writes are more than a text holds, the text gives their layers instead.** A write is in the first layer
-where it depends on no other, else in the one after the last of those that it depends on. In a cycle, only the
-writes before the cycle count.
+where it depends on no other, else in the one after the last of those that it depends on. In a cycle, a write counts
+only those that come before it in the order.
 
 ```text
 layer 1, 70 writes: stg_orders_tmp, stg_customers_tmp, +68 more (--all)
@@ -232,8 +235,8 @@ The parts of the text, in their order:
 
 From a whole relation, the text adds:
 
-- for `trace`, `steps:`, with the place of each CTE and derived table; then the columns that come from no column, as
-  a constant or a count;
+- for `trace`, `steps:`, with the place of each step of the write: CTE, derived table, subquery or branch; then the
+  columns that come from no column, as a constant or a count;
 - for `uses`, the columns that no edge leaves, those that a write mentions first.
 
 Each is worded otherwise where something told below may hide an edge. Then come [the lines on what may be
@@ -296,6 +299,8 @@ skipped: 0
 | `columns that a write mentions, but that lead to none of these relations` | `named` | the same, but for a write that mentions them: its text has to change before they are dropped |
 | `columns of which what is told below may hide a use`, where there are some | `untold` | the columns from which edges lead to a relation that a write with a gap or a refusal may use |
 
+- **It knows the files alone**: not what reads a relation elsewhere, such as a dashboard, nor what a statement
+  skipped or not read uses. The first line says so, in other words where something is missing.
 - **The columns stand by relation**, the one that has the most of them first. In JSON each is a `relation` and a
   `column`.
 - **Then come [the lines on what may be missing](#lines-on-what-may-be-missing)**, as `lineage` gives them; in JSON,

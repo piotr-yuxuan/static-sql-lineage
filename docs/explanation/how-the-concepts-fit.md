@@ -75,13 +75,15 @@ fails where one folder imports another.
 
 ## The parser is a guest
 
-[polyglot-sql](https://crates.io/crates/polyglot-sql) turns text into a tree. The tool asks nothing else of it: it
-is our own walk over the tree that says which column reaches which.
+[polyglot-sql](https://crates.io/crates/polyglot-sql) turns text into a tree. The tool does not ask it for lineage:
+it is our own walk over the tree that says which column reaches which.
 
-- **It can be replaced.** `src/engine/` alone holds what the rest needs of it.
+- **`src/engine/` gives it every text to parse**, and holds what the concepts share of its tree. Write, Answer and
+  Dialect also read the types of that tree.
 - **Its faults stay in one file.** Where it reads a form wrongly, `src/engine/workaround.rs` mends the reading if
-  that can be done exactly. Otherwise the answer keeps a gap. `tests/engine.rs` lists each fault, and a row that
-  begins to pass tells that a workaround may go.
+  that can be done exactly. Otherwise the answer keeps a gap or a refusal, but for [the faults that pass in
+  silence](../reference/differences.md#in-silence). `tests/engine.rs` lists each fault, and a row that begins to
+  pass tells that a workaround may go.
 
 ## Where to go from here
 

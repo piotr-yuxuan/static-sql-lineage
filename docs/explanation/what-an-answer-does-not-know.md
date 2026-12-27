@@ -7,7 +7,7 @@ it gives.
 ```mermaid
 %% Drawn by hand
 flowchart TD
-stmt["A statement of your files"] --> kind{"Is it a write that<br/>the tool can read?"}
+stmt["A statement that is not<br/>a CREATE TABLE with columns,<br/>nor a USE"] --> kind{"Is it a write that<br/>the tool can read?"}
 kind -->|"no write, or none that it reads yet"| skipped["<b>skipped</b><br/>counted by its first words"]
 kind -->|"a write, but not readable"| refused["<b>refused, not_read</b><br/>told with its place"]
 kind -->|yes| each{"Is each name and clause<br/>of it understood?"}
@@ -26,8 +26,8 @@ each -->|"a form that passes by mistake"| silent["<b>in silence</b><br/>the list
   with `skipped`, even when it is 0, since 0 is worth knowing.
 
 `uses` is the stricter of the two walks. It gives every gap of each write that reads a relation on the way, where
-`trace` gives those that touch the columns followed. The asymmetry comes from what hangs on the answer: whoever asks
-`trace` wants to understand, and whoever asks `uses` is about to break something.
+`trace` gives those on the whole write and those that touch the columns followed. The asymmetry comes from what
+hangs on the answer: whoever asks `trace` wants to understand, and whoever asks `uses` is about to break something.
 
 ## Why it does not guess
 
@@ -62,8 +62,8 @@ Two consequences may surprise.
 In most databases they are the same, and in some they are not: it depends on a setting that lives in the server or
 in the session. The tool takes the names as they are written, and `--schema public` tells it what the server would.
 
-An answer about one of the two names may therefore lack what the files say of the other, and only a walk that starts
-from one of them says so. [Settle what is missing](../how-to/settle-what-is-missing.md) gives the remedy.
+An answer about one of the two names may therefore lack what the files say of the other, and only a command that
+starts from one of them says so. [Settle what is missing](../how-to/settle-what-is-missing.md) gives the remedy.
 
 ## What passes in silence
 
@@ -72,4 +72,4 @@ The tool also has faults. Some forms of SQL lose an edge or a mention, and no li
 written down can be worked around, and one that is found in production cannot.
 
 So the whole of what may be said is this. **An answer in which nothing is missing, by any of its lines, is complete,
-but for that list and for a relation that the files write under two names.**
+but for what that page tells as silent and for a relation that the files write under two names.**
