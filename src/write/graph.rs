@@ -169,12 +169,12 @@ impl Graph {
         if upstream { around.collect() } else { Graph::transitive(&self.writes, around, false) }
     }
 
-    /// The writes, by index, that a walk from `relation` may meet: those that [`Graph::around`] gives; and,
-    /// not `upstream`, those that add to what one of these fills, since they may mention a column of it.
+    /// The writes, by index, that a walk from `relation`, `upstream` or not, may meet: those that [`Graph::around`]
+    /// gives, and those that add to what one of these fills, since they may mention a column of it.
     pub fn met(&self, relation: &RelationName, upstream: bool) -> Vec<usize> {
         let around = self.around(relation, upstream);
         let filled: HashSet<&RelationName> = around.iter().map(|&at| &self.writes[at].write.target).collect();
-        let adds = |write: &Write| !upstream && write.mode == Mode::Contribute && filled.contains(&write.target);
+        let adds = |write: &Write| write.mode == Mode::Contribute && filled.contains(&write.target);
         (0..self.writes.len()).filter(|at| around.binary_search(at).is_ok() || adds(&self.writes[*at].write)).collect()
     }
 
