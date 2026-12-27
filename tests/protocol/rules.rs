@@ -323,6 +323,18 @@ cases! {
             rule(dialect, T, &format!("insert into t select {item}, b from s"), "gap wildcard - -");
         }
     };
+    // Each item gives one column at least, so that two of them for two columns give one each.
+    items_as_many_as_the_columns_give_one_each: {
+        let edges = "s.a -> p derive; s.b -> q copy; s.a -> q rows";
+        for (dialect, item) in [("duckdb", "unnest(a)"), ("databricks", "explode(a)"), ("databricks", "explode_outer(a)")] {
+            rule(dialect, "s(k, a, b) t(p, q)", &format!("insert into t select {item}, b from s"), edges);
+            rule(dialect, S, &format!("select q from (select x as p, z as q from u union all select {item}, b from s) d"),
+                "u.z -> q copy; s.b -> q copy; s.a -> q rows");
+            rule(dialect, "s(k, a, b) t(p, q, r)", &format!("insert into t select {item}, b from s"), "gap wildcard - -");
+        }
+        rule("databricks", "s(k, a) u(k, x) t(p, q, r)", "insert into t select explode(a), * except (s.k) from s join u using (k)",
+            "gap wildcard - -");
+    };
     // The alias of `COLUMNS` may be a pattern of the names that it gives (DuckDB's *Star Expression*).
     duckdb_a_pattern_of_names_is_no_name: rule("duckdb", S, "select columns(['a', 'b']) as \"x_\\0\" from s", "refused unnamed_column");
     // Nobody knows which names such an item has, one of which may be a key of the join.

@@ -66,7 +66,8 @@ Told by a gap or a refusal; a later version may read them:
   `analysis_failed` gap, which every `uses` tells. `graph` does not list what they read.
 - What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
 - What an item that stands for several columns gives, as DuckDB's `COLUMNS` or `unnest(a)`, PostgreSQL's `(a).*` or
-  Databricks's `explode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap.
+  Databricks's `explode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap,
+  unless the items are as many as the columns that they fill, one each.
 - In DuckDB, after a second branch that begins with `FROM`, a set operation of another kind than the one before it is an
   `analysis_failed` gap (`from_first_branch_takes_what_follows`).
 - Databricks's `INSERT INTO t PARTITION (p = 1)` without a list is refused, since the column `p` takes no column of the

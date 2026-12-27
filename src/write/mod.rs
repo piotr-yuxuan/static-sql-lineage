@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
-use crate::engine::query::Heading;
+use crate::engine::query::Queried;
 use crate::engine::sql::Sql;
 use crate::engine::steps::{StepKind, StepPath};
 use crate::engine::words::{QUERIES, Words, covered};
@@ -303,14 +303,13 @@ impl Write {
         }
     }
 
-    /// The names of the output columns of a query that gives them `names`, or `columns` onto which they map
+    /// The names of the output columns of `query`, or `columns` onto which they map
     /// by position, or, where a `*` leaves them unknown, the relation that it reads, if any; refused when
     /// they are not as many as `columns`, or when one is unnamed, or two are named alike.
-    pub fn mapped(
-        names: Heading<Option<Name>>,
-        columns: Option<&[Name]>,
-    ) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
-        let names = match if columns.is_some() { names.in_place() } else { names }.told() {
+    pub fn mapped(query: &Queried, columns: Option<&[Name]>) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
+        let count = columns.map(<[Name]>::len);
+        let names = if count.is_some() { query.names_in_place(count) } else { query.names() };
+        let names = match names.told() {
             Ok(names) => names,
             Err(relation) => return Ok(Err(relation)),
         };

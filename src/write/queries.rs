@@ -292,11 +292,10 @@ impl<'r, 't> Nesting<'r, 't> {
         second: Option<usize>,
         (by_name, list): (bool, &[Identifier]),
     ) -> Heading<Output<'t>> {
-        let names = |index: usize| {
-            let names = self.found.all[index].names();
-            if by_name { names } else { names.in_place() }
-        };
-        let (left, mut right) = (names(first), second.map_or(Heading::whole(Vec::new()), names));
+        let query = |index: usize| &self.found.all[index];
+        let (first, second) = (query(first), second.map(query));
+        let left = first.names_beside(second, by_name);
+        let mut right = second.map_or(Heading::whole(Vec::new()), |second| second.names_beside(Some(first), by_name));
         if !by_name && left.all.is_ok() {
             right.known.truncate(left.known.len());
         }

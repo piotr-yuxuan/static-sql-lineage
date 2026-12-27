@@ -189,7 +189,7 @@ impl Answered {
             queries: &queries,
             uses: &uses,
             steps: indices.as_deref(),
-            outputs: Write::mapped(queries.all[0].names(), piece.columns.as_deref()).map_err(Refusal::from),
+            outputs: Write::mapped(&queries.all[0], piece.columns.as_deref()).map_err(Refusal::from),
             target: &write.target,
             known: known.map(|(_, columns)| columns),
             own: piece.own.then_some(found),

@@ -904,6 +904,22 @@ impl<'t> Queried<'t> {
         let known = self.columns.known.iter().map(|column| column.name.clone()).collect();
         Heading { known, placed: self.columns.placed, all: self.columns.all.clone() }
     }
+
+    /// Those of them that stand at their place, the others unknown, where the query gives `count` columns, if somebody
+    /// can tell: all of them where its items are as many, since each gives one at least.
+    pub fn names_in_place(&self, count: Option<usize>) -> Heading<Option<Name>> {
+        let (names, columns) = (self.names(), &self.columns);
+        let items = columns.known.iter().skip(columns.placed).all(|column| matches!(column.value, Value::Item(..)));
+        let each = columns.all.is_ok() && items && count == Some(names.known.len());
+        if each { Heading::whole(names.known) } else { names.in_place() }
+    }
+
+    /// The names of its output columns as a set operation pairs them with those of `other`, if it is read, by name or
+    /// by place: these are as many as those of `other`.
+    pub fn names_beside(&self, other: Option<&Queried>, by_name: bool) -> Heading<Option<Name>> {
+        let known = other.map(|other| &other.columns).filter(|columns| columns.ordered());
+        if by_name { self.names() } else { self.names_in_place(known.map(|columns| columns.known.len())) }
+    }
 }
 
 impl Seen {
