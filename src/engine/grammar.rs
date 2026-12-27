@@ -2,7 +2,6 @@
 //! What polyglot-sql is asked by the rules of the product that a text of SQL is written for.
 
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
-use polyglot_sql::optimizer::normalize_identifiers::{NormalizationStrategy, normalize_identifier};
 use polyglot_sql::parser::{Parser, ParserConfig};
 use polyglot_sql::{DialectType, Error, Token, TokenType, generate, parse_one};
 
@@ -14,8 +13,8 @@ pub trait Grammar: Sync {
     /// The product as polyglot-sql names it.
     fn polyglot(&self) -> DialectType;
 
-    /// The rule by which the case of a name is normalized.
-    fn strategy(&self) -> NormalizationStrategy;
+    /// The form of the name of `identifier` under the product's rule for case, by which names are compared.
+    fn normalized(&self, identifier: &Identifier) -> String;
 
     /// The name that `text` spells, read alone as one identifier.
     fn name_spelled(&self, text: &str) -> Result<Name, String>;
@@ -125,11 +124,6 @@ pub trait Grammar: Sync {
 
     /// `MINUS`, where the product gives it as `EXCEPT`, else none.
     fn minus(&self) -> Option<&'static str>;
-
-    /// The form of the name of `identifier` under the product's rule for case.
-    fn normalized(&self, identifier: &Identifier) -> String {
-        normalize_identifier(identifier.clone(), self.strategy()).name
-    }
 
     /// polyglot-sql's tokens of `text`.
     fn tokens(&self, text: &str) -> Result<Vec<Token>, Error> {

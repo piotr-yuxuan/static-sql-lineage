@@ -3,7 +3,6 @@
 
 use polyglot_sql::DialectType;
 use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, UseKind};
-use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::engine::grammar::{Grammar, literal};
@@ -22,6 +21,15 @@ pub enum Dialect {
     Databricks,
 }
 
+/// The rule for the case of names: an unquoted one is lowered or raised, and a quoted one is exact; or it is
+/// ignored, of each.
+#[derive(Clone, Copy)]
+enum Case {
+    Lowered,
+    Raised,
+    Ignored,
+}
+
 /// What sets a dialect apart: its name, as `--help` spells it; polyglot-sql's name for
 /// it; its rule for the case of names, quoted or not; the schema of a database given without one;
 /// whether a `*` over `USING` or `NATURAL` lists the keys that the join merges first; whether a
@@ -29,7 +37,7 @@ pub enum Dialect {
 struct Rules {
     name: &'static str,
     polyglot: DialectType,
-    case: NormalizationStrategy,
+    case: Case,
     schema: &'static str,
     keys_first: bool,
     batches: bool,
@@ -79,10 +87,8 @@ impl Dialect {
     }
 
     /// The row of this dialect's rules. Each rule for case is the one that the Dialect entry
-    /// states: SQL Server's is that of its default collation, where polyglot-sql's own rule for T-SQL
-    /// keeps a delimited name's case.
+    /// states.
     fn rules(self) -> Rules {
-        use NormalizationStrategy as Case;
         // Name, polyglot-sql's name, case, default schema, keys first.
         let rules = |name, polyglot, case, schema, keys_first| {
             let (batches, pivots) = (false, false);
@@ -90,17 +96,15 @@ impl Dialect {
         };
         match self {
             Dialect::Snowflake => {
-                Rules { pivots: true, ..rules("snowflake", DialectType::Snowflake, Case::Uppercase, "PUBLIC", true) }
+                Rules { pivots: true, ..rules("snowflake", DialectType::Snowflake, Case::Raised, "PUBLIC", true) }
             }
-            Dialect::Tsql => {
-                Rules { batches: true, ..rules("tsql", DialectType::TSQL, Case::CaseInsensitive, "dbo", false) }
-            }
-            Dialect::Duckdb => rules("duckdb", DialectType::DuckDB, Case::CaseInsensitive, "main", false),
-            Dialect::Postgresql => rules("postgresql", DialectType::PostgreSQL, Case::Lowercase, "public", true),
+            Dialect::Tsql => Rules { batches: true, ..rules("tsql", DialectType::TSQL, Case::Ignored, "dbo", false) },
+            Dialect::Duckdb => rules("duckdb", DialectType::DuckDB, Case::Ignored, "main", false),
+            Dialect::Postgresql => rules("postgresql", DialectType::PostgreSQL, Case::Lowered, "public", true),
             // Redshift's documentation says nothing of the order of a `*` over `USING`: the
             // SQL standard's, for a joined table, puts the merged keys first, as PostgreSQL does.
-            Dialect::Redshift => rules("redshift", DialectType::Redshift, Case::CaseInsensitive, "public", true),
-            Dialect::Databricks => rules("databricks", DialectType::Databricks, Case::CaseInsensitive, "default", true),
+            Dialect::Redshift => rules("redshift", DialectType::Redshift, Case::Ignored, "public", true),
+            Dialect::Databricks => rules("databricks", DialectType::Databricks, Case::Ignored, "default", true),
         }
     }
 
@@ -135,8 +139,12 @@ impl Grammar for Dialect {
     }
 
     /// The rule by which the case of a name is normalized.
-    fn strategy(&self) -> NormalizationStrategy {
-        self.rules().case
+    fn normalized(&self, identifier: &Identifier) -> String {
+        match (self.rules().case, identifier.quoted) {
+            (Case::Lowered | Case::Raised, true) => identifier.name.clone(),
+            (Case::Raised, false) => identifier.name.to_uppercase(),
+            (Case::Lowered, false) | (Case::Ignored, _) => identifier.name.to_lowercase(),
+        }
     }
 
     /// The name that `text` spells, read alone as one identifier.

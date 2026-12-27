@@ -40,7 +40,7 @@ have. A reject scenario names an answer that must not be given.
 Its entry, in [`src/dialect/`](../src/dialect/), also says what a relation and a column
 are, and when two spellings are one name.
 
-- home: `Dialect`, `Rules`, `Defaults`.
+- home: `Dialect`, `Rules`, `Case`, `Defaults`.
 - operations:
   - `Dialect::built`: the dialects that the build includes.
   - `Dialect::name`: the dialect's name, as `--help` spells it.
@@ -53,7 +53,7 @@ are, and when two spellings are one name.
   - `Defaults::read`: reads the request's defaults into the names that complete a name.
   - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
   - `Dialect::polyglot`: the dialect as polyglot-sql names it.
-  - `Dialect::strategy`: the rule by which the dialect normalizes a name for comparison.
+  - `Dialect::normalized`: the form of a name by which the dialect compares it.
   - `Dialect::default_schema`: the schema of a database given without one.
   - `Dialect::after_use`: the defaults after a `USE`.
   - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.
@@ -597,7 +597,6 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `covered`: the offsets of the characters that a run of tokens covers.
   - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
   - `Grammar::tokens`: polyglot-sql's tokens of a text under the dialect.
-  - `Grammar::normalized`: the form of an identifier's name by that rule.
   - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
   - `Grammar::parse_tokens`: the same, of tokens that may be others than the text's.
   - `Grammar::parts`: the two sides of the last dot of a name.
