@@ -46,10 +46,11 @@ What may hide an edge is told, and without such a line nothing is missing:
   gap: unknown_relation x in y      y reads x, whose columns nobody gives: add `create table x (<column> <type>, ...);`
   gap: wildcard x in y              y takes the `*` of such an x
   gap: unresolved_reference in y    a name in y is no known column, or may be one of several
-  gap: ambiguous_relation x in y    x may be two relations in y
   gap: unattributed_use in y        a filter, a join or another use in y is not followed
-  gap: analysis_failed in y         the engine could not follow y
+  gap: analysis_failed in y         y holds a form that the tool does not read
   refused, not_read                 a statement that is not read, and why
+  skipped, other than 0             statements that fill nothing that the tool can tell, any of which may
+  replaced_twice: x by y, z         two statements define x: which one stands, the scripts do not say
 
 A dbt project: `dbt compile` writes queries, which do not say which relation they fill. Its manifest does, and the catalog of `dbt docs generate` gives the columns of the sources, the seeds and the models that read themselves. With jq:
   $ jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code) | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
@@ -108,7 +109,8 @@ pub struct Options {
     /// Print a drawing, in Mermaid, whole.
     #[arg(long, conflicts_with = "json")]
     mermaid: bool,
-    /// A file, or a directory whose files ending `.sql` are read, sorted by path.
+    /// A file, or a directory whose files ending `.sql` are read, sorted by path; a link in it to another
+    /// directory is not followed.
     #[arg(required = true)]
     paths: Vec<PathBuf>,
 }

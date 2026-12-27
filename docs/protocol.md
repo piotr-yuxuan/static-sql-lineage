@@ -174,7 +174,7 @@ One answer per write, in the request's order, under the request's `protocol`. Fo
   names, in a branch of a `union`, or in an `insert`. An `INSERT` without a column list mentions all the columns of its
   target.
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`, `unknown_relation`, `unresolved_reference`,
-  `ambiguous_relation`, `unattributed_use` or `analysis_failed`; the `relation` that it concerns, or the table
+  `unattributed_use` or `analysis_failed`; the `relation` that it concerns, or the table
   function that an `unattributed_use` names, as the write's SQL spells it, or `null`; the output `column` that it
   concerns, or a column that a contribute statement names and its target lacks, or `null`; and a `detail`, text for a
   person, which this contract does not fix. Ordered by these four fields.
@@ -221,9 +221,10 @@ static-sql-lineage lineage --dialect <name> [options] <path>...
 - `--database`, `--schema`: the defaults that complete a name, as a request's do; a database given without a schema
   takes the dialect's usual one, `dbo` in T-SQL, `PUBLIC` in Snowflake, `main` in DuckDB, `public` in PostgreSQL and
   Redshift, `default` in Databricks.
-- `--all`, `--json` or `--mermaid`, one at most: the whole text, JSON, or a drawing.
+- `--json` or `--mermaid`, one at most: JSON, or a drawing, in the stead of a text. `--all`: the text whole, which
+  changes neither of the two.
 - a path: a file, whatever its name, or a directory, whose files ending `.sql`, in any case and at any depth, are
-  read sorted by path.
+  read sorted by path. A link to a directory, below the one that is given, is not followed: give its path too.
 
 A command is unable to run for a default that is not one identifier, a path that cannot be read, or a name that no
 script names, which it says with those like it.

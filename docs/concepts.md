@@ -7,8 +7,10 @@ A guide to the concepts of `static-sql-lineage`. Each concept has a folder of `s
 - a `home` line, or a Home cell, lists the types that serve a concept or a term. Every type outside tests has one
   home, and one name;
 - an `operations` line lists the functions through which other modules act on the concept, so that code elsewhere
-  calls them and does not repeat them. The comment of each, in the code, says what it does;
-- a scenario has a verdict, and the test that checks it carries its identifier.
+  calls them and does not repeat them, and the methods with one caller that R28 allows. The comment of each, in the
+  code, says what it does.
+
+Each scenario has a verdict, and the test that checks it carries its identifier; nothing checks that each has one.
 
 Where the code differs from an entry goes in `docs/differences.md`.
 
@@ -345,7 +347,8 @@ that one of them decides.
 
 ## The engine
 
-In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads its tree.
+In [`src/engine/`](../src/engine/): every text that polyglot-sql's parser is given, the words of a text of SQL, and
+what a query of its tree is made of. Write and Answer read that tree too, each for what it decides.
 `Grammar` is what reads SQL by one product's rules, which Dialect alone implements;
 `Known` is what tells a relation's columns, which Catalog implements.
 

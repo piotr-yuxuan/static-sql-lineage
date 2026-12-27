@@ -29,6 +29,8 @@ Read otherwise than the entries say:
 - What a computed column of a `CREATE TABLE` reads, as in `c as (a + b)`, gives no edge, **in silence**.
 - DuckDB's `unnest(a) as e` is one column, as for a list; for a struct, whose fields DuckDB gives as columns whatever
   the alias, the ones after it are taken for others by their places, or by a name that a field has, **in silence**.
+- What DuckDB's `COLUMNS` of a pattern or of a lambda takes in an `ORDER BY` that decides no rows, or in a window that
+  nothing reads, is not mentioned, **in silence**.
 - PostgreSQL 18's `old.a` and `new.a` in a `RETURNING` are not mentioned, **in silence**.
 - What names a column of the target in another clause than its query, as `distkey(a)`, `partitioned by (a)` or
   `cluster by (a)`, is not mentioned, nor are the columns before the one that Snowflake's `$2` takes, or those that a

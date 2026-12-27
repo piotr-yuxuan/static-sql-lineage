@@ -287,7 +287,7 @@ fn a_refused_write_has_no_edge_and_no_gap() {
         let answer = answer_in("snowflake", &[("s", &["a", "b"]), ("t", &["a"])], sql);
         assert_eq!(outline(&answer), [format!("refused {reason}")], "{sql}");
         assert_eq!(answer["write"], "t", "{sql}");
-        for part in ["edges", "gaps", "steps", "clauses"] {
+        for part in ["edges", "gaps", "steps", "clauses", "mentions"] {
             assert_eq!(answer[part], json!([]), "{sql}: {part}");
         }
         assert_eq!((&answer["columns"], &answer["expressions"]), (&Value::Null, &Value::Null), "{sql}");

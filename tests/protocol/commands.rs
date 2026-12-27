@@ -620,11 +620,13 @@ fn graph_says_a_query_without_a_target_becomes_a_write() {
     }
     let recipe = stdout(&["--help"]);
     let readme = read("README.md");
-    let filter =
-        |text: &str| text.split_once("jq -r '").and_then(|(_, rest)| Some(rest.split_once('\'')?.0.to_string()));
-    let words = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let filter = |text: &str| words(filter(text).expect("jq's filter"));
-    assert_eq!(filter(&recipe), filter(&readme));
+    // Each filter of jq is the same in both, but for its spaces.
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let filters = |text: &str| -> Vec<String> {
+        text.split("jq -r ").skip(1).map(|rest| words(rest.split('\'').nth(1).expect("jq's filter"))).collect()
+    };
+    assert_eq!(filters(&recipe), filters(&readme));
+    assert_eq!(filters(&recipe).len(), 2);
     // None where no statement skipped is a query.
     let found = lines(&["graph", "--dialect", "tsql", "tests/scripts/tsql/02-views.sql"]);
     assert_eq!(found.last().map(String::as_str), Some("skipped: 4 (DROP VIEW 1, IF 1, SET 2)"));
@@ -1810,17 +1812,26 @@ fn help_shows_examples_that_run() {
             assert!(run(command).iter().any(|line| !line.is_empty()), "{command}");
         }
     }
-    // Each reason of a gap is explained.
-    let reasons = [
-        "ambiguous_relation",
-        "analysis_failed",
-        "unattributed_use",
-        "unknown_relation",
-        "unresolved_reference",
-        "wildcard",
-    ];
-    for reason in reasons {
-        assert!(help.contains(&format!("  gap: {reason} ")), "{reason}");
+    // Each reason of a gap that the protocol names is explained, and no other; so is each other line that may hide
+    // an edge.
+    let protocol = read("docs/protocol.md");
+    let (_, reasons) = protocol.split_once("where an edge may be missing, each a `reason`: ").expect("the reasons");
+    let reasons = reasons.split(';').next().expect("the reasons end").split('`').skip(1).step_by(2);
+    let told = help.lines().filter_map(|line| line.strip_prefix("  gap: ")?.split(' ').next());
+    assert_eq!(told.collect::<HashSet<_>>(), reasons.collect::<HashSet<_>>());
+    for hiding in ["refused, not_read ", "skipped, other than 0 ", "replaced_twice: "] {
+        assert!(help.contains(&format!("\n  {hiding}")), "{hiding}");
+    }
+}
+
+#[test]
+fn all_leaves_json_and_a_drawing_as_they_are() {
+    let path = &scratch("told-in-full.sql", "create table s (a int);\ncreate view v as select a from s;\n");
+    for format in ["--json", "--mermaid"] {
+        for asked in [&["graph"][..], &["lineage"], &["unused"], &["uses", "s"], &["trace", "v.a"]] {
+            let printed = |all: &[&str]| stdout(&[asked, all, &[format, "--dialect", "duckdb", path]].concat());
+            assert_eq!(printed(&["--all"]), printed(&[]), "{asked:?} {format}");
+        }
     }
 }
 

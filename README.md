@@ -177,7 +177,7 @@ statement on the way, a statement that was not read, a view defined twice. With
 ### What is `customer_revenue` made of?
 
 A table or a view alone stands for all its columns, and the walk stops one step away;
-`--depth 2` goes a step further.
+`--depth 2` goes one further.
 
 ```console
 $ static-sql-lineage trace --dialect duckdb customer_revenue examples/tpch
@@ -300,8 +300,7 @@ skipped: 0
 - It does not read stored procedures or the bodies of functions yet, and counts them
   as skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
 - It does not say what a table's own declaration needs, as a foreign key or a computed
-  column does, nor that an `INSERT` without a column list fails once its target loses a
-  column.
+  column does.
 - It does not read BigQuery or ClickHouse yet.
 
 ## Further reading
