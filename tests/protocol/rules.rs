@@ -661,6 +661,7 @@ cases! {
     a_key_of_distinct_on_is_a_place_or_a_name: {
         rule("postgresql duckdb", S, "select distinct on (1) a as p, b from s", "s.a -> p copy; s.b -> b copy; s.a -> b rows");
         rule("postgresql duckdb", S, "select distinct on (b) k as b, a from s", "s.k -> b copy; s.a -> a copy; s.k -> a rows");
+        rule("duckdb", S, "select k from (select distinct on (a) b as a, a, k from s order by a, k) d", "s.k -> k copy; s.b -> k rows");
     };
     a_sample_by_a_column_is_told_under_an_alias: rule("databricks", S,
         "select d.a from (select k, a from s) tablesample (bucket 1 out of 4 on k) as d",

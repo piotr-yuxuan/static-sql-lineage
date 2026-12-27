@@ -614,7 +614,7 @@ impl<'t> Queries<'t> {
     }
 
     /// The last output column that the alias `name` names, as DuckDB reads it, among those of the items that `stand` may read.
-    fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
+    pub fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
         self.all[stand.query].columns.known.iter().rposition(|column| {
             let aliased = matches!(column.value, Value::Item(item, Expression::Alias(_)) if item < stand.items);
             aliased && column.called() == Some(name)
@@ -885,6 +885,11 @@ impl<'t> Output<'t> {
 }
 
 impl<'t> Queried<'t> {
+    /// The last of its output columns that it knows as `name`.
+    pub fn last(&self, name: &Name) -> Option<usize> {
+        self.columns.known.iter().rposition(|column| column.called() == Some(name))
+    }
+
     /// The names of its output columns.
     pub fn names(&self) -> Heading<Option<Name>> {
         let known = self.columns.known.iter().map(|column| column.name.clone()).collect();

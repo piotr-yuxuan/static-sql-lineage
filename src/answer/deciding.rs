@@ -290,8 +290,8 @@ impl<'t> Uses<'_, 't> {
     }
 
     /// The output column of the query at `query` that `key`, one of its `GROUP BY`, `ORDER BY` or `DISTINCT ON`, says
-    /// by its number or, where the name of one comes `first`, by its name: the last one that has it, as DuckDB
-    /// reads it.
+    /// by its number or, where the name of one comes `first`, by its name: the last one that has it for its alias, as
+    /// DuckDB reads it, else the last one that has it.
     pub fn placed(&self, query: usize, key: &Expression, first: bool) -> Option<usize> {
         if let Expression::Literal(literal) = key {
             let Literal::Number(number) = &**literal else { return None };
@@ -299,7 +299,7 @@ impl<'t> Uses<'_, 't> {
             return Some(at).filter(|at| *at < self.queries.all[query].columns.placed);
         }
         let name = self.sql.path(key).filter(|parts| first && parts.len() == 1)?.pop()?;
-        self.queries.all[query].columns.known.iter().rposition(|column| column.called() == Some(&name))
+        self.queries.alias(&Stand::of(query, true), &name).or_else(|| self.queries.all[query].last(&name))
     }
 
     /// Whether `key`, that of a query whose output columns are the ones of the query at `query`, is the number of one
