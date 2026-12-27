@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::process::Output;
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
@@ -1313,7 +1314,7 @@ fn a_relation_is_named_by_its_last_parts() {
 
 /// What each command prints of sixty views of twenty columns, each of the view before, whose joins
 /// decide rows, with a gap in each: the command, its text, and its text with `--all`.
-fn long() -> Vec<(&'static str, String, String)> {
+static LONG: LazyLock<Vec<(&str, String, String)>> = LazyLock::new(|| {
     let columns = |of: &str| (0..20).map(|at| format!("{of}long_name_of_column_{at}")).collect::<Vec<_>>();
     let mut sql = format!("create table relation_number_0 ({} int);\n", columns("").join(" int, "));
     for at in 1..60 {
@@ -1338,11 +1339,11 @@ fn long() -> Vec<(&'static str, String, String)> {
         (command[0], stdout(&given), stdout(&[&given[..], &["--all"]].concat()))
     });
     printed.into_iter().collect()
-}
+});
 
 #[test]
 fn a_text_holds_4000_characters() {
-    for (command, short, all) in long() {
+    for (command, short, all) in &*LONG {
         assert!(short.chars().count() <= 4_000, "{command}: {}", short.chars().count());
         assert!(!all.contains("(--all)"), "{command}");
         if all.chars().count() > 4_000 {
@@ -1358,7 +1359,7 @@ fn a_text_that_is_cut_counts_the_rest() {
     // The lines told and those counted are the lines of all, but for what lies behind rows alone,
     // which the text gives one line, and `--all` one for each pair; and for the gaps, which it gives
     // one line for each reason, and `--all` one for each relation too.
-    for (command, short, all) in long() {
+    for (command, short, all) in &*LONG {
         let count = |line: &str| line.strip_prefix('+')?.split(' ').next()?.parse::<usize>().ok();
         let told: usize = short.lines().map(|line| count(line).unwrap_or(1)).sum();
         let behind = all.lines().skip_while(|line| !line.starts_with("behind these rows alone"));
@@ -1367,7 +1368,7 @@ fn a_text_that_is_cut_counts_the_rest() {
         let folded = gaps.len() - gaps.iter().collect::<HashSet<_>>().len();
         // The whole lineage has a line for each of the 59 views, where `--all` tells their edges; the graph
         // one for each of their layers, then one that says what tells more.
-        let lines = match command {
+        let lines = match *command {
             "lineage" => 59 + all.lines().skip_while(|line| !line.starts_with("gap: ")).count(),
             "graph" => all.lines().count() + 1,
             _ => all.lines().count(),
