@@ -18,6 +18,10 @@ cases! {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("u", &["a"])];
         traces_in(dialect, catalog, "select a minus from s", &["s.a -> t.minus copy"]);
         traces_in(dialect, catalog, "select a from s minus select a from u", &["refused unparsed"]);
+        // That of a derived table, as any other: it is a step.
+        let joined = "select s.a from s join (select a from u) minus on s.a = minus.a";
+        let step = json!([{"kind": "derived_table", "name": "minus", "place": "1:25"}]);
+        assert_eq!(answer_in(dialect, catalog, joined)["steps"], step, "{dialect}");
     };
     sql_that_does_not_parse_is_refused: {
         traces(&[("s", &["a"])], "select from where", &["refused unparsed"]);

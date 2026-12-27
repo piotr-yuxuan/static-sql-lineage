@@ -24,7 +24,8 @@ pub const QUERIES: [&str; 3] = ["SELECT", "WITH", "FROM"];
 pub const COMPARED: [&str; 2] = ["DISTINCT", "FROM"];
 
 /// The tokens of a text of SQL, each with its word in upper case, `""` for a quoted name, a
-/// string or a national string, whose text is no word, and with its depth outside its own
+/// string or a national string, whose text is no word, and for the `MINUS` of a dialect that has none, which is a
+/// name there; and with its depth outside its own
 /// parentheses: a `(` and its `)` at the depth around them. The three are made together, so that
 /// they are always the same text's.
 pub struct Words {
@@ -37,7 +38,9 @@ impl Words {
     /// The words of `text` under `dialect`; none where it does not tokenize.
     pub fn read(text: &str, dialect: &dyn Grammar) -> Words {
         let tokens = dialect.tokens(text).unwrap_or_default();
-        let upper = tokens.iter().map(|token| word(token).unwrap_or_default().to_uppercase()).collect();
+        let known = |word: &String| word != "MINUS" || dialect.minus().is_some();
+        let upper = tokens.iter().map(|token| word(token).unwrap_or_default().to_uppercase());
+        let upper = upper.map(|word| Some(word).filter(known).unwrap_or_default()).collect();
         let mut depth = 0;
         let depths = tokens.iter().map(|token| {
             let before = depth;
