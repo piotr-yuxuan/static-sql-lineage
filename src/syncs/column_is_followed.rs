@@ -16,7 +16,7 @@ use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{briefly, listing, meant, spelled, unrepeated};
 use crate::syncs::write_is_answered::Answered;
-use crate::write::{Finding, Graph, Scripted, Write};
+use crate::write::{Finding, Graph, Mode, Scripted, Write};
 
 /// Writes of scripts in migration order, each with its answer; what the scripts' reading and their
 /// order find; and the catalog, as the scripts' declarations give it, then as these writes leave it.
@@ -108,13 +108,19 @@ impl<'w> Gathered<'w> {
     }
 
     /// The relations that a write reads, but for its own target, each with whether a gap or the refusal of one of
-    /// these writes may hide the use of a column of it.
+    /// these writes, or of one that contributes to it, may hide the use of a column of it.
     pub fn read(&self) -> HashMap<&RelationName, bool> {
         let mut read = HashMap::new();
         for (write, Answered { answer, .. }) in self.writes.iter().zip(&self.answers) {
             let hides = answer.refusal.is_some() || !answer.gaps.is_empty();
             let others = write.reads.iter().filter(|relation| **relation != write.target);
             others.for_each(|relation| *read.entry(relation).or_default() |= hides);
+        }
+        for (write, Answered { answer, .. }) in self.writes.iter().zip(&self.answers) {
+            // An `UPDATE` names columns of its target, and so does the list of a refused `INSERT`.
+            let refused = write.mode == Mode::Contribute && answer.refusal.is_some();
+            let gapped = write.reads.contains(&write.target) && !answer.gaps.is_empty();
+            read.get_mut(&write.target).into_iter().for_each(|hidden| *hidden |= refused || gapped);
         }
         read
     }

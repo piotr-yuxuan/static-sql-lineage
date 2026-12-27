@@ -96,10 +96,10 @@ fn unused_tells_what_leads_to_no_last_relation() {
     let told = lines(&["unused", "--dialect", "duckdb", path]);
     let expected = [
         "no statement of these files uses what follows, but a dashboard or another query may",
-        "relations that no other statement reads (5): stg_orders, recent, late, later, latest",
-        "columns that no statement names, and that lead to none of these relations (3)",
+        "relations that no other write reads (5): stg_orders, recent, late, later, latest",
+        "columns that no write names, and that lead to none of these relations (3)",
         "  starred: id, amount, source",
-        "columns that a statement names, but that lead to none of these relations (1)",
+        "columns that a write names, but that lead to none of these relations (1)",
         "  dated: placed_at",
         "skipped: 0",
     ];
@@ -141,6 +141,35 @@ fn what_a_gap_or_a_refusal_may_use_is_told_apart() {
     // A statement that is not read may read anything: the first line says so.
     let path = &scratch("unused-unread.sql", "create view v as select 1 as a;\nexec('select a from v');\n");
     let told = lines(&["unused", "--dialect", "duckdb", path]);
-    let head = "no statement that is read uses what follows, but what is told below as not read may, or a dashboard";
+    let head = "no write uses what follows, but what is told below as skipped or not read may, or a dashboard";
     assert_eq!(told[0], head);
+    // So may a statement that is no write.
+    let path = &scratch("unused-skipped.sql", "create view v as select 1 as a;\nselect a from v;\n");
+    assert_eq!(lines(&["unused", "--dialect", "duckdb", path])[0], head);
+    let json = printed_json(&["unused", "--json", "--dialect", "duckdb", path]);
+    assert_eq!(json["skipped_by"], json!([{"keyword": "SELECT", "count": 1}]));
+}
+
+#[test]
+fn what_a_refused_statement_may_use_is_told_apart() {
+    // Refused, a reader may use any column of what it reads, and an `UPDATE`, a `DELETE` or an `INSERT` any of its
+    // target; what makes a relation anew uses none of it.
+    let script = |target: &str, last: &str| {
+        let sql = format!("create table s (k int, a int);\n{target};\ncreate view f as select k from t;\n{last};\n");
+        let path = &scratch("unused-refused.sql", &sql);
+        let json = printed_json(&["unused", "--json", "--dialect", "duckdb", path]);
+        assert_eq!(json["refusals"].as_array().map(Vec::len), Some(1), "{last}: {json}");
+        (json["unnamed"].clone(), json["untold"].clone())
+    };
+    let (column, none) = (json!([end("t", "a")]), json!([]));
+    for last in [
+        "create view g as select nosuch.q from t where a > 0",
+        "delete from t where nosuch.q = a",
+        "update t set k = nosuch.q where a > 0",
+        "insert into t (k, a) select nosuch.q, 1 from s",
+    ] {
+        assert_eq!(script("create view t as select k, a from s", last), (none.clone(), column.clone()), "{last}");
+    }
+    let anew = script("create table t (k int, a int)", "create table t as select nosuch.q as k, 1 as a from s");
+    assert_eq!(anew, (column, none));
 }

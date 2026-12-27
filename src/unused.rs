@@ -39,19 +39,16 @@ impl Printed for Idle<'_> {
     /// what [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
         let Unused { relations, unnamed, named, untold } = &self.unused;
-        let head = match self.whole.gathered.unread() {
-            true => {
-                "no statement that is read uses what follows, but what is told below as not read may, or a dashboard"
-            }
+        let head = match self.whole.gathered.unread() || self.whole.graph.skipped.total() > 0 {
+            true => "no write uses what follows, but what is told below as skipped or not read may, or a dashboard",
             false => "no statement of these files uses what follows, but a dashboard or another query may",
         };
         let short = relations.iter().map(|relation| self.whole.names.short(relation));
-        let read =
-            Line::from(format!("relations that no other statement reads ({}):", relations.len())).with(" ", short);
+        let read = Line::from(format!("relations that no other write reads ({}):", relations.len())).with(" ", short);
         let mut parts = vec![
             Part { lines: vec![Line::from(head.to_string()), read], noun: "lines" },
-            self.listed("columns that no statement names, and that lead to none of these relations", unnamed),
-            self.listed("columns that a statement names, but that lead to none of these relations", named),
+            self.listed("columns that no write names, and that lead to none of these relations", unnamed),
+            self.listed("columns that a write names, but that lead to none of these relations", named),
         ];
         if !untold.is_empty() {
             parts.push(self.listed("columns of which what is told below may hide a use", untold));
@@ -65,7 +62,7 @@ impl Printed for Idle<'_> {
         let Unused { relations, unnamed, named, untold } = &self.unused;
         let mut value = json!({"relations": relations, "unnamed": unnamed, "named": named, "untold": untold});
         let whole = self.whole.json();
-        for field in ["gaps", "refusals", "not_read", "replaced_twice", "cycles", "skipped"] {
+        for field in ["gaps", "refusals", "not_read", "replaced_twice", "cycles", "skipped", "skipped_by"] {
             value[field] = whole[field].clone();
         }
         value

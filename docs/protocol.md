@@ -422,20 +422,21 @@ What nothing in the scripts uses, among what their writes fill, each with its nu
 - of the other relations, the columns from which no edges lead, one after another, to a column of one of these: first
   those that no write mentions, then those that one does and that cannot be dropped before its text changes;
 - `columns of which what is told below may hide a use`, where there are some: those from which edges lead to a
-  relation that a write with a gap or a refusal reads.
+  relation that a write with a gap or a refusal reads or, by its refusal, contributes to.
 
-It cannot know what reads them elsewhere, such as a dashboard, and its first line says so. The columns stand by
+It cannot know what reads them elsewhere, such as a dashboard, nor in what is skipped or not read, and its first line
+says so. The columns stand by
 relation, the one that has the most of them first. Then come the lines that `lineage` gives of what may hide an edge.
 Its JSON gives `relations`, `unnamed`, `named` and `untold`, the last three lists of a `relation` and a `column`, and
 the fields of a walk's that tell what may hide a use. Its drawing is these lines, each a note.
 
 ```
 no statement of these files uses what follows, but a dashboard or another query may
-relations that no other statement reads (2): orders, customers
-columns that no statement names, and that lead to none of these relations (3)
+relations that no other write reads (2): orders, customers
+columns that no write names, and that lead to none of these relations (3)
   stg_orders: source, loaded_at
   stg_customers: loaded_at
-columns that a statement names, but that lead to none of these relations (1)
+columns that a write names, but that lead to none of these relations (1)
   stg_orders: placed_at
 skipped: 0
 ```

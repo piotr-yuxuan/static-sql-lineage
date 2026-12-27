@@ -107,11 +107,16 @@ impl Skipped {
         }
     }
 
+    /// How many there are.
+    pub fn total(&self) -> usize {
+        self.counts.values().sum()
+    }
+
     /// `value`, a command's JSON object, with the fields that these statements give it: `skipped`,
     /// their number, and `skipped_by`, each keyword with its count.
     pub fn told_in(&self, mut value: Value) -> Value {
         let by = self.counts.iter().map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
-        value["skipped"] = json!(self.counts.values().sum::<usize>());
+        value["skipped"] = json!(self.total());
         value["skipped_by"] = by.collect();
         value
     }
@@ -121,7 +126,7 @@ impl Skipped {
     pub fn lines(&self) -> Vec<String> {
         let listed = listing(self.counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
         let listed = (!listed.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
-        let skipped = format!("skipped: {}{listed}", self.counts.values().sum::<usize>());
+        let skipped = format!("skipped: {}{listed}", self.total());
         std::iter::once(skipped).chain(self.advice()).collect()
     }
 
