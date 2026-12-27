@@ -317,6 +317,30 @@ fn a_statement_that_reads_what_nobody_can_name_is_told_of_every_relation() {
 }
 
 #[test]
+fn a_write_that_adds_to_a_relation_further_on_is_told() {
+    // The entry of Lineage: each write that mentions a column that this one's value reaches, however far, and the
+    // refusal of one that fills a relation on the way without replacing it. The second `insert` reads nothing that
+    // comes from `s`, and fails all the same once `t.a` goes with `s.a`.
+    let sql = "create table s (a int);\ncreate table z (x int);\ncreate table t (a int);\n\
+               insert into t (a) select a from s;\ninsert into t (a) select x from z;\n\
+               insert into t (a) select x, x from z;\ncreate view v as select x from z;\n";
+    let path = &scratch("adds-further-on.sql", sql);
+    let id = |line: usize| format!("{path}:{line}:1");
+    for start in ["s.a", "s"] {
+        let json = printed_json(&["uses", "--json", "--dialect", "duckdb", "--depth", "2", start, path]);
+        let mentions =
+            json!([{"column": end("s", "a"), "writes": [id(4)]}, {"column": end("t", "a"), "writes": [id(4), id(5)]}]);
+        assert_eq!(json["mentions"], mentions, "{start}");
+        assert_eq!(json["refusals"], json!([{"write": id(6), "reason": "invalid"}]), "{start}");
+    }
+    // It is no reason to run it again.
+    assert_eq!(
+        lines(&["graph", "--dialect", "duckdb", "--after", "s", path]),
+        [format!("{} t <- s", id(4)), "skipped: 0".into()]
+    );
+}
+
+#[test]
 fn a_refused_insert_is_told_of_the_columns_of_its_target() {
     // It names `u.b`, and fails without it, though nothing of a refused statement is traced.
     let sql = "create table s (k int, a int);\ncreate table u (k int, b int);\n\

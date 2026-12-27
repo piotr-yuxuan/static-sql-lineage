@@ -415,7 +415,7 @@ impl Command {
             Start::Relation { relation } => (relation, depth.or(Some(1)), upstream || self.format == Format::Json),
             Start::Step { target, .. } => (*target, depth, true),
         };
-        let gathered = Gathered::of(graph, graph.around(relation, upstream), catalog, &self.dialect, full);
+        let gathered = Gathered::of(graph, graph.met(relation, upstream), catalog, &self.dialect, full);
         let mut lineage = gathered.lineage();
         let origin = gathered.origin(&from, &mut lineage, names)?;
         let walk = lineage.walk(&origin, upstream, depth);
