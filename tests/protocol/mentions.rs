@@ -261,6 +261,10 @@ fn what_a_gap_or_a_refusal_may_use_is_told_apart() {
     let at = told.iter().position(|line| *line == hidden).unwrap_or_else(|| panic!("{told:?}"));
     assert_eq!(told[at + 1], "  one: a");
     assert!(told[at + 2].starts_with("gap: unknown_relation missing in other"), "{told:?}");
+    // So may a gap that concerns one column alone.
+    let sql = "create view one as select 1 as k, 2 as a;\ncreate view last as select k, nope as z from one;\n";
+    let json = printed_json(&["unused", "--json", "--dialect", "duckdb", &scratch("unused-column-gap.sql", sql)]);
+    assert_eq!((&json["untold"], &json["unnamed"]), (&json!([end("one", "a")]), &json!([])));
     // A statement that is not read may read anything: the first line says so.
     let path = &scratch("unused-unread.sql", "create view v as select 1 as a;\nexec('select a from v');\n");
     let told = lines(&["unused", "--dialect", "duckdb", path]);
