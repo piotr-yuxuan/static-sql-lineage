@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The log, as `docs/reference/protocol.md`'s section *Logging* gives it: `-v`, where it is read, and what
+//! The log, as `docs/reference/commands.md`'s section *The log* gives it: `-v`, where it is read, and what
 //! it says.
 
 use std::collections::BTreeSet;

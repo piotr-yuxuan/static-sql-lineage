@@ -238,7 +238,7 @@ cases! {
         let found = outlines(&request(&[("s", &["a", "b"])], &named));
         assert_eq!(found[..], [["refused other_target"], ["s.b -> v.b copy"], ["v.b -> w.b copy"]]);
     };
-    // `docs/reference/protocol.md`, *What the catalog knows*, as the next row: the write given first is answered
+    // `docs/reference/reading-sql.md`, *What the catalog knows*, as the next row: the write given first is answered
     // first, and what it reads of the others is unknown but for the lists.
     a_cycle_is_answered_in_the_order_given: {
         let (named, star) = (("a", "select x from b"), ("b", "select * from a"));

@@ -1,18 +1,17 @@
-# Concepts
+# The concepts, for whoever changes the code
 
-A guide to the concepts of `static-sql-lineage`. Each concept has a folder of `src/`, and its entry there,
-`CONCEPT.md`, alone defines it. This page holds what an entry has no place for, and the concept check,
-`tests/concepts.rs`, holds it to the code:
+Each concept has a folder of `src/`, and the entry in that folder, `CONCEPT.md`, alone defines it. This page holds what
+an entry has no place for. [How the concepts fit together](../explanation/how-the-concepts-fit.md) says why there are
+five of them.
 
-- a `home` line, or a Home cell, lists the types that serve a concept or a term. Every type outside tests has one
-  home, and one name;
-- an `operations` line lists the functions through which other modules act on the concept, so that code elsewhere
-  calls them and does not repeat them, and the methods with one caller that R28 allows. The comment of each, in the
-  code, says what it does.
+| Line | What it lists |
+|---|---|
+| `home`, or a Home cell | the types that serve a concept or a term. Every type outside tests has one home, and one name |
+| `operations` | the functions through which other modules act on the concept, so that code elsewhere calls them and does not repeat them, and the methods with one caller that R28 of [the decisions](../decisions.md) allows. The comment of each, in the code, says what it does |
+| `accept`, `reject` | a scenario with its verdict. The test that checks it carries its identifier; nothing checks that each has one |
 
-Each scenario has a verdict, and the test that checks it carries its identifier; nothing checks that each has one.
-
-Where the code differs from an entry goes in `docs/reference/differences.md`.
+The concept check, `tests/concepts.rs`, holds the homes and the operations to the code.
+[Where the tool differs from its definitions](differences.md) lists where the code differs from an entry.
 
 ## Scenarios
 
@@ -357,8 +356,8 @@ what a query of its tree is made of. Write and Answer read that tree too, each f
 
 ## How a caller speaks to the tool
 
-The words of the interface, on which no answer depends; `docs/reference/protocol.md` says how each
-is written.
+The words of the interface, on which no answer depends; [the command line](commands.md) and
+[the protocol](protocol.md) say how each is written.
 
 | Term | Defined as | Home |
 |---|---|---|

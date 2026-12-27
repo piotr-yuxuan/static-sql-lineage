@@ -236,7 +236,7 @@ const ARROWS: [&str; 4] = ["==>", "-->", "-.->", "-->"];
 /// The index of the plain arrow.
 pub const PLAIN: usize = 3;
 
-/// A drawing of a command's text, as `docs/reference/protocol.md` gives it: its clusters, each a label
+/// A drawing of a command's text, as `docs/reference/commands.md` gives it: its clusters, each a label
 /// and its nodes, keyed by their relation; its nodes, each a label, keyed by their relation
 /// and column, those of a relation with no column in no cluster; its arrows, each from a node
 /// to a node, with its label and the index of its arrow; its notes.
@@ -302,7 +302,7 @@ impl<'a> Drawing<'a> {
         })
     }
 
-    /// The drawing in Mermaid, as `docs/reference/protocol.md` orders it: each cluster with its nodes; the
+    /// The drawing in Mermaid, as `docs/reference/commands.md` orders it: each cluster with its nodes; the
     /// nodes in no cluster; the arrows; the notes. Each is numbered from 1.
     pub fn printed(&self) -> String {
         let node = |at: &usize| format!("n{}[\"{}\"]", at + 1, Drawing::escaped(&self.nodes[*at]));

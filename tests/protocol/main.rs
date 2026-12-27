@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The binary run as a caller runs it, as `docs/reference/protocol.md` gives its uses: here
+//! The binary run as a caller runs it, as `docs/reference/commands.md` gives its uses: here
 //! help, the version and usage errors, and the helpers of the modules.
 
 #[macro_use]
@@ -59,7 +59,7 @@ fn printed_json(arguments: &[&str]) -> Value {
 }
 
 /// What the command line `arguments` finds, `graph`, `trace`, `uses` or `lineage`, a line for each
-/// thing, from its JSON, whose fields `docs/reference/protocol.md` gives: each edge as `<parent> -> <child>
+/// thing, from its JSON, whose fields `docs/reference/commands.md` gives: each edge as `<parent> -> <child>
 /// <kind> <ids>`, indented by its depth, or each write as `<id> <target> <- <reads>`; then each gap,
 /// refusal, finding and cycle, after its kind and a colon; then the statements skipped.
 fn finds(arguments: &[&str]) -> Vec<String> {

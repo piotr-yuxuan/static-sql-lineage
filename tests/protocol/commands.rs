@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The commands `graph`, `trace`, `uses` and `lineage`, run as a caller runs them on the scripts of
-//! `tests/scripts/`, as `docs/reference/protocol.md` gives them. Expectations from plans 008 and 009,
+//! `tests/scripts/`, as `docs/reference/commands.md` gives them. Expectations from plans 008 and 009,
 //! the probe's observations of the scripts of SQL Server's tools, the rulings and the Answer
-//! entry; and the README's examples.
+//! entry; and the examples of the documents.
 
 use std::collections::HashSet;
 use std::process::Output;
@@ -774,12 +774,12 @@ fn view(line: usize) -> String {
     format!("{LINEAGE}/3-views.sql:{line}:1")
 }
 
-/// An end of a walk's edge, as `docs/reference/protocol.md` gives it.
+/// An end of a walk's edge, as `docs/reference/commands.md` gives it.
 pub(super) fn end(relation: &str, column: &str) -> Value {
     json!({"relation": relation, "column": column})
 }
 
-/// A walk's edge, as `docs/reference/protocol.md` gives it.
+/// A walk's edge, as `docs/reference/commands.md` gives it.
 fn edge(parent: Value, child: Value, kind: &str, writes: &[String], depth: usize) -> Value {
     json!({"parent": parent, "child": child, "kind": kind, "writes": writes, "depth": depth})
 }
@@ -1867,8 +1867,10 @@ fn help_shows_examples_that_run() {
     // Each reason of a gap that the protocol names is explained, and no other; so is each other line that may hide
     // an edge.
     let protocol = read("docs/reference/protocol.md");
-    let (_, reasons) = protocol.split_once("where an edge may be missing, each a `reason`: ").expect("the reasons");
-    let reasons = reasons.split(';').next().expect("the reasons end").split('`').skip(1).step_by(2);
+    let (_, gaps) = protocol.split_once("\n### Gaps\n").expect("the gaps");
+    let (_, reasons) = gaps.split_once("\n| Reason |").expect("the table of the reasons");
+    let reasons = reasons.lines().skip(1).take_while(|line| line.starts_with('|'));
+    let reasons = reasons.filter_map(|line| line.strip_prefix("| `")?.split('`').next());
     let told = help.lines().filter_map(|line| line.strip_prefix("  gap: ")?.split(' ').next());
     assert_eq!(told.collect::<HashSet<_>>(), reasons.collect::<HashSet<_>>());
     for hiding in ["refused, not_read ", "skipped, other than 0 ", "replaced_twice: "] {
@@ -1888,39 +1890,47 @@ fn all_leaves_json_and_a_drawing_as_they_are() {
 }
 
 #[test]
-fn readme_shows_what_the_binary_prints() {
+fn documents_show_what_the_binary_prints() {
     // Claim: catalog.Story
-    // Each `console` block of the README whose first line runs the binary is followed by what
-    // that command prints from the repository's root: on the block's other lines or, after a
-    // command alone, in a drawing right after it or in the next `console` block. Every command
-    // is shown.
-    let readme = read("README.md");
-    let blocks: Vec<&str> = readme.split("```console\n").skip(1).collect();
-    let console = |at: usize| blocks[at].split("```").next().expect("a console block ends");
-    let mut shown = Vec::new();
-    let mut drawn = 0;
-    for (at, block) in blocks.iter().enumerate() {
-        if let Some((command, _, printed)) = drawing(block) {
-            assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), printed, "{command}");
-            drawn += 1;
-            continue;
+    // In the README and in each page of `docs/`, a `console` block whose first line runs the
+    // binary holds on its other lines what that command prints from the repository's root or,
+    // after a command alone, a drawing follows that holds it. No other line shows a command that
+    // was not run, every command is shown, and a drawing that is not the binary's says so.
+    let mut pages = vec!["README.md".to_string()];
+    for folder in ["docs/tutorials", "docs/how-to", "docs/reference", "docs/explanation"] {
+        let entries = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder));
+        let names = entries.expect("a folder of pages").map(|entry| entry.expect("a page").file_name());
+        pages.extend(names.map(|name| format!("{folder}/{}", name.display())));
+    }
+    let mut shown = HashSet::new();
+    for page in &pages {
+        let text = read(page);
+        let (mut run, mut drawn) = (0, 0);
+        for block in text.split("```console\n").skip(1) {
+            if let Some((command, _, printed)) = drawing(block) {
+                assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), printed, "{page}: {command}");
+                drawn += 1;
+            } else if let Some((command, printed)) = transcript(block.split("```").next().expect("a block")) {
+                let arguments: Vec<&str> = command.split_whitespace().collect();
+                assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{page}: {command}");
+                shown.extend(arguments.first().map(ToString::to_string));
+                run += 1;
+            }
         }
-        let Some((command, printed)) = transcript(console(at)) else { continue };
-        let printed = if printed.is_empty() { console(at + 1) } else { printed };
-        let arguments: Vec<&str> = command.split_whitespace().collect();
-        assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{command}");
-        shown.extend(arguments.first().copied());
+        let by_hand = text.matches("```mermaid\n%% Drawn by hand").count();
+        let drawings = text.matches("```mermaid\n").count();
+        assert_eq!(drawn + by_hand, drawings, "{page}: a drawing that neither a command prints nor a hand signs");
+        assert_eq!(run + drawn, text.matches("$ static-sql-lineage").count(), "{page}: a command that was not run");
     }
     for verb in ["graph", "trace", "uses", "unused", "lineage"] {
-        assert!(shown.contains(&verb), "the README shows no {verb}");
+        assert!(shown.contains(verb), "no page shows {verb}");
     }
-    assert_eq!(drawn, readme.matches("```mermaid\n").count());
 }
 
 #[test]
-fn drawings_as_the_protocol_gives() {
+fn drawings_as_the_reference_gives() {
     // D6: each drawing of *Drawings* after the command that prints it.
-    let protocol = read("docs/reference/protocol.md");
+    let protocol = read("docs/reference/commands.md");
     let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
     for (command, _, drawn) in &drawings {
         assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");
