@@ -275,6 +275,14 @@ cases! {
             "s.k -> k copy; gap unattributed_use f -; gap wildcard - -");
         rule("duckdb", S, "select k from s union all by name select * from f(1)", "gap unattributed_use f -; gap wildcard - -");
     };
+    a_column_before_a_star_that_is_unknown_is_at_its_place: {
+        rule(ALL, S, "select k, a from s union all select w.y, nope.* from w, nope",
+            "s.k, w.y -> k copy; s.a -> a copy; gap unknown_relation nope -");
+        rule(ALL, S, "select k, a from s union all select nope.*, w.y from w, nope",
+            "s.k -> k copy; s.a -> a copy; gap unknown_relation nope -");
+        rule(ALL, S, "select y from (select w.y, nope.* from w, nope union all select k, a from s) d",
+            "w.y, s.k -> y copy; gap unknown_relation nope -");
+    };
     duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
         "s.k, u.k -> k copy; s.a, u.x -> a copy");
 
@@ -468,6 +476,23 @@ cases! {
         rule("databricks duckdb", "s(k, a, b) w(y)", "select k, y, v from s cross join w unpivot (v for n in (a, b)) as d",
             "s.k -> k copy; w.y -> y copy; s.a, s.b -> v copy; s.a, s.b -> k, y rows");
     };
+    a_pivot_reads_its_subqueries: {
+        rule("databricks", S, "select p from s pivot (sum(a + (select max(y) from w)) for b in ('p' as p))",
+            "s.a, s.b, w.y -> p derive; s.k -> p rows");
+        rule("databricks", "s(k, a, b) u(j, x) w(k, y)",
+            "select p from s join u on s.k = u.j pivot (sum(a + (select max(y) from w)) for b in ('p' as p))",
+            "s.a, s.b, w.y -> p derive; s.k, u.j, u.x -> p rows");
+        // The `k` of the subquery is that of `w`, so that the pivot groups by the one of `s`.
+        rule("databricks", S, "select k, p from s pivot (sum(a + (select max(k) from w)) for b in ('p' as p))",
+            "s.k -> k copy; s.a, s.b, w.k -> p derive; s.k -> p rows");
+    };
+    // DuckDB (run): the pivot shows `k` and `p` alone.
+    a_pivot_after_a_semi_join_groups_by_no_column_of_its_right_side: {
+        rule("duckdb databricks", S, "select k, p from s semi join u using (k) pivot (sum(a) for b in ('p' as p))",
+            "s.k -> k copy; s.a, s.b -> p derive; u.k -> k rows; s.k, u.k -> p rows");
+        rule("databricks", S, "select k, p from s left anti join u on s.k = u.k pivot (sum(a) for b in ('p' as p))",
+            "s.k -> k copy; s.a, s.b -> p derive; u.k -> k rows; s.k, u.k -> p rows");
+    };
     a_pivot_after_a_lateral_reads_what_stands_before_it: {
         rule("tsql", S, "select p.k, p.[x] as v from s cross apply (values ('x', s.a), ('y', s.b)) c(col, val) pivot (max(val) for col in ([x], [y])) p",
             "s.k -> k copy; s.a, s.b -> k rows; s.a, s.b -> v derive; s.k -> v rows");
@@ -513,6 +538,7 @@ cases! {
         rule("postgresql", S, "select s.k, column1 as m from s, lateral (values (s.a))", "s.k -> k copy; s.a -> m copy");
         rule("duckdb", S, "select s.k, col0 as m from s, lateral (values (s.a))", "s.k -> k copy; s.a -> m copy");
         rule("tsql", S, "select s.k, v.m from s cross apply (values (s.a), (s.b)) as v (m)", "s.k -> k copy; s.a, s.b -> m copy");
+        rule("tsql", S, "select q.y from s cross apply (u join (select y from w where w.k = s.a) q on 1 = 1)", "w.y -> y copy; w.k, s.a -> y rows");
     };
 
     // What the parser alone reads in its own way.

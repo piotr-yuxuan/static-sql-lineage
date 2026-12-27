@@ -64,6 +64,11 @@ pub struct Joining<'t> {
     lateral: bool,
 }
 
+/// `item`, of a select list, without the comment that the parser keeps with it.
+fn unannotated(item: &Expression) -> &Expression {
+    if let Expression::Annotated(annotated) = item { &annotated.this } else { item }
+}
+
 /// The alias of a function that gives rows: its name, if any; the names of its first columns; and its offset
 /// where the parser keeps it.
 #[derive(Default)]
@@ -272,24 +277,37 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// The output columns of a set operation of the queries at `first` and at `second`, none while it is
-    /// not read, the columns paired by name or by place; the first branch names them, but for the first
-    /// ones, which `list` names.
+    /// not read, the columns paired by name or by place, as far as this is known; the first branch names them,
+    /// but for the first ones, which `list` names.
     fn branches(
         &self,
         first: usize,
         second: Option<usize>,
         (by_name, list): (bool, &[Identifier]),
     ) -> Heading<Output<'t>> {
-        let left = self.found.all[first].names();
-        let right = second.map(|second| self.found.all[second].names());
-        let right = right.unwrap_or_else(|| Heading::whole(Vec::new()));
-        let all = left.all.and(if by_name { right.all.clone() } else { Ok(()) });
-        if all.is_err() {
-            return Heading { known: Vec::new(), all };
-        }
-        let right = if right.all.is_ok() { &right.known[..] } else { &[] };
-        let columns = Heading::whole(Output::paired(&left.known, right, by_name));
+        let names = |index: usize| {
+            let Heading { mut known, all } = self.found.all[index].names();
+            known.truncate(if by_name { known.len() } else { self.placed(index) });
+            Heading { known, all }
+        };
+        let (left, right) = (names(first), second.map_or(Heading::whole(Vec::new()), names));
+        let all = left.all.and(if by_name { right.all } else { Ok(()) });
+        let columns = Heading { known: Output::paired(&left.known, &right.known, by_name), all };
         self.relisted(columns, list, Output::renamed)
+    }
+
+    /// How many of the known columns of the query at `index` are at their place: all, or, where others are
+    /// unknown, those of a select list before its first `*`.
+    pub fn placed(&self, index: usize) -> usize {
+        let Queried { body, columns, .. } = &self.found.all[index];
+        match body {
+            _ if columns.all.is_ok() => columns.known.len(),
+            Body::Select(select) => {
+                let items = select.expressions.iter().map(unannotated);
+                items.take_while(|item| !matches!(item, Expression::Star(_))).count()
+            }
+            _ => 0,
+        }
     }
 
     /// Reads the queries that the expressions of the one at `index` hold, `nodes` being its node and the
@@ -298,7 +316,8 @@ impl<'r, 't> Nesting<'r, 't> {
     pub fn inner(&mut self, index: usize, nodes: Vec<&'t Expression>) {
         let reads = self.sql.dialect.reads_aliases();
         let joins = self.found.all[index].from.joins.iter().map(|joined| (joined.stand(index, reads), joined.join));
-        self.conditions(joins.collect());
+        let joins: Vec<(Stand, &Join)> = joins.collect();
+        joins.into_iter().for_each(|(stand, join)| self.subqueries(&stand, join.on.iter().collect()));
         let stand = Stand::of(index, reads);
         for node in nodes {
             if let Expression::Select(select) = node {
@@ -310,11 +329,6 @@ impl<'r, 't> Nesting<'r, 't> {
             }
             self.subqueries(&stand, node.children());
         }
-    }
-
-    /// Reads the queries that the conditions of `joins` hold, each where it stands.
-    pub fn conditions(&mut self, joins: Vec<(Stand, &'t Join)>) {
-        joins.into_iter().for_each(|(stand, join)| self.subqueries(&stand, join.on.iter().collect()));
     }
 
     /// Reads the queries that `nodes`, which stand at `stand`, are or hold, but those that are read, as a step of
@@ -381,10 +395,11 @@ impl<'r, 't> Nesting<'r, 't> {
             self.found.unknown.push("a USING after another join");
         }
         use JoinKind as Kind;
-        joining.lateral = matches!(join.kind, Kind::CrossApply | Kind::OuterApply | Kind::Lateral | Kind::LeftLateral);
+        let around = joining.lateral;
+        joining.lateral |= matches!(join.kind, Kind::CrossApply | Kind::OuterApply | Kind::Lateral | Kind::LeftLateral);
         let (joined, pivots) = workaround::joined_and_pivots(join, self.sql.dialect.pivots_joins());
         self.source(index, joined, clause, joining);
-        joining.lateral = false;
+        joining.lateral = around;
         joining.from.sources[count..].iter().for_each(|at| self.found.sources[*at].hidden = hides);
         let names = if natural {
             joining.common(right, &self.found)
@@ -406,22 +421,21 @@ impl<'r, 't> Nesting<'r, 't> {
             } else {
                 self.found.unknown.push("a pivot after a join");
                 self.found.all[step].from = taken.from;
+                self.inner(step, vec![pivot]);
             }
             joining.since = since;
             self.add(self.pivot_source(step, pivot), joining);
         }
     }
 
-    /// Lets what `taken`, the `FROM` that the query at `to` reads in the place of that at `index`, holds
-    /// read the names of the former: its laterals, and the subqueries of its conditions.
+    /// Lets the laterals of `taken`, the `FROM` that the query at `to` reads in the place of that at `index`, read
+    /// the names of the former.
     pub fn moved(&mut self, index: usize, to: usize, taken: &Joining<'t>) {
         for source in &taken.from.sources {
             let Origins::Query(step) = self.found.sources[*source].what else { continue };
             let within = self.found.all[step].within.iter_mut();
             within.filter(|stand| stand.query == index).for_each(|stand| stand.query = to);
         }
-        let reads = self.sql.dialect.reads_aliases();
-        self.conditions(taken.from.joins.iter().map(|joined| (joined.stand(to, reads), joined.join)).collect());
     }
 
     /// Reads `joined`, a join in parentheses in the clause `clause` of the query at `index`, into `joining`.
@@ -677,14 +691,13 @@ impl<'r, 't> Nesting<'r, 't> {
     fn listed(&self, items: &'t [Expression], from: &From<'t>) -> Heading<Output<'t>> {
         let mut columns = Heading::whole(Vec::new());
         for (at, item) in items.iter().enumerate() {
-            let item = if let Expression::Annotated(annotated) = item { &annotated.this } else { item };
-            match item {
+            match unannotated(item) {
                 Expression::Star(star) => {
                     let Heading { known, all } = self.found.starred(from, (at, star), self.sql);
                     columns.known.extend(known);
                     columns.all = columns.all.and(all);
                 }
-                _ => {
+                item => {
                     let aliased = workaround::string_aliased(item, self.sql.dialect);
                     let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
                     columns.known.push(Output::of(name, Value::Item(at, item)));

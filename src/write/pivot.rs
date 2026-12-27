@@ -46,6 +46,8 @@ impl<'t> Nesting<'_, 't> {
         }
         let all = joining.from.starred(&self.found).all;
         self.found.all[index].from = joining.from;
+        // Its subqueries are read first, so that no name in one is taken for a column that it names.
+        self.inner(index, vec![node]);
         let known = match node {
             Expression::Pivot(pivot) if !pivot.unpivot => self.spread(index, pivot),
             _ => self.gathered(index, node),
@@ -108,7 +110,7 @@ impl<'t> Nesting<'_, 't> {
     /// of, do not.
     pub fn grouping(&self, index: usize, group: Option<&'t Expression>, read: &[&'t Expression]) -> Vec<Shown> {
         let named = self.found.columns_named(index, group.as_ref().map_or(read, std::slice::from_ref), self.sql);
-        let shown = self.found.all[index].from.shown.iter();
+        let shown = self.found.all[index].from.shown.iter().filter(|shown| !self.found.hides(&shown.seen));
         shown.filter(|shown| named.iter().any(|seen| seen.meets(&shown.seen)) == group.is_some()).cloned().collect()
     }
 
