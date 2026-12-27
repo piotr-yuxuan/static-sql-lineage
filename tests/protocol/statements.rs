@@ -198,7 +198,11 @@ cases! {
     statements_that_are_not_writes_are_refused: {
         expect("snowflake", "insert into t (k, a) values (1, 2)", &["refused not_a_query"]);
         expect("snowflake", "create table t (k int, a int)", &["refused not_a_query"]);
+        // A declaration, though the parser does not know the word: a request reads it as a script's is read.
+        expect("tsql", "create table t (k int, a int sparse)", &["refused not_a_query"]);
         expect("duckdb", "insert into t by name select x as a, k from s", &["refused not_a_query"]);
+        // The tree of a `SUMMARIZE` has no place for the `WITH`: read without it, `c` would be a relation.
+        expect("duckdb", "with c as (select k, x from s) insert into t summarize c", &["refused not_a_query"]);
         expect("snowflake", "insert all into t (k, a) values (k, x) select k, x from s", &["refused not_a_query"]);
         expect("snowflake", "truncate table t", &["refused not_a_query"]);
     };
