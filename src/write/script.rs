@@ -17,7 +17,7 @@ use crate::engine::words::{QUERIES, Words, covered, nesting, word};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::listing;
-use crate::write::{Place, Write};
+use crate::write::{Place, Reading, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -89,6 +89,15 @@ pub enum Finding {
     DeclaredTwice { place: String, relation: RelationName },
     Cycle { writes: Vec<String>, relations: Vec<RelationName> },
     ReplacedTwice { relation: RelationName, writes: Vec<String> },
+}
+
+impl Finding {
+    /// That what `tree`, a write whose place is `place`, puts into another relation than its target is not read;
+    /// none where it puts nothing elsewhere.
+    pub fn put_out(tree: &Expression, place: String) -> Option<Finding> {
+        let detail = "what its OUTPUT puts INTO".to_string();
+        Reading::returned(tree).1.then_some(Finding::NotRead { place, detail })
+    }
 }
 
 /// The statements of scripts that are neither a write, a declaration nor a `USE`, and are not
@@ -386,6 +395,7 @@ impl<'g> Script<'g> {
         let defaults = self.defaults.clone();
         let sql = Sql::of(text, dialect, &defaults, None);
         if let Ok(write) = Write::of(id.clone(), &tree, &sql, None) {
+            self.findings.extend(Finding::put_out(&tree, id));
             self.writes.push(Scripted { write, position });
             return;
         }

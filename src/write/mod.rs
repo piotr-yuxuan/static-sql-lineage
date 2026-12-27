@@ -181,7 +181,7 @@ impl Write {
     /// statement names, which must be `given` where a request gives one, or, for a query, `given`.
     /// Refused when the statement is not a write that the tool reads, or names another target.
     pub fn of(id: String, tree: &Expression, sql: &Sql, given: Option<&RelationName>) -> Result<Write, Unread> {
-        let read = Write::read(tree, sql, 0)?;
+        let read = Write::read(tree, sql, 0)?.returning(tree, sql);
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
         let related = read.pieces.iter().map(|(query, ..)| {
@@ -212,7 +212,7 @@ impl Write {
         let statement = Write::parsed(&self.sql, dialect)?;
         let sql = Sql::of(&self.sql, dialect, &self.defaults, Some(catalog));
         let known = sql.columns(&self.target).map(|(_, columns)| columns);
-        let reading = Write::read(&statement, &sql, known.map_or(0, <[Name]>::len))?;
+        let reading = Write::read(&statement, &sql, known.map_or(0, <[Name]>::len))?.returning(&statement, &sql);
         let found = reading.target(Some(&self.target), &sql)?;
         let mut pieces = Vec::new();
         for (index, (tree, named, own)) in reading.pieces.into_iter().enumerate() {
@@ -228,7 +228,7 @@ impl Write {
 
     /// The target, the mode and the pieces of `statement`, parsed from `sql`, before their
     /// columns are mapped onto the target's, a target of `width` columns, as [`Reading`] reads
-    /// each kind of statement. Refused when it is not a write that the tool reads.
+    /// each kind of statement, but for what it gives back. Refused when it is not a write that the tool reads.
     pub fn read<'a>(statement: &'a Expression, sql: &Sql, width: usize) -> Result<Reading<'a>, Unread> {
         let read = match statement {
             Expression::CreateView(view) => Some(Reading::of_view(&view.name, &view.columns, &view.query, sql)),

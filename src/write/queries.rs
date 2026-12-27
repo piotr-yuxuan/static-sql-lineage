@@ -552,7 +552,7 @@ impl<'r, 't> Nesting<'r, 't> {
     ) -> Source {
         self.sampled(table.table_sample.as_deref());
         let first = table.catalog.as_ref().or(table.schema.as_ref()).and_then(|part| self.sql.name(part));
-        let alias = alias.map(|alias| self.sql.name(alias).into_iter().collect::<Vec<_>>());
+        let alias = alias.map(|alias| workaround::unplaced_name(alias, self.sql).into_iter().collect::<Vec<_>>());
         let is = |at: &usize| first.is_some() && self.found.sources[*at].parts.last() == first.as_ref();
         if self.sql.dialect.navigates() && joining.from.sources.iter().any(is) {
             return self.function(index, node, Alias { parts: alias.unwrap_or_default(), ..Alias::default() }, clause);

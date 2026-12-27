@@ -5,7 +5,7 @@ use std::slice::from_ref;
 
 use polyglot_sql::expressions::{
     AlterViewAction, CreateTable, Delete, Expression, From, Identifier, Insert, Join, JoinKind, Merge, Null,
-    OnConflict, Select, Subquery, TableRef, Tuple, Update, ViewColumn, When, Where, With,
+    OnConflict, OrderBy, Ordered, Select, Subquery, TableRef, Tuple, Update, ViewColumn, When, Where, With,
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
@@ -280,6 +280,44 @@ impl<'a> Reading<'a> {
             }
         };
         Some(read)
+    }
+
+    /// What `statement` gives back of the rows that it writes, by its `RETURNING` or its `OUTPUT`, and whether it
+    /// puts it into a relation, as T-SQL's `OUTPUT ... INTO` does.
+    pub fn returned(statement: &Expression) -> (Vec<&Expression>, bool) {
+        let (returning, output) = match statement {
+            Expression::Insert(insert) => (&insert.returning, &insert.output),
+            Expression::Update(update) => (&update.returning, &update.output),
+            Expression::Delete(delete) => (&delete.returning, &delete.output),
+            Expression::Merge(merge) => {
+                let Some(Expression::Returning(given)) = merge.returning.as_deref() else { return Default::default() };
+                return (given.expressions.iter().collect(), given.into.is_some());
+            }
+            _ => return Default::default(),
+        };
+        let into = output.as_ref().is_some_and(|output| output.into_table.is_some());
+        (returning.iter().chain(output.iter().flat_map(|output| &output.columns)).collect(), into)
+    }
+
+    /// The reading with a piece more where `statement`, parsed from `sql`, gives rows back: what it names there, over
+    /// the sources of its first piece, or over the target of an `INSERT`. As no column of the target comes from it,
+    /// it is read as the key of an order.
+    pub fn returning(mut self, statement: &Expression, sql: &Sql) -> Reading<'a> {
+        let given = Reading::returned(statement).0.into_iter();
+        let expressions: Vec<_> = given.filter(|given| !matches!(given, Expression::Star(_))).cloned().collect();
+        let Some(target) = self.table.filter(|_| !expressions.is_empty()) else { return self };
+        let insert = if let Expression::Insert(insert) = statement { Some(insert) } else { None };
+        let first = self.pieces.first().filter(|_| insert.is_none()).and_then(|(tree, ..)| tree.as_select());
+        let mut select = first.cloned().unwrap_or_default();
+        let named = sql.dialect.returned().iter().map(|name| Some(Identifier::new(*name)));
+        let named = named.chain(insert.map(|insert| insert.alias.clone()));
+        let sources = named.map(|alias| Expression::Table(Box::new(TableRef { alias, ..target.clone() })));
+        select.from.get_or_insert_with(|| From { expressions: Vec::new() }).expressions.extend(sources);
+        (select.expressions, select.where_clause) = (Vec::new(), None);
+        let key = Ordered::asc(Expression::Tuple(Box::new(Tuple { expressions })));
+        select.order_by = Some(OrderBy { expressions: vec![key], siblings: false, comments: Vec::new() });
+        self.pieces.push((Expression::Select(Box::new(select)), Columns::Named(Ok(Some(Vec::new()))), true));
+        self
     }
 
     /// The reading of `query`: one piece, itself, which writes the table of its `INTO`, in

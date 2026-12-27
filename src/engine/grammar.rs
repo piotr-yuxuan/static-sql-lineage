@@ -122,6 +122,9 @@ pub trait Grammar: Sync {
     /// Whether a pivot or an unpivot after a join reads the whole join.
     fn pivots_joins(&self) -> bool;
 
+    /// The names by which what a statement gives back calls the rows of its target, besides that of the target.
+    fn returned(&self) -> &'static [&'static str];
+
     /// `MINUS`, where the product gives it as `EXCEPT`, else none.
     fn minus(&self) -> Option<&'static str>;
 

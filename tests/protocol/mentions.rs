@@ -3,7 +3,7 @@
 //! column, and what nothing uses. A column is mentioned where the write cannot run once it is dropped, which
 //! each case that DuckDB runs was seen to do there, its column renamed.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::commands::{end, scratch};
 use super::{all_of, lines, printed_json, request_in, respond, text};
@@ -51,6 +51,38 @@ cases! {
     what_a_delete_reads: mentions("duckdb", "delete from t using u where u.k = t.k", "t.k u.k");
     what_a_merge_reads_and_sets: mentions("snowflake",
         "merge into t using u on t.k = u.k when matched then update set a = u.x", "t.a t.k u.k u.x");
+    what_an_insert_gives_back: mentions("duckdb", "insert into t (k) select k from s returning a + 1", "s.k t.a t.k");
+    what_an_insert_gives_back_by_its_alias: mentions("postgresql",
+        "insert into t as z (k) select k from s returning *, z.a as b, (select max(x) from u)", "s.k t.a t.k u.x");
+    what_an_update_gives_back: mentions("postgresql", "update t set k = 1 from s where s.k = 2 returning t.a, s.b",
+        "s.b s.k t.a t.k");
+    what_a_delete_gives_back: mentions("duckdb", "delete from t where k = 1 returning a", "t.a t.k");
+    what_a_merge_gives_back: mentions("postgresql",
+        "merge into t using u on t.k = u.k when matched then delete returning t.a, u.x", "t.a t.k u.k u.x");
+    what_an_insert_puts_out: mentions("tsql", "insert into t (k) output inserted.a select k from s", "s.k t.a t.k");
+    what_an_update_puts_out: mentions("tsql",
+        "update t set k = 1 output deleted.a, s.b, inserted.* from t join s on s.k = 2", "s.b s.k t.a t.k");
+    what_a_delete_puts_out: mentions("tsql", "delete from t output deleted.a where k = 1", "t.a t.k");
+    what_a_merge_puts_out: mentions("tsql",
+        "merge into t using u on t.k = u.k when matched then delete output $action, deleted.a, u.x;", "t.a t.k u.k u.x");
+}
+
+/// The edges and the gaps of `sql`, in `dialect`, against the relations of [`mentions`].
+fn traced(dialect: &str, sql: &str) -> [Value; 2] {
+    let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "b"]), ("t", &["k", "a"])];
+    let answer = &respond(&request_in(dialect, catalog, &[("t", sql)]))[0];
+    [answer["edges"].clone(), answer["gaps"].clone()]
+}
+
+#[test]
+fn what_a_statement_gives_back_gives_no_edge_and_no_gap() {
+    for (dialect, sql, given) in [
+        ("duckdb", "insert into t (k) select k from s", " returning a, nosuch"),
+        ("postgresql", "update t set k = s.k from s where s.a = t.a", " returning s.b, nosuch"),
+        ("duckdb", "delete from t using s where s.a = t.a", " returning a, nosuch"),
+    ] {
+        assert_eq!(traced(dialect, &format!("{sql}{given}")), traced(dialect, sql), "{sql}");
+    }
 }
 
 /// Eight statements over one table, two of which mention `placed_at` and give no edge from it.
@@ -197,4 +229,19 @@ fn what_a_statement_that_is_refused_or_has_a_gap_may_use_is_told_apart() {
     }
     let anew = script("create table t (k int, a int)", "create table t as select nosuch.q as k, 1 as a from s");
     assert_eq!(anew, (column, none));
+}
+
+#[test]
+fn a_relation_that_an_output_fills_is_told_as_not_read() {
+    let sql = "create table t (k int, b int);\ncreate table kept (b int);\n\
+               delete from t output deleted.b into kept (b) where k = 1;\ndelete from t output deleted.b;\n";
+    let path = &scratch("output-into.sql", sql);
+    for (verb, start) in [("trace", "kept.b"), ("uses", "t.b")] {
+        let json = printed_json(&[verb, "--json", "--dialect", "tsql", start, path]);
+        let not_read = json!([{"place": format!("{path}:3:1"), "detail": "what its OUTPUT puts INTO"}]);
+        assert_eq!(json["not_read"], not_read, "{verb}");
+    }
+    let json = printed_json(&["uses", "--json", "--dialect", "tsql", "t.b", path]);
+    let mentions = json!([{"column": end("t", "b"), "writes": [format!("{path}:3:1"), format!("{path}:4:1")]}]);
+    assert_eq!(json["mentions"], mentions);
 }

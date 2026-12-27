@@ -26,6 +26,8 @@ Read otherwise than the entries say:
   (`ctes_before_a_parenthesized_query_with_a_tail`).
 - An alias that the parser drops, after `LIKE ANY` or as Databricks's `posexplode(a) AS (p, e)`, leaves
   the column without a name, and the write is refused.
+- What a computed column of a `CREATE TABLE` reads, as in `c as (a + b)`, gives no edge, **in silence**.
+- PostgreSQL 18's `old.a` and `new.a` in a `RETURNING` are not mentioned, **in silence**.
 - `percent(a)`, which no product has, is read as a parameter: its argument is lost **in silence**.
 - `GROUP BY ALL` groups by an aggregate that the parser does not know, as Databricks's `try_sum`, which gives
   `rows` edges too many, **in silence** (`aggregates_of_one_product`).

@@ -461,6 +461,12 @@ impl Grammar for Dialect {
         matches!(self, Dialect::Tsql | Dialect::Databricks | Dialect::Duckdb)
     }
 
+    /// The names by which what a statement gives back calls the rows of its target: those of T-SQL's `OUTPUT`,
+    /// which takes the target's own name for none of them.
+    fn returned(&self) -> &'static [&'static str] {
+        if *self == Dialect::Tsql { &["inserted", "deleted"] } else { &[] }
+    }
+
     /// `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none: Snowflake's
     /// (*Set operators*), Redshift's (`r_UNION`) and Databricks's
     /// (`sql-ref-syntax-qry-select-setops`), each a synonym of `EXCEPT`; not DuckDB's,

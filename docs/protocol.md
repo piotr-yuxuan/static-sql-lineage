@@ -167,8 +167,9 @@ One answer per write, in the request's order, under the request's `protocol`. Fo
   or the join that holds them, the second branch of `INTERSECT`, `EXCEPT` or `MINUS` to that word.
 - `mentions`: the columns that the write's text names, of the relations that it reads and of its target, each a
   `relation` and a `column` as an edge's `parent`, ordered by relation then column: once one is dropped, the write
-  fails, whether an edge comes from it or not, as in `order by a`. A `*` names none, but a name that finds its
-  column through the `*` of a step names the column that this `*` takes.
+  fails, whether an edge comes from it or not, as in `order by a` or `returning a`. A `*` names none, but a name that
+  finds its column through the `*` of a step names the column that this `*` takes. An `INSERT` without a column list
+  names none of its target's columns, though it no longer runs once the target loses one.
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`, `unknown_relation`, `unresolved_reference`,
   `ambiguous_relation`, `unattributed_use` or `analysis_failed`; the `relation` that it concerns, or the table
   function that an `unattributed_use` names, as the write's SQL spells it, or `null`; the output `column` that it
@@ -247,6 +248,7 @@ argument is read back alike. JSON, and the nodes of a drawing, give every name i
 - Dynamic SQL, the `EXEC` of a string or of a variable in parentheses, `sp_executesql` or `EXECUTE IMMEDIATE`, is a
   finding, `not_read`. But SSMS's existence check, the `EXEC` of `sp_executesql`, in no named database, with
   `@statement` a national string that parses as one statement, is read as that statement, at its `EXEC`'s place.
+- What T-SQL's `OUTPUT ... INTO` puts into another relation is a finding, `not_read`; its statement is read.
 - A `CREATE TABLE` with a column list and no query is a declaration: its relation and its columns, computed ones
   included, go to the catalog. One with no column, or a column twice, is a finding, `refused`; one that declares its
   relation again is a finding, `declared_twice`, and both count. In T-SQL, its storage clauses, which never bear on
