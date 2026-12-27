@@ -518,6 +518,10 @@ fn no_route_comes_back_to_a_column_that_it_left() {
     let found: Vec<serde_json::Value> =
         all_of(&answer["edges"]).flat_map(|edge| all_of(&edge["paths"])).cloned().collect();
     assert_eq!(found, expected);
+    // Nor where the second branch reads no column but in what decides its rows.
+    let sql = "with recursive c as (select a from s union all select 1 from c where a > 0) select a from c";
+    let found = stepped(&[("s", &["a"])], sql);
+    assert_eq!(found[1..], [["s.a -> t.a copy"], ["1.a copy, c.a copy"]]);
 }
 
 #[test]
