@@ -1,0 +1,27 @@
+about = "Answer"
+from = "src/answer/CONCEPT.proposed.md: what `give` and `copy` say cannot both be true of a MERGE"
+asked = 2026-12-27
+case = """
+Every night a statement brings the prices of the day into the table `prices`. Where the product is there
+already, it writes the new price as it came; where the product is new, it writes the new price plus one tenth, for the
+tax. Ben sees a wrong price in the table and asks the program where the column `price` comes from. One word stands
+beside the source column. You choose this word."""
+
+[[ending]]
+happens = """
+The word is "copied", as it is today: a source column that is taken unchanged at least once is called
+copied. The same word is kept when two separate statements fill the table, one that copies and one that computes. But
+Ben, whose product was new, reads that nothing was computed, and looks for the fault in the wrong place."""
+says = "Where one action of a `MERGE` copies a parent and another computes from it, the edge is a `copy`."
+
+[[ending]]
+happens = """
+The word is "computed": a source column is called copied only where every row that takes it gets it
+unchanged. Ben looks at the computation at once. But whoever reads "computed" no longer learns that some rows hold the
+price as it came, and two separate statements that do the same would still be told as "copied", unless that is changed
+too."""
+says = "Where one action of a `MERGE` copies a parent and another computes from it, the edge is a `derive`, as in a `UNION`."
+
+[recommendation]
+ending = 2
+because = "In a UNION you already chose this word, for the same reason: `copy` promises that the value is unchanged on every row. The best argument against: two separate statements still give `copy`, by your ruling R12, so that one MERGE and the two statements that do the same would differ."

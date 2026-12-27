@@ -1,0 +1,26 @@
+about = "Lineage"
+from = "src/lineage/CONCEPT.proposed.md, `unused`, beside src/names.rs, which tells names apart for `trace` and `uses` alone"
+asked = 2026-12-27
+case = """
+Anna wants to remove what nobody uses. Her files create a view named `public.orders_paid`, and another view that
+reads from `orders_paid`, without `public.` in front. In her database these are the same view; in another, whose default
+schema is not `public`, they would be two. The files do not say which it is, and Anna has not told the program. She asks
+it what nothing uses."""
+
+[[ending]]
+happens = """
+The list has `public.orders_paid` in it, as it has today, and says nothing more of it. The list stays short,
+and each line is true by the names as they are written. Whoever removes the view on the strength of that list breaks the
+other one, in a database like Anna's."""
+says = "A relation is told as final by its name as it is written."
+
+[[ending]]
+happens = """
+The list has `public.orders_paid` in it, with a line that says that `orders_paid` is read, and may be the
+same view. Nobody is misled in a database like Anna's. In a project where many tables bear the same last name in several
+schemas, as `raw.orders` beside `orders`, the list has as many lines more, most of them for nothing."""
+says = "Where a relation that is read may be a final one under another name, this is told beside it."
+
+[recommendation]
+ending = 2
+because = "Whoever reads this list is about to remove something, and `trace` and `uses` give that line already. The best argument against: in a project with several schemas most of these lines are for nothing, and a list full of them is no longer read."
