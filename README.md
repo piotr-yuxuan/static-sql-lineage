@@ -194,8 +194,7 @@ skipped: 0
 - **`behind these rows alone` counts the edges that lead only to such columns.** `--all`
   prints them.
 - **`skipped` counts the statements that are no write**, or that the tool does not read yet,
-  such as a procedure. A write that does not parse, or whose form the tool does not read, is
-  `refused` instead.
+  such as a procedure. A write that does not parse is `refused` instead.
 
 </details>
 
@@ -519,13 +518,12 @@ gap: unknown_relation customer_revenue in nation_revenue, top_customers
 skipped: 0
 ```
 
-Run it before you rely on another command, since three things may pass without a word:
+Run it before you rely on another command. Three things may still pass without a word:
 
 - **`graph` works without columns**: it tells no gap, and it lists writes that the other
   commands refuse.
-- **`uses` and `graph --after` take `m` and `public.m` for two relations**, and may leave out
-  what reads the other one. `lineage` prints a gap for the one that nothing describes, and
-  `--schema public` makes them one.
+- **Every command takes `m` and `public.m` for two relations**, so that an answer about one may
+  leave out the other. `--schema public` makes them one.
 - **No command tells some forms**, such as what a computed column of a `CREATE TABLE` reads.
   [The differences](docs/differences.md) list those that are known.
 
