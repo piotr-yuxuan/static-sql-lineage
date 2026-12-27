@@ -16,7 +16,7 @@ use crate::engine::query::{
     Body, Condition, From, Heading, Operation, Origins, Output, Paired, Queried, Queries, Seen, Shown, Source, Stand,
     Unmatched, Value,
 };
-use crate::engine::sql::Sql;
+use crate::engine::sql::{Chosen, Sql};
 use crate::engine::steps::{ClauseHead, StepKind, StepPath};
 use crate::engine::words::Words;
 use crate::engine::workaround;
@@ -715,20 +715,56 @@ impl<'r, 't> Nesting<'r, 't> {
         (name, inner.children())
     }
 
-    /// The output columns that `items`, a select list over `from`, gives.
+    /// The output columns that `items`, a select list over `from`, gives. Outside the query, nobody can tell which one
+    /// a name means that a choice of columns before it may give too.
     fn listed(&self, items: &'t [Expression], from: &From<'t>) -> Heading<Output<'t>> {
-        let given = items.iter().enumerate().map(|(at, item)| match unannotated(item) {
-            Expression::Star(star) => self.found.starred(from, (at, star), self.sql),
-            item => {
-                let placed = if self.sql.spreads(item) { 0 } else { 1 };
-                let aliased = workaround::string_aliased(item, self.sql.dialect);
-                let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
-                // An alias such as `"x_\0"` is a pattern of the names of several columns, and none of them.
-                let name = name.filter(|name| placed > 0 || !name.to_string().contains('\\'));
-                Heading { known: vec![Output::of(name, Value::Item(at, item))], placed, all: Ok(()) }
+        let (mut listed, mut chosen) = (Heading::whole(Vec::new()), Heading::<Option<Name>>::whole(Vec::new()));
+        for (at, item) in items.iter().enumerate() {
+            let mut given = self.given(from, (at, unannotated(item)));
+            let doubted = |column: &&mut Output| chosen.lacks_names() || chosen.known.contains(&column.name);
+            given.known.iter_mut().filter(doubted).for_each(|column| column.renamed(None));
+            if !given.ordered() {
+                chosen = chosen.then(self.chosen_names(from, item));
             }
+            listed = listed.then(given);
+        }
+        listed
+    }
+
+    /// The output columns that `item`, the one at `at` of a select list over `from`, gives: those of a `*`, as DuckDB's
+    /// `COLUMNS(*)` is too, which names each by an alias; or the one that it is.
+    pub fn given(&self, from: &From<'t>, (at, item): (usize, &'t Expression)) -> Heading<Output<'t>> {
+        if let Expression::Star(star) = item {
+            return self.found.starred(from, (at, star), self.sql);
+        }
+        if let Some(Chosen::Star(star)) = self.sql.chosen(item) {
+            let mut listed = self.found.starred(from, (at, star), self.sql);
+            listed.known.iter_mut().for_each(|column| column.alias = Some(at));
+            return listed;
+        }
+        let placed = if self.sql.spreads(item) { 0 } else { 1 };
+        let aliased = workaround::string_aliased(item, self.sql.dialect);
+        let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
+        // An alias such as `"x_\0"` is a pattern of the names of several columns, and none of them.
+        let name = name.filter(|name| placed > 0 || !name.to_string().contains('\\'));
+        // The others that an alias names have a number after it.
+        let all = if placed == 0 && name.is_some() { Err(None) } else { Ok(()) };
+        Heading { known: vec![Output::of(name, Value::Item(at, item))], placed, all }
+    }
+
+    /// The names that the columns which `COLUMNS` chooses in `item`, of a select list over `from`, may have: its alias,
+    /// if it has one, else theirs.
+    pub fn chosen_names(&self, from: &From<'t>, item: &'t Expression) -> Heading<Option<Name>> {
+        let named = self.named(item, from);
+        if named.is_some() {
+            return Heading::whole(vec![named]);
+        }
+        let names = self.sql.repeated(item).map(|chosen| match chosen {
+            Chosen::Star(star) => self.found.starred(from, (0, star), self.sql).kept(|column| Some(column.name)),
+            Chosen::Named(names) => Heading::whole(names.into_iter().map(|mut parts| parts.pop()).collect()),
+            Chosen::Matched | Chosen::Untold => from.starred(&self.found).kept(|shown| Some(shown.name)),
         });
-        given.fold(Heading::whole(Vec::new()), Heading::then)
+        names.fold(Heading::whole(Vec::new()), Heading::then)
     }
 
     /// The name that `item`, of a select list over `from`, gives its column: its alias, or the last part of the

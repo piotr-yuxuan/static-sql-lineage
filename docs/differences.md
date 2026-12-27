@@ -28,7 +28,7 @@ Read otherwise than the entries say:
   the column without a name, and the write is refused.
 - What a computed column of a `CREATE TABLE` reads, as in `c as (a + b)`, gives no edge, **in silence**.
 - DuckDB's `unnest(a) as e` is one column, as for a list; for a struct, whose fields DuckDB gives as columns whatever
-  the alias, the ones after it are taken for others by their places, **in silence**.
+  the alias, the ones after it are taken for others by their places, or by a name that a field has, **in silence**.
 - PostgreSQL 18's `old.a` and `new.a` in a `RETURNING` are not mentioned, **in silence**.
 - What names a column of the target in another clause than its query, as `distkey(a)`, `partitioned by (a)` or
   `cluster by (a)`, is not mentioned, nor are the columns before the one that Snowflake's `$2` takes, or those that a
@@ -65,9 +65,10 @@ Told by a gap or a refusal; a later version may read them:
 - A CTE that changes rows, `with d as (delete ... returning k)`, and a relation with an empty part, as `db..s`, are an
   `analysis_failed` gap, which every `uses` tells. `graph` does not list what they read.
 - What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
-- What an item that stands for several columns gives, as DuckDB's `COLUMNS` or `unnest(a)`, PostgreSQL's `(a).*` or
-  Databricks's `explode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap,
-  unless the items are as many as the columns that they fill, one each.
+- What an item that stands for several columns gives, as DuckDB's `COLUMNS('^a')` or `unnest(a)`, PostgreSQL's `(a).*`
+  or Databricks's `explode(a)`, is not worked out: a column after it is known by its name, unless `COLUMNS` may give
+  this name first, and by its place it is a gap, unless the items are as many as the columns that they fill, one each.
+  `COLUMNS(['a'])` is one column even where two sources joined give an `a`, **in silence**.
 - In DuckDB, what orders a set operation by a name that its second branch alone gives is an `unresolved_reference` gap.
 - In DuckDB, after a second branch that begins with `FROM`, a set operation of another kind than the one before it is an
   `analysis_failed` gap (`from_first_branch_takes_what_follows`).

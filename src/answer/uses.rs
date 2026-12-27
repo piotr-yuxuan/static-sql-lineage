@@ -9,7 +9,7 @@ use polyglot_sql::is_aggregate;
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::answer::{Deciding, Gap, GapReason, Kind, Reached};
-use crate::engine::query::{Body, Heading, Named, Origins, Queries, Seen, Stand, Value};
+use crate::engine::query::{Body, Heading, Named, Origins, Queries, Seen, Source, Stand, Value};
 use crate::engine::sql::{Chosen, Sql};
 use crate::engine::workaround;
 use crate::shared::end::End;
@@ -300,7 +300,8 @@ impl<'q, 't> Uses<'q, 't> {
             return false;
         }
         let mut seen = self.queries.around(stand).flat_map(|around| self.queries.seen_at(around));
-        !seen.any(|(_, source)| source.columns.all == Err(None) && !self.queries.gives_rows(source))
+        let told = |source: &Source| matches!(source.columns.all, Err(Some(_))) || self.queries.gives_rows(source);
+        !seen.any(|(_, source)| source.columns.lacks_names() && !told(source))
     }
 
     /// Adds to `uses` what `chosen`, the columns that a value at `stand` chooses, reads with `kind`; and what is

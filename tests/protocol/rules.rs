@@ -351,6 +351,12 @@ cases! {
         rule("duckdb", S, "select x from (select x from u union all by name select columns('k|a') from s) d",
             "u.x -> x copy; gap wildcard - -");
     };
+    // DuckDB (run): `COLUMNS(*)` is `*`; a name that a choice of columns gives first is not the one of the item after it.
+    a_choice_of_columns_by_a_star_is_the_star: {
+        rule("duckdb", S, "select * from (select columns(* exclude (k)) from s) d", "s.a -> a copy; s.b -> b copy");
+        rule("duckdb", S, "select k, k_1 from (select columns(s.*), x as k from s, u) d", "s.k -> k copy; u.x -> k_1 copy");
+        rule("duckdb", T, "insert into t select columns(*) from s", "s.k -> k copy; s.a -> a copy; s.b -> b copy");
+    };
     // DuckDB (run): a name that the second branch alone gives stands for its place, and for no column around.
     an_order_by_a_name_of_the_second_branch_is_told: {
         for dialect in ["duckdb", "postgresql"] {
@@ -359,6 +365,24 @@ cases! {
             rule(dialect, S, "select k from u where x in (select k from s union all select k from s limit u.z)",
                 "u.k -> k copy; u.x, u.z, s.k -> k rows");
         }
+    };
+    // DuckDB (run): an alias names the first column of a choice, and the others after it with a number.
+    the_columns_that_an_alias_numbers_are_told: {
+        for chosen in ["columns(*)", "columns('k|a')", "max(columns(['k', 'a']))"] {
+            rule("duckdb", S, &format!("select {chosen} as c from s"), "gap wildcard - -");
+            rule("duckdb", S, &format!("select * from (select {chosen} as c from s) d"), "gap wildcard - -");
+            rule("duckdb", S, &format!("select c_1 from (select {chosen} as c from s) d"), "gap unresolved_reference - c_1");
+        }
+        rule("duckdb", S, "select coalesce(*columns('a|b')) as c, k from s", "s.k -> k copy; gap unattributed_use - -");
+    };
+    a_name_that_a_choice_of_columns_may_give_first_is_told: {
+        for chosen in ["columns('k|a')", "columns(c -> c < 'b')", "columns(['k', 'a'])", "columns(* exclude (b)) + 1"] {
+            rule("duckdb", S, &format!("select k from (select {chosen}, b as k from s) d"), "gap unresolved_reference - k");
+            rule("duckdb", S, &format!("select k from (select b as k, {chosen} from s) d"), "s.b -> k copy");
+            rule("duckdb", S, &format!("select z from (select {chosen}, b as z from s) d"), "s.b -> z copy");
+        }
+        rule("duckdb", S, "select k from (select columns(['b', 'a']), k from s) d", "s.k -> k copy");
+        rule("duckdb", S, "select k from (select columns(*) as x, k from s) d", "s.k -> k copy");
     };
     a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
@@ -816,10 +840,10 @@ cases! {
     duckdb_columns_of_a_list_are_read: {
         rule("duckdb", S, "select coalesce(*columns(['a', 'b'])) as c from s", "s.a, s.b -> c derive");
         rule("duckdb", S, "select k from s where columns(['a', 'b']) > 0", "s.k -> k copy; s.a, s.b -> k rows");
-        rule("duckdb", S, "select sum(columns(* exclude (k, b))) as c from s", "s.a -> c derive");
+        rule("duckdb", S, "select c from (select sum(columns(* exclude (k, b))) as c from s) d", "s.a -> c derive");
     };
     duckdb_columns_of_a_pattern_are_told: {
-        rule("duckdb", S, "select max(columns('a|b')) as c from s", "gap unattributed_use - -");
+        rule("duckdb", S, "select c from (select max(columns('a|b')) as c from s) d", "gap unattributed_use - -");
         rule("duckdb", S, "select k from s where columns(c -> c = 'a') > 0", "s.k -> k copy; gap unattributed_use - -");
         rule("duckdb", S, "with c as (unpivot s on columns('a|b') into name n value v) select k, v from c",
             "s.k -> k copy; gap unattributed_use - -");

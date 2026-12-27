@@ -155,10 +155,17 @@ impl<'a> Sql<'a> {
             _ => (item, false),
         };
         let gives = |(function, count)| self.dialect.gives_several(function, count, named);
-        let chooses = |node| self.chosen(node).is_some_and(|chosen| chosen.is_several());
         matches!(item, Expression::Dot(path) if path.field.name == "*")
             || Sql::giving_rows(item).is_some_and(gives)
-            || self.dialect.chooses_columns() && item.dfs().any(chooses)
+            || self.repeated(item).next().is_some()
+    }
+
+    /// The choices of several columns in `item`, of a select list, that make it stand for a column each, as DuckDB's
+    /// `COLUMNS` does, but where `*` unpacks it into the arguments of a function.
+    pub fn repeated<'e>(&self, item: &'e Expression) -> impl Iterator<Item = Chosen<'e>> {
+        let unpacked = |node: &Expression| matches!(node, Expression::Columns(columns) if columns.unpack.is_some());
+        let nodes = item.dfs().filter(move |node| self.dialect.chooses_columns() && !unpacked(node));
+        nodes.filter_map(|node| self.chosen(node)).filter(Chosen::is_several)
     }
 
     /// The columns that a value in `node` chooses: those of DuckDB's `COLUMNS`, of the `IDENTIFIER` of a text, or

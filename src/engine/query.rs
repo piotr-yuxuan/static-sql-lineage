@@ -537,10 +537,10 @@ impl<'t> Queries<'t> {
         self.around(stand).any(|around| around.query == query)
     }
 
-    /// Whether a source that a name written at `stand` may read has unknown columns.
+    /// Whether a source that a name written at `stand` may read has columns whose names are unknown.
     pub fn may_read_unknown(&self, stand: &Stand) -> bool {
         let mut read = self.around(stand).flat_map(|around| self.seen_at(around));
-        read.any(|(at, source)| source.columns.all.is_err() && !self.holds(at, stand))
+        read.any(|(at, source)| source.columns.lacks_names() && !self.holds(at, stand))
     }
 
     /// What `parts` is in the query of `stand`: the column of a source that its first parts name; a column
@@ -571,7 +571,7 @@ impl<'t> Queries<'t> {
             let column = source.columns.known.iter().position(|column| column.as_ref() == Some(&parts[count]));
             Some(match column {
                 Some(column) => Named::Column(Seen::Column(at, column), parts.len() > count + 1),
-                None if source.columns.all.is_err() => Named::Untold(at),
+                None if source.columns.lacks_names() => Named::Untold(at),
                 None => Named::Unresolved(format!("{} has no column {}", parts[count - 1], parts[count])),
             })
         })
@@ -628,7 +628,7 @@ impl<'t> Queries<'t> {
         if let Some((at, _)) = self.seen_at(stand).find(|(_, source)| self.gives_rows(source) && named(source)) {
             return Some(Named::Untold(at));
         }
-        let mut unknown = self.seen_at(stand).filter(|(_, source)| source.columns.all.is_err());
+        let mut unknown = self.seen_at(stand).filter(|(_, source)| source.columns.lacks_names());
         let (at, source) = unknown.next()?;
         let alone = self.gives_rows(source) || self.seen_at(stand).count() == 1;
         if alone && unknown.next().is_none() {
@@ -951,15 +951,12 @@ impl<'t> Queried<'t> {
         if each { Heading::whole(names.known) } else { names.in_place() }
     }
 
-    /// The names of its output columns as a set operation pairs them with those of `other`, if it is read: by name,
-    /// which an item that stands for several columns does not say; or by place, as many as those of `other`.
+    /// The names of its output columns as a set operation pairs them with those of `other`, if it is read: by name, or
+    /// by place, as many as those of `other`; others where an item that stands for several columns does not say theirs.
     pub fn names_beside(&self, other: Option<&Queried>, by_name: bool) -> Heading<Option<Name>> {
         let known = other.map(|other| &other.columns).filter(|columns| columns.ordered());
-        if !by_name {
-            return self.names_in_place(known.map(|columns| columns.known.len()));
-        }
-        let names = self.names();
-        let said = if names.lacks_names() { Err(None) } else { Ok(()) };
+        let said = if self.names().lacks_names() { Err(None) } else { Ok(()) };
+        let names = if by_name { self.names() } else { self.names_in_place(known.map(|columns| columns.known.len())) };
         Heading { all: names.all.clone().and(said), ..names }
     }
 }
