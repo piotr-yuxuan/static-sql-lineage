@@ -554,6 +554,9 @@ cases! {
         rule("duckdb", S, "select s.k, col0 as m from s, lateral (values (s.a))", "s.k -> k copy; s.a -> m copy");
         rule("tsql", S, "select s.k, v.m from s cross apply (values (s.a), (s.b)) as v (m)", "s.k -> k copy; s.a, s.b -> m copy");
         rule("tsql", S, "select q.y from s cross apply (u join (select y from w where w.k = s.a) q on 1 = 1)", "w.y -> y copy; w.k, s.a -> y rows");
+        // A join after the `APPLY` sees `s` no more.
+        rule("tsql", S, "select q.y from s cross apply (select x from u) d join (select y from w where w.k = s.a) q on 1 = 1",
+            "refused invalid");
     };
 
     // What the parser alone reads in its own way.

@@ -40,6 +40,8 @@ cases! {
     the_keys_of_a_join: mentions("duckdb", "select x from s join u using (k)", "s.k u.k u.x");
     a_natural_join_names_nothing: mentions("duckdb", "select x from s natural join u", "u.x");
     the_keys_of_a_pivot: mentions("duckdb", "from (pivot s on b in (1) using sum(a) group by k)", "s.a s.b s.k");
+    a_query_in_a_pivot_that_is_not_read: mentions("snowflake",
+        "select k from s join u on s.k = u.k pivot (sum(a) for b in (select max(x) from u))", "s.k u.k u.x");
     a_query_that_only_exists: mentions("duckdb", "select k from u where exists (select b from s)", "s.b u.k");
     a_name_that_two_sources_have_is_no_mention: mentions("duckdb", "select x from s, u order by k", "u.x");
     the_list_of_an_insert: mentions("duckdb", "insert into t (a) select b from s", "s.b t.a");
