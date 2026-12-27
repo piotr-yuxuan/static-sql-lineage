@@ -10,12 +10,12 @@ change a column, need not read every script on the way.
 After writes are given, from one project or from several, somebody names a column. A column is followed back to the
 columns that no write fills, or on to the last ones that it reaches. The way back ends sooner at a column that its
 writes fill from no column, as with a constant, and where it comes again to a column that it has met. Either way ends
-sooner too after a number of edges, where somebody gives one, and what lies further is counted. Where several writes
-fill one relation, each of them is followed. Where nobody can tell what lies further, the walk says so, with the write
-that hides it. What a column reaches is told with every gap of the writes that read a relation on the way, and with
-every write that mentions the column, or one that its value reaches, even where no edge leads further: once the column
-is dropped, that write may no longer run. What was not read is told with every walk, so that an empty one is not taken
-for a column that nothing uses.
+sooner too after a number of edges, where somebody gives one: the edges that lie further, and what may hide one there,
+are then counted and no more. Where several writes fill one relation, each of them is followed. Where nobody can tell
+what lies further, the walk says so, with the write that hides it. What a column reaches is told with every gap of the
+writes that read a relation on the way, and with every write that mentions the column, or one that its value reaches,
+even where no edge leads further, or the walk ends sooner: once the column is dropped, that write may no longer run.
+What was not read is told with every walk, so that an empty one is not taken for a column that nothing uses.
 
 ## State
 
@@ -26,6 +26,8 @@ for a column that nothing uses.
 
 ## Actions
 
+- take (write): this write is one of those given. The relation that it fills, whether it replaces it, and those that it
+  reads are known, even where it has no edge.
 - join (write, edge): the edge of this write is part of the lineage. Where several writes give one pair of columns, the
   first of `copy`, `derive`, `rows` is kept, with every one of those writes.
 - mention (write, column): the text of this write names the column, and cannot run once the column is dropped.
@@ -44,9 +46,11 @@ for a column that nothing uses.
   Where a write that has a gap or is refused may use the column, this is told instead. What was not read is told too.
   Who reads a relation without a write, such as a dashboard, the writes do not say.
 
-A walk may also begin at every column of one relation at once. It may begin at a column of a step, named by its write
-and by the step's name: it takes the edges whose paths go through that column. Where several steps of the write have
-this name, the edges of each are taken. The write of the step counts among those on the way.
+A walk may also begin at every column of one relation at once. `uses` then tells too each write that reads the relation,
+or that fills it and does not replace it: once the relation is dropped, that write no longer runs, even where it
+mentions no column. It may begin at a column of a step, named by its write and by the step's name: it takes the edges
+whose paths go through that column. Where several steps of the write have this name, the edges of each are taken. The
+write of the step counts among those on the way.
 
 ## Words to use
 
