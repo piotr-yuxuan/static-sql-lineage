@@ -240,7 +240,7 @@ cases! {
     // write could tell its columns (the Answer entry), which names it as the write spells it
     // (`docs/protocol.md`), each column that reads it unresolved, the other columns' edges kept; under
     // `CROSS APPLY` its argument decides the rows, as the Answer entry gives a lateral table
-    // function's input, but OPENJSON's (`docs/differences.md`).
+    // function's input.
     a_table_function_is_a_gap: {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "x"])];
         traces_in("tsql", catalog, "select s.k, f.k as v from s join [dbo].[udf](1) as f on f.k = s.k", &[
