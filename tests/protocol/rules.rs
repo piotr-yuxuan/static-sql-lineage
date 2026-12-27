@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: EUPL-1.2
+//! The rules of SQL that are easily broken, a line each: a query, in each dialect that has it, and all
+//! that its answer tells. The kinds are those of the Answer entry; a rule of one product is the one that
+//! its documentation gives, or, for DuckDB, that the product showed when it ran the query.
+
+use super::trace_in;
+
+/// The relations of a rule that names no others.
+const S: &str = "s(k, a, b) u(k, x, z) w(k, y)";
+
+/// Every dialect.
+const ALL: &str = "snowflake tsql duckdb postgresql redshift databricks";
+
+/// Those that have `USING`.
+const USING: &str = "snowflake duckdb postgresql redshift databricks";
+
+/// Asserts that `sql`, in each of `dialects`, against the relations of `catalog`, gives to the target `t`
+/// all of `expected` and nothing else: `s.a, s.b -> x, y rows` stands for four edges, and a gap or a
+/// refusal is as [`super::outline`] writes it, with `;` between them.
+#[track_caller]
+fn rule(dialects: &str, catalog: &str, sql: &str, expected: &str) {
+    let relations: Vec<(&str, Vec<&str>)> = catalog
+        .split_terminator(')')
+        .map(|relation| relation.trim().split_once('(').expect("a relation and its columns"))
+        .map(|(name, columns)| (name, columns.split(", ").collect()))
+        .collect();
+    let relations: Vec<(&str, &[&str])> = relations.iter().map(|(name, columns)| (*name, columns.as_slice())).collect();
+    let mut wanted = Vec::new();
+    for told in expected.split("; ").filter(|told| !told.is_empty()) {
+        let Some((parents, reached)) = told.split_once(" -> ") else {
+            wanted.push(told.to_string());
+            continue;
+        };
+        let (children, kind) = reached.rsplit_once(' ').expect("a kind");
+        for parent in parents.split(", ") {
+            wanted.extend(children.split(", ").map(|child| format!("{parent} -> t.{child} {kind}")));
+        }
+    }
+    wanted.sort();
+    for dialect in dialects.split(' ') {
+        let mut found = trace_in(dialect, &relations, sql);
+        found.sort();
+        assert_eq!(found, wanted, "{dialect}: {sql}");
+    }
+}
+
+cases! {
+    // Names and case.
+    snowflake_raises_a_bare_name: rule("snowflake", "s(ID, \"id\")", "select id, \"id\" as z from s",
+        "s.ID -> id copy; s.\"id\" -> z copy");
+    a_name_apart_by_case_alone_names_nothing: rule("snowflake postgresql", "s(k, \"Amount\")",
+        "select \"Amount\" as x, amount as y from s", "s.\"Amount\" -> x copy; gap unresolved_reference - y");
+    a_name_apart_by_case_names_nothing_through_a_pivot: rule("snowflake", "s(k, b, \"Amount\")",
+        "select p.amount from (select k, b, \"Amount\" from s) pivot (sum(k) for b in ('x')) as p",
+        "s.\"Amount\" -> amount rows; gap unresolved_reference - amount");
+    a_column_of_a_pivot_is_named_by_the_rule_for_case: rule("snowflake", S,
+        "select p.k, p.\"q1\" as m from s pivot (sum(a) for b in ('Q1' as q1)) as p",
+        "s.k -> k copy; s.k -> m rows; gap unresolved_reference - m");
+    a_column_of_an_unpivot_is_named_by_the_rule_for_case: rule("snowflake", S,
+        "select \"v\" from s unpivot (v for n in (k, b))", "s.k, s.b -> \"v\" rows; gap unresolved_reference - \"v\"");
+    a_delimited_qualifier_ignores_case: {
+        rule("databricks", S, "select `X`.k from s as x", "s.k -> k copy");
+        rule("tsql", S, "select [X].k from s as x", "s.k -> k copy");
+        rule("redshift duckdb", S, "select \"X\".k from s as x", "s.k -> k copy");
+    };
+    an_alias_is_compared_by_the_rule_for_case: rule(ALL, S, "select o.a from s as O", "s.a -> a copy");
+    tsql_ignores_the_case_of_every_letter: rule("tsql", S, "with [Été] as (select k from s) select k from été", "s.k -> k copy");
+    a_quoted_name_apart_from_a_cte_by_case: {
+        rule("snowflake", S, "with c as (select a from s) select a from \"c\"", "gap unknown_relation \"c\" -");
+        rule("postgresql", S, "with c as (select a from s) select a from \"C\"", "gap unknown_relation \"C\" -");
+        rule("duckdb redshift", S, "with c as (select a from s) select a from \"C\"", "s.a -> a copy");
+    };
+    relations_apart_by_case_are_two: rule("snowflake", "\"s\"(a) S(b)", "select x.a, y.b from \"s\" x, s y",
+        "\"s\".a -> a copy; S.b -> b copy");
+    a_quoted_relation_in_a_subquery: rule("snowflake", "\"Orders\"(id, items) u(id, x)",
+        "select (select max(x) + items from u) as m from \"Orders\"", "\"Orders\".items, u.x -> m derive");
+    postgresql_a_path_into_a_value_of_a_quoted_relation: rule("postgresql", "\"Orders\"(id, items)",
+        "select (items).a as v from \"Orders\"", "\"Orders\".items -> v derive");
+    snowflake_identifier_names_a_relation: rule("snowflake", "s.r(k)", "select k from identifier('s.r')", "s.r.k -> k copy");
+    natural_pairs_columns_by_the_rule_for_case: rule("snowflake postgresql", "c(id, \"Amount\") d(id, amount)",
+        "select * from c natural join d",
+        "c.id, d.id -> id copy; c.\"Amount\" -> \"Amount\" copy; d.amount -> amount copy; c.id, d.id -> \"Amount\", amount rows");
+    using_pairs_columns_by_the_rule_for_case: {
+        rule("postgresql", "c(id, x) d(\"ID\", y)", "select * from c join d using (id)",
+            "c.id -> id copy; c.x -> x copy; d.\"ID\" -> \"ID\" copy; d.y -> y copy; c.id -> x, \"ID\", y rows; gap unresolved_reference - -");
+        rule("duckdb", "c(k) d(\"K\")", "select k from c join d using (K)", "c.k, d.\"K\" -> k copy");
+    };
+    tsql_a_string_names_a_column: rule("tsql", S, "select 'Total' = a, b as 'Sum', k 'Key' from s",
+        "s.a -> [Total] copy; s.b -> [Sum] copy; s.k -> [Key] copy");
+    tsql_a_national_string_names_a_column: rule("tsql", S, "select N'total' = a + 1 from s", "s.a -> [total] derive");
+    tsql_an_alias_before_its_expression: rule("tsql", S, "select total = a + 1 from s", "s.a -> total derive");
+    tsql_a_string_in_a_condition_is_a_value: rule("tsql", S, "select a from s where 'x' = b", "s.a -> a copy; s.b -> a rows");
+    a_word_that_opens_a_clause_may_be_a_name: rule("snowflake", "s(output)", "select output from s", "s.output -> output copy");
+
+    // Stars.
+    a_star_ilike_keeps_what_fits: {
+        rule("snowflake", "s(k, a, b, amount)", "select * ilike '%a%' replace (a + 1 as a) from s", "s.a -> a derive; s.amount -> amount copy");
+        rule("snowflake", "s(k, a, b, amount)", "select * ilike 'a_ount' from s", "s.amount -> amount copy");
+        rule("snowflake", S, "select * ilike 'zz%' from s", "");
+    };
+    a_star_as_an_argument_reads_every_column: {
+        rule("snowflake", S, "select k, object_construct(*) as v from s", "s.k -> k copy; s.k, s.a, s.b -> v derive");
+        rule("snowflake", S, "select array_construct(*) as v from s", "s.k, s.a, s.b -> v derive");
+        rule("snowflake", S, "with c as (select k, hash(*) as v from s) select v from c", "s.k, s.a, s.b -> v derive");
+        rule("snowflake", S, "select k from s where hash(*) > 0", "s.k -> k copy; s.a, s.b -> k rows");
+        rule("databricks", S, "select struct(*) as v from s", "s.k, s.a, s.b -> v derive");
+        rule("databricks", S, "select concat(k, to_json(struct(*))) as v from s", "s.k, s.a, s.b -> v derive");
+        rule("snowflake", S, "with c as (select k, hash(*) as v from s) select v, hash(k) as w from c", "s.k, s.a, s.b -> v derive; s.k -> w derive");
+        rule("snowflake databricks", "s(k)", "select *, hash(*) as v from s", "s.k -> k copy; s.k -> v derive");
+    };
+    a_star_as_an_argument_over_unknown_columns_is_a_gap: rule("snowflake", S, "select hash(*) as v from r",
+        "gap unattributed_use - -; gap unknown_relation r -");
+    a_star_that_is_counted_reads_no_column: {
+        rule(ALL, S, "select k, count(*) as n from s group by k", "s.k -> k copy; s.k -> n rows");
+        rule("tsql", S, "select k, count_big(*) as n from s group by k", "s.k -> k copy; s.k -> n rows");
+    };
+    a_star_over_a_list_gives_its_names: {
+        rule(ALL, S, "with c (p) as (select a from s) select * from c", "s.a -> p copy");
+        rule(ALL, S, "select * from (select a, b from s) as d (p, q)", "s.a -> p copy; s.b -> q copy");
+    };
+    a_star_lists_a_merged_key_first_but_in_duckdb: {
+        let catalog = "c(a, k) d(k, x) t(k, a, b)";
+        rule("snowflake postgresql redshift databricks", catalog, "insert into t select * from c join d using (k)",
+            "c.k, d.k -> k copy; c.a -> a copy; d.x -> b copy; c.k, d.k -> a, b rows");
+        rule("duckdb", catalog, "insert into t select * from c join d using (k)",
+            "c.a -> k copy; c.k, d.k -> a copy; d.x -> b copy; c.k, d.k -> k, b rows");
+    };
+    an_item_after_a_star_keeps_its_place: rule(ALL, S, "select *, (select max(x) from u where u.k = s.k) as m from s",
+        "s.k -> k copy; s.a -> a copy; s.b -> b copy; u.x -> m derive; u.k, s.k -> m rows");
+    // Snowflake's `[<alias>.]$<position>` (*SELECT*).
+    snowflake_a_place_names_a_column: {
+        rule("snowflake", S, "select $1 as x, s.$2 as y, $4 as z from s where $3 > 0",
+            "s.k -> x copy; s.a -> y copy; s.b -> x, y, z rows; gap unresolved_reference - z");
+        rule("snowflake", S, "select $2 as x from s, u", "gap unresolved_reference - x");
+        rule("postgresql", S, "select a, $2 as x from s", "s.a -> a copy");
+    };
+    a_sample_keeps_the_columns: {
+        rule("snowflake", S, "select d.x from (select a as x from s) sample (10) as d", "s.a -> x copy");
+        rule("duckdb", S, "select x from (select a as x from s) tablesample (10%)", "s.a -> x copy");
+    };
+    a_name_is_no_column_of_the_function_that_reads_it:
+        rule("snowflake", S, "select t.value as x from s, lateral flatten(input => zz) t", "gap unresolved_reference - x");
+    // Each form of the parser's tree that nothing reads is told, whatever else the write gives.
+    each_form_that_nothing_reads_is_a_gap: for (dialect, sql) in [
+        ("snowflake", "select k from s match_recognize (partition by k order by a measures last(b) as m pattern (x) define x as a > 1)"),
+        ("snowflake", "select $1 as x from @stage/file"),
+        ("snowflake", "select k from s join u using (k) pivot (sum(x) for a in ('p' as p))"),
+        ("duckdb", "with recursive c(k, a) using key (k) as (select k, a from s union select c.k, u.x from c join u on c.k = u.k) select a from c"),
+        ("postgresql", "select a from s union corresponding by (a) select x as a from u"),
+        ("postgresql", "select a from s left join u join w using (k) using (k)"),
+        ("databricks", "select a from s right semi join u on s.k = u.k"),
+        ("databricks", "select a from s tablesample (bucket 1 out of 4 on k)"),
+        ("tsql", "select a from db..s"),
+    ] {
+        let found = trace_in(dialect, &[("s", &["k", "a", "b"]), ("u", &["k", "x"]), ("w", &["k"])], sql);
+        assert!(found.contains(&"gap analysis_failed - -".to_string()), "{dialect}: {sql}: {found:?}");
+    };
+    a_form_that_nothing_reads_keeps_its_relations: rule("snowflake", S,
+        "select k from nowhere match_recognize (order by a measures last(b) as m pattern (x) define x as a > 1)",
+        "gap analysis_failed - -; gap unknown_relation nowhere -");
+    a_star_after_a_comment: rule(ALL, S, "select\n-- all\nx.* from s as x", "s.k -> k copy; s.a -> a copy; s.b -> b copy");
+
+    // Joins and the keys that they merge.
+    an_inner_key_copies_both_sides: rule(USING, S, "select k from s join u using (k)", "s.k, u.k -> k copy");
+    an_outer_key_copies_the_side_that_is_kept: {
+        rule(USING, S, "select k from s left join u using (k)", "s.k -> k copy; u.k -> k rows");
+        rule(USING, S, "select k from s right join u using (k)", "u.k -> k copy; s.k -> k rows");
+        rule(USING, S, "select k from s full join u using (k)", "s.k, u.k -> k derive");
+    };
+    a_qualified_key_is_the_column_of_its_side: {
+        rule(USING, S, "select s.k from s full join u using (k)", "s.k -> k copy; u.k -> k rows");
+        rule(USING, S, "select u.k from s left join u using (k)", "u.k -> k copy; s.k -> k rows");
+    };
+    a_chain_merges_a_key_join_after_join: {
+        rule(USING, S, "select k from s join u using (k) join w using (k)", "s.k, u.k, w.k -> k copy");
+        rule(USING, S, "select k from s left join u using (k) full join w using (k)", "s.k, w.k -> k derive; u.k -> k rows");
+    };
+    a_relation_joined_to_itself_keeps_the_first_kind: {
+        rule(USING, S, "select k from s as l join s as r using (k)", "s.k -> k copy");
+        rule(USING, S, "select k from s as l full join s as r using (k)", "s.k -> k derive");
+        rule(USING, S, "select k from s as l left join s as r using (k)", "s.k -> k copy");
+    };
+    a_key_merged_in_a_branch: rule(USING, S, "select k from s join u using (k) union all select k from w", "s.k, u.k, w.k -> k copy");
+    a_key_merged_with_an_unknown_side: {
+        rule(USING, S, "select k from s join r using (k)", "s.k -> k copy; gap unknown_relation r -");
+        rule(USING, S, "select k from s full join r using (k)", "s.k -> k derive; gap unknown_relation r -");
+    };
+    a_merged_key_in_parentheses: rule(USING, S, "select (k) as m from s join u using (k)", "s.k, u.k -> m copy");
+    a_key_that_a_side_lacks: rule(USING, S, "select s.a from s join u using (a)", "s.a -> a copy; gap unresolved_reference - -");
+    a_comma_binds_looser_than_a_join: rule(USING, "c(k) d(z) e(k)", "select c.k from c, d join e using (k)",
+        "c.k -> k copy; e.k -> k rows; gap unresolved_reference - -");
+    a_condition_of_an_outer_join_decides_both_sides: rule(ALL, "o(id, cid) c(id, name)",
+        "select o.id, c.name from o left join c on o.cid = c.id and c.name = 'x'",
+        "o.id -> id copy; c.name -> name copy; o.cid, c.id -> id, name rows; c.name -> id rows");
+    a_semi_join_hides_its_right_side: {
+        rule("databricks", S, "select k from s left semi join u on s.k = u.x", "s.k -> k copy; u.x -> k rows");
+        rule("duckdb", S, "select k from s semi join u using (k)", "s.k -> k copy; u.k -> k rows");
+        rule("duckdb", S, "select k from s anti join u using (k)", "s.k -> k copy; u.k -> k rows");
+        rule("databricks", S, "select * from s left anti join u on s.k = u.k",
+            "s.k -> k copy; s.a -> a copy; s.b -> b copy; u.k -> k, a, b rows; s.k -> a, b rows");
+    };
+
+    // CTEs, derived tables and the lists after their names.
+    a_derived_table_without_an_alias: rule("snowflake databricks duckdb", S, "select c, count(*) as n from (select k as c from s) group by c",
+        "s.k -> c copy; s.k -> n rows");
+    a_query_in_parentheses_is_the_query: {
+        rule(ALL, S, "with c as ((select k from s where a > 0)) select k from c", "s.k -> k copy; s.a -> k rows");
+        rule(ALL, S, "select k from ((select k from s where a > 0)) as d", "s.k -> k copy; s.a -> k rows");
+        rule(ALL, S, "((select k from s where a > 0))", "s.k -> k copy; s.a -> k rows");
+    };
+    a_cte_that_nobody_reads_reaches_nothing: {
+        rule(ALL, S, "with c as (select a from s), d as (select a from s where b > 0) select a from c", "s.a -> a copy");
+        rule("snowflake duckdb postgresql", S, "select a from s where a in (with c as (select z from u where x > 0) select k from w)",
+            "s.a -> a copy; w.k -> a rows");
+    };
+    a_cte_does_not_hide_its_own_name_within: rule(ALL, S, "with s as (select k from s) select k from s", "s.k -> k copy");
+    duckdb_a_query_begins_with_its_from: {
+        rule("duckdb", S, "select d.z from (from u select z where k > 0) as d", "u.z -> z copy; u.k -> z rows");
+        rule("duckdb", S, "from s", "s.k -> k copy; s.a -> a copy; s.b -> b copy");
+    };
+    steps_that_double_the_ways: {
+        let steps: String = (1..12).map(|at| format!(", c{at} as (select a + b as a, a - b as b from c{})", at - 1)).collect();
+        rule(ALL, S, &format!("with c0 as (select a + b as a, a - b as b from s){steps} select a from c11"), "s.a, s.b -> a derive");
+    };
+    a_list_renames_by_place: {
+        rule(ALL, S, "with c (p, q, r) as (select * from s) select q from c", "s.a -> q copy");
+        rule(ALL, S, "select d.q from (select * from w) as d (p, q)", "w.y -> q copy");
+        rule("snowflake duckdb postgresql", S, "select x.a as m from s as x (k, b, a)", "s.b -> m copy");
+        rule("duckdb", S, "select d.p, d.b from (select a, b from s) as d (p)", "s.a -> p copy; s.b -> b copy");
+        rule(ALL, S, "with c (p, q) as (select * from w union all select k, x from u) select q from c", "w.y, u.x -> q copy");
+    };
+    a_list_hides_the_names_that_it_replaces: {
+        rule(ALL, S, "select d.a as m, d.q from (select a, b from s) as d (p, q)", "s.b -> q copy; gap unresolved_reference - m");
+        rule("duckdb", S, "select x.a from s as x (p, q, r)", "gap unresolved_reference - a");
+    };
+    a_name_that_a_view_lists_in_quotes_is_exact: rule("snowflake", S, "create view t (\"a\") as select k from s", "s.k -> \"a\" copy");
+
+    // Set operations.
+    a_second_branch_that_filters_decides_every_column: {
+        for operation in ["except", "intersect"] {
+            for second in ["select k, a from s", "(select k, a from s)"] {
+                rule(ALL, S, &format!("select x, z from u {operation} {second}"), "u.x -> x copy; u.z -> z copy; s.k, s.a -> x, z rows");
+            }
+        }
+        rule("snowflake redshift databricks", S, "select a from s minus select k from u", "s.a -> a copy; u.k -> a rows");
+    };
+    a_branch_in_parentheses_means_the_same: {
+        rule(ALL, S, "select a from s union all (select x from u where z > 0)", "s.a, u.x -> a copy; u.z -> a rows");
+        rule(ALL, S, "(select a from s where b > 0) union all select x from u", "s.a, u.x -> a copy; s.b -> a rows");
+        rule(ALL, S, "select a from s except (select x from u where k > 0)", "s.a -> a copy; u.x, u.k -> a rows");
+        rule("snowflake duckdb postgresql", "s(k, a, b) u(k, x, z) t(a)", "insert into t (a) (select a from s where b > 0) union all select x from u",
+            "s.a, u.x -> a copy; s.b -> a rows");
+    };
+    a_branch_has_its_own_order_and_limit: {
+        rule("duckdb postgresql", S, "(select distinct on (k) a from s order by k, b) union all select x from u", "s.a, u.x -> a copy; s.k, s.b -> a rows");
+        rule("snowflake duckdb postgresql redshift databricks", S, "(select a from s order by b limit 1) union all select x from u", "s.a, u.x -> a copy; s.b -> a rows");
+        rule("snowflake duckdb postgresql", S, "select a from s except (select x from u order by z limit 3)", "s.a -> a copy; u.x, u.z -> a rows");
+        rule("snowflake duckdb postgresql", S, "(select a from s where b > 0 order by k) union all select x from u", "s.a, u.x -> a copy; s.b -> a rows");
+    };
+    a_branch_after_a_subquery_is_a_branch: {
+        rule(ALL, S, "select k from s where a = (select max(x) from u) union all select y from w", "s.k, w.y -> k copy; s.a, u.x -> k rows");
+        rule(ALL, S, "select k from s where not (a in (select x from u)) union all select y from w", "s.k, w.y -> k copy; s.a, u.x -> k rows");
+        rule("snowflake duckdb", S, "select k from s where a = (select max(x) from u) /*+ x */ union all select y from w", "s.k, w.y -> k copy; s.a, u.x -> k rows");
+    };
+    a_set_operation_in_a_condition_reads_all_its_branches: {
+        rule("snowflake duckdb postgresql", S, "select k from s where k in ((select k from u limit 1) union select y from w)", "s.k -> k copy; u.k, w.y -> k rows");
+    };
+    duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
+        "s.k, u.k -> k copy; s.a, u.x -> a copy");
+
+    // Aliases read in the same query.
+    a_column_wins_over_an_earlier_alias: {
+        rule(ALL, S, "select a as b, b as c from s", "s.a -> b copy; s.b -> c copy");
+        rule(ALL, S, "select null as b, upper(b) as c from s", "s.b -> c derive");
+        rule(ALL, S, "select a as b, sum(k) over (partition by b) as n from s", "s.a -> b copy; s.k, s.b -> n derive");
+    };
+    an_alias_is_read_where_no_column_has_its_name: {
+        rule("snowflake databricks redshift duckdb", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p, q derive");
+        rule("postgresql tsql", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p derive; gap unresolved_reference - q");
+    };
+    an_order_reads_an_alias_first: {
+        rule("snowflake duckdb postgresql redshift databricks", S, "select a as b, k from s order by b limit 3", "s.a -> b copy; s.k -> k copy; s.a -> k rows");
+        rule("duckdb", S, "select a as b from s order by b + 0 limit 1", "s.a -> b copy; s.b -> b rows");
+    };
+
+    // Expressions, aggregates and windows.
+    an_order_within_an_aggregate_goes_into_its_value: rule("snowflake", S, "select k, listagg(b, ',') within group (order by a) as l from s group by k",
+        "s.k -> k copy; s.a, s.b -> l derive; s.k -> l rows");
+    the_filter_of_an_aggregate_bears_on_its_value_alone: rule("duckdb postgresql databricks", S, "select k, sum(a) filter (where b > 0) as n from s group by k",
+        "s.k -> k copy; s.a, s.b -> n derive; s.k -> n rows");
+    a_query_in_an_array_is_a_subquery: {
+        rule("duckdb postgresql", S, "select k from s where a = any(array(select z from u))", "s.k -> k copy; s.a, u.z -> k rows");
+        rule("duckdb postgresql", S, "select array(select z from u) as m from s", "u.z -> m derive");
+        rule("duckdb postgresql", S, "select array(with c as (select z from u) select z from c) as m from s", "u.z -> m derive");
+    };
+    a_window_names_another: rule("duckdb postgresql", S, "select sum(a) over w as n from s window v as (partition by k), w as (v order by b)",
+        "s.a, s.k, s.b -> n derive");
+    a_window_serves_every_clause: {
+        rule("duckdb snowflake", S, "select a from s qualify row_number() over w = 1 window w as (partition by k order by b)", "s.a -> a copy; s.k, s.b -> a rows");
+        rule("duckdb postgresql", S, "select a from s window w as (partition by k order by b) order by row_number() over w limit 3", "s.a -> a copy; s.k, s.b -> a rows");
+        rule("duckdb postgresql", S, "select a from s window w as (partition by k order by b) order by row_number() over w", "s.a -> a copy");
+    };
+    a_key_of_a_window_may_be_a_subquery: rule("duckdb postgresql", S, "select sum(a) over w as n from s window w as (partition by (select max(x) from u))",
+        "s.a, u.x -> n derive");
+    a_frame_may_read_a_column: rule("duckdb", S, "select sum(a) over (order by b rows between k preceding and current row) as n from s",
+        "s.a, s.b, s.k -> n derive");
+    a_window_belongs_to_its_query: rule("postgresql", S,
+        "select sum(a) over w as n from s where k in (select max(k) over w from u window w as (partition by z)) window w as (partition by b)",
+        "s.a, s.b -> n derive; s.k, u.k, u.z -> n rows");
+
+    // What decides the rows, orders and limits first among them.
+    a_distinct_decides_by_what_nobody_reads: {
+        rule(ALL, S, "select distinct a, b from s", "s.a -> a copy; s.b -> b copy; s.b -> a rows; s.a -> b rows");
+        rule(ALL, S, "select a from (select distinct a, b from s) as d", "s.a -> a copy; s.b -> a rows");
+        rule("duckdb postgresql", S, "select distinct on (k) a, b from s", "s.a -> a copy; s.b -> b copy; s.k -> a, b rows");
+    };
+    an_order_under_a_limit_decides: {
+        rule(USING, S, "with c as (select a from s order by b limit 3) select a from c", "s.a -> a copy; s.b -> a rows");
+        rule("tsql", S, "with c as (select top 3 a from s order by b) select a from c", "s.a -> a copy; s.b -> a rows");
+        rule(USING, S, "with c as (select a, b from s union all select x, z from u order by b limit 3) select a from c", "s.a, u.x -> a copy; s.b, u.z -> a rows");
+        rule("duckdb postgresql snowflake", S, "select a from s order by b offset 3", "s.a -> a copy; s.b -> a rows");
+        rule("tsql", S, "select a from s order by b offset 3 rows", "s.a -> a copy; s.b -> a rows");
+        rule("duckdb postgresql", S, "select a from s order by b offset (1)", "s.a -> a copy; s.b -> a rows");
+        rule("postgresql", S, "select a from s order by b fetch first 3 rows only", "s.a -> a copy; s.b -> a rows");
+    };
+    an_order_outside_parentheses_is_that_of_the_query_in_them: {
+        rule("duckdb postgresql snowflake", S, "(select a from s order by b) limit 3", "s.a -> a copy; s.b -> a rows");
+        rule("duckdb postgresql snowflake", S, "(select a from s) order by b limit 3", "s.a -> a copy; s.b -> a rows");
+        rule("duckdb postgresql snowflake", S, "((select a from s)) order by b limit 3", "s.a -> a copy; s.b -> a rows");
+        rule("duckdb postgresql snowflake", S, "((select a from s order by b)) limit 3", "s.a -> a copy; s.b -> a rows");
+        rule("duckdb postgresql snowflake", S, "select a from ((select a from s order by b) limit 3) d", "s.a -> a copy; s.b -> a rows");
+        rule("snowflake", S, "(select a from s order by b limit 5) limit 3", "s.a -> a copy; s.b -> a rows");
+    };
+    an_order_without_a_limit_decides_nothing: {
+        rule(ALL, S, "select a from s order by b", "s.a -> a copy");
+        rule(USING, S, "with c as (select a, b from s limit 3) select a from c order by b", "s.a -> a copy");
+        rule(USING, S, "select k from (select k from s order by a) d", "s.k -> k copy");
+        rule("duckdb postgresql snowflake", S, "select a from s where a in (select x from u order by z) limit 3", "s.a -> a copy; u.x -> a rows");
+    };
+    an_order_that_a_limited_query_may_heed_is_a_gap: {
+        for sql in [
+            "select a from (select a, b from s order by b) as d limit 3",
+            "with c as (select a from s order by b), d as (select a from c) select a from d limit 3",
+            "(select a from (select a from s order by b) as d) limit 3",
+            "((select a from (select a from s order by b) as d)) limit 3",
+        ] {
+            rule("duckdb postgresql", S, sql, "s.a -> a copy; gap unattributed_use - -");
+        }
+        rule("duckdb postgresql", S, "with c as (select a from s order by b) select a from c union all select x from u limit 3",
+            "s.a, u.x -> a copy; gap unattributed_use - -");
+        rule("duckdb postgresql", S, "select distinct on (k) k, a from (select k, a from s order by b) d",
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows; gap unattributed_use - -");
+    };
+    a_number_of_rows_as_they_come_is_a_gap: {
+        rule("duckdb snowflake", S, "with c as (select a from s order by b) select a from c qualify row_number() over (partition by a) = 1",
+            "s.a -> a copy; gap unattributed_use - -");
+        rule("duckdb snowflake", S, "with c as (select a, b from s order by b) select a from c qualify row_number() over w = 1 window v as (order by a), w as (v)",
+            "s.a -> a copy");
+    };
+    a_limit_may_be_a_subquery: {
+        rule("duckdb postgresql", S, "select a from s limit (select max(x) from u)", "s.a -> a copy; u.x -> a rows");
+        rule("duckdb postgresql", S, "select a from s offset (select max(x) from u)", "s.a -> a copy; u.x -> a rows");
+        rule("duckdb postgresql", S, "(select a from s) limit (select max(x) from u)", "s.a -> a copy; u.x -> a rows");
+        rule("tsql", S, "select top (select max(x) from u) a from s", "s.a -> a copy; u.x -> a rows");
+        rule("snowflake", S, "(select a from s limit (select max(x) from u)) limit 3", "s.a -> a copy; u.x -> a rows");
+    };
+    snowflake_a_hierarchy_decides: rule("snowflake", S, "select a from s start with k = 1 connect by prior k = b", "s.a -> a copy; s.k, s.b -> a rows");
+    databricks_a_sort_decides_under_a_limit: {
+        rule("databricks", S, "select a from s sort by b", "s.a -> a copy");
+        rule("databricks", S, "select a from s sort by b limit 3", "s.a -> a copy; s.b -> a rows");
+    };
+    a_group_by_a_set_of_keys: {
+        rule("duckdb postgresql snowflake databricks tsql", S, "select sum(a) as n from s group by rollup (k, b)", "s.a -> n derive; s.k, s.b -> n rows");
+        rule("duckdb postgresql snowflake", S, "select k, sum(a) as n from s group by grouping sets ((1), ())", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
+        rule("duckdb snowflake databricks redshift", S, "select k, sum(a) as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
+    };
+
+    // Subqueries.
+    a_scalar_subquery_computes_with_an_outer_column: rule(ALL, S, "select a, (select s.b + max(u.x) from u where u.k = s.k) as m from s",
+        "s.a -> a copy; s.b, u.x -> m derive; s.k, u.k -> m rows");
+    a_tuple_in_a_subquery_reads_every_column: rule("snowflake duckdb postgresql databricks redshift", S, "select a from s where (a, b) in (select x, k from u)",
+        "s.a -> a copy; s.b, u.x, u.k -> a rows");
+    an_exists_looks_at_no_value_but_under_a_filtering_branch: {
+        rule(ALL, S, "select a from s where exists (select 1 union select k from u where z > 0)", "s.a -> a copy; u.z -> a rows");
+        rule(ALL, S, "select a from s where exists (select k from u intersect select z from u)", "s.a -> a copy; u.k, u.z -> a rows");
+    };
+    a_list_of_values_that_holds_another: rule("duckdb postgresql", S, "select m from (values ((select max(n) from (values (1)) as q (n)))) as v (m)", "");
+
+    // Updates and merges.
+    a_star_of_a_merge_maps_names: rule("databricks duckdb", "s(k, a, b) t(k, a, b)", "merge into t using s on t.k = s.k when matched then update set *",
+        "refused not_a_query");
+    a_value_of_the_targets_own_row: {
+        rule(ALL, "t(k, a, b)", "update t set a = a + 1", "t.a -> a derive");
+        rule(ALL, "t(k, a, b)", "update t set a = b where k > 0", "t.b -> a copy");
+    };
+    a_when_decides_the_columns_of_its_action: rule("snowflake tsql databricks postgresql duckdb", "s(k, x, f) t(a, b, k)",
+        "merge into t using s on t.k = s.k when matched and s.f > 0 then update set a = s.x when not matched then insert (b) values (s.x)",
+        "s.x -> a, b copy; s.f -> a rows; s.k -> a, b, k rows");
+    a_returning_ends_a_delete: rule("duckdb postgresql", "s(k) t(k, a, b)", "delete from t using s where t.k = s.k returning t.a", "s.k -> k, a, b rows");
+
+    // Pivots and unpivots.
+    a_pivot_groups_by_what_it_does_not_name: {
+        rule("snowflake", S, "select * from s pivot (sum(a) for b in ('x', 'y'))",
+            "s.k -> k copy; s.a, s.b -> \"'x'\", \"'y'\" derive; s.k -> \"'x'\", \"'y'\" rows");
+        rule("duckdb", S, "select k, x, y from s pivot (sum(a) for b in ('x', 'y'))", "s.k -> k copy; s.a, s.b -> x, y derive; s.k -> x, y rows");
+        rule("tsql", S, "select k, [1] from s pivot (sum(a) for b in ([1])) as p", "s.k -> k copy; s.a, s.b -> [1] derive; s.k -> [1] rows");
+        rule("snowflake databricks duckdb", S, "select p.x1 from s pivot (sum(a) for b in ('x' as x1)) as p", "s.a, s.b -> x1 derive; s.k -> x1 rows");
+    };
+    duckdb_an_alias_of_an_aggregate_names_the_columns: rule("duckdb", S, "select p_total as m from s pivot (sum(a) as total for b in ('p')) as d",
+        "s.a, s.b -> m derive; s.k -> m rows");
+    a_pivot_over_a_list: rule("tsql", S, "select p.[1] from (select k, a, b from s) as d (k, a, b) pivot (sum(a) for b in ([1])) as p",
+        "s.a, s.b -> [1] derive; s.k -> [1] rows");
+    a_pivot_is_the_source_in_the_place_of_what_it_reads: {
+        rule("tsql", S, "with c as (select k, a, b from s) select k from c pivot (sum(a) for b in ([1])) as p where k > 0", "s.k -> k copy");
+        rule("tsql", S, "with c as (select k, a, b from s) select k from c unpivot (v for n in (a, b)) as p where k > 0", "s.k -> k copy; s.a, s.b -> k rows");
+    };
+    // Snowflake adds the alias to each column's name, and does not say in which case.
+    snowflake_an_alias_of_an_aggregate_is_a_gap: rule("snowflake", S, "select \"'p_TOTAL'\" as m from s pivot (sum(a) as total for b in ('p')) as d",
+        "s.k -> m rows; gap unresolved_reference - m");
+    a_pivot_reads_its_input_alone: rule("tsql", S, "select k, [1] as one from (select k, b from s) as d pivot (sum(a) for b in ([1])) as p",
+        "s.k -> k copy; s.b -> one derive; s.k -> one rows; gap unresolved_reference - one");
+    a_pivot_reads_a_pivot: {
+        rule("snowflake", S, "select * from (select k, a, b as x, b as y from s) pivot (sum(a) for x in ('p' as p)) pivot (max(k) for y in ('q' as q))",
+            "s.a, s.b -> p derive; s.k, s.b -> q derive; s.k -> p rows; s.a -> q rows");
+        rule("duckdb", S, "select v from s pivot (sum(a) for b in ('p' as p, 'q' as q)) as d unpivot (v for n in (p, q)) as e", "s.a, s.b -> v derive; s.k -> v rows");
+    };
+    a_pivot_after_a_join_reads_the_whole_join: {
+        rule("databricks duckdb", "s(k, a) u(j, x)", "select k, j, p from s join u on s.k = u.j pivot (sum(x) for a in ('p' as p, 'q' as q))",
+            "s.k -> k copy; u.j -> j copy; u.x, s.a -> p derive; s.k, u.j -> p rows; u.j -> k rows; s.k -> j rows");
+        rule("databricks duckdb", "s(k, a) u(j, x)", "select v from s join u on s.k = u.j unpivot (v for n in (k, j))", "s.k, u.j -> v copy");
+        rule("tsql", "s(k, y, a) u(j, x)", "select [1] as one from (s join u on s.k = u.j) pivot (sum(x) for y in ([1])) as p",
+            "u.x, s.y -> one derive; s.k, s.a, u.j -> one rows");
+        // Snowflake does not say what a `PIVOT` reads there, and takes no `UNPIVOT`; Redshift takes neither.
+        rule("snowflake redshift", "s(k, a) u(j, x)", "select k from s join u on s.k = u.j pivot (sum(x) for a in ('p' as p))",
+            "s.k, u.j -> k rows; gap analysis_failed - -; gap unresolved_reference - k");
+    };
+    duckdb_a_pivot_statement_in_a_query: {
+        rule("duckdb", S, "with p as (pivot s on a in (1, 2) using sum(k) group by b) select b from p", "s.b -> b copy");
+        rule("duckdb", S, "with d as (pivot s on b in ('p') using sum(a) group by k) select k, p from d", "s.k -> k copy; s.k -> p rows; s.a, s.b -> p derive");
+        rule("duckdb", S, "with d as (pivot s on b using sum(a) group by k) select * from d", "gap wildcard - -");
+    };
+    a_list_after_a_pivot: rule("redshift duckdb", S, "select r from s pivot (sum(a) for b in ('p', 'q')) as d (r, p2, q2)", "s.k -> r copy");
+    an_unpivot_leaves_out_a_null: {
+        rule("snowflake duckdb", S, "select k, n, v from s unpivot (v for n in (a, b))", "s.k -> k copy; s.a, s.b -> v copy; s.a, s.b -> k, n rows");
+        rule("snowflake duckdb", S, "select k, n, v from s unpivot include nulls (v for n in (a, b))", "s.k -> k copy; s.a, s.b -> v copy");
+        rule("snowflake", S, "with c as (select * from s unpivot (v for n in (k, a))) select v from c", "s.k, s.a -> v copy");
+    };
+    an_alias_in_an_unpivot_names_a_value: rule("snowflake duckdb", S, "select k, n, v from s unpivot (v for n in (a as k, b as j))",
+        "s.k -> k copy; s.a, s.b -> v copy; s.a, s.b -> k, n rows");
+    redshift_an_unpivot_walks_a_value: rule("redshift", S, "select o.k, v from s as o, unpivot o.a as v at z", "s.k -> k copy; s.a -> v derive; s.a -> k rows");
+
+    // Functions that give rows, and laterals.
+    snowflake_a_function_of_rows_is_written_in_many_ways: for from in
+        ["lateral flatten(input => s.a) f", "table(flatten(input => s.a)) f"] {
+        for join in [",", "cross join"] {
+            rule("snowflake", S, &format!("select s.k, f.value as v from s{} {from}", if join == "," { ",".to_string() } else { format!(" {join}") }),
+                "s.k -> k copy; s.a -> v derive; s.a -> k rows");
+        }
+    };
+    a_function_over_literals_reads_nothing: rule("snowflake", S, "select f.value from table(split_to_table('x,y', ',')) f", "");
+    redshift_a_walk_into_a_value: rule("redshift", S, "select o.k, f as item from s o, o.a f", "s.k -> k copy; s.a -> item derive; s.a -> k rows");
+    a_function_that_is_not_followed_is_a_gap: {
+        rule("tsql", S, "select s.k, f.v as m from s join dbo.udf(1) as f on f.j = s.k",
+            "s.k -> k copy; s.k -> m rows; gap unattributed_use dbo.udf -; gap unresolved_reference - k; gap unresolved_reference - m");
+        rule("tsql", S, "select s.k from s cross apply dbo.udf(s.a) as f", "s.k -> k copy; s.a -> k rows; gap unattributed_use dbo.udf -");
+        rule("tsql", S, "select s.k from s cross apply openjson(s.a) as j", "s.k -> k copy; s.a -> k rows; gap unattributed_use openjson -");
+        rule("postgresql", S, "select f.v from f(1) as f", "gap unattributed_use f -; gap unresolved_reference - v");
+    };
+    an_alias_is_not_seen_beside_its_source: {
+        rule("tsql", S, "select d.k from (select f.k as k from s) as d cross apply dbo.udf(d.k) as f", "refused invalid");
+        rule("tsql", S, "select s.k from s where nope.a > 0", "refused invalid");
+    };
+    a_lateral_list_of_values: {
+        rule("postgresql", S, "select s.k, column1 as m from s, lateral (values (s.a))", "s.k -> k copy; s.a -> m copy");
+        rule("duckdb", S, "select s.k, col0 as m from s, lateral (values (s.a))", "s.k -> k copy; s.a -> m copy");
+        rule("tsql", S, "select s.k, v.m from s cross apply (values (s.a), (s.b)) as v (m)", "s.k -> k copy; s.a, s.b -> m copy");
+    };
+
+    // What the parser alone reads in its own way.
+    a_hint_is_a_comment: rule(ALL, S, "select a + /*+ x */ k as c from s", "s.a, s.k -> c derive");
+    a_view_that_begins_with_a_branch_in_parentheses: rule(ALL, S, "create view t as (select k from s) union all (select k from u)", "s.k, u.k -> k copy");
+    a_word_as_a_name: {
+        rule("tsql duckdb postgresql", S, "select a minus from s", "s.a -> minus copy");
+        rule("duckdb postgresql snowflake databricks", S, "select a from s where a is distinct from (select max(z) from u)", "s.a -> a copy; u.z -> a rows");
+        rule("databricks", S, "create table if not exists t (select a from s)", "s.a -> a copy");
+    };
+    postgresql_a_lock_decides_nothing: for lock in ["update", "share", "key share"] {
+        rule("postgresql", S, &format!("select a from s for {lock}"), "s.a -> a copy");
+    };
+}

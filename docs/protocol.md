@@ -204,12 +204,8 @@ response to the request above:
   parent's side, a hop a `step`, its index in `steps`, the step's `column`, `null` where
   it has no name or where the hop reaches the step's rows, and the `kind` with which the
   column is reached; the hop to the child is the edge's own and is not listed. `[]` where
-  no route crosses a step, `null` where the routes are not known, or are too many to
-  follow: each search of a reference's routes, down from its output column or from the
-  column that its clause writes, follows at most 1,000 reads, each from a column to what
-  it reads, once however often its expression reads it, the columns of relations other than
-  the parent together as one, and one reference gives at most 1,000 paths. One edge per pair of
-  columns, ordered by the child column's place, then by the parent's relation and
+  no route crosses a step, `null` where the parent reaches the child by more than 1,000 ways.
+  One edge per pair of columns, ordered by the child column's place, then by the parent's relation and
   column; its paths by their hops' steps, columns and kinds. For the view
   `create view t as with a as (select id, flag from s), b as (select id from a where flag) select id from b`:
 
@@ -224,7 +220,8 @@ response to the request above:
   whatever the kind of the edge that its pair of columns keeps, in the order of their
   places, its steps' included: its `keyword`, the words that open it; its
   `place` and its `end`, `<line>:<column>` in the write's `sql`, the end the place of its
-  last character; and its `reads`, each a `relation` and a `column` spelled as an edge's
+  last character, both `null` where one is not placed, as `docs/differences.md` lists, such a clause
+  coming after the others; and its `reads`, each a `relation` and a `column` spelled as an edge's
   `parent`, ordered by relation then column, each once: the parents of the answer's edges
   that its uses give. A use is held by the clause whose text holds it: a subquery's by the
   clause around it, `DISTINCT` by its `SELECT`, a join's condition by its `ON` or `USING`, a

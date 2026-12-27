@@ -1362,12 +1362,17 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
 
 #[test]
 fn a_walk_from_a_step_counts_the_edges_whose_paths_are_unknown() {
-    // The key that the join merges leaves unknown the paths of what comes from it, `c.m`, and of
-    // the rows that it decides: whether these go through `c.x` cannot be told, and is said.
-    let sql = "create table a (k int, x int); create table b (k int);\n\
-               create view v as with c as (select k as m, x from a join b using (k)) select m, x from c;\n\
-               create view w as with c as (select x from a) select x from c;\n";
-    let path = scratch("steps-of-unknown-paths.sql", sql);
+    // Past a number of ways the paths of an edge are unknown, as those of `m`, which doubles them step
+    // after step: whether these go through `c.x` cannot be told, and is said.
+    let doubled = (1..12).map(|at| format!(", d{at} as (select m + n as m, m - n as n from d{})", at - 1));
+    let sql = format!(
+        "create table a (k int, x int);\n\
+         create view v as with c as (select x from a), d0 as (select k as m, x as n from a){} \
+         select d11.m, c.x from c cross join d11;\n\
+         create view w as with c as (select x from a) select x from c;\n",
+        doubled.collect::<String>()
+    );
+    let path = scratch("steps-of-unknown-paths.sql", &sql);
     let (view, whole) = (format!("{path}:2:1"), format!("{path}:3:1"));
     let vias = outlined("postgresql", &view, &[&path]);
     let unknown = vias.iter().filter(|line| *line == "via: unknown").count();

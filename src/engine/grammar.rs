@@ -194,7 +194,7 @@ pub fn literal(node: &Expression) -> Option<&str> {
 
 /// Whether the walk of our own answers, in the place of the engine's analysis: the switch that goes with the
 /// old way.
-pub static WALK: LazyLock<bool> = LazyLock::new(|| std::env::var_os("STATIC_SQL_LINEAGE_WALK").is_some());
+pub static WALK: LazyLock<bool> = LazyLock::new(|| std::env::var_os("STATIC_SQL_LINEAGE_OLD_WAY").is_none());
 
 /// The query that `statement` is, the outermost one where it is parenthesized: where the parentheses
 /// alone keep some of its rows, under a limit whose count tells nothing, as `(select ...) limit 3`

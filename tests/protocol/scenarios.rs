@@ -209,7 +209,11 @@ cases! {
         &["s.x -> t.a copy", "gap unknown_relation t -"]);
     answer_star_by_place:
         traces(ALL, "insert into t select * from r", &["gap unknown_relation r -", "gap wildcard r -"]);
-    answer_star_as_an_argument: traces(ALL, "select array_construct(*) as x from s", &["gap unattributed_use - -"]);
+    answer_star_as_an_argument: {
+        traces(ALL, "select array_construct(*) as x from r", &["gap unattributed_use - -", "gap unknown_relation r -"]);
+        let found = trace(ALL, "select array_construct(*) as x from s");
+        assert!(!found.is_empty() && found.iter().all(|edge| edge.ends_with(" -> t.x derive")), "{found:?}");
+    };
     answer_function_not_followed: traces_in("postgresql", &[], "select f.v from f(1) as f",
         &["gap unattributed_use f -", "gap unresolved_reference - v"]);
     answer_order_read_in_part: {

@@ -72,8 +72,7 @@ cases! {
     // `ANY` or a subquery gives a pivot the columns of the values that the data holds; SQL
     // Server's documentation does not order a pivot's columns; Snowflake's does not name the
     // column of a string holding a quote, nor state the case of an aggregate's alias, which it
-    // adds to each column's name; and polyglot-sql does not read a pivot or an unpivot that
-    // follows a join.
+    // adds to each column's name.
     a_star_over_a_pivot_of_unknown_columns_is_a_wildcard_gap: for (dialect, from) in [
         ("snowflake", "s pivot (sum(x) for q in (any order by q)) as p"),
         ("snowflake", "s pivot (sum(x) for q in (select q from s)) as p"),
@@ -84,8 +83,6 @@ cases! {
         // identifier names none (`docs/concepts.md`, `Dialect::name_of_pivot_value`, "as
         // Snowflake names it").
         ("snowflake", "s pivot (sum(x) for q in (q1, q2)) as p"),
-        ("snowflake", "s join u on s.k = u.j pivot (sum(y) for q in ('Q1', 'Q2'))"),
-        ("snowflake", "s join u on s.k = u.j unpivot (v for n in (x, y))"),
     ] {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("u", &["j", "y"])];
         traces_in(dialect, catalog, &format!("select * from {from}"), &["gap wildcard - -"]);
@@ -105,37 +102,40 @@ cases! {
             }
         };
     // Mapped by position, a `*` over `USING` maps in the dialect's order, keys first but in
-    // DuckDB (the Write entry): a gap where the engine's order is another; else its edges.
-    a_positional_star_over_using_is_a_gap: {
+    // DuckDB (the Write entry).
+    a_positional_star_over_using_maps_in_its_order: {
         let catalog: &[(&str, &[&str])] =
             &[("s", &["a", "k"]), ("s2", &["k", "a"]), ("u", &["x", "k"]), ("t", &["p", "q", "r"])];
         let values = |dialect, sql: &str| -> Vec<String> {
             trace_in(dialect, catalog, sql).into_iter().filter(|line| !line.ends_with(" rows")).collect()
         };
         let merged = "select * from s join u using (k)";
-        let swapped = [
+        let keyed = ["s.k -> t.p copy", "u.k -> t.p copy", "s.a -> t.q copy", "u.x -> t.r copy"];
+        for sql in [
             format!("insert into t {merged}"),
             format!("insert into t select * from ({merged}) d"),
+            format!("insert into t select k, a, x from ({merged}) d"),
             format!("create view t (p, q, r) as {merged}"),
+        ] {
+            assert_eq!(values("snowflake", &sql), keyed, "{sql}");
+        }
+        for sql in [
             format!("select d.p from ({merged}) as d (p, q, r)"),
             format!("select d.p from ({merged} union all {merged}) as d (p, q, r)"),
             format!("with c (p, q, r) as ({merged} union all {merged}) select p from c"),
             format!("select d.p from (select * from ({merged}) e) as d (p, q, r)"),
             format!("with e as ({merged}) select d.p from (select * from e) as d (p, q, r)"),
-        ];
-        for sql in swapped {
-            assert_eq!(values("snowflake", &sql), ["gap analysis_failed - -"], "{sql}");
+        ] {
+            assert_eq!(values("snowflake", &sql), keyed[..2], "{sql}");
         }
-        let keyed = ["s.k -> t.p copy", "u.k -> t.p copy", "s.a -> t.q copy", "u.x -> t.r copy"];
-        assert_eq!(values("snowflake", &format!("insert into t select k, a, x from ({merged}) d")), keyed);
         let leading = keyed.map(|edge| edge.replace("s.", "s2."));
         assert_eq!(values("snowflake", "insert into t select * from s2 join u using (k)"), leading);
         let duckdb = ["s.a -> t.p copy", "s.k -> t.q copy", "u.k -> t.q copy", "u.x -> t.r copy"];
         assert_eq!(values("duckdb", &format!("insert into t {merged}")), duckdb);
         assert_eq!(values("duckdb", &format!("select d.p from ({merged}) as d (p, q, r)")), ["s.a -> t.p copy"]);
     };
-    an_unnamed_output_through_a_star_is_a_wildcard_gap:
-        traces(&[("s", &["a"])], "with c as (select a + 1 from s) select * from c", &["gap wildcard - -"]);
+    an_unnamed_output_through_a_star_is_refused:
+        traces(&[("s", &["a"])], "with c as (select a + 1 from s) select * from c", &["refused unnamed_column"]);
 }
 
 #[test]
@@ -175,16 +175,16 @@ fn a_star_over_one_undescribed_relation_gives_the_listed_columns() {
 }
 
 #[test]
-fn a_star_over_a_cte_with_a_column_list_is_a_wildcard_gap() {
+fn a_star_over_a_column_list_tells_the_columns_of_its_target() {
     let firsts = [
         "with c (x) as (select a from s) select * from c",
         "select * from (select a from s) as d (x)",
         "select * from s as d (x)",
     ];
     for first in firsts {
-        let answers = respond(&request(&[("s", &["a"])], &[("u", first), ("v", "select a as z from u")]));
-        assert_eq!(answers[0]["columns"], Value::Null, "{first}");
-        assert_eq!(outline(&answers[0]), ["gap wildcard - -"], "{first}");
-        assert_eq!(outline(&answers[1]), ["gap unknown_relation u -"], "{first}");
+        let answers = respond(&request(&[("s", &["a"])], &[("u", first), ("v", "select x as z from u")]));
+        assert_eq!(answers[0]["columns"], json!(["x"]), "{first}");
+        assert_eq!(outline(&answers[0]), ["s.a -> u.x copy"], "{first}");
+        assert_eq!(outline(&answers[1]), ["u.x -> v.z copy"], "{first}");
     }
 }

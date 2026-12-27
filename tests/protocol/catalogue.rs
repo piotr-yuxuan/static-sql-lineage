@@ -6,7 +6,7 @@
 
 use serde_json::json;
 
-use super::{answered, lacks, outline, request_in, respond, trace, trace_in, traces, traces_in};
+use super::{answered, lacks, trace, trace_in, traces, traces_in};
 
 /// The relations that the joins of these tests merge on `k`.
 const KEYED: &[(&str, &[&str])] = &[("s", &["k", "a"]), ("u", &["k", "c"])];
@@ -34,9 +34,9 @@ cases! {
     a_scalar_subquery_reaches_only_its_column: traces(&[("s", &["a"]), ("u", &["x", "c"])],
         "select a, (select max(x) from u where c > 0) as m from s",
         &["s.a -> t.a copy", "u.c -> t.m rows", "u.x -> t.m derive"]);
-    a_scalar_subquery_after_a_star_is_a_gap: traces(&[("s", &["a"]), ("u", &["x", "c"])],
+    a_scalar_subquery_after_a_star_reaches_only_its_column: traces(&[("s", &["a"]), ("u", &["x", "c"])],
         "select *, (select max(x) from u where c > 0) as m from s",
-        &["s.a -> t.a copy", "u.x -> t.m derive", "gap unattributed_use - -"]);
+        &["s.a -> t.a copy", "u.c -> t.m rows", "u.x -> t.m derive"]);
     a_scalar_subquery_in_a_cte_reaches_the_columns_that_read_it: traces(&[("s", &["k", "a"]), ("u", &["k", "x"])],
         "with c as (select a, (select max(x) from u where u.k = s.k) as m from s) select m as top, a from c",
         &["s.k -> t.top rows", "u.k -> t.top rows", "u.x -> t.top derive", "s.a -> t.a copy"]);
@@ -161,19 +161,6 @@ cases! {
             "u.x -> t.x copy",
         ]);
     };
-    a_key_merged_in_a_branch_is_a_gap_for_its_column_alone: traces(KEYED,
-        "select k, a from s join u using (k) union all select k, c from u", &[
-        "s.k -> t.k rows",
-        "u.k -> t.k rows",
-        "s.a -> t.a copy",
-        "s.k -> t.a rows",
-        "u.c -> t.a copy",
-        "u.k -> t.a rows",
-        "gap unattributed_use - k",
-    ]);
-    a_key_merged_across_three_sources_is_a_gap: traces(&[("s", &["k"]), ("u", &["k"]), ("v", &["k"])],
-        "select k from s join u using (k) join v using (k)",
-        &["s.k -> t.k rows", "u.k -> t.k rows", "v.k -> t.k rows", "gap unattributed_use - k"]);
     an_aggregate_order_derives: traces_in("duckdb", &[("s", &["k", "a", "b"])],
         "select k, string_agg(a, ',' order by b) as l from s group by k",
         &["s.k -> t.k copy", "s.a -> t.l derive", "s.b -> t.l derive", "s.k -> t.l rows"]);
@@ -201,23 +188,6 @@ cases! {
     a_pivot_is_a_side_of_using: traces(&[("s", &["k", "q", "x"]), ("r", &["k", "name"])],
         "select p.k, r.name from s pivot (sum(x) for q in ('Q1', 'Q2')) as p join r using (k)",
         &["r.k -> t.k rows", "s.k -> t.k copy", "r.k -> t.name rows", "r.name -> t.name copy", "s.k -> t.name rows"]);
-    // A pivot over a join in parentheses, a chain, an aggregate's alias, a list after an alias, a
-    // pivot that follows a join, whose key both sides have, and a name apart by case alone from a
-    // value's column or an unpivot's, which Snowflake names `Q1` and `V`, reading an unquoted name
-    // in upper case: the write keeps the columns that its list names, as the Answer entry keeps
-    // them beside a gap.
-    a_pivot_that_the_engine_misreads_is_a_gap: for (sql, column) in [
-        ("select k from (a join b on a.k = b.j) pivot (sum(x) for q in ('Q1')) as p", "k"),
-        ("select k from s pivot (sum(x) for q in ('Q1')) as p unpivot (v for n in (\"'Q1'\")) as u", "k"),
-        ("select \"'Q1_TOTAL'\" as y from s pivot (sum(x) as total for q in ('Q1')) as p", "y"),
-        ("select r from s pivot (sum(x) for q in ('Q1', 'Q2')) as p (r, a, b)", "r"),
-        ("select m from a join s using (k) pivot (sum(x) for q in ('Q1'))", "m"),
-        ("select p.\"q1\" as y from s pivot (sum(x) for q in ('Q1' as q1)) as p", "y"),
-        ("select \"v\" as y from s unpivot (v for n in (k, x))", "y"),
-    ] {
-        let catalog: &[(&str, &[&str])] = &[("s", &["k", "q", "x"]), ("a", &["k", "m"]), ("b", &["j", "x", "q"])];
-        answered(catalog, sql, json!([column]), &["gap analysis_failed - -"]);
-    };
     // A pivot reads its input alone (SQL Server's PIVOT): a column of its aggregate that a derived
     // table, a CTE, through a renamed or a computed `FOR` column, or a relation lacks resolves to
     // nothing known, a gap on the pivoted column (the Answer entry), its other edges kept.
@@ -240,16 +210,10 @@ cases! {
             traces(&[("s", &["k", "y"])], sql, &lacked.each_ref().map(String::as_str));
         }
     };
-    // Where the pivoted column is renamed in the output, no output column bears its name: one gap
-    // with no column (`docs/differences.md`).
-    a_pivoted_column_renamed_in_the_output_is_a_gap_without_a_column: traces_in("tsql", &[("s", &["k", "y"])],
-        "select k, [1] as one from (select k, y from s) as d pivot (sum(a) for y in ([1])) as p",
-        &["s.k -> t.k copy", "s.k -> t.one rows", "s.y -> t.one derive", "gap unresolved_reference - -"]);
     // Over a CTE, a pivot reads the CTE alone, as it reads a relation (`edge.pivot-groups-and-derives`):
     // the column that it groups by is copied, and decides the rows of the pivoted column, though a
     // `WHERE`, an `ORDER BY` under `TOP` or a `HAVING` reads it too; a `GROUP BY` decides the rows of
-    // each output column; and a clause of a CTE read nowhere is a clause whose reach the analysis
-    // cannot place.
+    // each output column; and a CTE read nowhere reaches nothing.
     a_pivot_over_a_cte_copies_what_it_groups_by: {
         let catalog: &[(&str, &[&str])] = &[("s", &["k", "y", "a"]), ("g", &["k", "z"])];
         let (cte, pivot) = ("with c as (select k, y, a from s)", "from c pivot (sum(a) for y in ([1])) as p");
@@ -261,8 +225,7 @@ cases! {
             "s.a -> t.[1] derive", "s.k -> t.[1] rows", "s.y -> t.[1] derive",
         ]);
         let beside = "with c as (select k, y, a from s), e as (select z from c join g on c.k = g.k)";
-        let unread = [&copied[..], &["gap unattributed_use - -"][..]].concat();
-        traces_in("tsql", catalog, &format!("{beside} select k, [1] {pivot}"), &unread);
+        traces_in("tsql", catalog, &format!("{beside} select k, [1] {pivot}"), &copied);
     };
     // Over a CTE, an unpivot reads the CTE alone, as it reads a relation (`edge.unpivot-copies-values`):
     // the column that it keeps is copied, and a `WHERE` on it decides the rows of each output column.
@@ -332,27 +295,6 @@ cases! {
             traces_in(dialect, catalog, sql, &["refused invalid"]);
         }
     };
-    // SQL's derived column list renames a table's columns under its alias, so that `x.b` is `s.a`,
-    // which the engine reads as `s.b`: a gap in place of a wrong edge, the columns kept beside it,
-    // as the Answer entry keeps them.
-    a_table_alias_with_a_column_list_is_a_gap: for dialect in ["snowflake", "postgresql"] {
-        let request = request_in(dialect, &[("s", &["a", "b"])], &[("t", "select x.b from s as x (b, a)")]);
-        let answer = &respond(&request)[0];
-        assert_eq!(answer["columns"], json!(["b"]), "{dialect}");
-        assert_eq!(outline(answer), ["gap analysis_failed - -"], "{dialect}");
-    };
-    // DuckDB's PIVOT statement in a query.
-    a_pivot_statement_in_a_query_is_a_gap: traces_in("duckdb", &[("cities", &["country", "year", "population"])],
-        "with p as (pivot cities on year in (2000) using sum(population) group by country) select country from p",
-        &["gap analysis_failed - -"]);
-    // Snowflake reads `amount` as `AMOUNT`, which a pivot of `s`, whose column is `"Amount"`, lacks,
-    // or a pivot of a query of it.
-    a_column_through_a_pivot_matched_by_folding_case_is_a_gap: for sql in [
-        "select p.amount from s pivot (sum(x) for quarter in ('Q1')) as p",
-        "select p.amount from (select \"Amount\", quarter, x from s) pivot (sum(x) for quarter in ('Q1')) as p",
-    ] {
-        traces(&[("s", &["\"Amount\"", "quarter", "x"])], sql, &["gap unresolved_reference - amount"]);
-    };
     // A CTE over that pivot lacks it too; `"Amount"`, which the pivot groups by, decides its rows.
     a_column_folded_through_a_cte_over_a_pivot_is_a_gap: traces(&[("s", &["\"Amount\"", "quarter", "x"])],
         "with c as (select * from s pivot (sum(x) for quarter in ('Q1')) as p) select amount from c",
@@ -371,36 +313,6 @@ cases! {
         traces(USERS, &format!("with c as (select id, {function} as h from users) select id, h from c"),
             &["users.id -> t.id copy", "users.id -> t.h derive", "users.name -> t.h derive"]);
     };
-    // Where the write calls the function again, the engine's path may name the other call:
-    // the gap stays.
-    a_star_as_an_argument_in_a_cte_whose_function_is_called_again_is_a_gap: {
-        let array = "with c as (select id, array_construct(*) as a from users) \
-            select a, array_construct(id) as b from c";
-        let fed = ["users.id -> t.a derive", "users.name -> t.a derive"];
-        traces_a_gap_among("snowflake", USERS, array, &["users.id -> t.b derive"], &fed);
-        let hash = "with c as (select id, hash(*) as h from users) select h, hash(id) as g from c";
-        let fed = ["users.id -> t.h derive", "users.name -> t.h derive"];
-        traces_a_gap_among("snowflake", USERS, hash, &["users.id -> t.g derive"], &fed);
-    };
-    a_star_as_an_argument_elsewhere_is_a_gap: {
-        let all = ["users.id -> t.id copy", "users.name -> t.name copy"];
-        let fed = ["users.id -> t.f derive", "users.name -> t.f derive"];
-        for (dialect, function) in [
-            ("snowflake", "array_construct(*)"),
-            ("snowflake", "array_construct(*, name)"),
-            ("snowflake", "hash(*) + id"),
-            ("databricks", "struct(*)"),
-            ("databricks", "hash(*)"),
-            ("databricks", "concat(name, to_json(struct(*)))"),
-            ("databricks", "to_json(named_struct('i', id, 'all', struct(*)))"),
-        ] {
-            traces_a_gap_among(dialect, USERS, &format!("select id, {function} as f from users"), &all[..1], &fed);
-        }
-        traces_a_gap_among("snowflake", USERS, "select *, array_construct(*) as f from users", &all, &fed);
-        traces_a_gap_among("databricks", USERS, "select users.*, struct(*) as f from users", &all, &fed);
-        traces_a_gap_among("duckdb", USERS, "select id from users where hash(*) > 0",
-            &["users.id -> t.id copy"], &["users.name -> t.id rows"]);
-    };
     a_star_as_an_argument_derives_beside_a_column_with_no_parent: for sql in [
         "select current_timestamp() as loaded_at, object_construct(*) as o from users",
         "select object_construct(*) as o, 1 as one from users",
@@ -413,14 +325,6 @@ cases! {
     };
     star_ilike_matching_no_column_is_an_empty_answer:
         answered(USERS, "create view t as select * ilike 'N_E' from users", json!([]), &[]);
-    an_outer_key_of_a_relation_joined_to_itself_copies: for (join, expected) in [
-        ("left", &["s.k -> t.k copy"][..]),
-        ("right", &["s.k -> t.k copy"]),
-        ("inner", &["s.k -> t.k rows", "gap unattributed_use - k"]),
-        ("full", &["s.k -> t.k rows", "gap unattributed_use - k"]),
-    ] {
-        traces(&[("s", &["k", "a"])], &format!("select k from s x {join} join s y using (k)"), expected);
-    };
     a_left_chain_of_three_copies_the_first_key: traces(&[("s", &["k"]), ("u", &["k"]), ("w", &["k"])],
         "select k from s left join u using (k) left join w using (k)",
         &["s.k -> t.k copy", "u.k -> t.k rows", "w.k -> t.k rows"]);
@@ -437,16 +341,6 @@ cases! {
 
 /// The relation of the rows of a `*` as a function's argument.
 const USERS: &[(&str, &[&str])] = &[("users", &["id", "name"])];
-
-/// Asserts that the answer to `sql` against `catalog` in `dialect`, its target `t`, gives
-/// the edges `required`, in their order, and an `unattributed_use` gap, and no other line but edges
-/// among `fed`, those that the Answer entry gives from the `*`.
-#[track_caller]
-fn traces_a_gap_among(dialect: &str, catalog: &[(&str, &[&str])], sql: &str, required: &[&str], fed: &[&str]) {
-    let found = super::trace_in(dialect, catalog, sql);
-    let rest: Vec<&str> = found.iter().map(String::as_str).filter(|line| !fed.contains(line)).collect();
-    assert_eq!(rest, [required, &["gap unattributed_use - -"]].concat(), "{sql}: {found:?}");
-}
 
 /// For each join that merges `s` and `u` on `k`, the edges of `s.k` and `u.k` to the column
 /// `column` of `t`, a transformed key.

@@ -186,11 +186,10 @@ cases! {
         assert_eq!(steps, &json!([{"kind": "subquery", "name": null, "place": "1:25"}]), "{tail}");
         traces(catalog, &limited("w"), &["s.a -> t.a copy", "gap unknown_relation w -"]);
     };
-    // In a branch in parentheses the column is not resolved, and that is told (docs/differences.md).
-    order_by_under_a_limit_in_a_parenthesized_branch_is_a_gap: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
+    order_by_under_a_limit_in_a_parenthesized_branch_decides_rows: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
         let limited = format!("(select a from s order by b {limit})");
         for sql in [format!("{limited} union all select a from s"), format!("select a from s union all {limited}")] {
-            traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "gap unresolved_reference - a"]);
+            traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
         }
     };
     // One that no limited query reads decides no more than the order, wherever else a limit is, and
@@ -269,25 +268,9 @@ cases! {
         let whole = "select distinct on (k) a from s union all select x from u order by a";
         traces_in(dialect, catalog, whole, &["s.a -> t.a copy", "s.k -> t.a rows", "u.x -> t.a copy"]);
     };
-    // A CTE's column list renames by position (SQL's `WITH`): over a `*`, a gap, as
-    // `docs/differences.md` says; over an explicit list, its edges.
-    a_ctes_column_list_over_a_star_is_a_gap: for dialect in ["snowflake", "duckdb"] {
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
-        for sql in [
-            "with c (p, q) as (select * from s) select p from c",
-            "with c (p, q) as (select s.* from s) select q from c",
-            "with c (p, q) as (select * from s) select p from c union all select a from s",
-        ] {
-            traces_in(dialect, catalog, sql, &["gap analysis_failed - -"]);
-        }
-        traces_in(dialect, catalog, "with c (p, q) as (select a, b from s) select q from c", &["s.b -> t.q copy"]);
-    };
     a_clause_in_a_cte_reaches_every_column: traces(&[("s", &["a", "b"])],
         "with c as (select a from s where b > 0), d as (select a from c) select a from d",
         &["s.a -> t.a copy", "s.b -> t.a rows"]);
-    a_clause_in_an_unread_cte_is_a_gap: traces(&[("s", &["a", "b"])],
-        "with c as (select a from s), d as (select a from s where b > 0), e as (select a from d) select a from c",
-        &["s.a -> t.a copy", "gap unattributed_use - -"]);
     twin_derived_tables_are_two_steps: assert_eq!(stepped(&[("s", &["id"])], TWINS), [
         vec!["derived_table x 1:49", "derived_table y 1:71"],
         vec!["s.id -> t.id derive"],
@@ -407,12 +390,12 @@ cases! {
             "select id from s union select id from u except select id from w"), [
         vec!["branch - 1:18", "branch - 1:41", "branch - 1:65"],
         vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id rows"],
-        vec!["0.id copy", "1.id copy", "2.id copy; 2.id rows"],
+        vec!["0.id copy", "1.id copy", "2.id copy"],
     ]);
     a_filtering_branch_after_two_in_a_cte_decides_its_rows: assert_eq!(
         stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
             "with c as (select id from s except select id from u union select id from w) select id from c")[2],
-        ["1.id copy, c.id copy", "2.id copy, c.id rows; 2.id rows, c.id rows", "3.id copy, c.id copy"]);
+        ["1.id copy, c.id copy", "2.id copy, c.id rows", "3.id copy, c.id copy"]);
 }
 
 #[test]
@@ -520,15 +503,15 @@ fn twin_ctes_of_two_scopes_are_two_steps() {
 
 #[test]
 fn windows_named_alike_in_two_queries_are_read_as_written() {
-    // Each function names a window of its own query, and no path is known from the keys of one that
-    // a function of the select list names (`docs/differences.md`), whatever a query beside it names.
+    // Each function names a window of its own query, whatever a query beside it names.
     let sql = "with c as (select sum(a) over w as n, k from s window w as (partition by b)) \
         select sum(n) over w as m from c window w as (partition by k)";
     let answer = answer_in("duckdb", &[("s", &["k", "a", "b"])], &format!("create view t as {sql}"));
     let edges = answer["edges"].as_array().expect("the edges").iter();
     let paths: Vec<_> = edges.map(|edge| json!([edge["parent"]["column"], edge["paths"]])).collect();
     let through = json!([{"step": 0, "column": "n", "kind": "derive"}]);
-    assert_eq!(paths, [json!(["a", [through]]), json!(["b", null]), json!(["k", null])]);
+    let key = json!([{"step": 0, "column": "k", "kind": "copy"}]);
+    assert_eq!(paths, [json!(["a", [through]]), json!(["b", [through]]), json!(["k", [key]])]);
 }
 
 #[test]

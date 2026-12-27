@@ -506,8 +506,9 @@ tests, which are its home (`decisions.md`, R7).
 - accept `answer.star-by-place`: catalog `t` with `a` and `b`; write
   `insert into t select * from r`: an `unknown_relation` gap for `r` and a `wildcard` gap; no
   edge, since an `INSERT` maps its columns by their places.
-- accept `answer.star-as-an-argument`: query `select array_construct(*) as x from s`: an
-  `unattributed_use` gap, never a `wildcard` one.
+- accept `answer.star-as-an-argument`: query `select array_construct(*) as x from r`, whose `r`
+  the catalog does not know: an `unattributed_use` gap, never a `wildcard` one, and an
+  `unknown_relation` gap for `r`; from `s`, which it knows, an edge `derive` from each column.
 - accept `answer.function-not-followed`: dialect `postgresql`; query
   `select f.v from f(1) as f`: an `unattributed_use` gap for `f` and an
   `unresolved_reference` gap for `v`; no edge, and no `unknown_relation` gap.

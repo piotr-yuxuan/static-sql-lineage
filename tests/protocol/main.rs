@@ -14,6 +14,7 @@ mod commands;
 mod edges;
 mod logging;
 mod requests;
+mod rules;
 mod scenarios;
 mod stars;
 mod statements;
