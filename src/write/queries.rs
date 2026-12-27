@@ -875,15 +875,14 @@ impl<'t> Joining<'t> {
         Joining { from, since: (since.0, 0), lateral: false }
     }
 
-    /// The names that both sides of a `NATURAL` join show, the right one from the place `right` on, each once, in
-    /// the order of the left one; then none, where a side may show another.
+    /// The names that both sides of a `NATURAL` join show, the right one from the place `right` on, in the order of the
+    /// left one; then none, where a side may show another.
     pub fn common(&self, right: usize, found: &Queries) -> Vec<Option<Name>> {
         let mut since = self.from.sources.iter().filter(|at| **at >= self.since.0).map(|at| &found.sources[*at]);
         let unknown = since.any(|source| !source.hidden && source.columns.lacks_names()).then_some(None);
         let (left, other) = self.from.shown.split_at(right);
         let (left, other) = (found.names_of(&left[self.since.1..]), found.names_of(other));
-        let left = left.iter().enumerate().filter(|(at, name)| other.contains(name) && !left[..*at].contains(name));
-        left.map(|(_, name)| Some(name.clone())).chain(unknown).collect()
+        left.into_iter().filter(|name| other.contains(name)).map(Some).chain(unknown).collect()
     }
 
     /// The keys `names` of a join, whose right side begins at `count` among the sources and at `right` among
