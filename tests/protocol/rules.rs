@@ -453,6 +453,18 @@ cases! {
         rule("duckdb", S, "with c(x) as (select columns('a') from s) select x from (select * from c, u) d", &gap("x"));
         rule("duckdb", S, "with c as (select columns('a') from s) select x from (select * from c as e(x), u) d", &gap("x"));
         rule("duckdb", S, "select z from (select * from (select * from r) c(x), u) d", "u.z -> z copy; gap unknown_relation r -");
+        // By their names, those of the second branch are there too.
+        let by_name = "(select columns('k') from w union all by name select columns('a') from s) x";
+        rule("duckdb", V, &format!("select a from (select * from {by_name}, v) d"), &gap("a"));
+        // The second `a` is an `a_1` before a list names the first, and a `b_1` where the list is the pivot's own.
+        let own = |name: &str, pivot: &str| format!("select {name} from (select * from {pivot}, s) e");
+        const PIVOT: &str = "(unpivot v on y into name n value a) d";
+        const NAMED: &str = "v unpivot (a for n in (y)) as d(b)";
+        rule("duckdb", V, &own("a", PIVOT), "v.a -> a copy; v.y -> a rows");
+        rule("duckdb", V, &own("k", PIVOT), "s.k -> k copy; v.y -> k rows");
+        rule("duckdb", V, &own("a", &format!("{PIVOT}(b)")), &format!("v.y -> a rows; {}", gap("a")));
+        rule("duckdb", V, &own("a", NAMED), "s.a -> a copy; v.y -> a rows");
+        rule("duckdb", V, &own("b_1", NAMED), &format!("v.y -> b_1 rows; {}", gap("b_1")));
         // One that stands before it, or that it cannot have, is known.
         rule("duckdb", S, &format!("select x from (select * from {CHOICE}, u) d"), "u.x -> x copy");
         rule("duckdb", S, &format!("select k from (select * from u, {CHOICE}) d"), "u.k -> k copy");

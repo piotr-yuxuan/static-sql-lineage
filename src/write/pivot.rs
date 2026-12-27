@@ -48,16 +48,25 @@ impl<'t> Nesting<'_, 't> {
         self.found.all[index].from = joining.from;
         // Its subqueries are read first, so that no name in one is taken for a column that it names.
         self.inner(index, vec![node]);
-        let known = match node {
+        let mut known = match node {
             Expression::Pivot(pivot) if !pivot.unpivot => self.spread(index, pivot),
             _ => self.gathered(index, node),
         };
+        let named = known.iter().all(|column| column.name.is_some());
+        self.found.all[index].unsaid.all = named.then_some(()).ok_or(None);
+        self.apart(&mut known);
         let count = known.len();
         let columns = self.relisted(Heading::of(known, all), own, Output::renamed);
         let columns = columns.named(self.sql.dialect.pivots() || own.len() >= count);
-        let named = columns.known.iter().all(|column| column.name.is_some());
-        self.found.all[index].unsaid.all = named.then_some(()).ok_or(None);
         self.found.all[index].columns = self.relisted(columns, list, Output::renamed);
+    }
+
+    /// Takes its name from each of `columns`, those of a pivot or an unpivot, that is one of those before it, where the
+    /// dialect tells them apart by a number: it does so before a list names some of them, and nobody can tell it here.
+    pub fn apart(&self, columns: &mut [Output<'t>]) {
+        let mut names = Heading::of(columns.iter().map(|column| column.name.clone()).collect(), Err(None));
+        self.numbered(&mut names);
+        columns.iter_mut().zip(names.known).for_each(|(column, name)| column.renamed(name));
     }
 
     /// Keeps `body` as that of the query at `index`, a pivot or an unpivot, by the clause that it stands in or,
