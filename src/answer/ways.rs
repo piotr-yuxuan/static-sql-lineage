@@ -71,7 +71,6 @@ impl Places {
                 next.push(*at);
             }
         }
-        leading.values_mut().for_each(|next| next.sort_unstable());
         leading
     }
 
