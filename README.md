@@ -1,53 +1,84 @@
 # static-sql-lineage
 
-Helps agents, and people, understand and change a dbt project from its compiled SQL:
-where a column comes from, what a change would reach, and how tables relate. The answers
-follow fixed rules, cost few tokens, and say what they do not know.
+**Ask a folder of SQL where a column comes from, what breaks if you drop it, and what
+nothing uses.** The answer comes from the text of the SQL alone: no database, no warehouse,
+no running pipeline. Where something may be missing from it, the answer says so.
 
-For every column that a SQL statement writes, static-sql-lineage says which columns of
-which tables and views reach it, and how: copied, computed, or only used to choose the
-rows. It reads SQL text alone, and needs no database, no warehouse and no running
-pipeline. Use it also to plan the port of a SQL Server estate to Snowflake, or to give
-another tool column lineage over JSON.
+It is for whoever must change SQL that already runs: a dbt project, through the SQL that it
+compiles to, or a SQL Server estate to port to Snowflake. People and agents read its short
+text; `--mermaid` draws an answer, and `--json` gives it to a program.
 
 [![CI](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/piotr-yuxuan/static-sql-lineage?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
-[![Licence](https://img.shields.io/github/license/piotr-yuxuan/static-sql-lineage)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/LICENSE)
+[![License](https://img.shields.io/github/license/piotr-yuxuan/static-sql-lineage)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/LICENSE)
 [![Minimum Rust](https://img.shields.io/badge/rust-1.99%2B-informational)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/Cargo.toml)
-[![Dialects](https://img.shields.io/badge/dialects-Databricks%20%7C%20DuckDB%20%7C%20PostgreSQL%20%7C%20Redshift%20%7C%20Snowflake%20%7C%20T--SQL-blue)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/docs/protocol.md)
+[![Dialects](https://img.shields.io/badge/dialects-Databricks%20%7C%20DuckDB%20%7C%20PostgreSQL%20%7C%20Redshift%20%7C%20Snowflake%20%7C%20T--SQL-blue)](#what-it-reads)
 
-![static-sql-lineage: the columns of two tables run into a third, marked copy, derive and rows](./docs/social-media-preview.png)
+## Five questions, five commands
 
-## Features
+| Your question | Command |
+|---|---|
+| [Where does a column come from?](#where-does-a-column-come-from) | `trace` |
+| [What breaks if I change a column, or drop it?](#what-breaks-if-i-change-a-column-or-drop-it) | `uses` |
+| [What can I delete?](#what-can-i-delete) | `unused` |
+| [In what order do the statements run, and which run again after a change?](#in-what-order-do-the-writes-run) | `graph` |
+| [What feeds each table, and is anything missing?](#is-anything-missing-from-an-answer) | `lineage` |
 
-- **Column-to-column edges, each with its kind**: `copy` passes the value as it is,
-  `derive` computes a new value from it, `rows` only decides which rows there are, as
-  `WHERE`, `JOIN ... ON` and `GROUP BY` do.
-- **Every write that reads relations**: `CREATE VIEW`, `ALTER VIEW ... AS`,
-  `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, dynamic tables,
-  `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE` and `MERGE`.
-- **Six dialects** in the default build, each with its own rules for quoting and case:
-  Snowflake, T-SQL, DuckDB, PostgreSQL, Redshift and Databricks.
-- **Scripts as they are written**: folders of `.sql` files; T-SQL's `GO` batches,
-  SQLCMD lines, bracketed names and statements without semicolons; UTF-8, or UTF-16
-  after a byte order mark; `USE`, and `--database` and `--schema`, to complete short
-  names; `CREATE TABLE` declarations for the columns of base tables.
-- **Five commands, one question each**: `trace`, where a column comes from; `uses`, what a
-  change to a column reaches, and which statements fail without it; `unused`, what could go;
-  `graph`, the order to run or to migrate the writes in, or with `--after` all that depends on
-  a table; `lineage`, every write's edges at once. `trace` and `uses` also start from a whole
-  table or view, or from a column of a CTE.
-- **Short answers**: 4,000 characters at most, the nearest first, with what is left out
-  counted; `--all` prints everything.
-- **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
-  a write that it cannot read is refused; dynamic SQL, or a file that is not text, is
-  `not_read`; any other statement is counted as skipped; and `graph` tells each cycle of
-  writes.
-- **Output for people and for programs**: short text by default; JSON with `--json`; or a
-  drawing with `--mermaid`, which GitHub draws.
-- **A protocol for other tools**: one JSON request on standard input, one JSON
-  response on standard output.
-- **Offline and deterministic**: no network, and the same input gives the same output.
+## One statement, and what it tells
+
+This T-SQL, from [`examples/legacy-estate/load.sql`](examples/legacy-estate/load.sql),
+fills `Sales`:
+
+```sql
+INSERT INTO dbo.Sales (OrderId, Region, Amount)
+SELECT OrderId, Region, Quantity * UnitPrice
+FROM dbo.OrderLine
+WHERE Status = 'shipped'
+```
+
+A column of `OrderLine` reaches a column of `Sales` in one of three ways:
+
+| Kind | Arrow | What the column gives | Here |
+|---|---|---|---|
+| `copy` | thick | its value, unchanged | `OrderId`, `Region` |
+| `derive` | plain | its value, to a computation | `Quantity`, `UnitPrice` |
+| `rows` | dotted | no value; it decides which rows there are | `Status` |
+
+```console
+$ static-sql-lineage trace --dialect tsql --mermaid Sales examples/legacy-estate
+```
+
+```mermaid
+flowchart LR
+subgraph c1["dbo.OrderLine"]
+n1["OrderId"]
+n3["Status"]
+n4["Region"]
+n6["Quantity"]
+n8["UnitPrice"]
+end
+subgraph c2["dbo.Sales"]
+n2["OrderId"]
+n5["Region"]
+n7["Amount"]
+end
+n1 ==>|"copy"| n2
+n3 -.->|"rows"| n2
+n4 ==>|"copy"| n5
+n3 -.->|"rows"| n5
+n6 -->|"derive"| n7
+n3 -.->|"rows"| n7
+n8 -->|"derive"| n7
+m1>"Sales, filled by examples/legacy-estate/load.sql:1:1 (contribute)"]
+m2>"skipped: 0"]
+```
+
+The commands follow these arrows from one statement to the next, across files. They print
+three words of their own:
+
+- **write**: a statement that fills a table or a view from a query, or changes its rows;
+- **relation**: a table or a view;
+- **edge**: one of these arrows, from a column to a column that it reaches.
 
 ## Install
 
@@ -57,22 +88,85 @@ With Rust 1.99 or later and a C linker:
 cargo install --locked --git https://github.com/piotr-yuxuan/static-sql-lineage
 ```
 
-In a clone, `nix develop` gives Rust, and `cargo install --locked --path .` installs
-from it. On macOS under Nix, `library not found for -liconv` comes from Nix's `cc`,
-which does not see the SDK's `libiconv`: set
-`CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/cc`.
+`static-sql-lineage --help` says how to read an answer, and `static-sql-lineage help trace`
+gives one command in full, with examples.
 
-`static-sql-lineage --help` lists the commands, and `static-sql-lineage help trace`
-gives one in full, with examples.
+<details><summary>From a clone, with Nix, or when macOS says <code>library not found for -liconv</code></summary>
+
+- **From a clone**: `cargo install --locked --path .`
+- **With Nix**: `nix develop`, in the clone, gives Rust.
+- **`library not found for -liconv`, on macOS under Nix**: Nix's `cc` does not see the SDK's
+  `libiconv`. Set `CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=/usr/bin/cc`.
+
+</details>
+
+## Ask about your own SQL
+
+Begin with `graph`, which shows what was read and what was not:
+
+```sh
+static-sql-lineage graph --dialect snowflake path/to/sql
+```
+
+- **`--dialect` is always needed**: `snowflake`, `tsql`, `duckdb`, `postgresql`, `redshift`
+  or `databricks`.
+- **A path is a file or a folder**, whose `.sql` files are read at any depth.
+- **The columns of your base tables come from their `CREATE TABLE` statements.** Put them
+  among the files: a table that nothing describes leaves a gap in the answer.
+- **`--database` and `--schema` complete short names**, as a `USE` in a script does.
+
+### A dbt project
+
+dbt's compiled files hold queries, which do not say which table each one fills. Its manifest
+does, so two [jq](https://jqlang.org) commands make scripts of the whole project.
+
+<details><summary>The commands, from <code>dbt compile</code> to the first answer</summary>
+
+1. Let dbt write the SQL of each model and the name of its table, in `target/manifest.json`,
+   then the columns of every table, in `target/catalog.json`. dbt may connect to your
+   warehouse for this; static-sql-lineage does not.
+
+   ```sh
+   dbt compile
+   dbt docs generate
+   ```
+
+2. Make each model a view of one script, and the columns of the tables another:
+
+   ```sh
+   jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code)
+     | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
+   jq -r --slurpfile manifest target/manifest.json '($manifest[0] | .nodes + .sources) as $known
+     | [.nodes + .sources | to_entries[] | select($known[.key].relation_name)
+       | "create table \($known[.key].relation_name) (\([.value.columns[] | "\"\(.name)\" int"] | join(", ")));"]
+     | unique[]' target/catalog.json > columns.sql
+   ```
+
+3. Ask, in the dialect of your warehouse:
+
+   ```sh
+   static-sql-lineage uses --dialect postgresql stg_orders.amount models.sql columns.sql
+   ```
+
+- **Every type in `columns.sql` is `int`**, since only the names count.
+- **On Databricks, quote the names of `columns.sql` with backticks**, where the second command
+  writes `"`.
+- **Without `columns.sql`, a model that reads a source has a gap**, `unknown_relation`, in the
+  place of the edges from it.
+- **An ephemeral model is a step of each model that reads it**, named `__dbt__cte__<model>`,
+  since dbt copies it there.
+
+</details>
 
 ## Examples
 
-[`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the tables of TPC-H:
-staging views, marts, reports and a nightly load. Each command runs from the root of a
-clone; `--dialect`, which every command needs, names the SQL that the scripts are in:
-`snowflake`, `tsql`, `duckdb`, `postgresql`, `redshift` or `databricks`.
+[`examples/tpch/`](examples/tpch/) holds five DuckDB scripts over the tables of TPC-H: staging
+views, marts, reports and a nightly load. Each command runs from the root of a clone.
 
-### Where does `order_revenue.revenue` come from?
+### Where does a column come from?
+
+`order_revenue.revenue` is computed from `l_discount` and `l_extendedprice` of `lineitem`,
+through the view `stg_line`.
 
 ```console
 $ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch
@@ -85,12 +179,21 @@ behind these rows alone, 10 more edges (--all), which bring in orders
 skipped: 0
 ```
 
-After the statement that fills it, a line for each pair of tables or views, the nearest
-first, with its distance: which columns are copied, and which are derived, from which.
-Then the columns that only decide which rows there are, once for each table or view.
-What lies behind these rows alone is counted; `--all` prints it.
+<details><summary>How to read it</summary>
 
-<details><summary>As a drawing, with <code>--mermaid</code>: a thick arrow copies, a plain one derives, a dotted one only decides the rows</summary>
+- **The first line gives the write that fills the relation**, by its file, line and column.
+- **A numbered line joins two relations**, the nearest first: the number is the distance from
+  the column that you ask about.
+- **`rows of` names the columns that only decide which rows there are**, by a filter, a join
+  or a grouping.
+- **`behind these rows alone` counts the edges that lead only to such columns.** `--all`
+  prints them.
+- **`skipped` counts the statements that are no write**, or that the tool does not read, such
+  as a procedure.
+
+</details>
+
+<details><summary>The same answer, drawn with <code>--mermaid</code></summary>
 
 ```console
 $ static-sql-lineage trace --dialect duckdb --mermaid order_revenue.revenue examples/tpch
@@ -146,9 +249,33 @@ n14 -.->|"rows"| n7
 m1>"order_revenue.revenue, filled by examples/tpch/marts.sql:3:1"]
 m2>"skipped: 0"]
 ```
+
 </details>
 
-### What breaks without `lineitem.l_discount`?
+<details><summary>Ask about a whole table or view, or a column of a CTE</summary>
+
+A relation alone stands for all its columns, and the answer stops one edge away. `--depth 2`
+goes one further.
+
+```console
+$ static-sql-lineage trace --dialect duckdb customer_revenue examples/tpch
+customer_revenue, filled by examples/tpch/marts.sql:15:1
+1 customer_revenue <- stg_customer: copy customer_key, customer, nation, region
+1 customer_revenue <- order_revenue: derive revenue from revenue; derive orders from order_key
+rows of customer_revenue by order_revenue: customer_key; stg_customer: customer, nation, region, customer_key
+further on, 49 more edges (--depth), which bring in stg_line, stg_order, customer, nation, region, lineitem, orders
+skipped: 0
+```
+
+`customer_revenue/paid.amount` would start from the column `amount` of a CTE `paid`. Where a
+query has CTEs or derived tables, a line `steps:` names them, each with its place in the file.
+
+</details>
+
+### What breaks if I change a column, or drop it?
+
+Without `lineitem.l_discount`, `stg_line` fails. Seven more writes then lack a column that
+holds a value computed from it.
 
 ```console
 $ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch
@@ -167,33 +294,83 @@ rows of top_customers by customer_revenue: revenue
 skipped: 0
 ```
 
-First come the statements that name the column, or take it by its place, even where it
-reaches nothing, as in an `ORDER BY`; then the columns that a change to it reaches.
+<details><summary>How to read it</summary>
 
-Last come the things that may hide an answer, if there are any: a `gap` or a refusal of a
-statement on the way, a statement that was not read, a view defined twice. With
-`skipped: 0` and nothing else there, the answer is whole.
+- **`fail without it` lists the writes that name the column**, or take it by its place, even
+  where its value goes nowhere, as in an `ORDER BY`.
+- **`fail without a column that its value reaches` lists the writes further on**, however far.
+- **The numbered lines follow the value**, copied or computed, to each column that a change
+  alters.
+- **To drop a whole table or view, ask `graph --after <relation>` too**: a write may depend on
+  it and take no value from it, as a view that counts its rows does.
 
-### What is `customer_revenue` made of?
+</details>
 
-A table or a view alone stands for all its columns, and the walk stops one step away;
-`--depth 2` goes one further.
+<details><summary>The same answer, drawn with <code>--mermaid</code></summary>
 
 ```console
-$ static-sql-lineage trace --dialect duckdb customer_revenue examples/tpch
-customer_revenue, filled by examples/tpch/marts.sql:15:1
-1 customer_revenue <- stg_customer: copy customer_key, customer, nation, region
-1 customer_revenue <- order_revenue: derive revenue from revenue; derive orders from order_key
-rows of customer_revenue by order_revenue: customer_key; stg_customer: customer, nation, region, customer_key
-further on, 49 more edges (--depth), which bring in stg_line, stg_order, customer, nation, region, lineitem, orders
-skipped: 0
+$ static-sql-lineage uses --dialect duckdb --mermaid lineitem.l_discount examples/tpch
 ```
 
-Where its query has CTEs or derived tables, a line `steps:` names them, each with its
-place in the file; `customer_revenue/paid.amount` would start from the column `amount` of
-a CTE `paid`.
+```mermaid
+flowchart LR
+subgraph c1["lineitem"]
+n1["l_discount"]
+end
+subgraph c2["stg_line"]
+n2["net_price"]
+n3["gross_price"]
+end
+subgraph c3["order_revenue"]
+n4["revenue"]
+end
+subgraph c4["revenue_by_day"]
+n5["revenue"]
+end
+subgraph c5["supplier_margin"]
+n6["margin"]
+end
+subgraph c6["customer_revenue"]
+n7["revenue"]
+end
+subgraph c7["nation_revenue"]
+n8["revenue"]
+end
+subgraph c8["top_customers"]
+n9["region"]
+n10["customer"]
+n11["revenue"]
+n12["position"]
+end
+subgraph c9["region_report"]
+n13["revenue"]
+n14["average_order"]
+end
+n1 -->|"derive"| n2
+n1 -->|"derive"| n3
+n2 -->|"derive"| n4
+n2 -->|"derive"| n5
+n2 -->|"derive"| n6
+n4 -->|"derive"| n7
+n7 -->|"derive"| n8
+n7 -.->|"rows"| n9
+n7 -.->|"rows"| n10
+n7 ==>|"copy"| n11
+n7 -->|"derive"| n12
+n8 -->|"derive"| n13
+n8 -->|"derive"| n14
+m1>"lineitem.l_discount, which no write fills"]
+m2>"fail without it (1): stg_line"]
+m3>"fail without a column that its value reaches (7): order_revenue, revenue_by_day, supplier_margin, customer_revenue, nation_revenue, top_customers, region_report"]
+m4>"skipped: 0"]
+```
 
-### What could go?
+</details>
+
+### What can I delete?
+
+Seven columns are candidates, `stg_line.gross_price` among them: no write mentions them.
+Five relations are read by no other write, as the last ones of a project are.
 
 ```console
 $ static-sql-lineage unused --dialect duckdb examples/tpch
@@ -211,10 +388,23 @@ columns that a write mentions, but that lead to none of these relations (0)
 skipped: 0
 ```
 
-A column that leads, one statement after another, to a table that nothing here reads is
-kept, since what reads that table is not known.
+Only the files count here: a dashboard may read what no write does.
 
-### In what order should the statements run?
+<details><summary>How to read it</summary>
+
+- **A column that leads to a relation that nothing here reads is kept**, however many writes
+  lie between them, since who reads that relation is not known.
+- **`columns that a write mentions, but that lead to none of these relations`** cannot go
+  before that write is changed.
+- **A column under a `DISTINCT`, or in a `UNION` without `ALL`, decides the rows of its own
+  relation**: without it, there may be fewer.
+
+</details>
+
+### In what order do the writes run?
+
+Each write comes after those that it depends on, whatever the order of the files. It is also
+the order in which to migrate them.
 
 ```console
 $ static-sql-lineage graph --dialect duckdb examples/tpch
@@ -233,12 +423,84 @@ examples/tpch/marts.sql:37:1 nation_party <- stg_customer, stg_supplier
 skipped: 0
 ```
 
-One line per write: its id (file, line, column), the table or view that it fills, and
-what it reads. Each write comes after those it depends on, whatever the files' order.
-`skipped` counts the statements that it does not read, such as stored procedures. A
-write that it cannot read has a line `refused:`, with its place and why.
+<details><summary>The same answer, drawn with <code>--mermaid</code></summary>
 
-### What does it miss?
+```console
+$ static-sql-lineage graph --dialect duckdb --mermaid examples/tpch
+```
+
+```mermaid
+flowchart LR
+n1["lineitem"]
+n2["stg_line"]
+n3["orders"]
+n4["stg_order"]
+n5["order_revenue"]
+n6["customer"]
+n7["stg_customer"]
+n8["nation"]
+n9["region"]
+n10["revenue_by_day"]
+n11["customer_revenue"]
+n12["nation_revenue"]
+n13["region_report"]
+n14["top_customers"]
+n15["stg_supplier"]
+n16["supplier"]
+n17["partsupp"]
+n18["supplier_margin"]
+n19["nation_party"]
+n1 -->|"examples/tpch/staging.sql:3:1"| n2
+n3 -->|"examples/tpch/staging.sql:16:1"| n4
+n2 -->|"examples/tpch/marts.sql:3:1"| n5
+n4 -->|"examples/tpch/marts.sql:3:1"| n5
+n6 -->|"examples/tpch/staging.sql:25:1"| n7
+n8 -->|"examples/tpch/staging.sql:25:1"| n7
+n9 -->|"examples/tpch/staging.sql:25:1"| n7
+n7 -->|"examples/tpch/loads.sql:3:1"| n10
+n2 -->|"examples/tpch/loads.sql:3:1"| n10
+n4 -->|"examples/tpch/loads.sql:3:1"| n10
+n5 -->|"examples/tpch/marts.sql:15:1"| n11
+n7 -->|"examples/tpch/marts.sql:15:1"| n11
+n11 -->|"examples/tpch/reports.sql:3:1"| n12
+n12 -->|"examples/tpch/reports.sql:8:1"| n13
+n11 -->|"examples/tpch/reports.sql:13:1"| n14
+n8 -->|"examples/tpch/staging.sql:36:1"| n15
+n16 -->|"examples/tpch/staging.sql:36:1"| n15
+n17 -->|"examples/tpch/marts.sql:27:1"| n18
+n2 -->|"examples/tpch/marts.sql:27:1"| n18
+n15 -->|"examples/tpch/marts.sql:27:1"| n18
+n7 -->|"examples/tpch/marts.sql:37:1"| n19
+n15 -->|"examples/tpch/marts.sql:37:1"| n19
+m1>"skipped: 0"]
+```
+
+</details>
+
+<details><summary>Which writes run again once <code>orders</code> changes?</summary>
+
+```console
+$ static-sql-lineage graph --dialect duckdb --after orders examples/tpch
+examples/tpch/staging.sql:16:1 stg_order <- orders
+examples/tpch/marts.sql:3:1 order_revenue <- stg_line, stg_order
+examples/tpch/loads.sql:3:1 revenue_by_day <- stg_customer, stg_line, stg_order
+examples/tpch/marts.sql:15:1 customer_revenue <- order_revenue, stg_customer
+examples/tpch/reports.sql:3:1 nation_revenue <- customer_revenue
+examples/tpch/reports.sql:8:1 region_report <- nation_revenue
+examples/tpch/reports.sql:13:1 top_customers <- customer_revenue
+skipped: 0
+```
+
+`--before <relation>` gives the reverse: the writes that a relation needs.
+
+</details>
+
+### Is anything missing from an answer?
+
+Nothing is missing where an answer ends with `skipped: 0` and has no `gap`, `refused`,
+`not_read` or `replaced_twice`. `lineage` checks every write at once: it counts the edges
+between each two relations, then lists every gap. Here `reports.sql` is read alone, and
+nothing in it says which columns `customer_revenue` has.
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
@@ -247,41 +509,46 @@ gap: unknown_relation customer_revenue in nation_revenue, top_customers
 skipped: 0
 ```
 
-`lineage` gives how many columns each table or view takes from each other one, then every
-gap. Read alone, `reports.sql` does not know `customer_revenue`, so each view that reads
-it has a gap: the tool says what it does not know rather than guess.
+<details><summary>The lines that say what may be missing, and what to do</summary>
 
-### What does an answer cost?
+| Line | What it says | What to do |
+|---|---|---|
+| `gap: unknown_relation x in y` | `y` reads `x`, whose columns nothing gives | add the file that defines `x`, or a `CREATE TABLE` for it |
+| `gap: wildcard x in y` | `y` takes the `*` of such an `x` | the same |
+| `gap:` and another reason | a name or a clause of a write is not followed | read that write yourself |
+| `refused:` | a write or a `CREATE TABLE` that is not read, and why | read it yourself |
+| `not_read:` | dynamic SQL, what `OUTPUT ... INTO` puts elsewhere, or a file that is not text | read it yourself |
+| `skipped: 3 (EXEC 1, SET 2)` | statements that are no write, or not read yet, by their first words | see whether one of them fills a table |
+| `replaced_twice: x by y, z` | two writes define `x` | leave out the one that no longer holds |
 
-A text holds 4,000 characters at most, however large the project: what does not fit is
-counted, and `--all` prints it. Names are cut to what tells them apart, and are read back
-so. For a program, `--json` prints everything, with each statement's id.
+</details>
 
-### How do I ask this of a dbt project?
+## What it prints
 
-`dbt compile` writes each model's SQL, and the name of its table, in
-`target/manifest.json`; `dbt docs generate` writes the columns of every table in
-`target/catalog.json`. With [jq](https://jqlang.org), make each model a view of one script,
-and the columns of the tables another, then ask as above:
+| Option | Output |
+|---|---|
+| none | text, the nearest first, of 4,000 characters at most: what is left out is counted |
+| `--all` | the whole text |
+| `--mermaid` | a drawing, whole, which GitHub and most viewers of Markdown show |
+| `--json` | JSON, whole, for a program |
 
-```sh
-jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code)
-  | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
-jq -r --slurpfile manifest target/manifest.json '($manifest[0] | .nodes + .sources) as $known
-  | [.nodes + .sources | to_entries[] | select($known[.key].relation_name)
-    | "create table \($known[.key].relation_name) (\([.value.columns[] | "\"\(.name)\" int"] | join(", ")));"]
-  | unique[]' target/catalog.json > columns.sql
-static-sql-lineage uses --dialect postgresql stg_orders.amount models.sql columns.sql
-```
+A program can also send one JSON request on standard input, and get one JSON response:
+[the protocol](docs/protocol.md) defines both. The same files give the same answer, and
+nothing goes over the network.
 
-A name quoted in `columns.sql` takes backticks in Databricks. The types there are all `int`,
-since only the names count. Without that file, a model that reads a source has a gap,
-`unknown_relation`, in the place of the edges from it. dbt copies an ephemeral model into each
-model that reads it, as a step named `__dbt__cte__<model>`.
+## What it reads
 
-### Legacy SQL Server support
+- **Six dialects**: Snowflake, T-SQL, DuckDB, PostgreSQL, Redshift and Databricks, each with
+  its own rules for quoting and case.
+- **Statements that fill a table or a view from a query, or change its rows**: `CREATE VIEW`,
+  `ALTER VIEW ... AS`, `CREATE TABLE ... AS SELECT`, `CREATE MATERIALIZED VIEW`, dynamic
+  tables, `SELECT ... INTO`, `INSERT ... SELECT`, `UPDATE`, `DELETE` and `MERGE`.
+- **Scripts as they are written**: in UTF-8, or in UTF-16 after a byte order mark; and in
+  T-SQL, with `GO` batches, SQLCMD lines, bracketed names and no semicolons.
 
-[`examples/legacy-estate/`](examples/legacy-estate/) is a small estate in T-SQL, with `GO` batches and no semicolons:
+<details><summary>A small SQL Server estate, in the order to migrate it</summary>
+
+[`examples/legacy-estate/`](examples/legacy-estate/) has `GO` batches and no semicolons.
 
 ```console
 $ static-sql-lineage graph --dialect tsql examples/legacy-estate
@@ -292,21 +559,23 @@ examples/legacy-estate/report.sql:1:1 vRegionReport <- vRegionOrders, vRegionRev
 skipped: 0
 ```
 
+</details>
+
 ## What it does not do
 
-- It knows nothing of dbt or Jinja: give it compiled SQL, as a script, or as writes of
-  [the protocol](docs/protocol.md), each with its target.
-- It does not translate SQL from one dialect to another.
-- It does not read stored procedures or the bodies of functions yet, and counts them
-  as skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
-- It does not say what a table's own declaration needs, as a foreign key or a computed
+- **It does not render Jinja, nor read a dbt project by itself**: give it compiled SQL, as
+  [above](#a-dbt-project).
+- **It does not translate SQL** from one dialect to another.
+- **It does not read stored procedures or the bodies of functions yet**: it counts them as
+  skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
+- **It does not say what a table's own declaration needs**, as a foreign key or a computed
   column does.
-- It does not read BigQuery or ClickHouse yet.
+- **It does not read BigQuery or ClickHouse yet.**
 
 ## Further reading
 
-- [The protocol](docs/protocol.md): how to call it, from a shell or a program, and what
-  it answers.
+- [The protocol](docs/protocol.md): how to call it from a shell or a program, and what each
+  line and each field of an answer means.
 - [The concepts](docs/concepts.md): the few ideas that it is built on, and where each is
   defined.
 - [The decisions](docs/decisions.md): what it is for, and what it leaves out.
