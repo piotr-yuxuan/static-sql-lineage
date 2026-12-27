@@ -1,27 +1,75 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The commands `graph`, `trace`, `uses` and `outline`, run as a caller runs them on the scripts of
+//! The commands `graph`, `trace`, `uses` and `lineage`, run as a caller runs them on the scripts of
 //! `tests/scripts/`, as `docs/protocol.md` gives them. Expectations from plans 008 and 009,
 //! the probe's observations of the scripts of SQL Server's tools, the rulings and the Answer
 //! entry; and the README's examples.
 
+use std::collections::HashSet;
 use std::process::Output;
+use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
 use super::scenarios::DECLARED;
 use super::{
-    all_of, assert_refused, assert_says, assert_usage_error, command, fed, lacks, lines, printed_json, read, stdout,
-    traced, walked,
+    all_of, assert_refused, assert_says, assert_succeeded, assert_usage_error, command, end as ending, finds, lacks,
+    lines, printed_json, read, stdout, text, traced, walked,
 };
 
-/// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its
-/// arguments split at spaces, prints from the repository's root what follows it there, byte
-/// for byte.
+/// Asserts that the command of the transcript `name` of `tests/scripts/expected/`, its arguments
+/// split at spaces, finds from the repository's root what the lines that follow it there say.
 #[track_caller]
 fn prints(name: &str) {
     let file = read(&format!("tests/scripts/expected/{name}.txt"));
     let (command, expected) = transcript(&file).expect("the file is a transcript");
-    assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), expected, "{command}");
+    let expected: Vec<&str> = expected.lines().collect();
+    assert_eq!(finds(&command.split_whitespace().collect::<Vec<_>>()), expected, "{command}");
+}
+
+/// The answer to the write `id` of the scripts at `paths` in `dialect`, as `trace` from the relation
+/// that it fills gives it, a line for each thing: its target, its mode and its columns; each step;
+/// each edge, then its paths, a hop's step by its name, or its kind and its place; each gap; its
+/// refusal; where each output column's expression starts and ends; and each clause, with its reads.
+fn outlined(dialect: &str, id: &str, paths: &[&str]) -> Vec<String> {
+    let json = traced("trace", dialect, id, paths);
+    let write = all_of(&json["writes"]).find(|write| write["id"] == id).expect("the write fills the relation");
+    let answer = &write["answer"];
+    let listed = |value: &Value| all_of(value).map(text).collect::<Vec<_>>().join(", ");
+    let columns = if answer["columns"].is_null() { "-".to_string() } else { listed(&answer["columns"]) };
+    let mut lines = ["target", "mode"].map(|field| format!("{field}: {}", text(&write[field]))).to_vec();
+    lines.push(format!("columns: {columns}"));
+    let steps: Vec<&Value> = all_of(&answer["steps"]).collect();
+    let step = |step: &&Value| format!("step: {}", ["kind", "name", "place"].map(|field| text(&step[field])).join(" "));
+    lines.extend(steps.iter().map(step));
+    let hop = |hop: &Value| {
+        let step = steps[hop["step"].as_u64().expect("a step's index") as usize];
+        let named = step["name"].as_str().map(str::to_string);
+        let named = named.unwrap_or_else(|| format!("{}@{}", text(&step["kind"]), text(&step["place"])));
+        format!("{named}.{} {}", text(&hop["column"]), text(&hop["kind"]))
+    };
+    for edge in all_of(&answer["edges"]) {
+        lines.push(format!("edge: {} -> {} {}", ending(&edge["parent"]), ending(&edge["child"]), text(&edge["kind"])));
+        lines.extend(edge["paths"].is_null().then(|| "via: unknown".to_string()));
+        let path = |path: &Value| format!("via: {}", all_of(path).map(hop).collect::<Vec<_>>().join(", "));
+        lines.extend(all_of(&edge["paths"]).map(path));
+    }
+    let gap =
+        |gap: &Value| format!("gap: {}", ["reason", "relation", "column"].map(|field| text(&gap[field])).join(" "));
+    lines.extend(all_of(&answer["gaps"]).map(gap));
+    lines.extend(answer["refusal"]["reason"].as_str().map(|reason| format!("refused: {reason}")));
+    let places = |pair: &Value| format!("{} to {}", text(&pair[0]), text(&pair[1]));
+    let expressions = all_of(&answer["columns"]).zip(all_of(&answer["expressions"]));
+    lines.extend(expressions.map(|(column, pair)| format!("expression: {} {}", text(column), places(pair))));
+    lines.extend(all_of(&answer["clauses"]).map(|clause| {
+        let reads = all_of(&clause["reads"]).map(ending).collect::<Vec<_>>().join(", ");
+        format!(
+            "clause: {} {} to {} reads {reads}",
+            text(&clause["keyword"]),
+            text(&clause["place"]),
+            text(&clause["end"])
+        )
+    }));
+    lines
 }
 
 /// The command of the transcript `text`, the arguments after `$ static-sql-lineage ` on its
@@ -60,7 +108,7 @@ fn graph(arguments: &[&str]) -> Output {
 
 /// The lines that `graph` prints for `arguments`, which it does not refuse.
 fn printed(arguments: &[&str]) -> Vec<String> {
-    lines(&[&["graph"], arguments].concat())
+    finds(&[&["graph"], arguments].concat())
 }
 
 /// The lines that `graph` prints for the scripts at `paths` in T-SQL.
@@ -133,11 +181,11 @@ cases! {
     };
     // So is a procedure, whose `INSERT` is no write of the script.
     tsql_a_view_is_read_whole: prints("graph-07-routines");
-    // `outline`'s line `columns: ` lists nothing when the answer's columns are known and none, as
-    // those of an update that sets only a column that its target lacks.
-    an_outline_of_an_update_of_no_column_of_its_target_lists_none: {
+    // The answer's columns are known and none for an update that sets only a column that its target
+    // lacks.
+    an_update_of_no_column_of_its_target_lists_none: {
         let path = "tests/scripts/snowflake/07-update.sql";
-        let found = walked("outline", "snowflake", &format!("{path}:3:1"), &[path]);
+        let found = outlined("snowflake", &format!("{path}:3:1"), &[path]);
         assert!(found.contains(&"columns: ".to_string()), "{found:?}");
     };
     // `USE`, two `SET`s, the existence test and its `DROP VIEW`: four statements skipped, and
@@ -242,8 +290,8 @@ cases! {
     };
     an_unknown_write_is_refused: {
         let id = format!("{LINEAGE}/2-load.sql:9:1");
-        assert_refused(&command(&["outline", "--dialect", "tsql", &id, LINEAGE]), &id);
-        assert_usage_error(&command(&["outline", "--dialect", "tsql", LINEAGE]), "outline");
+        assert_refused(&command(&["trace", "--dialect", "tsql", &id, LINEAGE]), &id);
+        assert_usage_error(&command(&["trace", "--dialect", "tsql", LINEAGE]), "trace");
     };
 }
 
@@ -395,6 +443,140 @@ fn a_broken_query_that_no_write_holds_is_skipped() {
     }
 }
 
+#[test]
+fn a_write_of_a_form_that_is_not_read_is_refused_with_its_place() {
+    // It fills `t`, or changes it, and no script says so otherwise.
+    let sql = "create table s (k int, a int);\ncreate table t (k int, a int);\n\
+               insert into t by name select k, a from s;\nupdate t set (k, a) = (select k, a from s);\n\
+               insert into t values (1, 2);\n";
+    let path = &scratch("unread-forms.sql", sql);
+    let refused = |line: usize| format!("refused: {path}:{line}:1 not a write that the tool reads");
+    let expected = [refused(3), refused(4), "skipped: 1 (INSERT 1)".to_string()];
+    assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
+    let told = lines(&["uses", "--dialect", "duckdb", "s.a", path]);
+    let hedged = [
+        "no write found that mentions it, but what is told below may hide one",
+        "no column found that its value reaches, but what is told below may hide one",
+    ];
+    assert_eq!(told[1..3], hedged);
+}
+
+#[test]
+fn a_form_that_the_parser_leaves_as_written_is_refused_where_it_fills_a_table() {
+    // The protocol's *How scripts are read*: a write of a form that the tool does not read is refused with its
+    // place; any other statement is counted, as what creates a function that returns a table, or a stream on one.
+    let refused = [
+        ("snowflake", "create or replace secure materialized view m as select a from s"),
+        ("snowflake", "create volatile table m as select a from s"),
+        ("databricks", "create or refresh streaming table m as select a from s"),
+        ("databricks", "create global temporary view m as select a from s"),
+        ("postgresql", "create recursive view m (a) as select a from s"),
+        ("tsql", "select a into db..m from s"),
+    ];
+    let counted = [
+        ("snowflake", "create stream m on view s", "CREATE STREAM"),
+        (
+            "snowflake",
+            "create aggregate function m(x int) returns table (a int) as 'select a from s'",
+            "CREATE AGGREGATE",
+        ),
+        (
+            "tsql",
+            "create or alter function m(@a int) returns table with schemabinding as return (select a from s)",
+            "CREATE FUNCTION",
+        ),
+        ("databricks", "create or refresh streaming table m", "CREATE REFRESH"),
+        ("duckdb", "create macro m(a) as table select a from s", "CREATE MACRO"),
+        ("postgresql", "create publication m for table s", "CREATE PUBLICATION"),
+    ];
+    for (dialect, sql) in refused {
+        let path = &scratch("left-as-written.sql", &format!("{sql};\n"));
+        let told = lines(&["graph", "--dialect", dialect, path]);
+        assert!(told[0].starts_with(&format!("refused: {path}:1:1 ")), "{sql}: {told:?}");
+        assert_eq!(told[1..], ["skipped: 0"], "{sql}");
+    }
+    for (dialect, sql, keyword) in counted {
+        let path = &scratch("left-as-written.sql", &format!("{sql};\n"));
+        assert_eq!(lines(&["graph", "--dialect", dialect, path]), [format!("skipped: 1 ({keyword} 1)")], "{sql}");
+    }
+}
+
+#[test]
+fn a_statement_skipped_may_hide_what_a_walk_does_not_find() {
+    let sql = "create table s (k int, a int);\ncreate view v as select k, 1 as one from s;\n";
+    let hiding = "but what is told below may hide one";
+    for (name, more, known) in [("kept", "", true), ("skipped", "call fill();\n", false)] {
+        let path = &scratch(&format!("nothing-{name}.sql"), &format!("{sql}{more}"));
+        let told = |verb: &str, start: &str| lines(&[verb, "--dialect", "postgresql", start, path]).join("\n");
+        for (verb, start) in [("uses", "s.a"), ("uses", "v"), ("trace", "v.one")] {
+            assert_eq!(told(verb, start).contains(hiding), !known, "{verb} {start}: {}", told(verb, start));
+        }
+    }
+}
+
+#[test]
+fn a_tsql_statement_names_its_target_by_the_alias_of_a_source() {
+    // SQL Server's *UPDATE* and *DELETE*: the target is the source that has this alias, wherever it stands; a CTE or a
+    // derived table stands for the table behind it, which the tool does not find.
+    let sql = "create table fix (id int, new int);\ncreate table stage (id int, zz int); create table old (id int);\ngo\n\
+               update x set zz = f.new from fix f join stage x on f.id = x.id;\n\
+               delete x from fix f join stage x on f.id = x.id;\n\
+               delete o from old o join stage x on o.id = x.id;\ngo\n\
+               with c as (select id, zz from stage) update c set zz = 1;\ngo\n\
+               with c as (select id, zz from stage) delete from c where zz > 1;\ngo\n\
+               with c as (select id, zz from stage) insert into c select id, new from fix;\ngo\n\
+               update x set zz = 1 from (select top 3 * from stage order by id) x;\n";
+    let path = &scratch("tsql-targets.sql", sql);
+    let write = |line: usize, reads: &str| format!("{path}:{line}:1 {reads}");
+    let refused = |line: usize, name: &str| {
+        format!(
+            "refused: {path}:{line}:1 the statement writes through the query {name}, which the tool does not follow"
+        )
+    };
+    let expected = [
+        write(4, "stage <- fix, stage"),
+        write(5, "stage <- fix, stage"),
+        write(6, "old <- old, stage"),
+        refused(8, "c"),
+        refused(10, "c"),
+        refused(12, "c"),
+        refused(14, "x"),
+        "skipped: 0".to_string(),
+    ];
+    let mut told = lines(&["graph", "--dialect", "tsql", path]);
+    told[..3].sort();
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn a_tsql_name_of_a_step_is_no_target_that_it_writes_through() {
+    // SQL Server's *WITH common_table_expression*: the name of a CTE may be that of a table, which it hides in its
+    // statement alone. Only an `INSERT`, an `UPDATE`, a `DELETE` and a `MERGE` write through a query, that of their
+    // own `WITH` or of their own `FROM`.
+    let sql = "create table s (k int, a int);\ncreate table t (k int, a int);\ngo\n\
+               create view v as with v as (select a from s) select a from v;\ngo\n\
+               select a into w from (select a from s) as w;\ngo\n\
+               insert into t select k, a from (select k, a from s) as t;\ngo\n\
+               delete from t where k in (select k from (select k from s) as t);\ngo\n\
+               update x set a = 1 from (t join (select k from s) x on t.k = x.k);\ngo\n";
+    let path = &scratch("tsql-named-alike.sql", sql);
+    let id = |line: usize| format!("{path}:{line}:1");
+    let through = "the statement writes through the query x, which the tool does not follow";
+    let mut expected = vec![
+        format!("{} v <- s", id(4)),
+        format!("{} w <- s", id(6)),
+        format!("{} t <- s", id(8)),
+        format!("{} t <- s, t", id(10)),
+        format!("refused: {} {through}", id(12)),
+        "skipped: 0".to_string(),
+    ];
+    let mut told = lines(&["graph", "--dialect", "tsql", path]);
+    told.sort();
+    expected.sort();
+    assert_eq!(told, expected);
+    assert!(lines(&["uses", "--dialect", "tsql", "s.a", path]).contains(&"1 s -> v: copy a".to_string()));
+}
+
 /// The scripts whose statements are skipped under each keyword that the protocol names.
 const SKIPPED: [&str; 2] = ["tests/scripts/tsql/27-skipped.sql", "tests/scripts/snowflake/10-skipped.sql"];
 
@@ -407,34 +589,46 @@ fn graph_counts_skipped_statements_by_their_keywords() {
     let keywords = "- 1, ALTER TABLE 1, CREATE INDEX 1, CREATE PROCEDURE 1, DBO 1, DROP TABLE 1, IF 1, PRINT 1, SELECT 1, SET 1, WITH 1";
     assert_eq!(tsql(&[SKIPPED[0]])[0], format!("skipped: 11 ({keywords})"));
     // A parenthesized union is a `SELECT`; `CREATE OR REPLACE FUNCTION`, a `CREATE FUNCTION`.
-    let snowflake = |format: &str| lines(&["graph", "--dialect", "snowflake", "--format", format, SKIPPED[1]]);
+    let snowflake = ["graph", "--dialect", "snowflake", SKIPPED[1]];
     let counts =
         [("ALTER TABLE", 1), ("CREATE FUNCTION", 1), ("DROP TABLE", 1), ("GRANT", 1), ("SELECT", 2), ("WITH", 1)];
     let listed = counts.map(|(keyword, count)| format!("{keyword} {count}")).join(", ");
-    assert_eq!(snowflake("text")[0], format!("skipped: 7 ({listed})"));
+    assert_eq!(lines(&snowflake)[0], format!("skipped: 7 ({listed})"));
     let by = counts.map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
-    let json: Value = serde_json::from_str(&snowflake("json").join("\n")).expect("the output is JSON");
+    let json = printed_json(&[&snowflake[..], &["--json"]].concat());
     assert_eq!(json, json!({"findings": [], "skipped": 7, "skipped_by": by, "writes": []}));
-    // JSON Lines and CSV: the number, then an item per keyword, in the keywords' order.
-    let items = [json!({"skipped": 7})].into_iter().chain(by.map(|item| json!({"skipped_by": item})));
-    let jsonl = snowflake("jsonl")
-        .iter()
-        .map(|line| serde_json::from_str(line).expect("a line of JSON"))
-        .collect::<Vec<Value>>();
-    assert_eq!(jsonl, items.collect::<Vec<_>>());
-    let records = counts.map(|(keyword, count)| format!("skipped_by,,,,,,,,,,{keyword},{count},"));
-    assert_eq!(snowflake("csv")[1..], [&["skipped,,,,,,,,,,,,7".to_string()], records.as_slice()].concat());
 }
 
 #[test]
 fn graph_says_a_query_without_a_target_becomes_a_write() {
-    // Q8 of 2026-11-24: after the count, the queries counted under `SELECT` and `WITH`.
-    let advice =
-        |count: usize| format!("queries without a target: {count}; create view <target> as <query> makes each a write");
-    assert_eq!(tsql(&[SKIPPED[0]])[1..], [advice(2)]);
-    assert_eq!(printed(&["--dialect", "snowflake", SKIPPED[1]])[1..], [advice(3)]);
+    // Q8 of 2026-11-24: after the count, the queries counted under `SELECT` and `WITH`, and how to
+    // make each a write; the help gives the command for a dbt project.
+    let told = |line: &str, count: usize| {
+        assert!(line.starts_with(&format!("queries without a target: {count}; ")), "{line}");
+        assert!(line.contains("`create view <relation> as <query>;`"), "{line}");
+        assert!(line.contains("`static-sql-lineage --help`"), "{line}");
+    };
+    for (dialect, path, count) in [("tsql", SKIPPED[0], 2), ("snowflake", SKIPPED[1], 3)] {
+        let found = lines(&["graph", "--dialect", dialect, path]);
+        assert_eq!(found.len(), 2, "{found:?}");
+        told(&found[1], count);
+        // So says a walk whose argument names nothing, since the name of a file is no relation's.
+        let output = command(&["trace", "--dialect", dialect, "10-skipped", path]);
+        assert_refused(&output, "10-skipped");
+        let said = String::from_utf8_lossy(&output.stderr).to_string();
+        told(&said[said.find("queries without").expect("the queries are told")..], count);
+    }
+    let recipe = stdout(&["--help"]);
+    let readme = read("README.md");
+    // Each filter of jq is the same in both, but for its spaces.
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let filters = |text: &str| -> Vec<String> {
+        text.split("jq -r ").skip(1).map(|rest| words(rest.split('\'').nth(1).expect("jq's filter"))).collect()
+    };
+    assert_eq!(filters(&recipe), filters(&readme));
+    assert_eq!(filters(&recipe).len(), 2);
     // None where no statement skipped is a query.
-    let found = tsql(&["tests/scripts/tsql/02-views.sql"]);
+    let found = lines(&["graph", "--dialect", "tsql", "tests/scripts/tsql/02-views.sql"]);
     assert_eq!(found.last().map(String::as_str), Some("skipped: 4 (DROP VIEW 1, IF 1, SET 2)"));
 }
 
@@ -498,7 +692,7 @@ fn graph_spells_reads_as_the_catalog_does() {
     // the target as that write spells it.
     let path = "tests/scripts/duckdb/03-before.sql";
     let expected = [format!("{path}:3:1 T <- s"), format!("{path}:2:1 t <- T"), "skipped: 0".to_string()];
-    assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
+    assert_eq!(finds(&["graph", "--dialect", "duckdb", path]), expected);
 }
 
 /// What `trace` says of `w.a` in a script in `dialect` whose first line defines `v` with the
@@ -579,7 +773,7 @@ fn view(line: usize) -> String {
 }
 
 /// An end of a walk's edge, as `docs/protocol.md` gives it.
-fn end(relation: &str, column: &str) -> Value {
+pub(super) fn end(relation: &str, column: &str) -> Value {
     json!({"relation": relation, "column": column})
 }
 
@@ -663,7 +857,7 @@ fn walks_tell_the_relations_on_the_way_that_are_replaced_twice() {
         [from_s, format!("  {to_w}"), twice("v", 2), skipped.clone()]
     );
     assert_eq!(walked("trace", "duckdb", "s.a", &[&path]), std::slice::from_ref(&skipped));
-    let found = lines(&["lineage", "--dialect", "duckdb", &path]);
+    let found = finds(&["lineage", "--dialect", "duckdb", &path]);
     assert_eq!(found[found.len() - 3..], [twice("v", 2), twice("x", 5), skipped]);
     let json = traced("trace", "duckdb", "w.a", &[&path]);
     assert_eq!(json["replaced_twice"], json!([{"relation": "v", "writes": [id(2), id(3)]}]));
@@ -718,7 +912,7 @@ fn a_use_of_more_than_a_database_and_a_schema_sets_nothing() {
     let path = scratch("use-of-three-parts.sql", sql);
     let writes = [format!("{path}:2:1 w <- a.b.v"), format!("{path}:3:1 v <- s")];
     let expected = [&writes[..], &["skipped: 1 (USE 1)".to_string()]].concat();
-    assert_eq!(lines(&["graph", "--dialect", "snowflake", &path]), expected);
+    assert_eq!(finds(&["graph", "--dialect", "snowflake", &path]), expected);
 }
 
 #[test]
@@ -727,7 +921,7 @@ fn a_word_and_a_number_on_a_line_end_no_batch() {
     let sql = "create view v as select\ntop 5\na from s\ngo 5\ncreate view w as select a from v\n";
     let path = scratch("top-on-its-line.sql", sql);
     let expected = [format!("{path}:1:1 v <- s"), format!("{path}:5:1 w <- v"), "skipped: 0".to_string()];
-    assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), expected);
+    assert_eq!(finds(&["graph", "--dialect", "tsql", &path]), expected);
 }
 
 #[test]
@@ -739,16 +933,16 @@ fn a_statement_that_is_no_write_nor_list_is_skipped() {
     let path = scratch("neither-write-nor-list.sql", sql);
     let skipped = "skipped: 4 (ALTER TABLE 1, CREATE FUNCTION 1, CREATE TABLE 2)".to_string();
     let graph = [format!("{path}:5:1 v <- t, u"), skipped.clone()];
-    assert_eq!(lines(&["graph", "--dialect", "snowflake", &path]), graph);
+    assert_eq!(finds(&["graph", "--dialect", "snowflake", &path]), graph);
     let gaps = ["t", "u"].map(|relation| format!("gap: {path}:5:1 unknown_relation {relation} -"));
-    assert_eq!(lines(&["lineage", "--dialect", "snowflake", &path]), [&gaps[..], &[skipped]].concat());
+    assert_eq!(finds(&["lineage", "--dialect", "snowflake", &path]), [&gaps[..], &[skipped]].concat());
 }
 
 #[test]
 fn each_form_of_dynamic_sql_is_told_with_its_place() {
     let told = |dialect: &str, sql: &str| {
         let path = scratch(&format!("dynamic-{dialect}.sql"), sql);
-        let found = lines(&["graph", "--dialect", dialect, &path]);
+        let found = finds(&["graph", "--dialect", dialect, &path]);
         found.into_iter().map(|line| line.replace(&path, "f")).collect::<Vec<_>>()
     };
     let not_read = |count: usize| (1..=count).map(|line| format!("not_read: f:{line}:1 dynamic SQL"));
@@ -788,7 +982,7 @@ fn a_string_that_runs_in_another_database_is_not_read() {
         let path = scratch("runs-elsewhere.sql", &format!("EXEC {procedure} {statement};\n"));
         let told = if read { "dbo.v <- dbo.s" } else { "dynamic SQL" };
         let line = format!("{}{path}:1:1 {told}", if read { "" } else { "not_read: " });
-        assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), [line, "skipped: 0".into()], "{procedure}");
+        assert_eq!(finds(&["graph", "--dialect", "tsql", &path]), [line, "skipped: 0".into()], "{procedure}");
     }
 }
 
@@ -798,11 +992,9 @@ fn an_existence_check_may_give_its_parameters_first() {
     let sql = "IF NOT EXISTS (SELECT 1) EXEC dbo.sp_executesql @params = N'@a int', \
                @statement = N'CREATE VIEW dbo.v AS SELECT Id FROM dbo.s'\n";
     let path = scratch("existence-check-with-parameters.sql", sql);
-    let found = walked("outline", "tsql", &format!("{path}:1:26"), &[&path]);
-    let at = |word: &str| 1 + sql.find(word).expect("a word of the script");
-    let places =
-        [("SELECT", "SELECT Id"), ("FROM", "FROM dbo.s")].map(|(name, word)| format!("clause: {name} 1:{}", at(word)));
-    assert_eq!(found[found.len() - 2..], places, "{found:?}");
+    let found = outlined("tsql", &format!("{path}:1:26"), &[&path]);
+    let at = 1 + sql.find("Id FROM").expect("the column of the script's query");
+    assert_eq!(found.last(), Some(&format!("expression: Id 1:{at} to 1:{}", at + 1)), "{found:?}");
 }
 
 #[test]
@@ -814,7 +1006,7 @@ fn tsql_writes_on_one_line_are_each_read() {
     let writes = [(1, 1, "t <- s"), (1, 31, "u <- t"), (1, 61, "v <- u"), (2, 1, "w <- v"), (2, 31, "x <- w")];
     let mut expected = writes.map(|(line, column, write)| format!("{path}:{line}:{column} {write}")).to_vec();
     expected.push("skipped: 0".to_string());
-    assert_eq!(lines(&["graph", "--dialect", "tsql", &path]), expected);
+    assert_eq!(finds(&["graph", "--dialect", "tsql", &path]), expected);
 }
 
 #[test]
@@ -823,13 +1015,13 @@ fn walks_count_the_statements_skipped() {
     // Nothing uses the column, and three statements were not read: any of them may.
     let sql = "create table o (a int);\ndrop table x;\nselect a from o;\ncall load(o);\n";
     let path = scratch("skipped.sql", sql);
-    let graph = lines(&["graph", "--dialect", "snowflake", &path]);
-    assert_eq!(graph[0], "skipped: 3 (CALL 1, DROP TABLE 1, SELECT 1)");
-    assert!(graph[1].starts_with("queries without a target: 1; "), "{graph:?}");
-    for name in ["trace", "uses"] {
-        assert_eq!(walked(name, "snowflake", "o.a", &[&path]), graph, "{name}");
+    let commands: [&[&str]; 4] = [&["graph"], &["trace", "o.a"], &["uses", "o.a"], &["lineage"]];
+    for command in commands {
+        let command = [command, &["--dialect", "snowflake", &path]].concat();
+        assert_eq!(finds(&command), ["skipped: 3 (CALL 1, DROP TABLE 1, SELECT 1)"], "{command:?}");
+        let printed = lines(&command);
+        assert!(printed.iter().any(|line| line.starts_with("queries without a target: 1; ")), "{printed:?}");
     }
-    assert_eq!(lines(&["lineage", "--dialect", "snowflake", &path]), graph);
     let json = traced("uses", "snowflake", "o.a", &[&path]);
     let by = ["CALL", "DROP TABLE", "SELECT"].map(|keyword| json!({"keyword": keyword, "count": 1}));
     assert_eq!((&json["skipped"], &json["skipped_by"]), (&json!(3), &json!(by)));
@@ -853,9 +1045,7 @@ fn walks_tell_a_declaration_that_is_refused() {
         let told: Vec<&Value> = all_of(&json["refusals"]).map(|refusal| &refusal["place"]).collect();
         assert_eq!(told, places.each_ref().map(|place| json!(place)).each_ref(), "{name}");
     }
-    let output = command(&["lineage", "--dialect", "snowflake", "--fail-on-refusal", &path]);
-    let found: Vec<String> = String::from_utf8_lossy(&output.stdout).lines().map(str::to_string).collect();
-    assert_eq!((output.status.code(), refused(&found)), (Some(1), places.to_vec()));
+    assert_eq!(refused(&finds(&["lineage", "--dialect", "snowflake", &path])), places);
 }
 
 #[test]
@@ -874,15 +1064,464 @@ fn trace_reads_its_argument_under_the_dialect() {
     // means `"B"`, and `"b"` another column.
     let expected = walked("trace", "tsql", "dbo.vBase.Total", &[LINEAGE]);
     assert_eq!(walked("trace", "tsql", "DBO.VBASE.total", &[LINEAGE]), expected);
-    assert_eq!(lines(&["trace", "--dialect", "tsql", "--schema", "dbo", "vBase.Total", LINEAGE]), expected);
+    assert_eq!(finds(&["trace", "--dialect", "tsql", "--schema", "dbo", "vBase.Total", LINEAGE]), expected);
     let path = DECLARED;
     let quoted = [format!("s.\"B\" -> t.\"B\" copy {path}:2:1"), "skipped: 0".to_string()];
     assert_eq!(walked("trace", "snowflake", "t.\"B\"", &[path]), quoted);
     assert_eq!(walked("trace", "snowflake", "T.b", &[path]), quoted);
     assert_refused(&command(&["trace", "--dialect", "snowflake", "t.\"b\"", path]), "t.\"b\"");
     // Where neither part reads, the relation is refused, then the step.
-    assert_refused(&command(&["trace", "--dialect", "snowflake", "a b.c d", path]), "\"a b\"");
-    assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{path}:2:1/a b.c d"), path]), "\"a b\"");
+    assert_refused(&command(&["trace", "--dialect", "snowflake", "a b.c d", path]), "a b");
+    assert_refused(&command(&["trace", "--dialect", "snowflake", &format!("{path}:2:1/a b.c d"), path]), "a b");
+}
+
+/// A script of the walks' texts: a table `raw.o`, filled by an insert, and one of its name in another
+/// schema; a view of two CTEs over it; one that joins that view and another; and a report.
+const TOLD: &str = "\
+create table raw.o (id int, a int, b int, day int);
+create table old.o (id int);
+create table s (k int, flag int);
+insert into raw.o (id, a) select k, k + 1 from s;
+create view f as select k, flag from s where flag > 0;
+create view v as with paid as (select id, a, b from raw.o where day > 1), big as (select id, a + b as c from paid) \
+select id as key, c, 1 as one from big;
+create view w as select v.key, v.c * 2 as d, v.c + v.key as e from v join f on f.k = v.key;
+create view r as select d, sum(e) as t from w group by d;
+";
+
+#[test]
+fn a_walk_tells_the_shortest_way_to_a_column() {
+    // `q` reads `s` itself and through `v`: what follows it lies two edges away, not three.
+    let sql = "create table s (a int);\ncreate view v as select a from s;\n\
+               create view q as select s.a + v.a as a from s, v;\ncreate view r as select a from q;\n";
+    let path = &scratch("shortest-way.sql", sql);
+    let told = |more: &[&str]| lines(&[&["uses", "s.a", "--dialect", "duckdb", path], more].concat());
+    let pairs = ["1 s -> v: copy a", "1 s -> q: derive a from a", "2 v -> q: derive a from a", "2 q -> r: copy a"];
+    assert_eq!(told(&[])[3..7], pairs);
+}
+
+#[test]
+fn a_walk_is_told_by_pairs_of_relations() {
+    let path = &scratch("told.sql", TOLD);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    // What bears the value, the nearest first; once for each relation, what decides its rows; and
+    // what only these rows lead to, counted, then in full: `w.d` and `f.k`, and what they come from.
+    let values = [
+        format!("r.t, filled by {path}:8:1"),
+        "1 r <- w: derive t from e".into(),
+        "2 w <- v: derive e from c, key".into(),
+        "3 v <- raw.o: copy id as key; derive c from a, b".into(),
+        "4 raw.o <- s: copy k as id; derive a from k".into(),
+        "rows of r by w: d".into(),
+        "rows of w by f: k".into(),
+        "rows of v by raw.o: day".into(),
+    ];
+    let counted = ["behind these rows alone, 5 more edges (--all)", "skipped: 0"].map(String::from);
+    assert_eq!(told(&["trace", "r.t"]), [&values[..], &counted].concat());
+    let behind = [
+        "behind these rows alone:",
+        "2 w <- v: derive d from c",
+        "3 f <- s: copy k",
+        "rows of w by v: key",
+        "rows of f by s: flag",
+        "skipped: 0",
+    ];
+    assert_eq!(told(&["trace", "--all", "r.t"]), [&values[..], &behind.map(String::from)].concat());
+    // The relations that only these edges join are named.
+    let from_rows = told(&["uses", "s.flag"]);
+    assert!(from_rows.contains(&"rows of f by s: flag".to_string()), "{from_rows:?}");
+    // Downstream, the pairs are in the direction of the walk.
+    let down = told(&["uses", "v.c"]);
+    assert_eq!(down[3..5], ["1 v -> w: derive d, e from c", "2 w -> r: copy d; derive t from e"], "{down:?}");
+}
+
+#[test]
+fn a_whole_relation_is_told_up_to_an_edge_away() {
+    let path = &scratch("told-whole.sql", TOLD);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let near = [
+        format!("v, filled by {path}:6:1"),
+        "1 v <- raw.o: copy id as key; derive c from a, b".into(),
+        "rows of v by raw.o: day".into(),
+    ];
+    let steps = ["steps: paid 6:23, big 6:75", "from no column, as a constant or a count: v: one", "skipped: 0"]
+        .map(String::from);
+    let further = |line: &str| [&near[..], &[line.to_string()], &steps].concat();
+    assert_eq!(told(&["trace", "v"]), further("further on, 2 more edges (--depth), which bring in s"));
+    assert_eq!(told(&["trace", &format!("{path}:6:1")]), told(&["trace", "v"]), "a write's id, for its target");
+    let whole = told(&["trace", "v", "--depth", "2"]);
+    assert_eq!(whole[2], "2 raw.o <- s: copy k as id; derive a from k");
+    assert!(!whole.iter().any(|line| line.starts_with("further on")), "{whole:?}");
+    // JSON gives what is further on, for a depth, and the depth alone bounds the edges.
+    let json = |depth: &str| printed_json(&["trace", "v", "--json", "--depth", depth, "--dialect", "duckdb", path]);
+    let further = |edges: usize, relations: &[&str]| json!({"edges": edges, "hiding": 0, "relations": relations});
+    assert_eq!((&json("1")["further"], &json("2")["further"]), (&further(2, &["s"]), &further(0, &[])));
+    assert!(all_of(&json("1")["edges"]).all(|edge| edge["depth"] == 1));
+}
+
+#[test]
+fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
+    let path = &scratch("told-apart.sql", TOLD);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    // Downstream, the columns that no edge leaves; an insert contributes; a table that nothing reads.
+    let uses = told(&["uses", "raw.o"]);
+    assert_eq!(uses[0], format!("raw.o, filled by {path}:4:1 (contribute)"));
+    assert_eq!(uses[5..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
+    assert!(told(&["uses", "v"]).contains(&"reach no column, and no write mentions them: one".to_string()));
+    let unnamed = "reach no column, and no write mentions them: id";
+    let unused = ["old.o, which no write fills", "no write reads it", "its value reaches no column", unnamed];
+    assert_eq!(told(&["uses", "old.o"])[..4], unused);
+    // A gap may hide where a column comes from.
+    let gap = &scratch("told-gap.sql", "create view g as select a, x.b, 1 as c from x join y on true;\n");
+    let told = lines(&["trace", "g", "--dialect", "duckdb", gap]);
+    assert!(told.iter().any(|line| line.starts_with("no column found that gives a value to: g: a")), "{told:?}");
+}
+
+#[test]
+fn a_constant_is_not_sure_beside_a_statement_that_may_fill_it() {
+    let hidden = "but what is told below may hide one";
+    // What is not read, what is refused, and what is skipped.
+    for beside in ["exec('update t set a = x from s')", "insert into t (a) select from where", "call fill()"] {
+        let sql = format!("create table s (a int);\ncreate view t as select 1 as a;\n{beside};\n");
+        let path = &scratch("told-unread.sql", &sql);
+        let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+        assert!(told(&["trace", "t"]).contains(&"no column found that gives a value to: t: a".to_string()), "{beside}");
+        assert_eq!(told(&["trace", "t.a"])[1], format!("no column found that gives it its value, {hidden}"));
+        // Nor is it sure that nothing uses a column, or fills or reads a relation.
+        let uses = [
+            format!("no write found that reads it, {hidden}"),
+            format!("no column found that its value reaches, {hidden}"),
+            "no use found of: a".to_string(),
+        ];
+        assert_eq!(told(&["uses", "t"])[1..4], uses, "{beside}");
+        assert!(told(&["unused"])[0].starts_with("no write uses what follows, but what is told at the end may"));
+        for start in ["s", "s.a"] {
+            let none = format!("{start}: no write found that fills it, but what is told below may");
+            assert_eq!([&told(&["trace", start])[0], &told(&["uses", start])[0]], [&none, &none], "{beside}");
+        }
+        let [filled, either] = ["fills s", "fills or reads s"]
+            .map(|does| format!("no write found that {does}, but what is told below may"));
+        assert_eq!([&told(&["graph", "--before", "s"])[0], &told(&["graph", "--after", "s"])[0]], [&filled, &either]);
+    }
+}
+
+#[test]
+fn a_constant_is_not_sure_in_a_relation_that_is_replaced_twice() {
+    // The definition that holds may be neither of the two, as by a script that is not given.
+    let sql = "create view t as select 1 as a;\ncreate view t as select 2 as a;\n";
+    let path = &scratch("told-replaced-twice.sql", sql);
+    let told = |start: &str| lines(&["trace", "--dialect", "duckdb", start, path])[1].clone();
+    assert_eq!(told("t"), "no column found that gives a value to: t: a");
+    assert_eq!(told("t.a"), "no column found that gives it its value, but what is told below may hide one");
+}
+
+#[test]
+fn a_constant_is_not_sure_beside_a_gap_of_its_whole_write() {
+    let sql = "create table s (k int);\ngo\ncreate view v as select 1 as a from s cross apply dbo.udf(s.k) as f;\n";
+    let path = &scratch("told-whole-gap.sql", sql);
+    let told = lines(&["trace", "--dialect", "tsql", "v", path]);
+    assert!(told.contains(&"no column found that gives a value to: v: a".to_string()), "{told:?}");
+}
+
+#[test]
+fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
+    // A count and a constant have no column behind them, however far the walk is; a column that no
+    // write fills is where a value begins, and is no such end.
+    let sql = "create table s (a int);\ncreate view n as select count(*) as n, a from s group by a;\n\
+               create view v as select n + a as x from n;\ncreate view w as select x from v;\n";
+    let path = &scratch("told-ends.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let constant = "from no column, as a constant or a count: n: n".to_string();
+    assert!(told(&["trace", "w.x"]).contains(&constant));
+    assert!(!told(&["trace", "w.x", "--depth", "2"]).contains(&constant), "what is past the depth is not told");
+    assert_eq!(told(&["trace", "n.n"])[1], "no column gives it its value, as of a constant or a count");
+    // Nothing is said of a column that no write fills.
+    assert_eq!(told(&["trace", "s.a"]), ["s.a, which no write fills", "skipped: 0"]);
+    assert_eq!(told(&["trace", "s"]), ["s, which no write fills", "skipped: 0"]);
+    let hidden = "but what is told below may hide one";
+    // Where a gap may hide a column that the value reaches, or that gives it, nothing is denied.
+    let sql = "create table s (a int);\ncreate table u (a int);\ncreate view v as select a as x from s, u;\n";
+    let path = &scratch("told-hidden.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let gap = "gap: unresolved_reference in v (x)";
+    assert_eq!(
+        told(&["trace", "v.x"])[1..3],
+        [format!("no column found that gives it its value, {hidden}"), gap.into()]
+    );
+    let uses = [
+        format!("no write found that mentions it, {hidden}"),
+        format!("no column found that its value reaches, {hidden}"),
+        gap.into(),
+    ];
+    assert_eq!(told(&["uses", "s.a"])[1..4], uses);
+}
+
+#[test]
+fn a_large_graph_is_told_by_layers() {
+    // Forty chains of three views over one table: more than a text holds, so its layers, each with all of
+    // its relations or their count.
+    let mut sql = String::from("create table a_table_with_a_long_name (a int);\n");
+    for (at, before) in (1..=3).flat_map(|layer| (0..40).map(move |chain| (layer, chain))).map(|(layer, chain)| {
+        let before =
+            if layer == 1 { "a_table_with_a_long_name".into() } else { format!("chain_{chain}_{}", layer - 1) };
+        (format!("chain_{chain}_{layer}"), before)
+    }) {
+        sql += &format!("create view {at} as select a from {before};\n");
+    }
+    let path = &scratch("told-layers.sql", &sql);
+    let told = lines(&["graph", "--dialect", "duckdb", path]);
+    assert_eq!(told.len(), 5, "{told:?}");
+    for (at, line) in told[..3].iter().enumerate() {
+        assert!(line.starts_with(&format!("layer {0}, 40 writes: chain_0_{0}, chain_1_{0}, ", at + 1)), "{line}");
+    }
+    assert_eq!(told[3], "each write with what it reads: --all, --after <relation> or --before <relation>");
+    assert_eq!(lines(&["graph", "--dialect", "duckdb", "--all", path]).len(), 121);
+}
+
+#[test]
+fn a_graph_is_cut_to_what_a_relation_reaches_or_needs() {
+    let path = &scratch("told-around.sql", TOLD);
+    let filled = |option: &str, relation: &str| {
+        let printed = printed_json(&["graph", "--dialect", "duckdb", "--json", option, relation, path]);
+        all_of(&printed["writes"])
+            .map(|write| write["target"].as_str().expect("a target").to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(filled("--after", "f"), ["f", "w", "r"]);
+    assert_eq!(filled("--after", "s"), ["raw.o", "f", "v", "w", "r"], "what no write fills has readers");
+    assert_eq!(filled("--before", "v"), ["raw.o", "v"]);
+    assert_eq!(filled("--before", "s"), [""; 0]);
+    let none = lines(&["graph", "--dialect", "duckdb", "--before", "s", path]);
+    assert_eq!(none, ["no write fills s", "skipped: 0"]);
+    let both = command(&["graph", "--dialect", "duckdb", "--before", "v", "--after", "v", path]);
+    assert_usage_error(&both, "--after");
+    let unnamed = command(&["graph", "--dialect", "duckdb", "--after", "raw.oo", path]);
+    assert_says(&unnamed, "no script names the relation raw.oo; did you mean raw.o?");
+}
+
+#[test]
+fn a_write_that_adds_to_a_replaced_relation_runs_again_after_it() {
+    // `r` did not change, but its rows of `t` go as `t` is made anew.
+    let sql = "create or replace table t as select x from s;\ninsert into t select x from r;\n\
+               create view w as select x from t;\ncreate view apart as select x from r;\n";
+    let path = &scratch("told-again.sql", sql);
+    let told = lines(&["graph", "--dialect", "duckdb", "--after", "s", path]);
+    let after =
+        [("1:1", "t <- s"), ("2:1", "t <- r"), ("3:1", "w <- t")].map(|(at, told)| format!("{path}:{at} {told}"));
+    assert_eq!(told, [&after[..], &["skipped: 0".to_string()]].concat());
+    // A change of `r` does not make `t` anew.
+    let told = lines(&["graph", "--dialect", "duckdb", "--after", "r", path]);
+    assert_eq!(told.len(), 4, "{told:?}");
+    assert!(!told[0].contains("t <- s"), "{told:?}");
+}
+
+#[test]
+fn a_name_that_names_nothing_is_told_with_those_like_it() {
+    let path = &scratch(
+        "told-like.sql",
+        "create table orders (amount int, id int);\ncreate view paid as select amount from orders;\n",
+    );
+    let ask = |argument: &str| command(&["uses", "--dialect", "duckdb", argument, path]);
+    let unnamed = |name: &str| format!("no script names {name}, as a relation or as <relation>.<column>");
+    assert_says(&ask("order"), &format!("{}; did you mean orders?", unnamed("order")));
+    assert_says(&ask("order.amount"), &format!("{}; did you mean orders?", unnamed("order.amount")));
+    assert_says(&ask("orders.amout"), "no script knows the column orders.amout; did you mean amount?");
+    assert_says(&ask("nothing"), &unnamed("nothing"));
+    // A statement that is refused, not read or skipped may name it: that no script does is not told alone.
+    let sql = "create view v as select a from s;\ninsert into t by name select a from u;\ncall fill();\n";
+    let path = &scratch("told-unread-name.sql", sql);
+    let told = "; statements that were not read, as `graph` tells them, may name it: 2";
+    for arguments in [["trace", "u.a"], ["uses", "u"], ["graph --after", "u"], ["graph --before", "u"], ["uses", "s.b"]]
+    {
+        let [verb, name] = arguments;
+        let verb = verb.split(' ').collect::<Vec<_>>();
+        assert_refused(&command(&[&verb[..], &[name, "--dialect", "duckdb", path]].concat()), told);
+    }
+    let unknown = "the columns of s are unknown: no script found that declares it or fills it";
+    assert_refused(&command(&["uses", "s.b", "--dialect", "duckdb", path]), unknown);
+}
+
+#[test]
+fn a_gap_past_the_depth_is_counted() {
+    // `a` of the second view is of `v1` or of `u`: no edge tells it, and a gap does, one write away.
+    let sql = "create table t (a int);\ncreate table u (a int);\ncreate view v1 as select a from t;\n\
+               create view v2 as select a from v1, u;\n";
+    let path = &scratch("told-further.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let near = ["t, which no write fills", "fail without it (1): v1", "1 t -> v1: copy a"];
+    let counted = "further on, 1 more gaps, refusals or findings (--depth)";
+    assert_eq!(told(&["uses", "t"]), [&near[..], &[counted, "skipped: 0"]].concat());
+    let whole = [&near[..], &["gap: unresolved_reference in v2 (a)", "skipped: 0"]].concat();
+    assert_eq!(told(&["uses", "t", "--depth", "2"]), whole);
+    let json = printed_json(&["uses", "t", "--json", "--dialect", "duckdb", path]);
+    assert_eq!(json["further"], json!({"edges": 0, "hiding": 1, "relations": []}));
+    // A walk goes an edge away at least.
+    assert_usage_error(&command(&["uses", "t", "--depth", "0", "--dialect", "duckdb", path]), "--depth");
+}
+
+#[test]
+fn all_tells_every_edge_and_every_gap() {
+    // A subquery decides the rows of one output column alone; two names of each view are unresolved.
+    let sql = "create table t1 (k int, b int);\ncreate table t2 (k int, x int);\n\
+               create view v as select (select max(x) from t2 where t2.k = t1.k) as a, t1.b from t1;\n\
+               create view g as select k, k as j from t1, t2;\ncreate view h as select k, k as j from t2, t1;\n";
+    let path = &scratch("told-all.sql", sql);
+    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+    let rows = "rows of v (a) by t1: k; t2: k";
+    let (values, gaps) = (["v <- t2: derive a from x", "v <- t1: copy b"], "gap: unresolved_reference in");
+    let trace = told(&["trace", "v"]);
+    assert_eq!(trace[1..4], [format!("1 {}", values[0]), format!("1 {}", values[1]), rows.to_string()], "{trace:?}");
+    let whole = [values[0], values[1], rows, &format!("{gaps} g (j, k), h (j, k)"), "skipped: 0"].map(String::from);
+    assert_eq!(told(&["lineage", "--all"]), whole);
+    let counted = ["v <- t1: 1 copy, 1 rows; t2: 1 derive, 1 rows", &format!("{gaps} g (2 columns), h (2 columns)")];
+    assert_eq!(told(&["lineage"])[..2], counted.map(String::from));
+}
+
+#[test]
+fn json_and_a_drawing_tell_the_names_told_apart() {
+    // `public.s` has one part more than `s`: the text says that the two may be one, so do the others.
+    let sql = "create view s as select 1 as k;\ncreate view w as select k from public.s;\n";
+    let path = &scratch("told-apart-json.sql", sql);
+    for (asked, one, other) in [
+        (["uses", "s.k"], "s", "public.s"),
+        (["trace", "s"], "s", "public.s"),
+        (["graph", "--after=s"], "s", "public.s"),
+        (["uses", "public.s"], "public.s", "s"),
+    ] {
+        let printed = |format| stdout(&[asked[0], asked[1], format, "--dialect", "postgresql", path]);
+        let json: Value = serde_json::from_str(&printed("--json")).expect("JSON");
+        assert_eq!(json["told_apart"], json!([other]), "{asked:?}");
+        let told = format!("told apart, though {one} may be the same relation: {other}");
+        assert!(printed("--mermaid").contains(&told), "{asked:?}");
+    }
+}
+
+#[test]
+fn a_relation_is_named_by_its_last_parts() {
+    // Two tables `o`: each keeps its schema, and `o` alone may be either. A step's write may be named
+    // by its target.
+    let path = &scratch("told-names.sql", TOLD);
+    let ask = |argument: &str| command(&["trace", "--dialect", "duckdb", argument, path]);
+    assert_says(&ask("o.id"), "o may be any of old.o, raw.o");
+    assert_succeeded(&ask("raw.o.id"));
+    let step = |write: &str| lines(&["trace", "--dialect", "duckdb", &format!("{write}/big.c"), path]);
+    assert_eq!(step("v"), step(&format!("{path}:6:1")));
+    assert_eq!(step("v")[1], "1 v <- raw.o: derive c from a, b");
+    // Quotes stay where the name reads otherwise without them, and what is printed is read back.
+    let sql = "create view \"DB\".\"S\".\"V\" as select \"X y\", \"K\" as \"k\" from \"DB\".\"S\".\"T\";\n\
+               create table db.s.t (\"X y\" int, k int);\n";
+    let path = &scratch("told-quotes.sql", &sql.replace("\\n", "\n"));
+    let told = |argument: &str| lines(&["trace", "--dialect", "snowflake", argument, path]);
+    let found = told("V");
+    assert_eq!(found[1], "1 V <- t: copy \"X y\", k as \"k\"", "{found:?}");
+    assert_eq!(told("v.\"X y\"")[1], "1 V <- t: copy \"X y\"");
+    // One of fewer parts is another relation, unless the script's schema says otherwise, which nobody knows.
+    // One that no script fills nor lists has no known column.
+    let why =
+        "no script knows the column public.s.z; the columns of public.s are unknown: no script declares it or fills it";
+    let sql = "create view s as select 1 as k;\ncreate view v as select k from s;\n\
+               create view w as select k from public.s;\n";
+    let path = &scratch("told-parts.sql", sql);
+    let apart = "told apart, though s may be the same relation: public.s";
+    assert_eq!(lines(&["uses", "s.k", "--dialect", "postgresql", path])[1], apart);
+    assert_eq!(lines(&["graph", "--after", "s", "--dialect", "postgresql", path])[2], apart);
+    assert_eq!(lines(&["uses", "v.k", "--dialect", "postgresql", path])[1], "no write mentions it");
+    assert_says(&command(&["uses", "public.s.z", "--dialect", "postgresql", path]), why);
+    // Two databases, one spelling.
+    let sql = "use a\ngo\ncreate view dbo.s as select 1 as k\ngo\nuse b\ngo\ncreate view dbo.s as select 1 as k\ngo\n";
+    let path = &scratch("told-databases.sql", sql);
+    assert_says(&command(&["uses", "dbo.s", "--dialect", "tsql", path]), "dbo.s may be any of a.dbo.s, b.dbo.s");
+    // A name that is a relation's, and another's then its column's, is neither: a text gives more of it.
+    let sql = "create table x (amount int);\ncreate table s.x.amount (z int);\ncreate table s.y.amount (z int);\n\
+               create view v as select z from s.x.amount;\n";
+    let path = &scratch("told-both.sql", sql);
+    let ask = |argument: &str| command(&["uses", "--dialect", "duckdb", argument, path]);
+    assert_says(&ask("x.amount"), "x.amount may be a column of x, or the relation s.x.amount: give more of its name");
+    assert_eq!(lines(&["trace", "v", "--dialect", "duckdb", path])[1], "1 v <- s.x.amount: copy z");
+    assert_succeeded(&ask("s.x.amount"));
+    // An error, which no option prints whole, names ten.
+    let many: String = (10..40).map(|at| format!("create table s{at}.t (a int);\n")).collect();
+    let path = &scratch("told-many.sql", &many);
+    let ten = (10..20).map(|at| format!("s{at}.t")).collect::<Vec<_>>().join(", ");
+    let told = format!("t may be any of {ten}, and 20 more");
+    assert_says(&command(&["uses", "t", "--dialect", "duckdb", path]), &told);
+}
+
+/// What each command prints of sixty views of twenty columns, each of the view before, whose joins
+/// decide rows, with a gap in each: the command, its text, and its text with `--all`.
+static LONG: LazyLock<Vec<(&str, String, String)>> = LazyLock::new(|| {
+    let columns = |of: &str| (0..20).map(|at| format!("{of}long_name_of_column_{at}")).collect::<Vec<_>>();
+    let mut sql = format!("create table relation_number_0 ({} int);\n", columns("").join(" int, "));
+    for at in 1..60 {
+        let (listed, before, key) = (columns("a.").join(", "), at - 1, at % 20);
+        sql += &format!(
+            "create view relation_number_{at} as select {listed} from relation_number_{before} a \
+             join unknown_{at} u on u.k = a.long_name_of_column_{key};\n"
+        );
+    }
+    let path = &scratch("told-long.sql", &sql);
+    let last = "relation_number_59";
+    let commands: [&[&'static str]; 6] = [
+        &["graph"],
+        &["lineage"],
+        &["trace", last],
+        &["uses", "relation_number_0"],
+        &["trace", last, "--depth", "90"],
+        &["uses", "relation_number_0.long_name_of_column_3"],
+    ];
+    let printed = commands.map(|command| {
+        let given = [command, &["--dialect", "duckdb", path]].concat();
+        (command[0], stdout(&given), stdout(&[&given[..], &["--all"]].concat()))
+    });
+    printed.into_iter().collect()
+});
+
+#[test]
+fn a_text_holds_4000_characters() {
+    for (command, short, all) in &*LONG {
+        assert!(short.chars().count() <= 4_000, "{command}: {}", short.chars().count());
+        assert!(!all.contains("(--all)"), "{command}");
+        if all.chars().count() > 4_000 {
+            assert!(short.contains("--all"), "{command}: {short}");
+        } else {
+            assert_eq!(short, all, "{command}");
+        }
+    }
+}
+
+#[test]
+fn a_text_that_is_cut_counts_the_rest() {
+    // The lines told and those counted are the lines of all, but for what lies behind rows alone,
+    // which the text gives one line, and `--all` one for each pair; and for the gaps, which it gives
+    // one line for each reason, and `--all` one for each relation too.
+    for (command, short, all) in &*LONG {
+        let count = |line: &str| line.strip_prefix('+')?.split(' ').next()?.parse::<usize>().ok();
+        let told: usize = short.lines().map(|line| count(line).unwrap_or(1)).sum();
+        let behind = all.lines().skip_while(|line| !line.starts_with("behind these rows alone"));
+        let behind = behind.take_while(|line| !line.starts_with("gap: ")).count();
+        let gaps: Vec<&str> = all.lines().filter_map(|line| line.strip_prefix("gap: ")?.split(' ').next()).collect();
+        let folded = gaps.len() - gaps.iter().collect::<HashSet<_>>().len();
+        // The whole lineage has a line for each of the 59 views, where `--all` tells their edges; the graph
+        // one for each of their layers, then one that says what tells more.
+        let lines = match *command {
+            "lineage" => 59 + all.lines().skip_while(|line| !line.starts_with("gap: ")).count(),
+            "graph" => all.lines().count() + 1,
+            _ => all.lines().count(),
+        };
+        assert_eq!(told, lines - behind.saturating_sub(1) - folded, "{command}: {short}");
+    }
+}
+
+#[test]
+fn a_line_too_long_is_cut_and_never_left_out() {
+    // One gap of four hundred columns, whose list alone is longer than its share.
+    let columns = (0..400).map(|at| format!("column_{at}")).collect::<Vec<_>>();
+    let table = |name: &str| format!("create table {name} ({} int);\n", columns.join(" int, "));
+    let sql = format!("create view v as select {} from p, q;\n{}{}", columns.join(", "), table("p"), table("q"));
+    let told = stdout(&["trace", "v", "--dialect", "duckdb", &scratch("told-wide.sql", &sql)]);
+    assert!(told.chars().count() <= 4_000, "{}", told.chars().count());
+    let gap = told.lines().find(|line| line.starts_with("gap: unresolved_reference in v (column_0, "));
+    assert!(gap.is_some_and(|gap| gap.ends_with("... (--all)")), "{told}");
 }
 
 /// The script of the scenarios' CTEs, `write.steps-of-ctes`, its view at 2:1.
@@ -931,10 +1570,14 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
     // through the column, which a step may select with nothing after it reading it.
     let reasons = [
         (4, "k.a", "the write is refused, duplicate_column"),
-        (3, "z.a", "the write has no such step"),
-        (2, "z.a", "the write has no such step"),
+        (3, "z.a", "the write has no step of that name; those with a name: k"),
+        (
+            2,
+            "z.a",
+            "the write has no step of that name; those with a name: c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, and 3 more",
+        ),
         (2, "c3.a", "the paths of 2 of its edges are unknown"),
-        (3, "k.x", "the step lacks the column, or the column reaches no column of the target"),
+        (3, "k.x", "the step lacks the column, or no edge goes through it, as of a constant or a count"),
     ];
     for (line, start, why) in reasons {
         let (id, (step, column)) = (format!("{HOPS}:{line}:1"), start.split_once('.').expect("a step's column"));
@@ -942,18 +1585,40 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
         let message = format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}");
         assert_says(&output, &message);
     }
+    // A constant has no edge through it; nor has a column that only decides rows one that bears its value.
+    let sql = "create table s (k int, a int);\ncreate view v as with c as (select k, 'x' as b, upper(a) as d from s where k > 0) \
+               select k, b from c where d = 'X';\ncreate view w as with c as (select k, 'x' as b from s) select k, b from c;\n";
+    let path = &scratch("steps-of-constants.sql", sql);
+    let nothing = "no edge through it bears a value, as of a constant, or of a column that only decides rows";
+    assert_eq!(lines(&["trace", "--dialect", "postgresql", "v/c.d", path])[1..3], [nothing, "rows of v by s: a"]);
+    assert_eq!(lines(&["uses", "--dialect", "postgresql", "v/c.b", path])[1], nothing);
+    let why = "the step lacks the column, or no edge goes through it, as of a constant or a count";
+    let output = command(&["uses", "--dialect", "postgresql", "w/c.b", path]);
+    assert_says(&output, &format!("no path of the write {path}:3:1 has a hop at the column b of a step c: {why}"));
+    // A subquery has no name.
+    let sql = "create view v as select id from s where id in (select id from u);\n";
+    let path = &scratch("steps-unnamed.sql", &format!("create table s (id int); create table u (id int);\n{sql}"));
+    let id = format!("{path}:2:1");
+    let why = "the write has no step of that name; none has a name";
+    let output = command(&["trace", "--dialect", "snowflake", &format!("{id}/z.a"), path]);
+    assert_says(&output, &format!("no path of the write {id} has a hop at the column a of a step z: {why}"));
 }
 
 #[test]
 fn a_walk_from_a_step_counts_the_edges_whose_paths_are_unknown() {
-    // The key that the join merges leaves unknown the paths of what comes from it, `c.m`, and of
-    // the rows that it decides: whether these go through `c.x` cannot be told, and is said.
-    let sql = "create table a (k int, x int); create table b (k int);\n\
-               create view v as with c as (select k as m, x from a join b using (k)) select m, x from c;\n\
-               create view w as with c as (select x from a) select x from c;\n";
-    let path = scratch("steps-of-unknown-paths.sql", sql);
+    // Past a number of ways the paths of an edge are unknown, as those of `m`, which doubles them step
+    // after step: whether these go through `c.x` cannot be told, and is said.
+    let doubled = (1..12).map(|at| format!(", d{at} as (select m + n as m, m - n as n from d{})", at - 1));
+    let sql = format!(
+        "create table a (k int, x int);\n\
+         create view v as with c as (select x from a), d0 as (select k as m, x as n from a){} \
+         select d11.m, c.x from c cross join d11;\n\
+         create view w as with c as (select x from a) select x from c;\n",
+        doubled.collect::<String>()
+    );
+    let path = scratch("steps-of-unknown-paths.sql", &sql);
     let (view, whole) = (format!("{path}:2:1"), format!("{path}:3:1"));
-    let vias = walked("outline", "postgresql", &view, &[&path]);
+    let vias = outlined("postgresql", &view, &[&path]);
     let unknown = vias.iter().filter(|line| *line == "via: unknown").count();
     assert!(unknown > 0, "{vias:?}");
     let lines = [format!("a.x -> v.x copy {view}"), format!("paths_unknown: {view} {unknown}"), "skipped: 0".into()];
@@ -978,10 +1643,10 @@ fn a_column_of_a_relation_whose_columns_are_unknown_names_the_writes_that_leave_
 }
 
 #[test]
-fn outline_says_which_paths_are_unknown() {
+fn a_relation_says_which_paths_are_unknown() {
     // A line `via: unknown` after each edge whose paths are unknown, which is no hop; none
     // where they are known.
-    let found = walked("outline", "snowflake", &format!("{HOPS}:2:1"), &[HOPS]);
+    let found = outlined("snowflake", &format!("{HOPS}:2:1"), &[HOPS]);
     let lines: Vec<&str> = found
         .iter()
         .map(String::as_str)
@@ -989,14 +1654,14 @@ fn outline_says_which_paths_are_unknown() {
         .collect();
     assert_eq!(lines.iter().map(|line| line.starts_with("edge: ")).collect::<Vec<_>>(), [true, false, true, false]);
     assert_eq!(lines.iter().filter(|line| **line == "via: unknown").count(), 2, "{found:?}");
-    lacks(&walked("outline", "snowflake", &format!("{STEPS}:2:1"), &[STEPS]), |line| line == "via: unknown");
+    lacks(&outlined("snowflake", &format!("{STEPS}:2:1"), &[STEPS]), |line| line == "via: unknown");
 }
 
 #[test]
-fn outline_gives_steps_and_their_paths() {
+fn a_relation_gives_the_steps_and_their_paths() {
     // D10: a line per step after the columns, a line per path after its edge; a step with no
     // name is known by its kind and its place.
-    let outline = |line: usize| walked("outline", "snowflake", &format!("{STEPS}:{line}:1"), &[STEPS]);
+    let outline = |line: usize| outlined("snowflake", &format!("{STEPS}:{line}:1"), &[STEPS]);
     let (view, union) = (outline(2), outline(7));
     let after = |found: &[String]| found.iter().position(|line| line.starts_with("columns: ")).map(|at| at + 1);
     let view = &view[after(&view).expect("columns")..];
@@ -1018,78 +1683,53 @@ fn outline_gives_steps_and_their_paths() {
 }
 
 #[test]
-fn outline_gives_a_write_in_brief() {
-    // A replace write and its answer; a contribute write, refused, its detail text for a person.
-    prints("outline-lineage-vBase");
-    let refused = walked("outline", "tsql", &load(4), &[LINEAGE]);
-    let fields = [format!("id: {}", load(4)), "target: dbo.Fact".to_string(), "mode: contribute".to_string()];
-    assert_eq!(refused[..3], fields);
-    assert_eq!(refused[3..5], ["place: 4:1", "columns: -"]);
-    assert!(refused[5].starts_with("refused: invalid "), "{refused:?}");
+fn a_relation_gives_the_answers_of_its_writes() {
+    // A replace write and its answer; a contribute write, refused.
+    let base = ["target: dbo.vBase", "mode: replace", "columns: id, Total"];
+    let edges = ["edge: [dbo].[Fact].[Id] -> dbo.vBase.id copy", "edge: [dbo].[Fact].[Amount] -> dbo.vBase.Total copy"];
+    let expressions = ["expression: id 3:33 to 3:34", "expression: Total 3:37 to 3:42"];
+    assert_eq!(outlined("tsql", &view(3), &[LINEAGE]), [&base[..], &edges, &expressions].concat());
+    let refused = ["target: dbo.Fact", "mode: contribute", "columns: -", "refused: invalid"];
+    assert_eq!(outlined("tsql", &load(4), &[LINEAGE]), refused);
 }
 
 #[test]
-fn outline_of_a_refused_statement_prints_its_refusal() {
-    // A refused write and a declaration refused by the catalog's rule: that finding as `graph`
-    // prints it, the one line of a command that cannot run.
-    let declared = "tests/scripts/duckdb/declared";
-    let found = lines(&["graph", "--dialect", "duckdb", declared]);
-    for place in ["2.sql:2:1", "1.sql:2:1"] {
-        let id = format!("{declared}/{place}");
-        let finding = found.iter().find(|line| line.starts_with(&format!("refused: {id} "))).expect("graph lists it");
-        let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
-        assert_says(&output, finding);
-    }
-    // An id where `graph` lists a finding that is no refusal, `declared_twice`: the message of an
-    // id that no write has, as the protocol gives it.
-    let id = format!("{declared}/2.sql:1:1");
-    let output = command(&["outline", "--dialect", "duckdb", &id, declared]);
-    assert_refused(&output, &id);
-    assert_eq!(String::from_utf8_lossy(&output.stderr), format!("static-sql-lineage: no script has the write {id}\n"));
+fn a_relation_gives_the_clauses_and_expressions_of_its_writes() {
+    let found = outlined("tsql", &view(7), &[LINEAGE]);
+    let expressions = ["expression: Total 7:33 to 7:39", "expression: Id 7:42 to 7:45"];
+    let clause = "clause: ON 7:88 to 7:101 reads dbo.vBase.id, dbo.vOther.Id";
+    assert_eq!(found[found.len() - 3..], [&expressions[..], &[clause]].concat());
 }
 
 #[test]
-fn outline_gives_clauses_and_expressions() {
-    let found = walked("outline", "tsql", &view(7), &[LINEAGE]);
-    let expressions = ["expression: Total 7:33 to 7:39", "expression: Id 7:42 to 7:45", "clause: SELECT 7:26"];
-    let clauses =
-        ["clause: FROM 7:47", "clause: JOIN 7:67", "clause: ON 7:88 to 7:101 reads dbo.vBase.id, dbo.vOther.Id"];
-    assert_eq!(found[found.len() - 6..], [expressions.as_slice(), &clauses].concat());
-    let json = printed_json(&["outline", "--dialect", "tsql", "--json", &view(7), LINEAGE]);
-    assert_eq!(json["answer"]["expressions"], json!([["7:33", "7:39"], ["7:42", "7:45"]]));
-    let reads = [end("dbo.vBase", "id"), end("dbo.vOther", "Id")];
-    assert_eq!(json["answer"]["clauses"], json!([{"keyword": "ON", "place": "7:88", "end": "7:101", "reads": reads}]));
-}
-
-#[test]
-fn outline_places_clauses() {
-    // Outside parentheses and `CASE`: not `CASE`'s `WHEN`, the function `LEFT`, `WITHIN
-    // GROUP (ORDER BY ...)`, nor `FROM` in a string; a join at its first word.
-    let path = "tests/scripts/tsql/21-clauses.sql";
-    let clauses = |id: &str| -> Vec<String> {
-        let found = walked("outline", "tsql", id, &[path]);
+fn clauses_have_their_places_in_the_file() {
+    // Each up to its text's last character: not `CASE`'s `WHEN`, nor `FROM` in a string. In an existence check, the
+    // write is at its `EXEC`, and its clauses past the string's start and each doubled quote.
+    let declared = scratch(
+        "clauses-declared.sql",
+        "create table dbo.Customer (Id int, Name int);\ncreate table dbo.Orders (Id int, CustomerId int, Note int, \
+         Status int);\ncreate table dbo.Dim (Id int, Name int);\ncreate table dbo.Stage (Id int, Name int);\n",
+    );
+    let clauses = |path: &str, place: &str| -> Vec<String> {
+        let found = outlined("tsql", &format!("{path}:{place}"), &[path, &declared]);
         found.into_iter().filter_map(|line| line.strip_prefix("clause: ").map(str::to_string)).collect()
     };
-    let view = ["WITH 3:1", "SELECT 3:12", "FROM 3:28", "SELECT 4:1", "FROM 7:1", "LEFT OUTER JOIN 8:1", "ON 8:33"];
-    let view = [view.as_slice(), &["CROSS APPLY 9:1"]].concat();
-    let view = [view.as_slice(), &["WHERE 10:1", "GROUP BY 11:1", "HAVING 12:1"]].concat();
-    assert_eq!(clauses(&format!("{path}:1:1")), view);
-    let merge = ["INTO 14:7", "USING 15:1", "ON 15:22", "WHEN 16:1", "SET 16:26", "WHEN 17:1", "VALUES 17:41"];
-    assert_eq!(clauses(&format!("{path}:14:1")), merge);
-}
-
-#[test]
-fn outline_places_clauses_inside_an_existence_check() {
-    // The write is at its `EXEC`; its clauses in the file, past the string's start and each
-    // doubled quote before them.
+    let path = "tests/scripts/tsql/21-clauses.sql";
+    let view = [
+        "ON 8:33 to 8:54 reads dbo.Customer.Id, dbo.Orders.CustomerId",
+        "CROSS APPLY 9:1 to 9:32 reads dbo.Orders.Id",
+        "WHERE 10:1 to 10:23 reads dbo.Customer.Name",
+        "GROUP BY 11:1 to 11:21 reads dbo.Customer.Id, dbo.Customer.Name",
+    ];
+    assert_eq!(clauses(path, "1:1"), view);
+    assert_eq!(clauses(path, "14:1"), ["ON 15:22 to 15:35 reads dbo.Stage.Id"]);
     let path = "tests/scripts/tsql/22-existence-quotes.sql";
     let file = read(path);
     let line = file.lines().nth(1).expect("the script's second line");
-    let place = |words: &str| format!("clause: {words} 2:{}", line.find(words).expect("the words are on the line") + 1);
-    let found = walked("outline", "tsql", &format!("{path}:2:1"), &[path]);
-    assert_eq!(found[3], "place: 2:1");
-    let clauses = ["SELECT", "FROM", "WHERE", "GROUP BY"].map(place);
-    assert_eq!(found[found.len() - 4..], clauses);
+    let place = |words: &str| format!("{words} 2:{} ", line.find(words).expect("the words are on the line") + 1);
+    let found = clauses(path, "2:1");
+    let starts = ["WHERE", "GROUP BY"].map(place);
+    assert!(found.len() == 2 && found.iter().zip(&starts).all(|(line, start)| line.starts_with(start)), "{found:?}");
 }
 
 #[test]
@@ -1101,15 +1741,17 @@ fn commands_give_json_on_request() {
     assert_eq!(trace["edges"][0], first);
     assert_eq!(trace["edges"].as_array().map(Vec::len), Some(4));
     assert_eq!((&trace["gaps"], &trace["cycles"]), (&json!([]), &json!([])));
-    assert_eq!(trace["refusals"], json!([{"write": load(4), "reason": "invalid"}]));
+    let detail = "2 output columns for 1 columns";
+    assert_eq!(trace["refusals"], json!([{"write": load(4), "reason": "invalid", "detail": detail}]));
     let uses = json(&["uses", "--dialect", "tsql", "dbo.vOther.Id"]);
     // The join's condition decides the rows of `Total`; `Id` is selected.
     let both = |column: &str, kind: &str| edge(end("dbo.vOther", "Id"), end("dbo.vBoth", column), kind, &[view(7)], 1);
     assert_eq!(uses["edges"], json!([both("Total", "rows"), both("Id", "copy")]));
     let gap = json!({"write": view(5), "reason": "unknown_relation", "relation": "dbo.Missing", "column": null});
     assert_eq!(json(&["trace", "--dialect", "tsql", "dbo.vOther.Id"])["gaps"], json!([gap]));
-    let outline = json(&["outline", "--dialect", "tsql", &view(5)]);
-    let clauses = json!([{"keyword": "SELECT", "place": "5:27"}, {"keyword": "FROM", "place": "5:37"}]);
+    // From a relation, up to an edge away: the writes that fill it, each with its answer.
+    let whole = json(&["trace", "--dialect", "tsql", "vOther"]);
+    let nothing = json!({"edges": 0, "hiding": 0, "relations": []});
     let answer = json!({
         "write": view(5),
         "columns": ["Id"],
@@ -1117,121 +1759,35 @@ fn commands_give_json_on_request() {
         "steps": [],
         "edges": [],
         "clauses": [],
+        "mentions": [],
         "gaps": [{"reason": "unknown_relation", "relation": "dbo.Missing", "column": null, "detail": "unknown to the catalog"}],
         "refusal": null,
     });
-    let expected = json!({"id": view(5), "target": "dbo.vOther", "mode": "replace", "place": "5:1", "clauses": clauses, "answer": answer});
-    assert_eq!(outline, expected);
-}
-
-/// The items of a command's JSON, as *The commands' formats* of `docs/protocol.md` lists
-/// them: each element of each field that holds a list, and the value of each other field
-/// that is not `null`, the fields in the order of their names, each as `{"<name>": <value>}`,
-/// its name the field's less a final `s`.
-fn items(json: &serde_json::Value) -> Vec<serde_json::Value> {
-    let mut fields: Vec<_> = json.as_object().expect("a command's JSON is an object").iter().collect();
-    fields.sort_by_key(|(name, _)| name.as_str());
-    let mut found = Vec::new();
-    for (name, field) in fields.into_iter().filter(|(_, field)| !field.is_null()) {
-        let name = name.strip_suffix('s').unwrap_or(name);
-        let elements = field.as_array().cloned().unwrap_or_else(|| vec![field.clone()]);
-        found.extend(elements.into_iter().map(|element| json!({ name: element })));
-    }
-    found
-}
-
-/// The headings of a walk's CSV, as *The commands' formats* gives them.
-const WALK_HEADINGS: &str = "item,parent_relation,parent_column,child_relation,child_column,kind,writes,depth,write,step,relation,column,reason,place,detail,keyword,count,value";
-
-/// A script of tables alone: no write, so that `lineage` lists what was skipped, four
-/// statements, and nothing else.
-const TABLES: &str = "tests/scripts/tsql/01-tables.sql";
-
-#[test]
-fn json_is_a_format() {
-    let (vtop, id) = (["--dialect", "tsql", "dbo.vTop.Total"], view(5));
-    let commands: [&[&str]; 5] = [
-        &["graph", "--dialect", "tsql"],
-        &[&["trace"], &vtop[..]].concat(),
-        &[&["uses"], &vtop[..]].concat(),
-        &["outline", "--dialect", "tsql", &id],
-        &["lineage", "--dialect", "tsql"],
-    ];
-    for arguments in commands {
-        let given = |format: &[&str]| stdout(&[arguments, format, &[LINEAGE]].concat());
-        assert_eq!(given(&["--json"]), given(&["--format", "json"]), "{arguments:?}");
-        assert_usage_error(&command(&[arguments, &["--json", "--format", "json", LINEAGE]].concat()), "--format");
-    }
+    assert_eq!((&whole["column"], &whole["further"]), (&json!({"relation": "dbo.vOther"}), &nothing));
+    let writes = json!([{"id": view(5), "target": "dbo.vOther", "mode": "replace", "answer": answer}]);
+    assert_eq!(whole["writes"], writes);
 }
 
 #[test]
-fn json_lines_are_the_items_of_the_json() {
-    // The walk's `column` comes first; `graph`'s count skipped, with no finding here, first too.
-    let (trace, graph) = (["trace", "--dialect", "tsql", "dbo.vTop.Total"], ["graph", "--dialect", "tsql"]);
-    for (arguments, first) in [(&trace[..], "column"), (&graph[..], "skipped")] {
-        let given = |format: &str| stdout(&[arguments, &["--format", format, LINEAGE]].concat());
-        let json: serde_json::Value = serde_json::from_str(&given("json")).expect("the output is JSON");
-        let printed = given("jsonl");
-        assert!(printed.ends_with('\n') && !printed.ends_with("\n\n"), "{printed:?}");
-        let found: Vec<serde_json::Value> =
-            (printed.lines()).map(|line| serde_json::from_str(line).expect("a line of JSON")).collect();
-        assert_eq!(found, items(&json), "{arguments:?}");
-        assert_eq!(found[0], json!({ first: json[first] }));
-    }
-    let skipped = [("ALTER TABLE", 1), ("EXEC", 1), ("SET", 2)]
-        .map(|(keyword, count)| json!({"skipped_by": {"keyword": keyword, "count": count}}).to_string());
-    let expected = [&[json!({"skipped": 4}).to_string()], &skipped[..]].concat();
-    assert_eq!(lines(&["lineage", "--dialect", "tsql", "--format", "jsonl", TABLES]), expected);
-}
-
-#[test]
-fn csv_has_the_protocols_headings() {
-    let graph = stdout(&["graph", "--dialect", "tsql", "--format", "csv", LINEAGE]);
-    assert_eq!(
-        graph.lines().next(),
-        Some("item,id,target,reads,kind,place,detail,relation,writes,relations,keyword,count,value")
-    );
-    // The ids of a write, a JSON list, in quotes, each `"` doubled.
-    prints("trace-lineage-vTop-Total-csv");
-    let empty = ",".repeat(15);
-    let skipped = [("ALTER TABLE", 1), ("EXEC", 1), ("SET", 2)]
-        .map(|(keyword, count)| format!("skipped_by{empty}{keyword},{count},"));
-    let expected = [&[WALK_HEADINGS.to_string(), format!("skipped{empty},,4")], &skipped[..]].concat();
-    assert_eq!(lines(&["lineage", "--dialect", "tsql", "--format", "csv", TABLES]), expected);
-    // A refused write's detail, as its text gives it, holds `,`: in quotes, as RFC 4180 says.
-    let path = "tests/scripts/tsql/23-refused-reader.sql";
-    let text = lines(&["lineage", "--dialect", "tsql", path]);
-    let detail = text[0].strip_prefix(&format!("refused: {path}:2:1 ")).expect("the refused write's line");
-    let csv = stdout(&["lineage", "--dialect", "tsql", "--format", "csv", path]);
-    let record = format!(r#"refusal{}{path}:2:1,"{}",,,"#, ",".repeat(13), detail.replace("\"", "\"\""));
-    assert!(detail.contains(',') && csv.lines().any(|line| line == record), "{csv}");
-    // A finding and a write of graph-duckdb-declared.txt, by graph's headings.
-    let declared = "tests/scripts/duckdb/declared";
-    let graph = lines(&["graph", "--dialect", "duckdb", "--format", "csv", declared]);
-    let finding = format!("finding,,,,declared_twice,{declared}/2.sql:1:1,,S,,,,,");
-    let write = format!(r#"write,{declared}/2.sql:4:1,t,"[""S""]",,,,,,,,,"#);
-    assert!(graph.contains(&finding) && graph.contains(&write), "{graph:?}");
-}
-
-#[test]
-fn outline_prints_text_or_json() {
-    for format in ["jsonl", "csv", "mermaid", "dot"] {
-        let output = command(&["outline", "--dialect", "tsql", "--format", format, &view(5), LINEAGE]);
-        assert_refused(&output, "outline prints text or json");
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "static-sql-lineage: outline prints text or json\n");
-    }
+fn a_command_prints_json_or_draws() {
+    let output = command(&["graph", "--dialect", "tsql", "--json", "--mermaid", LINEAGE]);
+    assert_usage_error(&output, "--mermaid");
 }
 
 #[test]
 fn lineage_says_every_refusal() {
     // R12: the first two loads both give `Amount`, the first a copy, the second a derive.
     prints("lineage-lineage");
+    // The text gives the reason in full.
+    let told = lines(&["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE]);
+    let refused = format!("refused: {} invalid: 2 output columns for 1 columns", load(4));
+    assert!(told.contains(&refused), "{told:?}");
     let path = "tests/scripts/tsql/23-refused-reader.sql";
-    let found = lines(&["lineage", "--dialect", "tsql", path]);
+    let found = finds(&["lineage", "--dialect", "tsql", path]);
     assert!(found.iter().any(|line| line.starts_with(&format!("refused: {path}:2:1 "))), "{found:?}");
     // Each statement that is refused is listed, a write or a declaration.
     let declared = "tests/scripts/duckdb/declared";
-    let found = lines(&["lineage", "--dialect", "duckdb", declared]);
+    let found = finds(&["lineage", "--dialect", "duckdb", declared]);
     let refused = |place: &str| found.iter().any(|line| line.starts_with(&format!("refused: {declared}/{place} ")));
     assert_eq!((refused("2.sql:2:1"), refused("1.sql:2:1"), refused("2.sql:3:1")), (true, true, true), "{found:?}");
 }
@@ -1249,24 +1805,8 @@ fn lineage_json_is_a_walk_from_every_child() {
         walk["gaps"],
         json!([{"write": t, "reason": "unresolved_reference", "relation": null, "column": "nope"}])
     );
-    assert_eq!(walk["refusals"], json!([{"write": r, "reason": "unnamed_column"}]));
-}
-
-#[test]
-fn lineage_fails_on_refusal_on_request() {
-    let cases = [
-        ("tsql", LINEAGE, 1),
-        ("tsql", "tests/scripts/tsql/23-refused-reader.sql", 1),
-        ("snowflake", "tests/scripts/snowflake/05-steps.sql", 0),
-        // A finding not read, dynamic SQL, is no refusal.
-        ("tsql", "tests/scripts/tsql/24-dynamic-writer.sql", 0),
-    ];
-    for (dialect, path, status) in cases {
-        let plain = command(&["lineage", "--dialect", dialect, path]);
-        let asked = command(&["lineage", "--dialect", dialect, "--fail-on-refusal", path]);
-        assert_eq!((plain.status.code(), asked.status.code()), (Some(0), Some(status)), "{path}");
-        assert_eq!((&asked.stdout, &*asked.stderr), (&plain.stdout, &b""[..]), "{path}");
-    }
+    let refused = &walk["refusals"][0];
+    assert_eq!((&refused["write"], &refused["reason"]), (&json!(r), &json!("unnamed_column")));
 }
 
 #[test]
@@ -1299,26 +1839,50 @@ fn walks_report_dynamic_sql_not_read() {
 }
 
 #[test]
-fn help_ends_with_examples_that_run() {
-    // Two or three examples after the line that says where they run, each of which succeeds
-    // from the root of the repository and prints a line that is not empty; `graph`'s name
-    // `lineage` for every refusal.
-    for verb in ["graph", "trace", "uses", "outline", "lineage"] {
+fn help_shows_examples_that_run() {
+    // The program's help gives a script and what a command prints of it, line for line; the help of
+    // each command, two commands on that script, each of which prints a line that is not empty.
+    let help = stdout(&["--help"]);
+    let (_, shown) = help.split_once("With this in shop.sql:\n").expect("a script");
+    let (script, answer) = shown.split_once('`').expect("a command");
+    let (command, printed) = answer.split_once("` prints:\n").expect("an answer");
+    let script: String = script.lines().map(|line| format!("{}\n", line.trim_start())).collect();
+    let path = &scratch("shop.sql", &script);
+    let run = |command: &str| {
+        let command = command.strip_prefix("static-sql-lineage ").expect("the program").replace("shop.sql", path);
+        lines(&command.split_whitespace().collect::<Vec<_>>())
+    };
+    let printed = printed.lines().map_while(|line| line.strip_prefix("  ")).map(|line| line.replace("shop.sql", path));
+    assert_eq!(run(command), printed.collect::<Vec<_>>());
+    for verb in ["graph", "trace", "uses", "unused", "lineage"] {
         let help = stdout(&["help", verb]);
-        let (_, examples) = help.split_once("Examples, from the root of a clone of the repository:\n").expect(verb);
-        let commands: Vec<&str> =
-            examples.lines().filter_map(|line| line.strip_prefix("  $ static-sql-lineage ")).collect();
-        assert!((2..=3).contains(&commands.len()), "{help}");
+        let commands: Vec<&str> = help.lines().filter_map(|line| line.strip_prefix("  $ ")).collect();
+        assert_eq!(commands.len(), 2, "{help}");
         for command in commands {
-            let printed = stdout(&command.split_whitespace().collect::<Vec<_>>());
-            assert!(printed.lines().any(|line| !line.is_empty()), "{command}");
+            assert!(run(command).iter().any(|line| !line.is_empty()), "{command}");
         }
     }
-    let graph = stdout(&["help", "graph"]);
-    assert!(
-        graph.contains("`lineage` gives every refusal") && graph.contains("$ static-sql-lineage lineage "),
-        "{graph}"
-    );
+    // Each reason of a gap that the protocol names is explained, and no other; so is each other line that may hide
+    // an edge.
+    let protocol = read("docs/protocol.md");
+    let (_, reasons) = protocol.split_once("where an edge may be missing, each a `reason`: ").expect("the reasons");
+    let reasons = reasons.split(';').next().expect("the reasons end").split('`').skip(1).step_by(2);
+    let told = help.lines().filter_map(|line| line.strip_prefix("  gap: ")?.split(' ').next());
+    assert_eq!(told.collect::<HashSet<_>>(), reasons.collect::<HashSet<_>>());
+    for hiding in ["refused, not_read ", "skipped, other than 0 ", "replaced_twice: "] {
+        assert!(help.contains(&format!("\n  {hiding}")), "{hiding}");
+    }
+}
+
+#[test]
+fn all_leaves_json_and_a_drawing_as_they_are() {
+    let path = &scratch("told-in-full.sql", "create table s (a int);\ncreate view v as select a from s;\n");
+    for format in ["--json", "--mermaid"] {
+        for asked in [&["graph"][..], &["lineage"], &["unused"], &["uses", "s"], &["trace", "v.a"]] {
+            let printed = |all: &[&str]| stdout(&[asked, all, &[format, "--dialect", "duckdb", path]].concat());
+            assert_eq!(printed(&["--all"]), printed(&[]), "{asked:?} {format}");
+        }
+    }
 }
 
 #[test]
@@ -1345,7 +1909,7 @@ fn readme_shows_what_the_binary_prints() {
         assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{command}");
         shown.extend(arguments.first().copied());
     }
-    for verb in ["graph", "trace", "uses", "outline", "lineage"] {
+    for verb in ["graph", "trace", "uses", "unused", "lineage"] {
         assert!(shown.contains(&verb), "the README shows no {verb}");
     }
     assert_eq!(drawn, readme.matches("```mermaid\n").count());
@@ -1353,30 +1917,31 @@ fn readme_shows_what_the_binary_prints() {
 
 #[test]
 fn drawings_as_the_protocol_gives() {
-    // D6: each drawing of *The commands' formats* after the command that prints it, two in
-    // Mermaid and two in DOT.
+    // D6: each drawing of *Drawings* after the command that prints it.
     let protocol = read("docs/protocol.md");
     let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
     for (command, _, drawn) in &drawings {
         assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");
     }
-    assert_eq!(
-        drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(),
-        ["mermaid", "dot", "mermaid", "dot"]
-    );
+    assert_eq!(drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), ["mermaid", "mermaid"]);
 }
 
 #[test]
 fn drawings_show_every_line() {
-    // D2: each edge of a walk's text, and each relation that a write of `graph` reads, is an
-    // arrow; each other line of the text is a note that holds it as the text prints it, in the
+    // D2: each edge of a walk, and each relation that a write of `graph` reads, is an arrow; each
+    // line of the text that tells neither is a note that holds it as the text prints it, in the
     // text's order, a line break in a name included. D4: an edge's arrow is marked by its kind,
-    // in Mermaid and in DOT, and `graph`'s is plain, labeled with its write's id.
+    // and `graph`'s is plain, labeled with its write's id.
     let odd = scratch("every-line.sql", ODD);
-    let cases: [&[&str]; 8] = [
+    // `v` names `b`, which reaches none of its columns.
+    let named =
+        scratch("named-alone.sql", "create table s (a int, b int);\ncreate view v as select a from s order by b;\n");
+    let cases: [&[&str]; 10] = [
         &["graph", "--dialect", "duckdb", "examples/tpch"],
         &["trace", "--dialect", "duckdb", "order_revenue.revenue", "examples/tpch"],
         &["uses", "--dialect", "duckdb", "lineitem.l_discount", "examples/tpch"],
+        &["uses", "--dialect", "duckdb", "orders.o_orderdate", "examples/tpch", "--depth", "1"],
+        &["uses", "--dialect", "duckdb", "s.b", &named],
         &["lineage", "--dialect", "duckdb", "examples/tpch"],
         &["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE],
         &["graph", "--dialect", "databricks", "tests/scripts/databricks/04-merge.sql"],
@@ -1386,52 +1951,49 @@ fn drawings_show_every_line() {
     // Mermaid's codes, `#35;` last: every `#` that a label holds is written as a code.
     let codes =
         [("#10;", "\n"), ("#34;", "\""), ("#38;", "&"), ("#60;", "<"), ("#62;", ">"), ("#96;", "`"), ("#35;", "#")];
-    let text = |value: &Value| value.as_str().expect("a string").to_string();
-    let listed = |list: &Value| all_of(list).map(text).collect::<Vec<_>>().join(", ");
-    let end = |end: &Value| format!("{}.{}", text(&end["relation"]), text(&end["column"]));
-    // Each kind's arrow in Mermaid and its style in DOT, as D4 gives them.
-    let marks = [("copy", "==>", "bold"), ("derive", "-->", "solid"), ("rows", "-.->", "dotted")];
+    // Each kind's arrow, as D4 gives them.
+    let marks = [("copy", "==>"), ("derive", "-->"), ("rows", "-.->")];
+    let telling = ["gap: ", "refused: ", "not_read: ", "declared_twice: ", "replaced_twice: ", "cycle: ", "skipped: "];
     for arguments in cases {
         let json = printed_json(&[arguments, &["--json"]].concat());
-        let drawn = stdout(&[arguments, &["--format", "mermaid"]].concat());
+        let drawn = stdout(&[arguments, &["--mermaid"]].concat());
         let notes = drawn.lines().filter_map(|line| line.strip_prefix('m')?.split_once(">\"")?.1.strip_suffix("\"]"));
-        let mut notes =
+        let notes =
             notes.map(|note| codes.iter().fold(note.to_string(), |note, (code, read)| note.replace(code, read)));
-        // The edges and the writes that read relations as the text prints them, from the JSON.
-        let edges = all_of(&json["edges"]).map(|edge| {
-            let indent = "  ".repeat(edge["depth"].as_u64().expect("a depth") as usize - 1);
-            let (parent, child) = (end(&edge["parent"]), end(&edge["child"]));
-            Some(format!("{indent}{parent} -> {child} {} {}", text(&edge["kind"]), listed(&edge["writes"])))
-        });
-        let writes = all_of(&json["writes"]).map(|write| {
-            let reads = listed(&write["reads"]);
-            (!reads.is_empty()).then(|| format!("{} {} <- {reads}", text(&write["id"]), text(&write["target"])))
-        });
-        let mut found: Vec<String> =
-            edges.chain(writes).map(|line| line.unwrap_or_else(|| notes.next().expect("a note"))).collect();
-        found.extend(notes);
-        assert_eq!(format!("{}\n", found.join("\n")), stdout(arguments), "{arguments:?}");
-        // Each arrow, between its nodes in Mermaid and after them in DOT, in the text's order.
+        // The text ends with what may hide an edge, after the writes, or the edges, that it tells.
+        let mut text = stdout(&[arguments, &["--all"]].concat());
+        let mut held = Vec::new();
+        for note in notes {
+            let at = text.find(&format!("{note}\n")).unwrap_or_else(|| panic!("{arguments:?}: {note:?} in {text}"));
+            text.replace_range(at..at + note.len() + 1, "");
+            held.push((at, note));
+        }
+        assert!(held.is_sorted_by_key(|(at, _)| *at), "{arguments:?}: {held:?}");
+        // A name of `ODD` that holds a line break would make two lines of one.
+        let text = ["s\nt", "x\ny", "u\nv"].iter().fold(text, |text, name| text.replace(name, "one"));
+        // What the arrows tell: a model beside another; the columns that decide its rows; and those behind these alone.
+        let drawn_by_arrows = |line: &str| {
+            line.contains(" <- ")
+                || line.contains(" -> ")
+                || line.starts_with("rows of ")
+                || line == "behind these rows alone:"
+        };
+        let left =
+            text.lines().find(|line| telling.iter().any(|kind| line.starts_with(kind)) || !drawn_by_arrows(line));
+        assert_eq!(left, None, "{arguments:?}: a line with no note");
+        // Each arrow, between its nodes, in the order of JSON.
         let kinds = all_of(&json["edges"]).map(|edge| {
-            let kind = text(&edge["kind"]);
-            let (_, arrow, style) = marks.iter().find(|(name, ..)| *name == kind).expect("a kind");
-            (format!("{arrow}|\"{kind}\"|"), format!("label=\"{kind}\", style={style}];"))
+            let kind = crate::text(&edge["kind"]);
+            let (_, arrow) = marks.iter().find(|(name, _)| *name == kind).expect("a kind");
+            format!("{arrow}|\"{kind}\"|")
         });
         let ids = all_of(&json["writes"]).flat_map(|write| {
-            let id = text(&write["id"]);
-            all_of(&write["reads"]).map(move |_| (format!("-->|\"{id}\"|"), format!("label=\"{id}\"];")))
+            let id = crate::text(&write["id"]);
+            all_of(&write["reads"]).map(move |_| format!("-->|\"{id}\"|"))
         });
-        let (mermaid, dot): (Vec<String>, Vec<String>) = kinds.chain(ids).unzip();
         let arrows = drawn.lines().filter(|line| line.contains("|\""));
         let arrows: Vec<&str> = arrows.filter_map(|line| Some(line.split_once(' ')?.1.rsplit_once(' ')?.0)).collect();
-        assert_eq!(arrows, mermaid, "{arguments:?}");
-        let dotted = stdout(&[arguments, &["--format", "dot"]].concat());
-        let arrows: Vec<&str> = dotted
-            .lines()
-            .filter(|line| line.contains(" -> "))
-            .filter_map(|line| Some(line.split_once(" [")?.1))
-            .collect();
-        assert_eq!(arrows, dot, "{arguments:?}");
+        assert_eq!(arrows, kinds.chain(ids).collect::<Vec<String>>(), "{arguments:?}");
     }
 }
 
@@ -1439,51 +2001,27 @@ fn drawings_show_every_line() {
 fn drawings_join_spellings() {
     // D2: `dbo.Fact.[Id]`, met first, `dbo.Fact.[Amount]` and `[dbo].[Fact].[Amount]` name
     // columns of one relation in T-SQL, the last two one column: one cluster, one node.
-    for (format, node) in [("mermaid", r#"["[Amount]"]"#), ("dot", r#"[label="[Amount]"]"#)] {
-        let drawn = stdout(&["lineage", "--dialect", "tsql", "--format", format, LINEAGE]);
-        let count = |part: &str| drawn.lines().filter(|line| line.contains(part)).count();
-        assert_eq!((count("\"dbo.Fact\""), count("[dbo].[Fact]"), count(node)), (1, 0, 1), "{drawn}");
-    }
+    let drawn = stdout(&["lineage", "--dialect", "tsql", "--mermaid", LINEAGE]);
+    let count = |part: &str| drawn.lines().filter(|line| line.contains(part)).count();
+    let node = r#"["[Amount]"]"#;
+    assert_eq!((count("\"dbo.Fact\""), count("[dbo].[Fact]"), count(node)), (1, 0, 1), "{drawn}");
 }
 
 #[test]
 fn drawings_keep_names_exact() {
     // D4: a name as its SQL spells it, brackets and backticks included; in a label, a character
-    // that Mermaid reads written as its code, and `"` and `\` after a `\` in DOT.
+    // that Mermaid reads written as its code.
     let odd = scratch("exact.sql", ODD);
-    let cases: [(&[&str], &str, &str); 3] = [
-        (
-            &["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE],
-            r#"subgraph c1["[dbo].[Fact]"]"#,
-            r#"label="[dbo].[Fact]";"#,
-        ),
+    let cases: [(&[&str], &str); 3] = [
+        (&["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE], r#"subgraph c1["[dbo].[Fact]"]"#),
         (
             &["trace", "--dialect", "databricks", "w.b", "tests/scripts/databricks/01-dollar.sql"],
             r##"n1["#96;B#96;"]"##,
-            "n1 [label=\"`B`\"];",
         ),
-        (
-            &["lineage", "--dialect", "duckdb", &odd],
-            r##"subgraph c2["#34;Odd#60;b#62;x#34;"]"##,
-            r#"label="\"Odd<b>x\"";"#,
-        ),
+        (&["lineage", "--dialect", "duckdb", &odd], r##"subgraph c2["#34;Odd#60;b#62;x#34;"]"##),
     ];
-    for (arguments, mermaid, dot) in cases {
-        let drawn = |format: &str| stdout(&[arguments, &["--format", format]].concat());
-        assert!(drawn("mermaid").lines().any(|line| line == mermaid), "{mermaid}");
-        assert!(drawn("dot").lines().any(|line| line == dot), "{dot}");
-    }
-}
-
-#[test]
-fn graphviz_reads_the_dot() {
-    // D7: `dot`, which the development shell gives, reads the DOT of each command that draws;
-    // the test fails, rather than skips, where `dot` cannot run.
-    for arguments in
-        [&["graph"][..], &["trace", "order_revenue.revenue"], &["uses", "lineitem.l_discount"], &["lineage"]]
-    {
-        let printed = stdout(&[arguments, &["--dialect", "duckdb", "--format", "dot", "examples/tpch"]].concat());
-        let output = fed(std::process::Command::new("dot").arg("-Tsvg"), printed.as_bytes());
-        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+    for (arguments, mermaid) in cases {
+        let drawn = stdout(&[arguments, &["--mermaid"]].concat());
+        assert!(drawn.lines().any(|line| line == mermaid), "{mermaid}");
     }
 }

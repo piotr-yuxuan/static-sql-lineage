@@ -23,8 +23,8 @@ impl fmt::Display for End {
 
 impl End {
     /// The ends of `columns`, columns of `relation`, in their order.
-    pub fn of_columns(relation: &RelationName, columns: &[Name]) -> Vec<End> {
-        columns.iter().map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
+    pub fn of_columns<'a>(relation: &RelationName, columns: impl IntoIterator<Item = &'a Name>) -> Vec<End> {
+        columns.into_iter().map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
     }
 
     /// The spellings of its relation and of its column, by which ends are ordered.

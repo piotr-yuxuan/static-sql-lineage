@@ -2,22 +2,18 @@
 //! A write is answered: what is read of it, its queries, its steps and its places, is given to
 //! Answer, with what the catalog knows; and the answer comes back with the places of what it names.
 
-use std::fmt;
-
-use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::answer::{Answer, Hop, Query, Refusal};
+use crate::answer::{Answer, ClauseAt, Edge, Gap, Question, Refusal, Uses};
 use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
-use crate::engine::scoped::Scoped;
 use crate::engine::sql::Sql;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
-use crate::shared::text::{listing, spelled};
-use crate::write::{Clause, Graph, Location, Mode, Piece, Place, Step, Unread, Write};
+use crate::shared::text::spelled;
+use crate::write::{Graph, Location, Mode, Nesting, Piece, Place, Position, Step, Unread, Write};
 
 /// A write of a request, read before it is answered: its id and its target; the write, or why it is
 /// not read; and whether it hides the columns of its target, so that nobody can tell them by the
@@ -31,21 +27,37 @@ pub struct Given {
 
 /// A write with its answer, as protocol 1 tells them: its id; the steps of its query, in the order
 /// of their places; where each output column's expression starts and ends, in the order of the
-/// columns, where the location part places each; its answer; and the clauses that this lists.
+/// columns, where the location part places each; its answer; and the clauses that this lists, each by its
+/// words, with the places of its first and its last character, where the location part gives them.
 pub struct Answered {
     pub write: String,
     pub steps: Vec<Step>,
     pub expressions: Option<Vec<(Place, Place)>>,
     pub answer: Answer,
-    pub clauses: Vec<Clause>,
+    pub clauses: Vec<(String, Option<[Place; 2]>)>,
 }
 
 /// A clause of a write, with the columns that its answer says that it reads.
 #[derive(Serialize)]
 pub struct Listed<'a> {
-    #[serde(flatten)]
-    pub clause: &'a Clause,
+    pub keyword: &'a str,
+    pub place: Option<Place>,
+    pub end: Option<Place>,
     pub reads: &'a [End],
+}
+
+/// An answer as protocol 1 tells it.
+#[derive(Serialize)]
+pub struct Fields<'a> {
+    write: &'a str,
+    columns: &'a Option<Vec<Name>>,
+    expressions: &'a Option<Vec<(Place, Place)>>,
+    steps: &'a [Step],
+    edges: &'a [Edge],
+    clauses: Vec<Listed<'a>>,
+    mentions: &'a [End],
+    gaps: &'a [Gap],
+    refusal: &'a Option<Refusal>,
 }
 
 impl From<Unread> for Refusal {
@@ -65,7 +77,7 @@ impl Answered {
             .iter_mut()
             .enumerate()
             .for_each(|(rank, given)| given.read.iter_mut().for_each(|write| write.rank = rank));
-        catalog.untold(given.iter().filter(|given| given.hides).map(|given| given.target.clone()));
+        catalog.record_refused(given.iter().filter(|given| given.hides).map(|given| given.target.clone()));
         let writes: Vec<&Write> = given.iter().flat_map(|given| &given.read).collect();
         let mut answered = Answered::all(&writes, &mut catalog, dialect, true).into_iter();
         let answers = given.into_iter().map(|given| match given.read {
@@ -105,9 +117,13 @@ impl Answered {
         let location = full.then(|| Location::of(&write.sql, dialect));
         let answered = Answered::whole(write, catalog, dialect, location.as_ref());
         let answered = answered.unwrap_or_else(|refusal| Answered::refused(write.id.clone(), refusal));
-        let listed = answered.answer.clauses.iter();
-        let clauses =
-            location.iter().flat_map(|location| listed.clone().map(|listed| location.clauses[listed.clause].clone()));
+        let clauses = answered.answer.clauses.iter().filter_map(|listed| match &listed.clause {
+            ClauseAt::Placed(at) => {
+                let clause = &location.as_ref()?.clauses[*at];
+                Some((clause.keyword.clone(), Some([clause.place, clause.end])))
+            }
+            ClauseAt::Unplaced(used) => Some((used.head.words.to_string(), None)),
+        });
         Answered { clauses: clauses.collect(), ..answered }
     }
 
@@ -120,7 +136,6 @@ impl Answered {
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
         let (found, pieces) = write.pieces(catalog, dialect)?;
-        tracing::debug!(target: "static_sql_lineage::answer", pieces = pieces.len(), "read");
         let mut answers =
             pieces.iter().map(|piece| Answered::of_piece(write, &found, piece, catalog, dialect, location));
         if write.mode == Mode::Replace {
@@ -142,11 +157,13 @@ impl Answered {
         catalog: &dyn Known,
     ) -> Answered {
         let steps = Step::merged(answers.iter().flat_map(|piece| piece.steps.clone()).collect());
-        let at = |step: &Step| steps.iter().position(|known| known == step).expect("a step of a piece is merged");
+        let at = |step: &Step| steps.iter().position(|known| known.is(step)).expect("a step of a piece is merged");
         let answers = answers.into_iter().map(|piece| (piece.answer, piece.steps.iter().map(at).collect())).collect();
         let known = catalog.get(&write.target).map(|(_, columns)| columns);
         let (columns, named) = (Piece::target_columns(pieces, known), Piece::target_columns(pieces, None));
-        let answer = Answer::merged(answers, (&write.target, found), columns, &named, catalog).told();
+        let may_mention_any = known.is_none() && !Piece::names_all(pieces);
+        let answer = Answer::merged(answers, (&write.target, found), columns, &named, catalog);
+        let answer = Answer { may_mention_any, ..answer };
         Answered { write: write.id.clone(), steps, expressions: None, answer, clauses: Vec::new() }
     }
 
@@ -161,29 +178,26 @@ impl Answered {
         dialect: &dyn Grammar,
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
-        let tree = piece.query(dialect)?;
-        let sql = Sql::of(&piece.text, dialect, &write.defaults, Some(catalog));
-        let root = dialect.scope(&tree);
-        let scopes = Scoped::all(&root, Some(&sql));
-        let steps = location.map_or_else(Vec::new, |_| piece.steps(&scopes, &sql, &write.sql));
-        let written = piece.written(&write.sql);
-        let query = Query {
-            sql: &sql,
-            tree: &tree,
-            written,
-            scopes: &scopes,
-            relations: Write::relations(&scopes, &sql, &tree),
-            steps: location.map(|_| steps.iter().map(|step| (&step.scope, &step.columns[..])).collect()),
-            outputs: Write::outputs(&sql, &tree, piece.columns.as_deref()).map_err(Refusal::from),
-            mapped: piece.columns.is_some(),
+        let sql = Sql::of(&write.sql, dialect, &write.defaults, Some(catalog));
+        let queries = Nesting::queries(&piece.tree, &sql);
+        let uses = Uses::of(&queries, &sql, write.takes_by_position(piece));
+        let (steps, indices) = location.map(|_| Step::of_queries(&queries, &sql)).unzip();
+        let steps = steps.unwrap_or_default();
+        let known = (write.mode == Mode::Contribute).then(|| catalog.get(&write.target)).flatten();
+        let asked = Question {
+            queries: &queries,
+            uses: &uses,
+            steps: indices.as_deref(),
+            outputs: write.mapped(&queries.all[0], piece).map_err(Refusal::from),
             target: &write.target,
+            known: known.map(|(_, columns)| columns),
             own: piece.own.then_some(found),
             clause: &|used| location?.clause(used, &steps, piece.index),
         };
-        let answer = Answer::of(&query, catalog)?;
+        let answer = Answer::of(&asked, catalog)?;
         let count = answer.columns.as_deref().map_or(0, <[Name]>::len);
         let expressions = location.filter(|_| answer.traced);
-        let expressions = expressions.and_then(|location| location.expressions(written.1, count));
+        let expressions = expressions.and_then(|location| location.expressions(&piece.tree, count));
         Ok(Answered { write: write.id.clone(), steps, expressions, answer, clauses: Vec::new() })
     }
 
@@ -203,7 +217,7 @@ impl Answered {
             let relation = self.answer.starred(piece.columns.is_some(), &write.reads, catalog)?;
             let (_, listed) = catalog.get(&write.target)?;
             let all = Catalog::alone(relation, listed.to_vec())?;
-            let columns = write.taken_by_star(&piece.text, &all, listed, dialect)?;
+            let columns = write.taken_by_star(piece, &all, listed, dialect)?;
             let taken = Catalog::alone(relation, columns)?;
             Some((listed, Answered::of_piece(write, found, piece, &taken, dialect, location).ok()?))
         };
@@ -211,18 +225,18 @@ impl Answered {
             Some((listed, given)) => self.answer.by_list(listed, given.answer),
             None => self.answer,
         };
-        Answered { answer: answer.told(), ..self }
+        Answered { answer, ..self }
     }
 
     /// The answer that `answered` makes to the write `id`, logged: its mode, `mode`, unless it is
     /// refused, its numbers of edges and of gaps, and whether it is refused.
-    #[tracing::instrument(target = "static_sql_lineage::answer", level = "debug", name = "answer", skip_all, fields(id = %id))]
+    #[tracing::instrument(target = "static_sql_lineage::answer", level = "info", name = "answer", skip_all, fields(id = %id))]
     pub fn logged(id: &str, mode: Option<Mode>, answered: impl FnOnce() -> Answered) -> Answered {
         let answered = answered();
         let answer = &answered.answer;
         let (edges, gaps, refused) = (answer.edges.len(), answer.gaps.len(), answer.refusal.is_some());
         let replaces = mode.filter(|_| !refused).map(|mode| mode == Mode::Replace);
-        tracing::debug!(target: "static_sql_lineage::answer", replaces, edges, gaps, refused, "answered");
+        tracing::info!(target: "static_sql_lineage::answer", replaces, edges, gaps, refused, "answered");
         answered
     }
 
@@ -237,56 +251,30 @@ impl Answered {
         Answered { write: id, steps: Vec::new(), expressions: None, answer, clauses: Vec::new() }
     }
 
+    /// Moves the places of the steps, the clauses and the expressions of the answer, to a write that
+    /// stands at `position` in its file, to where they are in that file.
+    pub fn place_in(&mut self, position: &Position) {
+        let steps = self.steps.iter_mut().filter_map(|step| step.place.as_mut());
+        let clauses = self.clauses.iter_mut().flat_map(|(_, places)| places.iter_mut().flatten());
+        let expressions = self.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
+        steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
+    }
+
     /// The clauses that the answer lists, each with what it reads.
     pub fn listed(&self) -> impl Iterator<Item = Listed<'_>> {
-        self.clauses.iter().zip(&self.answer.clauses).map(|(clause, listed)| Listed { clause, reads: &listed.reads })
+        self.clauses.iter().zip(&self.answer.clauses).map(|((keyword, places), listed)| {
+            let [place, end] = places.map_or([None; 2], |places| places.map(Some));
+            Listed { keyword, place, end, reads: &listed.reads }
+        })
     }
 }
 
 impl Serialize for Answered {
     /// The answer in the order in which protocol 1 lists its fields.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut told = serializer.serialize_struct("Answered", 8)?;
-        told.serialize_field("write", &self.write)?;
-        told.serialize_field("columns", &self.answer.columns)?;
-        told.serialize_field("expressions", &self.expressions)?;
-        told.serialize_field("steps", &self.steps)?;
-        told.serialize_field("edges", &self.answer.edges)?;
-        told.serialize_field("clauses", &self.listed().collect::<Vec<_>>())?;
-        told.serialize_field("gaps", &self.answer.gaps)?;
-        told.serialize_field("refusal", &self.answer.refusal)?;
-        told.end()
-    }
-}
-
-impl fmt::Display for Answered {
-    /// The answer, a line for each of its parts: its columns, `-` when they are unknown, none
-    /// listed when they are known and none; each step, its kind, its name and its place; each
-    /// edge, then each of its paths, a hop its step's name, or its kind and its place, its
-    /// column and its kind, or `via: unknown` where they are unknown; each gap; and its
-    /// refusal.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Answer { columns, edges, gaps, refusal, .. } = &self.answer;
-        let columns = format!("columns: {}", columns.as_ref().map_or_else(|| "-".to_string(), listing));
-        let place = |step: &Step| spelled(&step.place);
-        let steps = self
-            .steps
-            .iter()
-            .map(|step| format!("step: {} {} {}", spelled(&step.kind), spelled(&step.name), place(step)));
-        let hop = |hop: &Hop| {
-            let step = &self.steps[hop.step];
-            let named =
-                step.name.as_ref().map_or_else(|| format!("{}@{}", spelled(&step.kind), place(step)), Name::to_string);
-            format!("{named}.{} {}", spelled(&hop.column), spelled(&hop.kind))
-        };
-        let edges = edges.iter().flat_map(|edge| {
-            let paths = edge.paths.iter().flatten().map(|path| format!("via: {}", listing(path.iter().map(hop))));
-            let unknown = edge.paths.is_none().then_some("via: unknown".to_string());
-            std::iter::once(format!("edge: {edge}")).chain(paths).chain(unknown)
-        });
-        let gaps = gaps.iter().map(|gap| format!("gap: {gap}"));
-        let refusal = refusal.iter().map(|refusal| format!("refused: {refusal}"));
-        let lines = std::iter::once(columns).chain(steps).chain(edges).chain(gaps).chain(refusal);
-        formatter.write_str(&lines.collect::<Vec<_>>().join("\n"))
+        let Answered { write, steps, expressions, answer, .. } = self;
+        let Answer { columns, edges, mentions, gaps, refusal, .. } = answer;
+        let clauses = self.listed().collect();
+        Fields { write, columns, expressions, steps, edges, clauses, mentions, gaps, refusal }.serialize(serializer)
     }
 }

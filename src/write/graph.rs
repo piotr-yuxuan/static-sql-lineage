@@ -3,15 +3,13 @@
 //! migration order.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use serde::Serialize;
-use serde_json::Value;
 
-use crate::format::{Drawing, Marks, Printed};
 use crate::shared::name::RelationName;
 use crate::shared::search::Search;
-use crate::shared::text::{listing, unrepeated};
+use crate::shared::text::{grouped, unrepeated};
 use crate::write::{Finding, Mode, Script, Scripted, Skipped, Write};
 
 /// The writes of scripts in migration order; what their reading and their order find; and
@@ -132,6 +130,74 @@ impl Graph {
         by_target
     }
 
+    /// The layers of the writes: the first holds those that depend on no other, and each other one those
+    /// that depend on a write of the layer before it and on none after; each in migration order. In a
+    /// cycle, a write depends on those before it alone.
+    pub fn layers(&self) -> Vec<Vec<&Write>> {
+        let writes: Vec<&Write> = self.writes.iter().map(|scripted| &scripted.write).collect();
+        let (mut layers, mut found): (Vec<Vec<&Write>>, Vec<usize>) = (Vec::new(), Vec::new());
+        for (at, depends) in Graph::dependencies(&writes).into_iter().enumerate() {
+            let layer = depends.into_iter().filter(|&on| on < at).map(|on| found[on] + 1).max().unwrap_or(0);
+            layers.resize_with(layers.len().max(layer + 1), Vec::new);
+            layers[layer].push(writes[at]);
+            found.push(layer);
+        }
+        layers
+    }
+
+    /// Keeps those of its writes that `relation` needs, `upstream`, or those to run again once it changes,
+    /// those that fill it included: every write that depends on one of them, so that a contribute write
+    /// follows the replace writes of its target.
+    pub fn keep(&mut self, relation: &RelationName, upstream: bool) {
+        let read: Vec<&Write> = self.writes.iter().map(|scripted| &scripted.write).collect();
+        let mut next = Graph::dependencies(&read);
+        if !upstream {
+            let mut dependents = vec![Vec::new(); next.len()];
+            next.iter().enumerate().for_each(|(at, needs)| needs.iter().for_each(|&need| dependents[need].push(at)));
+            next = dependents;
+        }
+        let kept = Graph::closed(self.around(relation, upstream), &next);
+        let writes = std::mem::take(&mut self.writes).into_iter().enumerate();
+        self.writes = writes.filter(|(at, _)| kept.contains(at)).map(|(_, write)| write).collect();
+    }
+
+    /// The writes, by index, that a walk from `relation` comes from: those that fill it; and, not
+    /// `upstream`, those that may read it and every write that reads what one of them fills, transitively.
+    pub fn around(&self, relation: &RelationName, upstream: bool) -> Vec<usize> {
+        let fills = |write: &Write| write.target == *relation || !upstream && write.may_read(relation);
+        let around = (0..self.writes.len()).filter(|&at| fills(&self.writes[at].write));
+        if upstream { around.collect() } else { Graph::transitive(&self.writes, around, false) }
+    }
+
+    /// The writes, by index, that a walk from `relation`, `upstream` or not, may meet: those that [`Graph::around`]
+    /// gives, and those that add to what one of these fills, since they may mention a column of it.
+    pub fn met(&self, relation: &RelationName, upstream: bool) -> Vec<usize> {
+        let around = self.around(relation, upstream);
+        let filled: HashSet<&RelationName> = around.iter().map(|&at| &self.writes[at].write.target).collect();
+        let adds = |write: &Write| write.mode == Mode::Contribute && filled.contains(&write.target);
+        (0..self.writes.len()).filter(|at| around.binary_search(at).is_ok() || adds(&self.writes[*at].write)).collect()
+    }
+
+    /// How many statements of the scripts were not read: those refused, those told as not read, and those skipped.
+    pub fn unread(&self) -> usize {
+        let told = |finding: &&Finding| match finding {
+            Finding::Refused { .. } | Finding::NotRead { .. } => true,
+            Finding::ReplacedTwice { .. } | Finding::DeclaredTwice { .. } | Finding::Cycle { .. } => false,
+        };
+        self.findings.iter().filter(told).count() + self.skipped.total()
+    }
+
+    /// The write of `writes` whose id is `id`.
+    pub fn by_id<'w>(writes: &'w [Scripted], id: &str) -> Option<&'w Write> {
+        writes.iter().map(|scripted| &scripted.write).find(|write| write.id == id)
+    }
+
+    /// The relations that one write of `writes` alone fills, each with it.
+    pub fn alone(writes: &[Scripted]) -> HashMap<&RelationName, &Write> {
+        let by_target = grouped(writes.iter().map(|scripted| &scripted.write), |write| &write.target).into_iter();
+        by_target.filter(|(_, writes)| writes.len() == 1).map(|(target, writes)| (target, writes[0])).collect()
+    }
+
     /// The dependencies of `writes`, each by its index: a write depends on every write of each
     /// relation that it reads, other than its own target; and a contribute write on the replace
     /// writes of its target.
@@ -165,63 +231,17 @@ impl Graph {
     /// holds every write that one of its writes depends on, can be answered alone.
     pub fn transitive(writes: &[Scripted], from: impl IntoIterator<Item = usize>, upstream: bool) -> Vec<usize> {
         let read: Vec<&Write> = writes.iter().map(|scripted| &scripted.write).collect();
-        let next = if upstream { Graph::dependencies(&read) } else { Graph::readers(&read) };
-        let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; writes.len()]);
+        Graph::closed(from, &if upstream { Graph::dependencies(&read) } else { Graph::readers(&read) })
+    }
+
+    /// The writes `from` and, transitively, those that `next` gives after each; by index, in order.
+    fn closed(from: impl IntoIterator<Item = usize>, next: &[Vec<usize>]) -> Vec<usize> {
+        let (mut pending, mut found): (Vec<usize>, _) = (from.into_iter().collect(), vec![false; next.len()]);
         while let Some(at) = pending.pop() {
             if !std::mem::replace(&mut found[at], true) {
                 pending.extend(&next[at]);
             }
         }
-        (0..writes.len()).filter(|&at| found[at]).collect()
-    }
-}
-
-impl Printed for Graph {
-    /// A write's fields, a finding's, a keyword's with its count, and `value`,
-    /// the count of statements skipped.
-    const HEADINGS: &'static [&'static str] = &[
-        "/id",
-        "/target",
-        "/reads",
-        "/kind",
-        "/place",
-        "/detail",
-        "/relation",
-        "/writes",
-        "/relations",
-        "/keyword",
-        "/count",
-        "/value",
-    ];
-
-    /// The fields of the graph, with those of [`Skipped::told_in`].
-    fn json(&self) -> Value {
-        self.skipped.told_in(serde_json::to_value(self).expect("a graph serializes"))
-    }
-
-    /// The drawing of the graph's text: each write that reads relations a plain arrow from each
-    /// relation that it reads to its target, labeled with its id, each other line a note.
-    fn drawing(&self) -> Drawing<'_> {
-        let mut drawing = Drawing::default();
-        for (at, line) in self.lines().into_iter().enumerate() {
-            match self.writes.get(at).map(|scripted| &scripted.write).filter(|write| !write.reads.is_empty()) {
-                Some(write) => {
-                    for read in &write.reads {
-                        drawing.arrow([(read, None), (&write.target, None)], write.id.clone(), Marks::PLAIN);
-                    }
-                }
-                None => drawing.note(line),
-            }
-        }
-        drawing
-    }
-
-    /// The lines of the graph's text: one per write in migration order,
-    /// `<id> <target> <- <relation>, ...`; one per finding; then [`Skipped::lines`].
-    fn lines(&self) -> Vec<String> {
-        let writes = (self.writes.iter()).map(|Scripted { write, .. }| {
-            format!("{} {} <- {}", write.id, write.target, listing(&write.reads)).trim_end().to_string()
-        });
-        writes.chain(self.findings.iter().map(ToString::to_string)).chain(self.skipped.lines()).collect()
+        (0..next.len()).filter(|&at| found[at]).collect()
     }
 }

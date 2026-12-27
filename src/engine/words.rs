@@ -16,12 +16,16 @@ pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY"
 /// and no set operation.
 pub const LEFT_OUT: [&str; 2] = ["*", "EXCEPT"];
 
+/// The words that open a query, but a `(`; the last one, in DuckDB alone.
+pub const QUERIES: [&str; 3] = ["SELECT", "WITH", "FROM"];
+
 /// The end of `IS DISTINCT FROM` and of `IS NOT DISTINCT FROM`, which compare two values: no `FROM`
 /// of a query.
 pub const COMPARED: [&str; 2] = ["DISTINCT", "FROM"];
 
 /// The tokens of a text of SQL, each with its word in upper case, `""` for a quoted name, a
-/// string or a national string, whose text is no word, and with its depth outside its own
+/// string or a national string, whose text is no word, and for the `MINUS` of a dialect that has none, which is a
+/// name there; and with its depth outside its own
 /// parentheses: a `(` and its `)` at the depth around them. The three are made together, so that
 /// they are always the same text's.
 pub struct Words {
@@ -34,7 +38,9 @@ impl Words {
     /// The words of `text` under `dialect`; none where it does not tokenize.
     pub fn read(text: &str, dialect: &dyn Grammar) -> Words {
         let tokens = dialect.tokens(text).unwrap_or_default();
-        let upper = tokens.iter().map(|token| word(token).unwrap_or_default().to_uppercase()).collect();
+        let known = |word: &String| word != "MINUS" || dialect.minus().is_some();
+        let upper = tokens.iter().map(|token| word(token).unwrap_or_default().to_uppercase());
+        let upper = upper.map(|word| Some(word).filter(known).unwrap_or_default()).collect();
         let mut depth = 0;
         let depths = tokens.iter().map(|token| {
             let before = depth;
@@ -104,6 +110,13 @@ impl Words {
     pub fn kinds_outside(&self) -> Vec<TokenType> {
         let outside = self.tokens.iter().zip(&self.depths).filter(|(_, depth)| **depth == 0);
         outside.map(|(token, _)| token.token_type).collect()
+    }
+
+    /// The kinds of the first tokens, before any `AS` and any `(`: those that say what a statement creates or changes,
+    /// but for what the arguments of a function that returns a table come before.
+    pub fn head(&self) -> Vec<TokenType> {
+        let ended = |kind: &TokenType| matches!(kind, TokenType::As | TokenType::LParen);
+        self.tokens.iter().map(|token| token.token_type).take_while(|kind| !ended(kind)).collect()
     }
 
     /// The token that closes the parenthesis at `open`; none where none does.

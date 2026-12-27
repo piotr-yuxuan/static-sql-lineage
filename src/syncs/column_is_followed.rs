@@ -4,24 +4,27 @@
 
 use serde::Serialize;
 
-use crate::answer::{Gap, Kind, Refusal};
+use crate::answer::{Answer, Gap, Kind, Refusal};
 use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::lineage::{Filling, Hides, Joined, Lineage, Origin};
+use crate::names::Names;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::listing;
+use crate::shared::text::{briefly, listing, meant, spelled, unrepeated};
 use crate::syncs::write_is_answered::Answered;
-use crate::write::{Finding, Graph, Scripted, Write};
+use crate::write::{Finding, Graph, Mode, Scripted, Write};
 
-/// Writes of scripts in migration order, each with its answer; what the scripts' reading and their
-/// order find; and the catalog as the scripts' declarations give it.
+/// Writes of scripts in migration order, each with its answer; the graph of all of these scripts' writes, with what
+/// their reading and their order find; and the catalog, as the scripts' declarations give it, then as these writes
+/// leave it.
 pub struct Gathered<'w> {
     writes: Vec<&'w Write>,
     pub answers: Vec<Answered>,
-    findings: &'w [Finding],
+    graph: &'w Graph,
     declared: Catalog,
+    catalog: Catalog,
 }
 
 /// What may hide an edge of a lineage: a gap or the refusal of a write, with the write's id; the
@@ -55,7 +58,8 @@ impl<'w> Gathered<'w> {
     /// The writes of `graph` that `from` gives by index and every write that one of them depends
     /// on, transitively, in migration order, each answered with its text and the defaults in force
     /// at its statement against `catalog`, as the scripts' declarations give it and the writes
-    /// before it change it, under `dialect`, `full` or not, as [`Answered::of`] says.
+    /// before it change it, under `dialect`, `full` or not, as [`Answered::of`] says, its places in
+    /// the file.
     pub fn of(
         graph: &'w Graph,
         from: impl IntoIterator<Item = usize>,
@@ -64,19 +68,20 @@ impl<'w> Gathered<'w> {
         full: bool,
     ) -> Gathered<'w> {
         let needed = Graph::transitive(&graph.writes, from, true);
-        let writes: Vec<&Write> = needed.into_iter().map(|at| &graph.writes[at].write).collect();
+        let writes: Vec<&Write> = needed.iter().map(|&at| &graph.writes[at].write).collect();
         let declared = catalog.clone();
-        let answers = Answered::all(&writes, &mut catalog, dialect, full);
-        Gathered { writes, answers, findings: &graph.findings, declared }
+        let mut answers = Answered::all(&writes, &mut catalog, dialect, full);
+        needed.iter().zip(&mut answers).for_each(|(&at, answer)| answer.place_in(&graph.writes[at].position));
+        Gathered { writes, answers, graph, declared, catalog }
     }
 
-    /// The lineage of these writes: the edges of their answers; and what may hide an edge, the gaps
-    /// and the refusal of each answer, then the findings that [`Hiding::of_findings`] gives.
+    /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the
+    /// gaps and the refusal of each answer, then the findings that [`Hiding::of_findings`] gives.
     pub fn lineage(&self) -> Lineage<'_, Kind, Hiding<'_>> {
-        let filling = |write: &&'w Write| Filling { id: &write.id, target: &write.target, reads: &write.reads };
-        let mut lineage = Lineage::of(self.writes.iter().map(filling).collect());
+        let mut lineage = Lineage::of(self.fillings().collect(), Kind::bears_value);
         for (at, Answered { write, answer, .. }) in self.answers.iter().enumerate() {
             answer.edges.iter().for_each(|edge| lineage.join(at, (&edge.parent, &edge.child), edge.kind));
+            answer.mentions.iter().for_each(|column| lineage.mention(at, column));
             for gap in &answer.gaps {
                 lineage.hide(Hides::Write(at, gap.column.as_ref()), Hiding::Gap(write, gap));
             }
@@ -84,24 +89,38 @@ impl<'w> Gathered<'w> {
                 lineage.hide(Hides::Write(at, None), Hiding::Refusal(write, refusal));
             }
         }
-        for (hides, finding) in Hiding::of_findings(self.findings) {
+        for (hides, finding) in Hiding::of_findings(&self.graph.findings) {
             lineage.hide(hides, finding);
         }
         lineage
     }
 
+    /// These writes as a lineage takes them: the target of one that contributes to it is among what it reads where it
+    /// may mention any column of it.
+    pub fn fillings(&self) -> impl Iterator<Item = Filling<'_>> {
+        self.writes.iter().zip(&self.answers).map(|(write, Answered { answer, .. })| {
+            let mentions_any = write.mode == Mode::Contribute && answer.may_mention_any;
+            let reads = write.reads.iter().chain(mentions_any.then_some(&write.target)).collect();
+            let replaces = write.mode == Mode::Replace;
+            Filling { id: &write.id, target: &write.target, replaces, reads, may_read_any: write.may_read_any }
+        })
+    }
+
     /// Where a walk over `lineage`, that of these writes, begins from `start`; or why it does not:
     /// no declaration, edge's end or answer's output names a relation's column, with the writes that
     /// leave the columns of that relation unknown; or no path has a hop at that column of the step.
-    /// `lineage` is given what a step's edges leave out, those whose paths are unknown.
+    /// `lineage` is given what a step's edges leave out, those whose paths are unknown. A relation that
+    /// some script names is always a start. A reason gives columns like one unknown, as `names` do.
     pub fn origin<'a>(
         &'a self,
         start: &'a Start,
         lineage: &mut Lineage<'a, Kind, Hiding<'a>>,
+        names: &Names,
     ) -> Result<Origin<'a, Kind>, String> {
         match start {
             Start::Column(end) if lineage.joins(end) || self.knows(end) => Ok(Origin::Column(end)),
-            Start::Column(end) => Err(format!("no script knows the column {end}{}", self.untold(&end.relation))),
+            Start::Column(end) => Err(self.unknown(end, names)),
+            Start::Relation { relation } => Ok(Origin::Relation(relation)),
             Start::Step { write, step, column, .. } => {
                 let at = self.writes.iter().position(|known| known.id == *write).expect("a write's id");
                 let (joined, unknown) = (self.through(at, step, column)?, self.answers[at].answer.unrouted());
@@ -113,22 +132,63 @@ impl<'w> Gathered<'w> {
         }
     }
 
+    /// Why a walk does not begin at the column `end`, which no script knows, with those like it, and what
+    /// [`Names::unread`] says.
+    pub fn unknown(&self, end: &End, names: &Names) -> String {
+        let like = meant(&names.plain(&end.column), self.columns(&end.relation).map(|column| names.plain(column)));
+        format!("no script knows the column {end}{}{like}{}", self.untold(&end.relation), names.unread())
+    }
+
     /// What says that the columns of `relation` are unknown, with the ids of the writes that leave
-    /// them so; nothing where none does.
+    /// them so, or that no script gives them; nothing where they are known.
     pub fn untold(&self, relation: &RelationName) -> String {
-        let writes = self.writes.iter().zip(&self.answers);
-        let untold = writes.filter(|(write, told)| write.target == *relation && told.answer.columns.is_none());
-        let untold = listing(untold.map(|(write, _)| &write.id));
+        if self.declared.named_by_any(relation).is_none() && self.filling(relation).next().is_none() {
+            let none = if self.graph.unread() > 0 { "no script found that" } else { "no script" };
+            return format!("; the columns of {relation} are unknown: {none} declares it or fills it");
+        }
+        let untold = self.filling(relation).filter(|(_, told)| told.answer.columns.is_none());
+        let untold = briefly(untold.map(|(write, _)| &write.id));
         if untold.is_empty() { untold } else { format!("; the columns of {relation} are unknown: {untold}") }
     }
 
     /// Whether a declaration or an answer's output names the column `end`.
     pub fn knows(&self, end: &End) -> bool {
-        let output = |(write, answered): (&&Write, &Answered)| {
-            write.target == end.relation && answered.answer.columns.iter().flatten().any(|column| *column == end.column)
-        };
-        self.declared.named(&end.relation).is_some_and(|(_, known)| known.contains(&end.column))
-            || self.writes.iter().zip(&self.answers).any(output)
+        let declared = self.declared.named_by_any(&end.relation).into_iter().flat_map(|(_, known)| known);
+        declared.chain(self.columns(&end.relation)).any(|column| *column == end.column)
+    }
+
+    /// The columns of `relation` as the catalog knows them, then those of the answers to the writes that fill it,
+    /// where it cannot tell them all, each once.
+    pub fn columns<'a>(&'a self, relation: &'a RelationName) -> impl Iterator<Item = &'a Name> {
+        let known = self.catalog.named_by_any(relation).into_iter().flat_map(|(_, known)| known);
+        let outputs = self.filling(relation).flat_map(|(_, answered)| answered.answer.columns.iter().flatten());
+        unrepeated(known.chain(outputs))
+    }
+
+    /// Whether nothing may hide an edge to the column `end`: the answers to the writes that fill it have no
+    /// refusal, and no gap of the whole write nor of that column, no finding bears on its relation, and every statement
+    /// is read; none where no write is known to fill it.
+    pub fn sure(&self, end: &End) -> Option<bool> {
+        let answers = self.filling(&end.relation).map(|(_, answered)| &answered.answer);
+        let fills = |answer: &&Answer| answer.columns.as_ref().is_none_or(|columns| columns.contains(&end.column));
+        let mut answers = answers.filter(fills).peekable();
+        answers.peek()?;
+        let hides = |gap: &Gap| gap.column.as_ref().is_none_or(|column| *column == end.column);
+        let hidden = answers.any(|answer| answer.refusal.is_some() || answer.gaps.iter().any(hides));
+        Some(!hidden && !self.doubted(&end.relation))
+    }
+
+    /// Whether a statement of the scripts, which is not read, or a finding of them, may hide an edge to a column of
+    /// `relation`.
+    pub fn doubted(&self, relation: &RelationName) -> bool {
+        let of = |hides| matches!(hides, Hides::Relation(of) if of == relation);
+        self.graph.unread() > 0 || Hiding::of_findings(&self.graph.findings).any(|(hides, _)| of(hides))
+    }
+
+    /// The writes that fill `relation`, each with its answer.
+    pub fn filling<'a>(&'a self, relation: &'a RelationName) -> impl Iterator<Item = (&'a Write, &'a Answered)> {
+        let writes = self.writes.iter().zip(&self.answers);
+        writes.filter(|(write, _)| write.target == *relation).map(|(write, answered)| (*write, answered))
     }
 
     /// The edges of the write at `at` whose paths have a hop at `column` of a step named `step`, of
@@ -147,29 +207,43 @@ impl<'w> Gathered<'w> {
         if edges.is_empty() { Err(self.no_hop(at, !named.is_empty(), step, column)) } else { Ok(edges) }
     }
 
+    /// The names of the steps of the write at `at`, for a message.
+    pub fn named_steps(&self, at: usize) -> String {
+        let named = briefly(unrepeated(self.answers[at].steps.iter().flat_map(|step| &step.name)));
+        if named.is_empty() { "none has a name".to_string() } else { format!("those with a name: {named}") }
+    }
+
     /// Why no path of the write at `at` has a hop at the column `column` of a step named `step`,
-    /// `named` where it has such a step: the write refused, with its reason; no such step; the
-    /// paths of some of its edges unknown, with their number; else the step lacks the column, or
-    /// the column reaches no column of the target.
+    /// `named` where it has such a step: the write refused, with its reason; no such step, with those
+    /// that it has; the
+    /// paths of some of its edges unknown, with their number; else the step lacks the column, or no edge goes
+    /// through it, as of a constant, or a gap of the write hides that one does.
     pub fn no_hop(&self, at: usize, named: bool, step: &Name, column: &Name) -> String {
         let Answered { write, answer, .. } = &self.answers[at];
         let unknown = answer.unrouted();
         let why = match (&answer.refusal, named) {
             (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
-            (None, false) => "the write has no such step".to_string(),
+            (None, false) => format!("the write has no step of that name; {}", self.named_steps(at)),
             (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
-            (None, true) => "the step lacks the column, or the column reaches no column of the target".to_string(),
+            (None, true) => {
+                let gaps = listing(unrepeated(answer.gaps.iter().map(|gap| gap.reason)).map(|reason| spelled(&reason)));
+                let gaps = if gaps.is_empty() { gaps } else { format!(", unless a gap of the write hides it: {gaps}") };
+                format!("the step lacks the column, or no edge goes through it, as of a constant or a count{gaps}")
+            }
         };
         format!("no path of the write {write} has a hop at the column {column} of a step {step}: {why}")
     }
 }
 
-/// Where `trace` and `uses` start: a relation's column, or the column of a step of a write, by the
-/// write's id, with its target, the step's name and the column's.
+/// Where `trace` and `uses` start: a relation's column; all the columns of a relation; or the column
+/// of a step of a write, by the write's id, with its target, the step's name and the column's.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Start<'w> {
     Column(End),
+    Relation {
+        relation: RelationName,
+    },
     Step {
         write: &'w str,
         #[serde(skip)]
@@ -180,32 +254,79 @@ pub enum Start<'w> {
 }
 
 impl<'w> Start<'w> {
-    /// The start that `argument` names under `dialect`: after the last `/` whose part
-    /// before it is the id of one of `writes`, `<step>.<column>`; else
-    /// `<relation>.<column>`, the relation under `defaults`; its last part the column. Why
-    /// not: neither.
+    /// The relation that it is, or whose column it is; none for a step.
+    pub fn relation(&self) -> Option<&RelationName> {
+        match self {
+            Start::Column(End { relation, .. }) | Start::Relation { relation } => Some(relation),
+            Start::Step { .. } => None,
+        }
+    }
+
+    /// The start that `argument` names under `dialect`, relations as `names` reads them under
+    /// `defaults`: `<write>/<step>.<column>`, the write by its id, or by its target where it alone
+    /// fills it; a write's id, for its target; else `<relation>.<column>` or `<relation>`. Why not: none
+    /// of these, or both of the last two.
     pub fn read(
         argument: &str,
         writes: &'w [Scripted],
+        names: &Names,
         dialect: &dyn Grammar,
         defaults: &[Name],
     ) -> Result<Self, String> {
-        let unnamed = || format!("{argument:?} is not <relation>.<column>");
-        // The relation or the step is read before the column, so that it is refused first.
-        if let Some((Write { id, target, .. }, named)) = Start::write(argument, writes) {
-            let (step, column) = dialect.parts(named).ok_or_else(unnamed)?;
-            let (step, column) = (dialect.name_spelled(&step)?, dialect.name_spelled(&column)?);
-            return Ok(Start::Step { write: id, target, step, column });
+        let unnamed = || {
+            let like = names.meant(argument);
+            format!("no script names {argument}, as a relation or as <relation>.<column>{like}")
+        };
+        if let Some((write, named)) = Start::write(argument, writes, names, defaults) {
+            return Start::step(write, named, dialect);
         }
-        let (relation, column) = dialect.parts(argument).ok_or_else(unnamed)?;
-        let relation = dialect.relation_spelled(&relation, defaults)?;
-        Ok(Start::Column(End { relation, column: dialect.name_spelled(&column)? }))
+        if let Some(write) = Graph::by_id(writes, argument) {
+            return Ok(Start::Relation { relation: write.target.clone() });
+        }
+        match (Start::column(argument, names, dialect, defaults)?, names.named(argument, defaults)?) {
+            (Some(end), None) => Ok(Start::Column(end)),
+            (None, Some(relation)) => Ok(Start::Relation { relation }),
+            (Some(End { relation: of, .. }), Some(relation)) => {
+                Err(format!("{argument} may be a column of {of}, or the relation {relation}: give more of its name"))
+            }
+            (None, None) => Err(unnamed()),
+        }
     }
 
-    /// The write of `writes` whose id `argument` gives before its last `/`, and what follows it.
-    pub fn write<'a>(argument: &'a str, writes: &'w [Scripted]) -> Option<(&'w Write, &'a str)> {
-        let (id, named) = argument.rsplit_once('/')?;
-        let known = writes.iter().find(|scripted| scripted.write.id == id)?;
-        Some((&known.write, named))
+    /// The step's column that `named`, `<step>.<column>`, gives of `write`; or why it gives none, its
+    /// step read before its column.
+    pub fn step(Write { id, target, .. }: &'w Write, named: &str, dialect: &dyn Grammar) -> Result<Self, String> {
+        let (step, column) = dialect.parts(named).ok_or_else(|| format!("{named:?} is not <step>.<column>"))?;
+        let (step, column) = (dialect.name_spelled(&step)?, dialect.name_spelled(&column)?);
+        Ok(Start::Step { write: id, target, step, column })
+    }
+
+    /// The column that `argument`, `<relation>.<column>`, gives of a relation that the scripts name;
+    /// none where they name none so, or an argument of another form.
+    pub fn column(
+        argument: &str,
+        names: &Names,
+        dialect: &dyn Grammar,
+        defaults: &[Name],
+    ) -> Result<Option<End>, String> {
+        let Some((relation, column)) = dialect.parts(argument) else { return Ok(None) };
+        let Some(relation) = names.named(&relation, defaults)? else { return Ok(None) };
+        Ok(Some(End { relation, column: dialect.name_spelled(&column)? }))
+    }
+
+    /// The write of `writes` that `argument` gives before its last `/`, by its id or, where it alone
+    /// fills it, by its target; and what follows it.
+    pub fn write<'a>(
+        argument: &'a str,
+        writes: &'w [Scripted],
+        names: &Names,
+        defaults: &[Name],
+    ) -> Option<(&'w Write, &'a str)> {
+        let (given, named) = argument.rsplit_once('/')?;
+        if let Some(write) = Graph::by_id(writes, given) {
+            return Some((write, named));
+        }
+        let relation = names.named(given, defaults).ok()??;
+        Graph::alone(writes).get(&relation).map(|write| (*write, named))
     }
 }

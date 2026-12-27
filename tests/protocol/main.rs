@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! The binary run as a caller runs it, as `docs/protocol.md` gives its uses: here
-//! `--describe`, help, the version and usage errors, and the helpers of the modules.
+//! help, the version and usage errors, and the helpers of the modules.
 
 #[macro_use]
 mod rows;
@@ -13,7 +13,9 @@ mod claims;
 mod commands;
 mod edges;
 mod logging;
+mod mentions;
 mod requests;
+mod rules;
 mod scenarios;
 mod stars;
 mod statements;
@@ -56,10 +58,62 @@ fn printed_json(arguments: &[&str]) -> Value {
     serde_json::from_str(&lines(arguments).join("\n")).expect("the output is JSON")
 }
 
-/// The lines that the command `name` prints for `argument`, a column or a write, in the
-/// scripts at `paths` in `dialect`.
+/// What the command line `arguments` finds, `graph`, `trace`, `uses` or `lineage`, a line for each
+/// thing, from its JSON, whose fields `docs/protocol.md` gives: each edge as `<parent> -> <child>
+/// <kind> <ids>`, indented by its depth, or each write as `<id> <target> <- <reads>`; then each gap,
+/// refusal, finding and cycle, after its kind and a colon; then the statements skipped.
+fn finds(arguments: &[&str]) -> Vec<String> {
+    let json = printed_json(&[arguments, &["--json"]].concat());
+    let listed = |value: &Value| all_of(value).map(text).collect::<Vec<_>>().join(", ");
+    let one_line = |value: &Value| text(value).split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut lines = Vec::new();
+    for edge in all_of(&json["edges"]) {
+        let indent = "  ".repeat(edge["depth"].as_u64().expect("a depth") as usize - 1);
+        let (parent, child, kind) = (end(&edge["parent"]), end(&edge["child"]), text(&edge["kind"]));
+        lines.push(format!("{indent}{parent} -> {child} {kind} {}", listed(&edge["writes"])));
+    }
+    for write in all_of(&json["writes"]) {
+        let line = format!("{} {} <- {}", text(&write["id"]), text(&write["target"]), listed(&write["reads"]));
+        lines.push(line.trim_end().to_string());
+    }
+    for gap in all_of(&json["gaps"]) {
+        let gap = ["write", "reason", "relation", "column"].map(|field| text(&gap[field]));
+        lines.push(format!("gap: {}", gap.join(" ")));
+    }
+    let refused = |refusal: &Value| format!("refused: {} {}", text(&refusal["place"]), one_line(&refusal["detail"]));
+    let (writes, statements): (Vec<&Value>, _) =
+        all_of(&json["refusals"]).partition(|refusal| refusal["write"].is_string());
+    lines.extend(
+        writes.iter().map(|refusal| format!("refused: {} {}", text(&refusal["write"]), text(&refusal["reason"]))),
+    );
+    lines.extend(
+        all_of(&json["paths_unknown"]).map(|told| format!("paths_unknown: {} {}", text(&told["write"]), told["count"])),
+    );
+    lines.extend(statements.into_iter().map(refused));
+    let not_read = |found: &Value| format!("not_read: {} {}", text(&found["place"]), one_line(&found["detail"]));
+    let twice = |found: &Value| format!("replaced_twice: {} ({})", text(&found["relation"]), listed(&found["writes"]));
+    lines.extend(all_of(&json["not_read"]).map(not_read));
+    lines.extend(all_of(&json["replaced_twice"]).map(twice));
+    let cycle = |cycle: &Value| format!("cycle: {}", all_of(cycle).map(end).collect::<Vec<_>>().join(", "));
+    lines.extend(all_of(&json["cycles"]).map(cycle));
+    lines.extend(all_of(&json["findings"]).map(|found| match &*text(&found["kind"]) {
+        "refused" => refused(found),
+        "not_read" => not_read(found),
+        "replaced_twice" => twice(found),
+        "declared_twice" => format!("declared_twice: {} {}", text(&found["place"]), text(&found["relation"])),
+        _ => format!("cycle: {} ({})", listed(&found["writes"]), listed(&found["relations"])),
+    }));
+    let by = all_of(&json["skipped_by"]).map(|by| format!("{} {}", text(&by["keyword"]), by["count"]));
+    let by = by.collect::<Vec<_>>().join(", ");
+    let by = if by.is_empty() { by } else { format!(" ({by})") };
+    lines.push(format!("skipped: {}{by}", json["skipped"]));
+    lines
+}
+
+/// What the command `name` finds for `argument`, a column, in the scripts at `paths` in `dialect`, as
+/// [`finds`] gives it.
 fn walked(name: &str, dialect: &str, argument: &str, paths: &[&str]) -> Vec<String> {
-    lines(&[&[name, "--dialect", dialect, argument], paths].concat())
+    finds(&[&[name, "--dialect", dialect, argument], paths].concat())
 }
 
 /// What the command `name` gives for `column` in the scripts at `paths` in `dialect`, as
@@ -216,17 +270,6 @@ fn example(section: &str) -> Value {
     serde_json::from_str(text.expect("an example")).expect("the example is JSON")
 }
 
-/// The paths of every key in `value`, such as `engine.name`.
-fn keys(value: &Value, prefix: &str, into: &mut BTreeSet<String>) {
-    if let Value::Object(fields) = value {
-        for (key, field) in fields {
-            let path = format!("{prefix}{key}");
-            keys(field, &format!("{path}."), into);
-            into.insert(path);
-        }
-    }
-}
-
 /// A use that succeeds: status 0, and nothing on standard error.
 #[track_caller]
 fn assert_succeeded(output: &Output) {
@@ -268,41 +311,8 @@ fn assert_usage_error(output: &Output, naming: &str) {
     assert!(stderr.contains(naming), "stderr does not name {naming}: {stderr}");
 }
 
-#[test]
-fn describe_names_the_build() {
-    let description = printed_json(&["--describe"]);
-    assert_eq!(description["tool"], "static-sql-lineage");
-    assert_eq!(description["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(description["protocols"], json!([1]));
-    assert_eq!(description["engine"]["name"], "polyglot-sql");
-    // Cargo.toml pins the engine at =0.14.6.
-    assert_eq!(description["engine"]["version"], "0.14.6");
-    // Both verbatim, as the engine's own entry in Cargo.lock gives them.
-    let lock = read("Cargo.lock");
-    let entry = lock.split("[[package]]").find(|package| package.contains("name = \"polyglot-sql\"\n"));
-    let entry = entry.expect("Cargo.lock has an entry for polyglot-sql");
-    assert!(entry.contains(&format!("version = {}\n", description["engine"]["version"])), "{entry}");
-    assert!(entry.contains(&format!("source = {}\n", description["engine"]["source"])), "{entry}");
-    assert_eq!(description["dialects"], json!(["snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"]));
-}
-
-#[test]
-fn describe_gives_the_documentation_of_its_version() {
-    let address = format!("https://github.com/piotr-yuxuan/static-sql-lineage/tree/{}", env!("CARGO_PKG_VERSION"));
-    assert_eq!(printed_json(&["--describe"])["documentation"], address);
-}
-
-#[test]
-fn describe_follows_the_protocol_document() {
-    let (mut documented, mut described) = (BTreeSet::new(), BTreeSet::new());
-    keys(&example("## `--describe`"), "", &mut documented);
-    keys(&printed_json(&["--describe"]), "", &mut described);
-    assert_eq!(documented, described);
-}
-
 cases! {
-    refuses_an_argument_other_than_describe: assert_usage_error(&command(&["--explain"]), "--explain");
-    refuses_describe_with_another_argument: assert_usage_error(&command(&["--describe", "--explain"]), "--explain");
+    refuses_an_unknown_option: assert_usage_error(&command(&["--explain"]), "--explain");
     #[cfg(unix)]
     refuses_an_argument_that_is_not_unicode: {
         use std::os::unix::ffi::OsStrExt;
@@ -311,26 +321,13 @@ cases! {
     help_prints_a_usage: for arguments in [&["--help"][..], &["-h"], &["help", "trace"]] {
         assert!(stdout(arguments).contains("Usage: static-sql-lineage"), "{arguments:?}");
     };
-    help_names_describe_and_completions: {
-        let help = String::from_utf8_lossy(&command(&["--help"]).stdout).into_owned();
-        assert!(help.contains("--describe") && help.contains("completions"), "{help}");
-    };
-    completions_name_the_commands_and_dialects: for shell in ["bash", "zsh", "fish"] {
-        let script = stdout(&["completions", shell]);
-        for word in ["graph", "trace", "uses", "outline", "completions", "dialect", "database", "schema", "json", "snowflake", "tsql", "duckdb", "postgresql", "redshift", "databricks"] {
-            assert!(script.contains(word), "{shell} lacks {word}");
-        }
-    };
     dash_reads_a_request_as_no_argument_does: {
         let request = request(&[("s", &["a"])], &[("t", "select a from s")]).to_string();
         let output = fed(binary().arg("-"), request.as_bytes());
         assert_succeeded(&output);
         assert_eq!(output.stdout, answers(request.as_bytes()).stdout);
     };
-    refuses_dash_with_another_argument: assert_usage_error(&command(&["-", "--describe"]), "--describe");
-    refuses_describe_with_a_command:
-        assert_usage_error(&command(&["--describe", "graph", "--dialect", "duckdb", "examples/tpch"]), "'graph'");
-    refuses_describe_with_dash: assert_usage_error(&command(&["--describe", "-"]), "'-'");
+    refuses_dash_with_another_argument: assert_usage_error(&command(&["-", "--explain"]), "--explain");
     version_names_the_tool: for flag in ["--version", "-V"] {
         assert_eq!(stdout(&[flag]), format!("static-sql-lineage {}\n", env!("CARGO_PKG_VERSION")));
     };

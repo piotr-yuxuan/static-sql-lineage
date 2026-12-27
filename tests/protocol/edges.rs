@@ -2,10 +2,18 @@
 //! The kinds of edges and their reach, as the Answer entry and the proof of concept's
 //! catalogue of clauses give them.
 
+use std::io::Write;
+use std::process::Stdio;
+use std::thread::sleep;
+use std::time::Duration;
+
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace, trace_in, traces, traces_in};
+use super::{
+    all_of, answer_in, answered, binary, outline, outlines, request, request_in, respond, trace, trace_in, traces,
+    traces_in,
+};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -133,9 +141,8 @@ cases! {
         traces(catalog, "select a from s where a in (select x from u order by b limit 3)",
             &["s.a -> t.a copy", "u.b -> t.a rows", "u.x -> t.a rows"]);
     };
-    // Under the limit of another step that reads its rows its reach cannot be placed, and that is
-    // told: unknown is not none.
-    order_by_under_the_limit_of_another_step_is_a_gap: for sql in [
+    // The limit of another query that reads its rows keeps the first of them in that order.
+    order_by_under_the_limit_of_another_step_decides_rows: for sql in [
         "with c as (select a from s order by b), d as (select a from c limit 3) select a from d",
         "with c as (select a from s order by b), d as (select a from c) select a from d limit 3",
         "select d.a from (select a from s order by b) as d limit 3",
@@ -161,12 +168,12 @@ cases! {
         "with c as (select a from s order by b) select a from c qualify row_number() over w = 1 window v as (w), w as (v)",
         "with c as (select a from s order by b), d as (select a, row_number() over (order by (select null)) as n from c) select a from d where n = 1",
     ] {
-        traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
+        traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
     };
     // A subquery reads its own rows: as an order, it leaves these as they come.
-    order_by_under_an_order_by_a_subquery_is_a_gap: traces(&[("s", &["a", "b"]), ("u", &["x"])],
+    order_by_under_an_order_by_a_subquery_decides_rows: traces(&[("s", &["a", "b"]), ("u", &["x"])],
         "with c as (select a from s order by b) select a from c qualify row_number() over (order by (select max(x) from u)) = 1",
-        &["s.a -> t.a copy", "u.x -> t.a rows", "gap unattributed_use - -"]);
+        &["s.a -> t.a copy", "s.b -> t.a rows", "u.x -> t.a rows"]);
     // A limit on the parentheses of a query is its own.
     order_by_under_the_limit_of_its_parentheses_decides_rows: for tail in ["limit 3", "offset 3", "limit 3 offset 1"] {
         let limited = format!("(select a from s order by b) {tail}");
@@ -186,11 +193,10 @@ cases! {
         assert_eq!(steps, &json!([{"kind": "subquery", "name": null, "place": "1:25"}]), "{tail}");
         traces(catalog, &limited("w"), &["s.a -> t.a copy", "gap unknown_relation w -"]);
     };
-    // In a branch in parentheses the column is not resolved, and that is told (docs/differences.md).
-    order_by_under_a_limit_in_a_parenthesized_branch_is_a_gap: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
+    order_by_under_a_limit_in_a_parenthesized_branch_decides_rows: for limit in ["limit 3", "offset 3", "fetch first 3 rows only"] {
         let limited = format!("(select a from s order by b {limit})");
         for sql in [format!("{limited} union all select a from s"), format!("select a from s union all {limited}")] {
-            traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "gap unresolved_reference - a"]);
+            traces(&[("s", &["a", "b"])], &sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
         }
     };
     // One that no limited query reads decides no more than the order, wherever else a limit is, and
@@ -269,25 +275,9 @@ cases! {
         let whole = "select distinct on (k) a from s union all select x from u order by a";
         traces_in(dialect, catalog, whole, &["s.a -> t.a copy", "s.k -> t.a rows", "u.x -> t.a copy"]);
     };
-    // A CTE's column list renames by position (SQL's `WITH`): over a `*`, a gap, as
-    // `docs/differences.md` says; over an explicit list, its edges.
-    a_ctes_column_list_over_a_star_is_a_gap: for dialect in ["snowflake", "duckdb"] {
-        let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"])];
-        for sql in [
-            "with c (p, q) as (select * from s) select p from c",
-            "with c (p, q) as (select s.* from s) select q from c",
-            "with c (p, q) as (select * from s) select p from c union all select a from s",
-        ] {
-            traces_in(dialect, catalog, sql, &["gap analysis_failed - -"]);
-        }
-        traces_in(dialect, catalog, "with c (p, q) as (select a, b from s) select q from c", &["s.b -> t.q copy"]);
-    };
     a_clause_in_a_cte_reaches_every_column: traces(&[("s", &["a", "b"])],
         "with c as (select a from s where b > 0), d as (select a from c) select a from d",
         &["s.a -> t.a copy", "s.b -> t.a rows"]);
-    a_clause_in_an_unread_cte_is_a_gap: traces(&[("s", &["a", "b"])],
-        "with c as (select a from s), d as (select a from s where b > 0), e as (select a from d) select a from c",
-        &["s.a -> t.a copy", "gap unattributed_use - -"]);
     twin_derived_tables_are_two_steps: assert_eq!(stepped(&[("s", &["id"])], TWINS), [
         vec!["derived_table x 1:49", "derived_table y 1:71"],
         vec!["s.id -> t.id derive"],
@@ -298,7 +288,8 @@ cases! {
         [vec!["subquery - 1:26", "subquery - 1:51"], vec!["u.k -> t.x derive"], vec!["0.- derive; 1.- derive"]]);
     twin_derived_set_operations_are_two_steps: assert_eq!(
         stepped(&[("s", &["id"]), ("u", &["id"])], &TWINS.replace("s)", "s union select id from u)"))[2],
-        ["1.id copy, x.id copy; 4.id copy, y.id copy", "2.id copy, x.id copy; 5.id copy, y.id copy"]);
+        ["1.id copy, x.id copy; 1.id copy, x.id rows; 4.id copy, y.id copy; 4.id copy, y.id rows",
+            "2.id copy, x.id copy; 2.id copy, x.id rows; 5.id copy, y.id copy; 5.id copy, y.id rows"]);
     twin_derived_tables_that_write_no_name_are_two_steps: assert_eq!(
         stepped(&[("s", &["id"])], "select s.id from s, (select 1) x, (select 1) y")[0],
         ["derived_table x -", "derived_table y -"]);
@@ -407,12 +398,12 @@ cases! {
             "select id from s union select id from u except select id from w"), [
         vec!["branch - 1:18", "branch - 1:41", "branch - 1:65"],
         vec!["s.id -> t.id copy", "u.id -> t.id copy", "w.id -> t.id rows"],
-        vec!["0.id copy", "1.id copy", "2.id copy; 2.id rows"],
+        vec!["0.id copy", "1.id copy", "2.id copy"],
     ]);
     a_filtering_branch_after_two_in_a_cte_decides_its_rows: assert_eq!(
         stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
             "with c as (select id from s except select id from u union select id from w) select id from c")[2],
-        ["1.id copy, c.id copy", "2.id copy, c.id rows; 2.id rows, c.id rows", "3.id copy, c.id copy"]);
+        ["1.id copy, c.id copy; 1.id copy, c.id rows", "2.id copy, c.id rows", "3.id copy, c.id copy; 3.id copy, c.id rows"]);
 }
 
 #[test]
@@ -454,6 +445,15 @@ fn paths_of_a_use_go_down_and_on() {
 }
 
 #[test]
+fn paths_come_in_the_order_of_the_query() {
+    let sql = "select a from (select a from s union all select a from s union all select a from s) d";
+    let answer = answer_in("snowflake", &[("s", &["a"])], &format!("create view t as {sql}"));
+    let paths = answer["edges"][0]["paths"].as_array().expect("the paths").iter();
+    let branches: Vec<_> = paths.filter_map(|path| path[0]["step"].as_u64()).collect();
+    assert!(branches.len() == 3 && branches.is_sorted(), "{answer}");
+}
+
+#[test]
 fn paths_go_through_a_branch_in_parentheses() {
     // As through the same branch without them.
     for operation in ["union all", "intersect", "except"] {
@@ -465,6 +465,21 @@ fn paths_go_through_a_branch_in_parentheses() {
 #[test]
 fn a_column_in_parentheses_is_copied_along_its_path() {
     assert_eq!(stepped(&[("s", &["a"])], "with c as (select (a) as b from s) select b from c")[2], ["c.b copy"]);
+}
+
+#[test]
+fn a_step_that_two_pieces_hold_is_listed_once() {
+    // The rows proposed, that an update reads as `excluded`, are those that the statement inserts.
+    let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "b"]), ("t", &["k", "a", "b"])];
+    let insert = "with c as (select k, a from s where b > 0) insert into t (k, a) select k, a from c \
+                  on conflict (k) do update set b = excluded.a";
+    let steps = &answer_in("postgresql", catalog, insert)["steps"];
+    let names: Vec<&str> = steps.as_array().expect("steps").iter().filter_map(|step| step["name"].as_str()).collect();
+    assert_eq!(names, ["c", "excluded"], "{steps}");
+    let branches = "insert into t replace using (k) select k, a, b from s union select a, k, b from s";
+    let steps = &answer_in("databricks", catalog, branches)["steps"];
+    let places: Vec<&str> = steps.as_array().expect("steps").iter().filter_map(|step| step["place"].as_str()).collect();
+    assert_eq!(places, ["1:33", "1:33", "1:61"], "{steps}");
 }
 
 #[test]
@@ -482,6 +497,56 @@ fn a_route_visits_a_column_once() {
                select a from r";
     let found = stepped(&[("s", &["a", "k"]), ("u", &["k"])], sql);
     assert_eq!((&*found[1][0], &*found[2][0]), ("s.a -> t.a copy", "1.a copy, r.a copy"));
+}
+
+#[test]
+fn a_route_through_a_loop_is_listed_from_each_of_its_columns() {
+    // Each column of `s` reaches `x` through the first branch alone, then through the second, which swaps the two.
+    let sql = "with recursive c as (select a, b from s union all select b, a from c) select a + b as x from c";
+    let answer = answer_in("duckdb", &[("s", &["a", "b"])], &format!("create view t as {sql}"));
+    let through = |column: &str, other: &str| {
+        let hop = |step: usize, column: &str| json!({"step": step, "column": column, "kind": "copy"});
+        let first = [hop(1, column), hop(0, column)];
+        json!([first, [first[0].clone(), first[1].clone(), hop(2, column), hop(0, other)]])
+    };
+    for (edge, (column, other)) in all_of(&answer["edges"]).zip([("a", "b"), ("b", "a")]) {
+        assert_eq!((&edge["parent"]["column"], &edge["paths"]), (&json!(column), &through(column, other)));
+    }
+}
+
+#[test]
+fn no_route_comes_back_to_a_column_that_it_left() {
+    // `x` also decides which rows of the second branch are kept: a way goes round from it to itself.
+    let sql =
+        "with recursive c (x, y) as (select a, b from s union all select y, x + 1 from c where x < 3) select x from c";
+    let answer = answer_in("duckdb", &[("s", &["a", "b"])], &format!("create view t as {sql}"));
+    let hop = |(step, column): (usize, &str)| json!({"step": step, "column": column, "kind": "copy"});
+    let expected = [vec![(1, "a"), (0, "x")], vec![(1, "b"), (0, "y"), (2, "y"), (0, "x")]];
+    let expected: Vec<serde_json::Value> =
+        expected.into_iter().map(|route| route.into_iter().map(hop).collect()).collect();
+    let found: Vec<serde_json::Value> =
+        all_of(&answer["edges"]).flat_map(|edge| all_of(&edge["paths"])).cloned().collect();
+    assert_eq!(found, expected);
+    // Nor where the second branch reads no column but in what decides its rows.
+    let sql = "with recursive c as (select a from s union all select 1 from c where a > 0) select a from c";
+    let found = stepped(&[("s", &["a"])], sql);
+    assert_eq!(found[1..], [["s.a -> t.a copy"], ["1.a copy, c.a copy"]]);
+}
+
+#[test]
+fn aliases_that_each_read_the_last_one_twice_are_read_once() {
+    // Forty aliases, each twice the one before: 2^40 ways to `a`, all of them the same. Who read each of them would
+    // take all the memory of the machine, so the program is stopped where it is not done soon.
+    let items = (1..=40).map(|at| format!(", x{} + x{} as x{at}", at - 1, at - 1)).collect::<String>();
+    let request = request_in("duckdb", &[("s", &["a"])], &[("t", &format!("select a as x0{items} from s"))]);
+    let mut program = binary().stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("the program starts");
+    program.stdin.take().expect("its input").write_all(request.to_string().as_bytes()).expect("it reads the request");
+    let ended = (0..100).find_map(|_| {
+        sleep(Duration::from_millis(50));
+        program.try_wait().expect("the program is awaited")
+    });
+    program.kill().expect("the program is stopped");
+    assert!(ended.expect("it is done soon").success(), "it answers");
 }
 
 #[test]
@@ -519,16 +584,42 @@ fn twin_ctes_of_two_scopes_are_two_steps() {
 }
 
 #[test]
+fn an_order_that_another_query_heeds_is_a_hop_through_the_rows_of_its_step() {
+    let answered = |sql: &str| answer_in("duckdb", &[("s", &["a", "b"])], &format!("create view t as {sql}"));
+    let through = |answer: &serde_json::Value, kind: &str| {
+        let edge =
+            all_of(&answer["edges"]).find(|edge| edge["parent"]["column"] == "b").expect("the edge of the order");
+        assert_eq!(edge["kind"], kind, "{edge}");
+        assert_eq!(edge["paths"], json!([[{"step": 0, "column": null, "kind": kind}]]));
+    };
+    let limited = answered("select a from (select a from s order by b) d limit 3");
+    through(&limited, "rows");
+    let clauses: Vec<_> =
+        all_of(&limited["clauses"]).map(|clause| json!([clause["keyword"], clause["reads"]])).collect();
+    assert_eq!(clauses, [json!(["ORDER BY", [{"relation": "s", "column": "b"}]])]);
+    // The order in which the rows of a step come is another stop than these rows: a way may go through both.
+    let looped = answered(
+        "with recursive c as ((select a from s order by b) union all (select a from c limit 1)) select count(*) as n from c",
+    );
+    let order = all_of(&looped["edges"]).find(|edge| edge["parent"]["column"] == "b").expect("the edge of the order");
+    assert_ne!(order["paths"], json!([]), "{order}");
+    // The order gives the number its value there, and decides no rows.
+    let numbered = answered("select a, row_number() over () as n from (select a from s order by b) d");
+    through(&numbered, "derive");
+    assert_eq!(numbered["clauses"], json!([]));
+}
+
+#[test]
 fn windows_named_alike_in_two_queries_are_read_as_written() {
-    // Each function names a window of its own query, and no path is known from the keys of one that
-    // a function of the select list names (`docs/differences.md`), whatever a query beside it names.
+    // Each function names a window of its own query, whatever a query beside it names.
     let sql = "with c as (select sum(a) over w as n, k from s window w as (partition by b)) \
         select sum(n) over w as m from c window w as (partition by k)";
     let answer = answer_in("duckdb", &[("s", &["k", "a", "b"])], &format!("create view t as {sql}"));
     let edges = answer["edges"].as_array().expect("the edges").iter();
     let paths: Vec<_> = edges.map(|edge| json!([edge["parent"]["column"], edge["paths"]])).collect();
     let through = json!([{"step": 0, "column": "n", "kind": "derive"}]);
-    assert_eq!(paths, [json!(["a", [through]]), json!(["b", null]), json!(["k", null])]);
+    let key = json!([{"step": 0, "column": "k", "kind": "copy"}]);
+    assert_eq!(paths, [json!(["a", [through]]), json!(["b", [through]]), json!(["k", [key]])]);
 }
 
 #[test]

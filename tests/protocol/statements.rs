@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace_in, traces_in};
+use super::{all_of, answer_in, answered, end, outline, outlines, request, request_in, respond, trace_in, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -198,7 +198,11 @@ cases! {
     statements_that_are_not_writes_are_refused: {
         expect("snowflake", "insert into t (k, a) values (1, 2)", &["refused not_a_query"]);
         expect("snowflake", "create table t (k int, a int)", &["refused not_a_query"]);
+        // A declaration, though the parser does not know the word: a request reads it as a script's is read.
+        expect("tsql", "create table t (k int, a int sparse)", &["refused not_a_query"]);
         expect("duckdb", "insert into t by name select x as a, k from s", &["refused not_a_query"]);
+        // The tree of a `SUMMARIZE` has no place for the `WITH`: read without it, `c` would be a relation.
+        expect("duckdb", "with c as (select k, x from s) insert into t summarize c", &["refused not_a_query"]);
         expect("snowflake", "insert all into t (k, a) values (k, x) select k, x from s", &["refused not_a_query"]);
         expect("snowflake", "truncate table t", &["refused not_a_query"]);
     };
@@ -215,6 +219,18 @@ cases! {
     ] {
         let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
         assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["T.b -> w.b copy"], "{sql}");
+    };
+    // The Catalog entry: a write that is refused cannot tell the columns of its target, whatever another says of it;
+    // a script answers alike.
+    a_write_of_a_form_that_is_not_read_makes_its_target_unknown: {
+        let writes = [
+            ("t", "create or refresh streaming table t as select a from s"),
+            ("T", "create view t as select b from s"),
+            ("w", "select b from t"),
+        ];
+        let answers = outlines(&request_in("databricks", &[("s", &["a", "b"])], &writes));
+        assert_eq!(answers[0], ["refused not_a_query"]);
+        assert_eq!(answers[2], ["gap unknown_relation t -"]);
     };
     // Nor does it say anything of the relation that it names.
     a_statement_for_another_target_says_nothing_of_the_one_it_names: {
@@ -251,6 +267,24 @@ cases! {
         // Whatever the other write of `t` says.
         let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
         assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["gap unknown_relation t -"], "{sql}");
+    };
+    // The Catalog entry, *record*: a statement that fills another relation than the one that it was given for, and one
+    // that is neither a list nor a write, make nothing unknown, whether they parse or not.
+    a_broken_statement_that_replaces_another_relation_changes_nothing: {
+        let after = |dialect: &str, sql: &str| {
+            let writes = [("t", "select b from s"), ("t", sql), ("w", "select b from t")];
+            let writes = writes.iter().enumerate().map(|(at, (target, sql))| json!({"id": at.to_string(), "target": target, "sql": sql}));
+            let catalog = json!([{"relation": "s", "columns": ["b"]}]);
+            let asked = json!({"protocol": 1, "dialect": dialect, "catalog": catalog, "writes": writes.collect::<Vec<_>>()});
+            outlines(&asked).swap_remove(2)
+        };
+        for sql in ["create view u as select from where", "create view public.t as select from where", "grant ) x", "insert into t select from where"] {
+            assert_eq!(after("postgresql", sql), ["t.b -> w.b copy"], "{sql}");
+        }
+        // Where no name reads there, it may be that of the target.
+        for sql in ["create view identifier('t') as select from where", "create view as select from where", "create view T as select from where"] {
+            assert_eq!(after("snowflake", sql), ["gap unknown_relation t -"], "{sql}");
+        }
     };
     insert_maps_its_list_by_position: {
         // Ordered by the target's columns, `k`, `a`, `b`, which are its answer's.
@@ -476,6 +510,32 @@ fn a_contribute_write_to_an_unknown_target_is_a_gap() {
 }
 
 #[test]
+fn a_contribute_write_to_an_unknown_target_tells_what_it_reads() {
+    // The entry of Answer: an answer tells each place where an edge may be missing, and each column that the write
+    // mentions, even one from which no edge comes. No list tells the columns of `w`, nor does the statement.
+    let gap = "gap unknown_relation w -";
+    let statements: [(&str, &[&str], &[&str]); 7] = [
+        ("insert into w select k from s where x > 1", &[gap], &["s.k", "s.x"]),
+        ("insert into w select * from s", &[gap], &["s.flag", "s.k", "s.x", "s.y"]),
+        ("insert into w select k + 1 from s", &[gap], &["s.k"]),
+        ("insert into w select k, nope from s", &["gap unresolved_reference - -", gap], &["s.k"]),
+        ("insert into w select a from q", &["gap unknown_relation q -", gap], &[]),
+        ("delete from w where k in (select k from s)", &[gap], &["s.k"]),
+        ("merge into w using s on w.k = s.k when not matched then insert values (s.x, 1)", &[gap], &["s.k", "s.x"]),
+    ];
+    for (sql, expected, mentions) in statements {
+        let answer = &respond(&writes("snowflake", &[("w", sql)]))[0];
+        let mut told = outline(answer);
+        told.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        assert_eq!(told, expected, "{sql}");
+        assert_eq!(all_of(&answer["mentions"]).map(end).collect::<Vec<_>>(), mentions, "{sql}");
+        assert_eq!(answer["columns"], Value::Null, "{sql}");
+    }
+}
+
+#[test]
 fn a_refused_replace_write_leaves_its_target_to_its_lists() {
     // The protocol's *What the catalog knows*: refused at its column list, or not parsed, it
     // cannot tell the columns of `t`, which the list tells where there is one.
@@ -503,9 +563,7 @@ fn set_with_a_qualified_target_is_read() {
 }
 
 #[test]
-fn tsql_a_quote_in_a_national_string_is_read_once_generated() {
-    // A statement generated into its piece, a national string with a quote in it among it
-    // (`polyglot_581`), is read as the same query not generated.
+fn tsql_a_quote_in_a_national_string_is_read() {
     let condition = "where flag <> N'it''s'";
     let expected = ["s.flag -> t.k rows", "s.k -> t.k copy"];
     expect("tsql", &format!("create view t as select k from s {condition}"), &expected);

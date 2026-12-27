@@ -18,15 +18,17 @@ cases! {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("u", &["a"])];
         traces_in(dialect, catalog, "select a minus from s", &["s.a -> t.minus copy"]);
         traces_in(dialect, catalog, "select a from s minus select a from u", &["refused unparsed"]);
+        // That of a derived table, as any other: it is a step.
+        let joined = "select s.a from s join (select a from u) minus on s.a = minus.a";
+        let step = json!([{"kind": "derived_table", "name": "minus", "place": "1:25"}]);
+        assert_eq!(answer_in(dialect, catalog, joined)["steps"], step, "{dialect}");
     };
     sql_that_does_not_parse_is_refused: {
         traces(&[("s", &["a"])], "select from where", &["refused unparsed"]);
         traces(&[("s", &["a"])], "select a from s; select a from s", &["refused unparsed"]);
     };
-    relations_alike_but_for_case_are_ambiguous: traces(&[("\"Orders\"", &["x"]), ("orders", &["y"])],
-        "select o.x as p, p.y as q from \"Orders\" o join orders p on o.x = p.y", &["gap ambiguous_relation - -"]);
-    a_column_reported_as_two_declared_is_unresolved:
-        traces(&[("w", &["\"a\"", "A"])], "select \"a\" as x from w", &["gap unresolved_reference - x"]);
+    a_column_apart_by_case_from_another_is_read_as_written:
+        traces(&[("w", &["\"a\"", "A"])], "select \"a\" as x from w", &["w.\"a\" -> t.x copy"]);
     an_unsure_reference_is_unresolved:
         traces(&[("s", &["a"]), ("u", &["a"])], "select a from s, u", &["gap unresolved_reference - a"]);
     an_unknown_star_makes_its_target_unknown: assert_eq!(
@@ -77,13 +79,11 @@ cases! {
         traces(catalog, "with c as (select a, k from s) select k from \"c\" join u using (k)", &["\"c\".k -> t.k copy", "u.k -> t.k copy"]);
         traces(catalog, "with \"c\" as (select a, k from s) select k from c join u using (k)", &["C.k -> t.k copy", "u.k -> t.k copy"]);
     };
-    // Under PostgreSQL `"C"` names the relation `C`, not the CTE `c`, which the engine takes it
-    // for: the write is not traced.
-    postgresql_a_quoted_name_beside_a_cte_is_a_gap: {
+    // Under PostgreSQL `"C"` names the relation `C`, not the CTE `c`.
+    postgresql_a_quoted_name_beside_a_cte_names_a_relation: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a"]), ("\"C\"", &["a", "z"])];
-        let ambiguous = ["gap ambiguous_relation - -"];
-        traces_in("postgresql", catalog, "with c as (select a from s) select a from \"C\"", &ambiguous);
-        traces_in("postgresql", catalog, "with c as (select a from s) select z from \"C\"", &ambiguous);
+        traces_in("postgresql", catalog, "with c as (select a from s) select a from \"C\"", &["\"C\".a -> t.a copy"]);
+        traces_in("postgresql", catalog, "with c as (select a from s) select z from \"C\"", &["\"C\".z -> t.z copy"]);
         traces_in("postgresql", catalog, "with c as (select a from s) select a from C", &["s.a -> t.a copy"]);
     };
     // The Answer entry: a column that a relation lacks gives a gap for each output column
@@ -100,23 +100,22 @@ cases! {
         traces(catalog, "with c as (select a, nope from s) select a, nope from c", &["s.a -> t.a copy", nope]);
         traces(catalog, "select s.nope, a from s", &["s.a -> t.a copy", nope]);
     };
-    // A column that a relation lacks keeps its refusal in a write that holds a derived
-    // table's column list, where the Answer entry gives a gap, as `docs/differences.md` says:
-    // one that the list hides, beside another list or not, and one that it names over a `*`.
-    a_column_that_a_derived_tables_list_hides_is_refused: {
+    // The Answer entry: a column that a derived table's list hides is one that it lacks, a gap,
+    // beside another list or not; and one that the list names over a `*` is found.
+    a_column_that_a_derived_tables_list_hides_is_a_gap: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
         let (hidden, starred) = ("select d.a from (select a, b from s) as d (p, q)", "(select * from s) as d (p, q)");
         for sql in [
             hidden.to_string(),
-            format!("select b from {starred}"),
-            format!("select d.q from {starred}"),
+            format!("select a from {starred}"),
             format!("{hidden} cross join (select k from u) as e (a)"),
             format!("{hidden} where exists (select 1 from (select k from u) as e (a))"),
             format!("select d.a from {starred} cross join (select k from u) as e (a)"),
             "select e.a from (select a from s) as d (a), (select a, b from s) as e (p, q)".to_string(),
         ] {
-            traces(catalog, &sql, &["refused invalid"]);
+            traces(catalog, &sql, &["gap unresolved_reference - a"]);
         }
+        traces(catalog, &format!("select d.q from {starred}"), &["s.b -> t.q copy"]);
     };
     // The Answer entry: a column that the dialect tells from a relation's only by case is one
     // that the relation lacks, a gap, with no edge from the column that the engine folds it
@@ -136,9 +135,6 @@ cases! {
             ("lateral", "snowflake", "select s.a, l.k from s, lateral (select u.k from u where u.k = s.amount) l".into()),
             ("postgresql", "postgresql", format!("{exists} u.k = s.Amount)")),
             ("postgresql, a qualifier in another case", "postgresql", format!("{exists} u.k = S.Amount)")),
-            ("a quoted qualifier", "snowflake", "select a from s where \"s\".amount > 0".into()),
-            ("a quoted alias", "snowflake", "select a from s as \"x\" where X.amount > 0".into()),
-            ("postgresql, a quoted qualifier", "postgresql", "select a from s where \"S\".Amount > 0".into()),
             ("postgresql lateral", "postgresql",
                 "select s.a, l.k from s, lateral (select u.k from u where u.k = s.Amount) l".into()),
         ] {
@@ -146,6 +142,14 @@ cases! {
             assert!(found.contains(&"s.a -> t.a copy".to_string()), "{case}: {found:?}");
             assert!(found.iter().any(|line| line.starts_with("gap unresolved_reference ")), "{case}: {found:?}");
             lacks(&found, |line| line.starts_with("s.\"Amount\" "));
+        }
+        // A qualifier apart by case alone from each source names none, as any other: not valid.
+        for (dialect, sql) in [
+            ("snowflake", "select a from s where \"s\".amount > 0"),
+            ("snowflake", "select a from s as \"x\" where X.amount > 0"),
+            ("postgresql", "select a from s where \"S\".Amount > 0"),
+        ] {
+            traces_in(dialect, catalog, sql, &["refused invalid"]);
         }
         assert!(trace(catalog, &format!("{exists} u.k = s.\"Amount\")")).contains(&"s.\"Amount\" -> t.a rows".into()));
         traces(&[("s", &["\"Amount\"", "b"])], "with c as (select \"Amount\" as x, b from s) select amount, x from c",
@@ -159,21 +163,18 @@ cases! {
             "u.k -> t.m rows",
             "gap unresolved_reference - m",
         ]);
-        let id = "gap unresolved_reference - id";
         traces(&[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])], "select a.id from a natural join b",
-            &["a.id -> t.id copy", "b.id -> t.id rows", id, id]);
+            &["a.id -> t.id copy", "b.id -> t.id rows"]);
         traces_in("duckdb", &[("s", &["\"Amount\""])], "select amount as a from s", &["s.\"Amount\" -> t.a copy"]);
     };
-    // polyglot-sql, folding case, takes two columns apart by case alone for one key that a
-    // `NATURAL` join or a `USING` merges, and names fewer output columns than the `*` selects: an
-    // analysis that failed, a gap, and no edge; the write keeps its columns.
-    a_star_over_columns_apart_by_case_in_a_join_is_a_gap: {
+    // Two columns apart by case alone are no key that a `NATURAL` join or a `USING` merges: the `*`
+    // selects both.
+    a_star_over_columns_apart_by_case_in_a_join_selects_both: {
         let catalog: &[(&str, &[&str])] = &[("a", &["id", "\"Amount\""]), ("b", &["id", "amount"])];
-        let (sql, gap) = ("select * from a natural join b", "gap analysis_failed - -");
-        answered(catalog, sql, json!(["id", "\"Amount\"", "amount"]), &[gap]);
-        traces_in("postgresql", catalog, sql, &[gap]);
-        let catalog: &[(&str, &[&str])] = &[("a", &["id", "x"]), ("b", &["\"ID\"", "y"])];
-        traces_in("postgresql", catalog, "select * from a join b using (id)", &[gap, "gap unresolved_reference - -"]);
+        for dialect in ["snowflake", "postgresql"] {
+            let answer = answer_in(dialect, catalog, "select * from a natural join b");
+            assert_eq!(answer["columns"], json!(["id", "\"Amount\"", "amount"]), "{dialect}");
+        }
     };
     // The Answer entry: a key of `USING` that a side lacks is a column that it lacks, a gap,
     // as where a side's columns are unknown, its key there or not; a relation unknown to the
@@ -189,8 +190,9 @@ cases! {
             lacked,
         ]);
         for (sql, gap) in [
-            (format!("with c (id) as (select id from buyers) {joined} c using (id)"), true),
-            (format!("{joined} (select id from buyers) as b (id) using (id)"), true),
+            (format!("with c (id) as (select id from buyers) {joined} c using (id)"), false),
+            (format!("with c (n) as (select id from buyers) {joined} c using (id)"), true),
+            (format!("{joined} (select id from buyers) as b (id) using (id)"), false),
             (format!("{joined} buyers b using (id) join buyers c using (amount)"), true),
             (format!("{joined} buyers b using (id) join orders p using (amount)"), false),
         ] {
@@ -386,6 +388,16 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
         clauses_and_expressions("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
     };
+    // Listed by its words, after those that have a place.
+    a_clause_without_a_place_is_listed_all_the_same: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "b"])];
+        for (sql, expected) in [
+            ("with p as (pivot s on a in (1) using sum(k) group by b) select b from p", ["PIVOT - - s.b", "1:64 1:64"]),
+            ("with p as (unpivot s on a, b into name n value v) select n from p", ["UNPIVOT - - s.a, s.b", "1:58 1:58"]),
+        ] {
+            clauses_and_expressions("duckdb", catalog, sql, &expected);
+        }
+    };
     clauses_end_at_their_last_character: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset", "fetch"])];
         let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"),
@@ -410,11 +422,13 @@ cases! {
         clauses_and_expressions("postgresql", catalog, "create view t as select a from s where b > 0 with local check option", &["WHERE 1:34 1:68 s.b", "1:25 1:25"]);
         let returning = "insert into t select a from s where b > 0 returning a";
         clauses_and_expressions("postgresql", &[("s", &["a", "b"]), ("t", &["a"])], returning, &["WHERE 1:31 1:53 s.b", "-"]);
-        let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a"), ("snowflake", "start with a = 1 connect by prior a = b")];
+        let unread = [("databricks", "sort by a"), ("databricks", "distribute by a"), ("databricks", "cluster by a")];
         for (dialect, words) in unread {
             let sql = format!("select a from s where b > 0 {words}");
             clauses_and_expressions(dialect, catalog, &sql, &[&format!("WHERE 1:17 1:{} s.b", sql.len()), "1:8 1:8"]);
         }
+        let connected = "select a from s where b > 0 start with a = 1 connect by prior a = b";
+        clauses_and_expressions("snowflake", catalog, connected, &["WHERE 1:17 1:67 s.b", "CONNECT BY - - s.a, s.b", "1:8 1:8"]);
     };
     clauses_around_subqueries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["id", "a", "b"]), ("u", &["k", "j", "x"]), ("w", &["j", "k"])];
@@ -429,9 +443,9 @@ cases! {
         clauses_and_expressions("snowflake", catalog, joined, &["ON 1:26 1:38 s.id, u.k", "ON 1:47 1:87 u.k, w.j, w.k", "1:8 1:10"]);
         let distinct = "select a from s where a is not distinct from (select max(k) from u where u.x > 0) and id > 0";
         clauses_and_expressions("snowflake", catalog, distinct, &["WHERE 1:17 1:92 s.a, s.id, u.k, u.x", "1:8 1:8"]);
-        // A subquery without a place: no clause reads its uses (docs/differences.md).
+        // A subquery without a place: its clause has none either.
         let nameless = "select a from s where exists (select 1 union select k from u where u.k = s.b)";
-        clauses_and_expressions("snowflake", catalog, nameless, &["1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, nameless, &["WHERE - - s.b, u.k", "1:8 1:8"]);
     };
     clauses_of_pivots_and_table_functions: {
         let pivot = "select * from s pivot (sum(amount) for quarter in ('Q1', 'Q2')) as p";
@@ -441,17 +455,30 @@ cases! {
         let apply = "select s.a from s cross apply dbo.f(s.k) as f";
         clauses_and_expressions("tsql", &[("s", &["a", "k"])], apply, &["CROSS APPLY 1:19 1:45 s.k", "1:8 1:10"]);
     };
+    clauses_of_a_conflict: clauses_and_expressions("postgresql", &[("s", &["k", "a", "b"]), ("t", &["k", "a", "b"])],
+        "insert into t (k, a) select k, a from s where b > 0 on conflict (k) do update set b = excluded.a",
+        &["WHERE 1:41 1:51 s.b", "ON - - s.k", "-"]);
     clauses_of_set_operations: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["a", "b"]), ("w", &["a"])];
-        clauses_and_expressions("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 u.a", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 s.a, u.a", "1:8 1:8"]);
         let derived = "select a from s except select a from (select a from u where b > 0) d";
-        clauses_and_expressions("snowflake", catalog, derived, &["EXCEPT 1:17 1:68 u.a, u.b", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, derived, &["EXCEPT 1:17 1:68 s.a, u.a, u.b", "1:8 1:8"]);
         let union = "select a from s except (select a from u union select a from w)";
-        clauses_and_expressions("snowflake", catalog, union, &["EXCEPT 1:17 1:62 u.a, w.a", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, union, &["EXCEPT 1:17 1:62 s.a, u.a, w.a", "1:8 1:8"]);
         let minus = "select a from s minus select a from u where u.a > 0";
         for dialect in ["snowflake", "redshift", "databricks"] {
-            clauses_and_expressions(dialect, catalog, minus, &["MINUS 1:17 1:51 u.a", "1:8 1:8"]);
+            clauses_and_expressions(dialect, catalog, minus, &["MINUS 1:17 1:51 s.a, u.a", "1:8 1:8"]);
         }
+        // Each `UNION` that compares lists what it compares, the one that begins its second branch.
+        let unions = "select a from s union all select b from s union select a from u union (select b from u union select a from w)";
+        let clauses = ["UNION 1:43 1:63 s.a, s.b, u.a", "UNION 1:65 1:109 s.a, s.b, u.a, u.b, w.a", "UNION 1:88 1:108 u.b, w.a", "1:8 1:8"];
+        clauses_and_expressions("snowflake", catalog, unions, &clauses);
+        // An `INTERSECT` compares what the ones before it give, and nothing of the `UNION ALL` before them.
+        let intersects = "select a from s union all select b from s intersect select a from u intersect select a from w";
+        let clauses = ["INTERSECT 1:43 1:67 s.b, u.a", "INTERSECT 1:69 1:93 s.b, w.a", "1:8 1:8"];
+        clauses_and_expressions("snowflake", catalog, intersects, &clauses);
+        let held = "select a from s where a in (select b from (select a, b from u union select b, a from s) d)";
+        clauses_and_expressions("snowflake", catalog, held, &["WHERE 1:17 1:90 s.a, s.b, u.a, u.b", "1:8 1:8"]);
         let ordered = "select a from s where b > 0 union all select a from u where b < 0 order by a limit 5";
         let clauses = ["WHERE 1:17 1:27 s.b", "WHERE 1:55 1:65 u.b", "ORDER BY 1:67 1:76 s.a, u.a", "1:8 1:8"];
         clauses_and_expressions("snowflake", catalog, ordered, &clauses);
@@ -468,8 +495,16 @@ cases! {
         clauses_and_expressions("databricks", catalog, except, &["WHERE 1:46 1:56 s.a", "-"]);
         let ctes = "with a as (select id, flag from s), b as (select id from a where flag) select id from b";
         clauses_and_expressions("snowflake", &[("s", &["id", "flag"])], ctes, &["WHERE 1:60 1:69 s.flag", "1:79 1:80"]);
-        // A derived table in two pairs of parentheses has no place: no clause reads its uses (docs/differences.md).
-        clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["1:8 1:8"]);
+        // A derived table in two pairs of parentheses has no place, nor has its clause.
+        clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["WHERE - - s.b", "1:8 1:8"]);
+    };
+    clauses_of_a_query_that_begins_with_its_from: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a"])];
+        let sql = "select d.k from (from s select k where a > 0) as d";
+        clauses_and_expressions("duckdb", catalog, sql, &["WHERE 1:34 1:44 s.a", "1:8 1:10"]);
+        // `TRIM (FROM ...)` holds no query, but its operand may.
+        let trimmed = "select trim(from (select k from s where a > 0)) as x from s";
+        clauses_and_expressions("duckdb", catalog, trimmed, &["SELECT 1:1 1:52 s.a", "1:8 1:47"]);
     };
     clauses_of_parenthesized_queries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
@@ -483,11 +518,13 @@ cases! {
         let ctes = "with data as (select a, b from s) (select a from data where b > 0)";
         clauses_and_expressions("duckdb", catalog, ctes, &["WHERE 1:55 1:65 s.b", "1:43 1:43"]);
         // A subquery of an ORDER BY, a LIMIT, an OFFSET or a FETCH, after the parentheses or inside them, is none.
-        for (dialect, after) in [("snowflake", "order by"), ("duckdb", "limit"), ("postgresql", "offset")] {
-            clauses_and_expressions(dialect, catalog, &format!("(select a from s where b > 0) {after} (select max(k) from u where k > 0)"), &["WHERE 1:18 1:28 s.b", "1:9 1:9"]);
+        for (dialect, after, read) in [("snowflake", "order by", None), ("duckdb", "limit", Some("LIMIT 1:31 1:70 u.k")), ("postgresql", "offset", Some("OFFSET - - u.k, WHERE - - u.k"))] {
+            let read = read.iter().flat_map(|read| read.split(", "));
+            let expected: Vec<&str> = ["WHERE 1:18 1:28 s.b"].into_iter().chain(read).chain(["1:9 1:9"]).collect();
+            clauses_and_expressions(dialect, catalog, &format!("(select a from s where b > 0) {after} (select max(k) from u where k > 0)"), &expected);
         }
         let inside = "(select a from s where b > 0 order by (select max(k) from u where k > 0) fetch first (select max(k) from u) rows only)";
-        clauses_and_expressions("snowflake", catalog, inside, &["WHERE 1:18 1:28 s.b", "ORDER BY 1:30 1:72 u.k", "1:9 1:9"]);
+        clauses_and_expressions("snowflake", catalog, inside, &["WHERE 1:18 1:28 s.b", "ORDER BY 1:30 1:72 u.k", "FETCH - - u.k", "1:9 1:9"]);
     };
     clauses_of_contribute_writes: {
         let catalog: &[(&str, &[&str])] = &[("t", &["k", "a", "b"]), ("s", &["k", "a", "b", "x"]), ("u", &["k", "z"])];
@@ -507,6 +544,13 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "delete from t using s where t.a = s.k", &["WHERE 1:23 1:37 s.k", "-"]);
         clauses_and_expressions("tsql", catalog, "delete t from t join s on t.a = s.k where s.k > 0", &["ON 1:24 1:35 s.k", "WHERE 1:37 1:49 s.k", "-"]);
         clauses_and_expressions("snowflake", catalog, "delete from t where b < 0", &["-"]);
+        // The target's own column gives an edge by its value alone, so that the clause lists none of it.
+        let own = "update t set a = a + b where a > 0 and k in (select k from u)";
+        clauses_and_expressions("snowflake", catalog, own, &["WHERE 1:24 1:61 u.k", "-"]);
+        clauses_and_expressions("snowflake", catalog, "update t set a = a + b where a > 0", &["-"]);
+        // The conditions of a join in parentheses stand in that join.
+        let held = "update t set b = s.a from s left join (u join s as r on r.k = u.k) on u.k = s.k where s.k = t.k";
+        clauses_and_expressions("postgresql", catalog, held, &["LEFT JOIN 1:29 1:66 s.k, u.k", "ON 1:68 1:79 s.k, u.k", "WHERE 1:81 1:95 s.k", "-"]);
         // A column that the target lacks: no edge, so no clause (Answer::merged).
         clauses_and_expressions("snowflake", catalog, "update t set nope = s.x from s where s.k = t.k", &["-"]);
         // The first WHEN's use gives an edge to that column alone; its s.b reaches t.a through the VALUES only.
@@ -523,19 +567,19 @@ cases! {
         clauses_and_expressions("snowflake", named, "select ties, a from s", &["1:8 1:11", "1:14 1:14"]);
         clauses_and_expressions("tsql", named, "select top 3 ties, a from s", &["1:14 1:17", "1:20 1:20"]);
         clauses_and_expressions("tsql", named, "select top (3) percent with ties a from s", &["1:34 1:34"]);
-        clauses_and_expressions("snowflake", catalog, "select a from s union select a from u", &["1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s union select a from u", &["UNION 1:17 1:37 s.a, u.a", "1:8 1:8"]);
         clauses_and_expressions("snowflake", catalog, "create view t (c) as select a from s", &["1:29 1:29"]);
         for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
             clauses_and_expressions("duckdb", catalog, star, &["-"]);
         }
         clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:33 1:42 s.b", "-"]);
         clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:36 1:45 s.b", "-"]);
-        clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
+        clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["UNION 1:19 1:41 s.a, u.a", "-"]);
         let first = "create view t as (select a from s where b > 0) union select b as a from u";
-        clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);
+        clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "UNION 1:48 1:73 s.a, u.b", "-"]);
         // A name spelled as a clause's word cuts the select list (docs/differences.md).
         clauses_and_expressions("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
         clauses_and_expressions("snowflake", catalog, "select a, a from s", &["-"]);
-        clauses_and_expressions("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["-"]);
+        clauses_and_expressions("snowflake", catalog, "select * from s pivot (sum(a) for b in ('x')) as p (c, d)", &["FROM 1:10 1:57 s.x", "-"]);
     };
 }

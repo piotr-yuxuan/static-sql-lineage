@@ -3,22 +3,19 @@
 //! DuckDB write them, and what its reader finds in it.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
 use polyglot_sql::expressions::{CreateTable, ExecuteStatement, Expression, Literal, TableConstraint, Use};
 use polyglot_sql::{Token, TokenType};
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
-use crate::engine::words::{Words, covered, nesting, word};
+use crate::engine::words::{QUERIES, Words, covered, nesting, word};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
-use crate::shared::text::{listing, one_line};
-use crate::write::{Place, QUERIES, Write};
+use crate::write::{Place, Reading, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -92,21 +89,12 @@ pub enum Finding {
     ReplacedTwice { relation: RelationName, writes: Vec<String> },
 }
 
-impl fmt::Display for Finding {
-    /// Its kind and a colon, then its place and its detail on one line, its place and its
-    /// relation, its writes and their relations, or its relation and its writes.
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Finding::Refused { place, detail } => write!(formatter, "refused: {place} {}", one_line(detail)),
-            Finding::NotRead { place, detail } => write!(formatter, "not_read: {place} {}", one_line(detail)),
-            Finding::DeclaredTwice { place, relation } => write!(formatter, "declared_twice: {place} {relation}"),
-            Finding::Cycle { writes, relations } => {
-                write!(formatter, "cycle: {} ({})", listing(writes), listing(relations))
-            }
-            Finding::ReplacedTwice { relation, writes } => {
-                write!(formatter, "replaced_twice: {relation} ({})", listing(writes))
-            }
-        }
+impl Finding {
+    /// That what `tree`, a write whose place is `place`, puts into another relation than its target is not read;
+    /// none where it puts nothing elsewhere.
+    pub fn put_out(tree: &Expression, place: String) -> Option<Finding> {
+        let detail = "what its OUTPUT puts INTO".to_string();
+        Reading::returned(tree).1.then_some(Finding::NotRead { place, detail })
     }
 }
 
@@ -126,25 +114,19 @@ impl Skipped {
         }
     }
 
-    /// `value`, a command's JSON object, with the fields that these statements give it: `skipped`,
-    /// their number, and `skipped_by`, each keyword with its count.
-    pub fn told_in(&self, mut value: Value) -> Value {
-        let by = self.counts.iter().map(|(keyword, count)| json!({"keyword": keyword, "count": count}));
-        value["skipped"] = json!(self.counts.values().sum::<usize>());
-        value["skipped_by"] = by.collect();
-        value
+    /// How many there are.
+    pub fn total(&self) -> usize {
+        self.counts.values().sum()
     }
 
-    /// The lines that these statements give a command's text: their number, with the count of
-    /// each keyword, and, where `SELECT` or `WITH` is among them, a line on those queries without
-    /// a target.
-    pub fn lines(&self) -> Vec<String> {
-        let listed = listing(self.counts.iter().map(|(keyword, count)| format!("{keyword} {count}")));
-        let listed = (!listed.is_empty()).then_some(format!(" ({listed})")).unwrap_or_default();
-        let skipped = format!("skipped: {}{listed}", self.counts.values().sum::<usize>());
-        let queries: usize = QUERIES.iter().filter_map(|keyword| self.counts.get(*keyword)).sum();
-        let advice = format!("queries without a target: {queries}; create view <target> as <query> makes each a write");
-        std::iter::once(skipped).chain((queries > 0).then_some(advice)).collect()
+    /// How many there are under each keyword, the keywords in their byte order.
+    pub fn counts(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.counts.iter().map(|(keyword, count)| (keyword.as_str(), *count))
+    }
+
+    /// How many of them are queries, which begin with one of [`QUERIES`] and fill nothing.
+    pub fn queries(&self) -> usize {
+        self.counts().filter(|(keyword, _)| QUERIES.contains(keyword)).map(|(_, count)| count).sum()
     }
 }
 
@@ -322,10 +304,10 @@ impl<'g> Script<'g> {
                 continue;
             }
             let (window, position) = text.statement(from..to);
-            let parsed = parse(&window, self.dialect);
+            let parsed = workaround::parsed(&window, self.dialect);
             if let Some(cut) = text.stop(&parsed, from..to) {
                 let (head, position) = text.statement(from..cut);
-                self.statement(parse(&head, self.dialect), &head, position);
+                self.statement(workaround::parsed(&head, self.dialect), &head, position);
                 (from, next) = (cut, next - 1);
             } else if hard || !text.runs_out(&parsed, from..to) {
                 self.statement(parsed, &window, position);
@@ -344,16 +326,20 @@ impl<'g> Script<'g> {
             Err(error) => position.stopped(error),
         };
         let words = Words::read(text, self.dialect);
-        let (kinds, write) = (words.kinds_outside(), Write::mode_by_words(&words).is_some());
-        let head = kinds.split(|kind| *kind == TokenType::As).next().unwrap_or_default();
+        let (head, write) = (words.head(), Write::mode_by_words(&words).is_some());
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
-            let place = self.id(&position);
-            self.findings.push(Finding::Refused { place, detail });
-            let sql = Sql::of(text, self.dialect, &self.defaults, None);
-            self.untold.extend(Write::target_by_words(&sql, &words));
+            self.refuse(text, self.id(&position), detail);
         } else {
             self.skip(text, self.id(&position));
         }
+    }
+
+    /// Tells `text`, a write or a declaration whose place is `id`, as refused, for `detail`, and keeps the target that
+    /// it replaces, if any.
+    fn refuse(&mut self, text: &str, id: String, detail: String) {
+        self.findings.push(Finding::Refused { place: id, detail });
+        let sql = Sql::of(text, self.dialect, &self.defaults, None);
+        self.untold.extend(Write::target_by_words(&sql, &Words::read(text, self.dialect)));
     }
 
     /// The id of the statement at `position`: its place, after the path of the script.
@@ -384,20 +370,28 @@ impl<'g> Script<'g> {
         *self.skipped.counts.entry(keyword).or_default() += 1;
     }
 
-    /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write; a
-    /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does;
-    /// dynamic SQL, not read but for the statement that [`Script::run`] finds; any other statement,
-    /// skipped.
+    /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write, refused where it is of a
+    /// form that the tool does not read; or what [`Script::beside`] reads.
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
-        let dialect = self.dialect;
-        let id = self.id(&position);
-        let defaults = self.defaults.clone();
-        let sql = Sql::of(text, dialect, &defaults, None);
-        if let Ok(write) = Write::of(id.clone(), &tree, &sql, None) {
-            self.writes.push(Scripted { write, position });
-            return;
+        let (id, defaults) = (self.id(&position), self.defaults.clone());
+        match Write::of(id.clone(), &tree, &Sql::of(text, self.dialect, &defaults, None), None) {
+            Ok(write) => {
+                self.findings.extend(Finding::put_out(&tree, id));
+                self.writes.push(Scripted { write, position });
+            }
+            Err(unread) if Reading::fills(&tree, &Words::read(text, self.dialect)) => {
+                self.refuse(text, id, unread.detail);
+            }
+            Err(_) => self.beside(&tree, text, position),
         }
-        match &tree {
+    }
+
+    /// Reads `tree`, the tree of `text`, a statement of the script at `position` that is no write: a declaration, as
+    /// [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does; dynamic SQL, not read but for the
+    /// statement that [`Script::run`] finds; any other statement, skipped.
+    pub fn beside(&mut self, tree: &Expression, text: &str, position: Position) {
+        let (id, defaults) = (self.id(&position), self.defaults.clone());
+        match tree {
             // A `USE` that dynamic SQL runs holds for that SQL alone.
             Expression::Use(used)
                 if position.run.is_none()
@@ -405,10 +399,12 @@ impl<'g> Script<'g> {
             {
                 self.defaults = defaults;
             }
-            Expression::Execute(execute) if Script::dynamic(&Words::read(text, dialect)) => {
+            Expression::Execute(execute) if Script::dynamic(&Words::read(text, self.dialect)) => {
                 self.execute(execute, text, position, id);
             }
-            Expression::CreateTable(create) if Script::declares(create) => self.declare(create, &sql, id),
+            Expression::CreateTable(create) if Script::declares(create) => {
+                self.declare(create, &Sql::of(text, self.dialect, &defaults, None), id);
+            }
             _ => self.skip(text, id),
         }
     }
@@ -484,7 +480,7 @@ impl<'g> Script<'g> {
             *next += 1 + usize::from(char == '\'');
             Some(offset)
         });
-        Some((parse(statement, dialect).ok()?, statement.clone(), offsets.collect()))
+        Some((workaround::parsed(statement, dialect).ok()?, statement.clone(), offsets.collect()))
     }
 
     /// Whether `create`, a `CREATE TABLE` without a query, gives its relation a list of columns, as
@@ -499,18 +495,4 @@ impl<'g> Script<'g> {
     pub fn declared(create: &CreateTable, sql: &Sql) -> Option<(RelationName, Vec<Name>)> {
         sql.relation(&create.name).zip(create.columns.iter().map(|column| sql.name(&column.name)).collect())
     }
-}
-
-/// The parse of `text`, a statement, under `dialect`, read as [`workaround::given`] reads it, and,
-/// in a T-SQL declaration that
-/// [`workaround::declared_list`] finds, as [`workaround::without_sparse_or_filestream`] and
-/// [`workaround::without_storage_clauses`] read it. Words in strings and quoted names are no
-/// clauses' words; comments, newlines and every place are kept.
-fn parse(text: &str, dialect: &dyn Grammar) -> Result<Expression, polyglot_sql::Error> {
-    let (words, mut chars) = workaround::given(text, dialect);
-    if let Some(list) = workaround::declared_list(&words, dialect) {
-        workaround::without_sparse_or_filestream(&mut chars, &words, list);
-        workaround::without_storage_clauses(&mut chars, &words, list);
-    }
-    workaround::parsed(&String::from_iter(chars), &words, dialect).map(|(tree, _)| tree)
 }

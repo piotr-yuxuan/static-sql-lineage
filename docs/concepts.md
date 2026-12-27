@@ -1,27 +1,18 @@
 # Concepts
 
-A guide to the concepts of `static-sql-lineage`. Each concept has a folder of `src/`,
-and its entry there, `CONCEPT.md`, alone defines it: what it is for, how it works, its
-words and what it is not. This page holds what an entry has no place for: the types and
-the functions of each concept, the scenarios, the terms of the interface, and what is
-kept apart.
+A guide to the concepts of `static-sql-lineage`. Each concept has a folder of `src/`, and its entry there,
+`CONCEPT.md`, alone defines it. This page holds what an entry has no place for, and the concept check,
+`tests/concepts.rs`, holds it to the code:
 
-- A `home` line, or a Home cell, lists the types that serve a concept or a term. Every
-  type in the code, a struct, an enum, a union, a trait or a type alias outside tests,
-  wherever it is defined and whatever its visibility, has one. The concept check,
-  `tests/concepts.rs`, fails otherwise, on a home that names no type, and on a type's
-  name defined twice.
-- An `operations` list gives, one line each, the functions through which other modules
-  should act on the concept, so that code elsewhere calls them and does not repeat them.
-  An item opens with the function in backticks, `name` for a free function or
-  `Type::name` for one that `Type` defines, visible outside its module and outside
-  tests, then says in a few words what it does. The list is chosen, not complete. The
-  concept check fails on an item that names no such function.
-- A `home` line holds `none yet.` or names in backticks separated by commas, a Home
-  cell nothing or such names, and an operations item one line. The concept check
-  fails on any other shape.
-- A scenario has a verdict, and the test that checks it carries its identifier.
-- Where the code differs from an entry goes in `docs/differences.md`, not here.
+- a `home` line, or a Home cell, lists the types that serve a concept or a term. Every type outside tests has one
+  home, and one name;
+- an `operations` line lists the functions through which other modules act on the concept, so that code elsewhere
+  calls them and does not repeat them, and the methods with one caller that R28 allows. The comment of each, in the
+  code, says what it does.
+
+Each scenario has a verdict, and the test that checks it carries its identifier; nothing checks that each has one.
+
+Where the code differs from an entry goes in `docs/differences.md`.
 
 ## Scenarios
 
@@ -40,26 +31,8 @@ have. A reject scenario names an answer that must not be given.
 Its entry, in [`src/dialect/`](../src/dialect/), also says what a relation and a column
 are, and when two spellings are one name.
 
-- home: `Dialect`, `Rules`, `Defaults`.
-- operations:
-  - `Dialect::built`: the dialects that the build includes.
-  - `Dialect::name`: the dialect's name, as `--describe` spells it.
-  - `Dialect::named`: a dialect of the build by its name.
-  - `Dialect::name_spelled`: reads one identifier, alone, as SQL text under the dialect.
-  - `Dialect::name_of`: the name of an identifier parsed from a write's SQL, as it spells it, or, in T-SQL, of a string read as a name, as the dialect quotes an identifier.
-  - `Dialect::name_of_pivot_value`: the name that a value of a pivot's `IN` gives the pivot's column, as Snowflake names it, or by its identifier in T-SQL.
-  - `Dialect::relation_spelled`: reads a bare name of one to three parts, completed by the defaults.
-  - `Dialect::relation_of`: the name of a table reference parsed from a write's SQL.
-  - `Defaults::read`: reads the request's defaults into the names that complete a name.
-  - `Defaults::given`: the defaults that a command gives, a database without a schema taking the dialect's usual one.
-  - `Dialect::polyglot`: the dialect as polyglot-sql names it.
-  - `Dialect::strategy`: the rule by which the dialect normalizes a name for comparison.
-  - `Dialect::default_schema`: the schema of a database given without one.
-  - `Dialect::after_use`: the defaults after a `USE`.
-  - `Dialect::keys_first`: whether a `*` over `USING` or `NATURAL` lists the merged keys first.
-  - `Dialect::batches`: whether a script holds batches, and statements that need no `;` between them.
-  - `Dialect::pivots`: whether the columns of a pivot and of an unpivot are told.
-  - `Dialect::minus`: `MINUS`, where the dialect's documentation gives it as `EXCEPT`, else none.
+- home: `Dialect`, `Rules`, `Case`, `Defaults`.
+- operations: `Dialect::built`, `Dialect::name`, `Dialect::named`, `Dialect::name_spelled`, `Dialect::name_of`, `Dialect::name_of_pivot_value`, `Dialect::relation_spelled`, `Dialect::relation_of`, `Defaults::read`, `Defaults::given`, `Dialect::polyglot`, `Dialect::normalized`, `Dialect::default_schema`, `Dialect::after_use`, `Dialect::keys_first`, `Dialect::batches`, `Dialect::tells_pivot_order`, `Dialect::gives_several`, `Dialect::returned_aliases`, `Dialect::writes_through_queries`, `Dialect::minus`.
 - accept `relation.cte-is-a-step`: query
   `with orders as (select id from raw.orders) select id from orders`: the edge
   `raw.orders.id -> t.id`, `copy`; no gap.
@@ -86,6 +59,13 @@ are, and when two spellings are one name.
 - accept `column.defined-through-star`: with
   `create view u as with c as (select a as "Total" from s) select * from c` first, the
   same edge.
+- accept `relation.named-by-a-string`: query `select k from identifier('raw.o')`: the edge
+  `raw.o.k -> t.k`, `copy`; no gap.
+- accept `relation.usual-schema`: the script `create table db.public.s (a int); use db;
+  create view v as select a from s;`: the view reads `db.public.s`.
+- accept `relation.search-path-names-nothing`: dialect `postgresql`; the script
+  `set search_path = z; create view v as select a from s;`: the view reads `s`, and one
+  statement is skipped.
 - accept `dialect.not-built`: a request in `bigquery`, to a build of `snowflake`,
   `tsql` and `duckdb`: refused as a whole, with exit status 2 and no response.
 - reject `dialect.generic-fallback`: a response to that request, read as generic SQL.
@@ -115,13 +95,7 @@ are, and when two spellings are one name.
 Its entry is in [`src/catalog/`](../src/catalog/).
 
 - home: `Catalog`, `Told`.
-- operations:
-  - `Catalog::declare`: one declared relation, with a column and no column twice, beside an earlier one.
-  - `Catalog::define`: a relation as all its replace writes define it together, unless one cannot tell its columns.
-  - `Catalog::untold`: the relations that replace writes that do not parse define, whose columns their lists alone tell.
-  - `Catalog::get`: a relation as the catalog knows it, with its columns.
-  - `Catalog::named`: a relation as the last statement that counts spells it, with the columns that these statements name, whether they agree or not.
-  - `Catalog::alone`: the catalog that knows one relation, with the columns that it is taken to have.
+- operations: `Catalog::declare`, `Catalog::define`, `Catalog::record_refused`, `Catalog::get`, `Catalog::named_by_any`, `Catalog::alone`.
 - accept `catalog.unknown-relation`: query `select a from r`, with no catalog: an
   `unknown_relation` gap for `r`; no edge.
 - reject `catalog.columns-guessed`: for that query, the edge `r.a -> t.a`, as if the
@@ -155,96 +129,17 @@ Its entry is in [`src/catalog/`](../src/catalog/).
   `copy`, and `trace t."B"` the edge `s."B" -> t."B"`, `copy`; no gap.
 - reject `catalog.declaration-as-a-write`: for that script, `s` traced as a write's target,
   or an `unknown_relation` gap for `s`.
+- accept `catalog.computed-column-declared`: dialect `tsql`; the script
+  `create table s (a int sparse, b as (a * 2)); create view t as select a, b from s;`: the
+  edges `s.a -> t.a` and `s.b -> t.b`, `copy`; no gap.
 
 ## Write
 
 Its entry, in [`src/write/`](../src/write/), also says what a script, a target, a mode,
 a step and a place are, and in which order writes are told.
 
-- home: `Write`, `Graph`, `Clause`, `Location`, `Mode`, `Unread`, `UnreadReason`, `Piece`, `Step`, `Place`, `Columns`, `Reading`, `Position`, `Scripted`, `Finding`, `Skipped`, `FileText`, `Script`.
-- operations:
-  - `Write::of`: the write that a statement is, with its target, its mode, what it reads and the reach of its pieces, read without the catalog.
-  - `Unread::of`: why a statement is not read, by its reason and its detail.
-  - `Unread::no_query`: the same, where a query is needed and the statement is of another kind.
-  - `Write::parsed`: the tree of a request's statement, its text as the engine reads it, and the other text, if any, from which the engine reads that tree.
-  - `Reading::target`: the target that a statement names, or, for a query, the one that is given.
-  - `Reading::of_view`: a view's statement read into its one piece, its query.
-  - `Reading::of_table`: a `CREATE TABLE ... AS` read into its one piece, its query.
-  - `Reading::of_insert`: an `INSERT` read into its one piece, its query.
-  - `Reading::of_update`: an `UPDATE` read into its one piece, the values that it sets over its sources.
-  - `Reading::of_delete`: a `DELETE` read into its one piece, which decides the rows of every column.
-  - `Reading::of_merge`: a `MERGE` read into a piece for its `ON`, then one for each `WHEN` clause.
-  - `Reading::of_query`: a query read into its one piece, with the table of its `INTO`.
-  - `Reading::altered`: the query that an `ALTER VIEW` gives its view.
-  - `Reading::set`: the columns that the assignments of a `SET` set, and their values.
-  - `Reading::action`: the values and the columns of a `MERGE`'s `WHEN` clause.
-  - `Columns::of_target`: the columns that a piece's statement names, spelled as the target's.
-  - `Write::pieces`: the pieces, each a `SELECT`, that the write's statement is read into, and its target as the statement names it.
-  - `Write::read`: a statement's target, mode and pieces, read without the catalog, before their columns are mapped.
-  - `Write::mode_by_words`: the mode of a statement that does not parse, by its words outside parentheses; none where it is no write.
-  - `Write::target_by_words`: the target of a replace statement that does not parse, where its name reads.
-  - `Write::text`: the text of a piece of a statement, its tree generated under the dialect.
-  - `Write::query`: the query that a piece's text holds, or its refusal.
-  - `Piece::of`: a piece of a statement, its text generated from its tree or the statement's own.
-  - `Piece::query`: the query that a piece's text holds, or its refusal.
-  - `Piece::written`: the text and the tree by which a piece stands in its statement.
-  - `Piece::steps`: the steps of a piece, each with its place in the statement.
-  - `Piece::target_columns`: the target's columns onto which a contribute write's pieces map, or, the target unknown, those that they name.
-  - `Write::relations`: the relations that a piece's query reads, as its text names them.
-  - `Write::outputs`: the names of a piece's output columns, as its text names them, unknown, or its refusal.
-  - `Write::taken_by_star`: the listed columns of a write's target that a `*` takes from the one relation that its query reads.
-  - `Place::at`: the line and the column of an offset in a text of SQL.
-  - `Step::of_scopes`: the steps of a query, from its scopes, each with its place and its columns.
-  - `Clause::holds`: whether a clause's text holds an offset after its first character.
-  - `Location::of`: the location part of a write: its clauses, those of each of its texts that hold a query, the whole and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.
-  - `Location::bounds`: the clauses of one such text, each with the places of its first and its last character.
-  - `Location::opened`: the words and the first token of each clause that one such text opens, outside its parentheses and `CASE`; `FROM` after `DISTINCT` and `EXCEPT` after `*` open none.
-  - `Location::opens`: the first token of the clause whose last word is a token.
-  - `Location::join`: the first word of the join whose last is a token.
-  - `Location::closer`: the first word of a clause, at its depth, that ends it and opens no clause, as `OFFSET` or `FETCH` before a number, `FETCH FIRST`, T-SQL's `OPTION (`, PostgreSQL's `FOR UPDATE` or a view's `WITH CHECK OPTION`.
-  - `Location::outermost`: the first clause but `INTO`, `WITH`, `ORDER BY` and `LIMIT` of the outermost query.
-  - `Location::onwards`: the clauses of the text that holds a clause, from that clause on.
-  - `Location::by_head`: the clause, from a clause on in its text, whose words the first part of a use's `expression_path` names, a `MERGE`'s `ON` or `WHEN` for its pieces' conditions, else a join as `Location::by_join` finds it.
-  - `Location::by_join`: the join, from a clause on in its text, that a use's `expression_path` names by its index, or its `ON` or `USING`.
-  - `Location::expressions`: where each output column's expression starts and ends; none where one of them is not read, or where the list has no item or not as many as the output columns.
-  - `Location::expression`: where the expression of an item of the select list starts and ends, without its alias; none where the item starts with `*` or has one third or last.
-  - `Location::select_list`: the tokens of a select list outside its items' parentheses, from its first item on, after `DISTINCT` or `ALL`, and `TOP` with its count, `PERCENT` and `WITH TIES`.
-  - `Location::clause`: the clause of a write's location part that holds a use of the engine's analysis, by the use's scope and its `expression_path`.
-  - `Location::opening`: the first clause of a scope of a write's query, among its location part's clauses.
-  - `Graph::dependencies`: the writes on which each write depends.
-  - `Graph::readers`: the writes that read what each write fills, itself among them where it reads its target.
-  - `Graph::order`: the migration order by those dependencies, each cycle's writes together.
-  - `Graph::waves`: that order cut into runs of writes of which none depends on another before it, each answered in parallel.
-  - `Graph::cycles`: the cycles of that order, each with its writes and their targets.
-  - `Graph::replaced_twice`: the relations with more than one replace write.
-  - `Graph::replacing`: the replace writes of each relation, in the order in which they are given.
-  - `Graph::drawing`: `graph`'s text drawn, each write that reads relations an arrow from each to its target, labeled with its id, each other line a note.
-  - `Position::start`: the place of a statement in its file, that of the `EXEC` for the one that `sp_executesql` runs.
-  - `Position::at`: the place in the file of a character of a statement.
-  - `Position::run`: the position of the statement that `sp_executesql` runs, by the offsets of its characters in the string that holds it.
-  - `Position::stopped`: the message of an error on which a statement's parse stops, with its place in the file.
-  - `FileText::read`: the text of a file, without its comments, with its tokens, or why it is not read.
-  - `FileText::decoded`: the characters that a file's bytes encode, UTF-8 or UTF-16.
-  - `FileText::opens_line`: whether a token is the first of its line.
-  - `FileText::opens_statement`: whether a token is one of T-SQL's first words of statements.
-  - `FileText::separates`: whether a line separates two batches of T-SQL.
-  - `FileText::batches`: the batches of a text, and whether each is one statement.
-  - `FileText::routine`: whether a T-SQL statement creates or alters a view or a routine.
-  - `FileText::ends`: where a statement of a batch may end, and whether for good.
-  - `FileText::statement`: the text of a statement, and its position.
-  - `FileText::stop`: where polyglot-sql stops after a complete statement within a window of tokens.
-  - `FileText::runs_out`: whether the parse of a window fails at its last token.
-  - `Script::batch`: the statements of a batch read one by one.
-  - `Script::execute`: the statement that dynamic SQL runs read in its turn, or reported as not read.
-  - `Script::declare`: what a declaration gives kept, or its refusal reported.
-  - `Script::after_use`: the defaults that a `USE` leaves in force, or none.
-  - `Script::dynamic`: whether a statement runs dynamic SQL, by its words.
-  - `Script::run`: the statement that `sp_executesql` runs, where a string gives it.
-  - `Script::declares`: whether a `CREATE TABLE` without a query gives its relation a list of columns.
-  - `Script::declared`: the relation that such a statement declares, and its columns.
-  - `Skipped::add`: the statements skipped in one script counted with those of the others.
-  - `Skipped::told_in`: a command's JSON with what the statements skipped give it, their number and each keyword's.
-  - `Skipped::lines`: what they give a command's text, with the line on queries without a target.
+- home: `Write`, `Graph`, `Clause`, `Location`, `Mode`, `Unread`, `UnreadReason`, `Piece`, `Step`, `Place`, `Columns`, `Reading`, `Position`, `Scripted`, `Finding`, `Skipped`, `FileText`, `Script`, `Nesting`, `First`, `Held`, `Joining`, `Alias`, `Unpivoted`.
+- operations: `Write::of`, `Unread::of`, `Write::parsed`, `Write::may_read`, `Reading::called`, `Reading::compared`, `Reading::conflict`, `Reading::finding`, `Reading::fills`, `Reading::returned`, `Reading::through`, `Reading::derived`, `Reading::returning`, `Finding::put_out`, `Reading::target`, `Reading::of_view`, `Reading::of_table`, `Reading::of_insert`, `Reading::of_update`, `Reading::of_delete`, `Reading::of_merge`, `Reading::of_query`, `Reading::deciding`, `Reading::altered`, `Reading::set`, `Reading::action`, `Columns::of_target`, `Graph::met`, `Write::pieces`, `Write::read`, `Write::takes_by_position`, `Write::each_named`, `Write::mode_by_words`, `Write::target_by_words`, `Write::replaces_by_words`, `Piece::target_columns`, `Piece::names_all`, `Write::taken_by_star`, `Place::at`, `Nesting::queries`, `Nesting::hold`, `Nesting::numbered_from`, `Nesting::doubt`, `Nesting::apart`, `Nesting::starring`, `Nesting::unsaid`, `Nesting::select`, `Nesting::set`, `Nesting::values`, `Nesting::whole`, `Nesting::source`, `Nesting::source_of_query`, `Nesting::unread`, `Nesting::derived`, `Nesting::aliased`, `Nesting::function`, `Nesting::reads`, `Nesting::moved`, `Nesting::inner`, `Nesting::pivoted`, `Nesting::pivoting`, `Nesting::spread`, `Nesting::grouping`, `Nesting::listed_values`, `Nesting::combined`, `Nesting::gathered`, `Nesting::unpivoted`, `Nesting::given`, `Nesting::chosen_names`, `Unpivoted::cell`, `Joining::keys`, `Joining::side`, `Joining::common`, `Joining::merge`, `From::starred_of`, `Step::of_queries`, `Step::is`, `Step::opens`, `Clause::holds`, `Location::of`, `Location::bounds`, `Location::opened`, `Location::opens`, `Location::join`, `Location::closer`, `Location::outermost`, `Location::onwards`, `Location::by_head`, `Location::by_join`, `Location::expressions`, `Location::expression`, `Location::select_list`, `Location::clause`, `Location::opening`, `Graph::dependencies`, `Graph::readers`, `Graph::order`, `Graph::waves`, `Graph::cycles`, `Graph::replaced_twice`, `Graph::layers`, `Graph::keep`, `Graph::around`, `Graph::by_id`, `Graph::alone`, `Graph::replacing`, `Position::start`, `Position::at`, `Position::run`, `Position::stopped`, `FileText::read`, `FileText::decoded`, `FileText::opens_line`, `FileText::opens_statement`, `FileText::separates`, `FileText::batches`, `FileText::routine`, `FileText::ends`, `FileText::statement`, `FileText::stop`, `FileText::runs_out`, `Script::batch`, `Script::execute`, `Script::beside`, `Script::declare`, `Script::after_use`, `Script::dynamic`, `Script::run`, `Script::declares`, `Script::declared`, `Skipped::add`, `Skipped::total`, `Skipped::counts`, `Skipped::queries`.
 - accept `write.contribute-keeps-columns`: catalog `t` with the columns `a` and `b`,
   and `s` with the column `x`; two writes in this order,
   `insert into t (a) select x from s` and `create view u as select a, b from t`: the
@@ -271,6 +166,13 @@ a step and a place are, and in which order writes are told.
 - accept `write.condition-ends-placed`: catalog `o` with `id` and `cid`, `c` with `id`
   and `region`; query `select o.id from o left join c on o.cid = c.id where o.id > 0`:
   among its clauses, `ON` from 1:49 to 1:63 and `WHERE` from 1:65 to 1:78.
+- accept `write.step-begins-with-from`: dialect `duckdb`; query
+  `select d.k from (from s select k) as d`: the step `d`, a derived table at 1:35; the edge
+  `s.k -> t.k`, `copy`; no gap.
+- accept `write.run-by-sp-executesql`: dialect `tsql`; the script
+  `exec dbo.sp_executesql @statement = N'create view v as select a from s'`: `v` reads `s`.
+- reject `write.run-in-another-database`: the same of `other.sys.sp_executesql`, whose
+  statement is told as not read.
 
 ## Answer
 
@@ -279,60 +181,8 @@ paths, a gap and a refusal are. The whole catalogue of clauses and their kinds, 
 reach of a clause inside a scalar subquery, is carried over from the proof of concept as
 tests, which are its home (`decisions.md`, R7).
 
-- home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `Steps`, `Query`, `Gap`, `GapReason`, `Refusal`, `Holder`, `Key`, `Reach`, `Reaching`, `Read`, `Routes`.
-- operations:
-  - `Reach::holders`: where each subquery of the write's query sits in the `SELECT` that holds it.
-  - `Reach::keys`: the keys that the query's joins merge, `USING`'s or `NATURAL`'s, in each `SELECT`.
-  - `Reach::of`: where the clauses of one write's query reach.
-  - `Reach::ctes_read`: which CTEs of its outermost `WITH` a query reads, directly or through others.
-  - `Reach::gated`: whether the rules take the engine's lineage of a query.
-  - `Reach::references`: each reference of the engine's analysis with the output column that it reaches, and the gap of each use that cannot be placed.
-  - `Reach::reads_all`: whether the rows of a scope are those of every output column.
-  - `Reach::with_outputs`: the engine's lineage of each output column, through the query's steps, when the rules take it.
-  - `Reach::kept`: whether a query keeps some of its rows by their order, under a limit or by a `DISTINCT ON`.
-  - `Reach::numbered`: whether a query numbers the rows that it reads as they come, by a `ROW_NUMBER` without an order.
-  - `Reach::scope_of`: the scope whose query is a given one, or stands in the given parentheses.
-  - `Reach::by_order`: the scopes of a write's query whose `ORDER BY` decides which rows they keep.
-  - `Reach::reads`: whether a scope reads the rows of another in the order in which it gives them.
-  - `Reach::readers`: the scopes that read the rows of a scope in their order, directly or through others.
-  - `Reach::kept_onwards`: whether another query may keep rows of a scope by the order in which it gives them, or by the numbers that it gives them in that order.
-  - `Reach::rows`: the output columns whose rows a use of a column decides.
-  - `Reach::subquery_rows`: the output columns whose rows a use in a subquery decides, by the subquery's holder.
-  - `Reach::kind`: the kind with which a projection's reference reaches its output column, by the lineage.
-  - `Routes::of`: the routes through the steps of a query, from its reach.
-  - `Routes::paths`: the paths through which a reference's parent reaches its output column, hop by hop through the steps.
-  - `Routes::sides`: what the routes of a reference start from, and how they go on to its output column.
-  - `Routes::down`: the hops of each route from some columns down to a relation's column.
-  - `Routes::read_by`: the columns that the clause of a use reads.
-  - `Routes::onwards`: the routes on from the rows of a scope whose clause holds a use to an output column.
-  - `Routes::search`: each route from a column down to those of a kind, a column visited once.
-  - `Routes::reads`: the columns that a column of a scope reads, each with its kind.
-  - `Routes::read`: what a node of a select item reads, a column or a scalar subquery.
-  - `Routes::source`: the source that qualifies a column in a scope or in one that holds it.
-  - `Routes::step`: the step that the scope at a path is.
-  - `Routes::resolve`: the column that a column written in a scope reads, through the source that qualifies it.
-  - `Read::towards`: a read in a search for one column of a relation, any other relation's being all alike.
-  - `Read::column_of`: the position of a column read, where it is one of a scope.
-  - `Kind::of`: the kind of a projection's upstream reference.
-  - `Kind::expressed`: the kind with which a step's own expression gives its column.
-  - `Kind::sides`: the kinds of a merged key's two sides, by the kind of the join that merges it.
-  - `Reach::end`: the end that the engine's names of a relation and of its column resolve to.
-  - `Reach::end_of`: the end that a reference of the engine reads.
-  - `Edge::text`: an edge as text, from its ends and its kind.
-  - `Edge::of_reaching`: the edge that a reference makes to an output column that it reaches, or the gap that it leaves.
-  - `Edge::of_analysis`: the edges and gaps of a write's projections and uses, from the engine's analysis, with each use from which it keeps an edge.
-  - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
-  - `Answer::of`: the answer to one query against the catalog, or why its write is refused.
-  - `Answer::refused`: the answer to a write that is refused.
-  - `Answer::told`: the answer to a whole write, without the edges by which its pieces' clauses were merged.
-  - `Answer::analyzed`: the engine's analysis of a piece, with the projection of each output column, or the gap of one that fails.
-  - `Refusal::invalid`: the refusal of a query that the engine's check finds invalid.
-  - `Answer::starred`: the relation that nobody describes from which a `*` takes the output columns that an answer leaves unknown.
-  - `Answer::by_list`: the edges that the list of the target's columns tells, where a `*` over one relation that nobody describes leaves the output columns unknown.
-  - `Answer::through`: the edges whose paths go through a column of a step.
-  - `Answer::unrouted`: the number of an answer's edges whose paths are unknown.
-  - `Answer::order`: for each output column of a piece, the place of the engine's projection that names it.
-  - `Answer::merged`: a contribute write's edges, clauses and gaps from the answers to its queries.
+- home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `ClauseAt`, `Gap`, `GapReason`, `Refusal`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Stop`, `Leading`, `Standings`, `Reached`, `Question`.
+- operations: `Uses::every`, `Uses::listed_by_place`, `Uses::origin`, `Uses::paired_by_place`, `Uses::read_edgeless`, `Uses::whole`, `Uses::keys_apart`, `Uses::stars`, `Uses::read_star_changes`, `Uses::mentions`, `Uses::parts`, `Edge::ordered`, `Answer::of`, `Question::unread`, `Question::starred`, `Question::nameless`, `Question::edges`, `Question::clauses`, `Question::own`, `Kind::of_sides`, `Kind::bears_value`, `Uses::of`, `Uses::met`, `Uses::values`, `Uses::branches`, `Uses::given`, `Uses::read`, `Uses::computed`, `Uses::within`, `Uses::worded`, `Uses::bound`, `Uses::window`, `Uses::window_keys`, `Uses::keys_of`, `Uses::ordering`, `Uses::orders`, `Uses::coming`, `Uses::heed`, `Uses::tail`, `Uses::decided`, `Use::after`, `Uses::untold`, `Uses::deciding`, `Uses::clauses`, `Uses::joined`, `Uses::arguments`, `Uses::compared`, `Uses::sources`, `Uses::grouped`, `Uses::listed`, `Uses::aggregates`, `Uses::placed`, `Uses::unplaced`, `Missed::starred`, `Ways::reached`, `Ways::by_rows`, `Ways::paths`, `Ways::standings`, `Standings::stop`, `Standings::leading`, `Standings::ahead`, `Standings::list`, `Ways::path`, `Ways::clauses`, `Ways::clause`, `Answer::refused`, `Answer::starred`, `Answer::by_list`, `Answer::through`, `Answer::unrouted`, `Answer::merged`.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
   `s.id -> t.order_id`, `copy`; no gap.
 - accept `edge.coalesce-is-derive`: query `select coalesce(a, 0) as a from s`: the
@@ -414,22 +264,69 @@ tests, which are its home (`decisions.md`, R7).
   edges `s.a -> t.a`, `copy`, and `u.k -> t.a`, `rows`; the clause at 1:34 reads `s.a`
   and `u.k`, and no other clause is listed; no gap.
 
+- accept `answer.unknown-target`: catalog `s` with `x`; write `insert into t (a) select x from s`:
+  the edge `s.x -> t.a`, `copy`, and an `unknown_relation` gap for `t`.
+- accept `answer.star-by-place`: catalog `t` with `a` and `b`; write
+  `insert into t select * from r`: an `unknown_relation` gap for `r` and a `wildcard` gap; no
+  edge, since an `INSERT` maps its columns by their places.
+- accept `answer.star-as-an-argument`: query `select array_construct(*) as x from r`, whose `r`
+  the catalog does not know: an `unattributed_use` gap, never a `wildcard` one, and an
+  `unknown_relation` gap for `r`; from `s`, which it knows, an edge `derive` from each column.
+- accept `answer.function-not-followed`: dialect `postgresql`; query
+  `select f.v from f(1) as f`: an `unattributed_use` gap for `f` and an
+  `unresolved_reference` gap for `v`; no edge, and no `unknown_relation` gap.
+- accept `answer.order-read-in-part`: each of these is the `copy` edges of what it selects and
+  `s.x -> t.k`, `rows`, since the order of `x` may decide which rows are kept: `select k from d
+  limit 3`, `select k from d union all select k from u limit 3`, `(select k from d) limit 3` and,
+  in `duckdb`, `select distinct on (k) k from d`, where `d` is `(select k from s order by x) d`;
+  and `select k, row_number() over () as n from d`, in `duckdb`, has `s.x -> t.n`, `derive`, since
+  that order numbers the rows. No gap.
+- accept `answer.order-read-whole`: for the same `d`, `select k from d`, and `select k,
+  row_number() over w as n from d window w as (order by k)`: no gap, and no edge from `s.x`.
+- accept `edge.own-row`: catalog `t` with `a`; write `update t set a = a + 1`: the edge
+  `t.a -> t.a`, `derive`; no gap.
+- accept `edge.when-reaches-its-action`: write `merge into t using s on t.k = s.k when matched
+  and s.f > 0 then update set a = s.x when not matched and s.g > 0 then insert (b) values
+  (s.y)`: `s.f` gives `rows` to `t.a` alone, `s.g` to `t.b` alone, `s.k` to each column of `t`.
+- accept `edge.key-decides-rows`: dialect `postgresql`; write `insert into t (k, a) select k, a from s
+  on conflict (k) do nothing`: `s.k -> t.k` and `s.a -> t.a`, `copy`; `s.k -> t.a`, `rows`, since a
+  row whose key is there already does not come in; with `do update set b = excluded.a`, also
+  `s.a -> t.b`, `copy`, and `s.k -> t.b`, `rows`. No gap.
+- accept `answer.key-not-named`: dialect `duckdb`; write `insert or replace into t (k, a) select k, a
+  from s`: `s.k -> t.k` and `s.a -> t.a`, `copy`, and an `analysis_failed` gap, since the statement
+  does not say by which columns it finds the rows that it replaces.
+- accept `edge.second-branch-decides-rows`: query `select a, b from s except select k, x from u`,
+  and with `intersect`: `s.a -> t.a` and `s.b -> t.b`, `copy`; `u.k` and `u.x` to `t.a` and to
+  `t.b`, and `s.a -> t.b` and `s.b -> t.a`, `rows`, since whole rows are compared; no gap.
+- accept `edge.union-compares-rows`: query `select a, b from s union select k, x from u`: `s.a` and
+  `u.k` to `t.a`, `s.b` and `u.x` to `t.b`, `copy`; each of the four to the other column, `rows`, as
+  under a `distinct`; and `select count(*) as n from (select a from s union select k from u) d`:
+  `s.a` and `u.k` to `t.n`, `rows`. No gap.
+- reject `edge.union-all-compares-rows`: for these with `union all`, any edge of `rows`.
+- accept `edge.branch-in-parentheses`: query `select a from s union all (select x from u where
+  k > 0)`: `s.a` and `u.x` to `t.a`, `copy`; `u.k -> t.a`, `rows`; no gap.
+- accept `edge.no-branch-lost`: query `select a from s where a in (select k from u) union all
+  select x from u`: `s.a` and `u.x` to `t.a`, `copy`; `u.k -> t.a`, `rows`; no gap.
+- accept `edge.limit-on-parentheses`: query `(select a from s order by b) limit 3`, and with
+  `limit 5` inside: `s.a -> t.a`, `copy`; `s.b -> t.a`, `rows`; no gap.
+- accept `edge.window-by-name`: with `window w as (partition by b)`, the queries `select sum(a)
+  over v as n from s`, where `v as (w order by k)`: `s.a`, `s.b` and `s.k` to `t.n`, `derive`;
+  `select a from s qualify row_number() over w = 1` and `select a from s order by row_number()
+  over w limit 1`: `s.b -> t.a`, `rows`; no gap.
+- accept `edge.window-of-its-own-query`: query `select sum(a) over w as n from s where k in
+  (select max(k) over w from u window w as (partition by x)) window w as (partition by b)`:
+  `s.a` and `s.b` to `t.n`, `derive`; `s.k`, `u.k` and `u.x`, `rows`; no gap.
+- accept `edge.query-in-an-array`: dialect `duckdb`; query `select array(select k from u) as x
+  from s`: `u.k -> t.x`, `derive`; dialect `postgresql`; query `select a from s where a =
+  any(array(select k from u))`: `s.a -> t.a`, `copy`, and `u.k -> t.a`, `rows`; no gap.
+
 ## Lineage
 
 Its entry, in [`src/lineage/`](../src/lineage/), also says what a trace, the uses of a
 column and a walk are.
 
-- home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Way`.
-- operations:
-  - `Lineage::join`: an edge of a write joined to the lineage, one kept for each pair of columns, of the first kind, with every write that gives it.
-  - `Lineage::hide`: what may hide an edge, kept with the walks that it bears on.
-  - `Lineage::joins`: whether a column is an end of an edge.
-  - `Lineage::walk`: the walk from a column, or from a column of a step, with what may hide an edge of it.
-  - `Lineage::whole`: the walk from every child of the lineage's edges, upstream, with all that may hide an edge.
-  - `Way::of`: the columns that a walk meets, their relations, and the write of the step that it is from.
-  - `Way::meets`: whether a walk meets a write.
-  - `Way::hidden_by`: whether a thing may hide an edge of a walk.
-  - `Joined::ends`: an edge's ends, the one that a walk comes from first.
+- home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Further`, `Unused`, `Way`.
+- operations: `Lineage::mention`, `Lineage::mentioned`, `Lineage::needing`, `Lineage::read`, `Lineage::unused`, `Lineage::away`, `Lineage::leading`, `Lineage::join`, `Lineage::hide`, `Lineage::joins`, `Lineage::walk`, `Lineage::begun`, `Lineage::hiding_of`, `Walk::up_to`, `Lineage::whole`, `Way::of`, `Way::meets`, `Way::hidden_by`, `Joined::ends`, `Joined::relations`.
 
 ## What ties the concepts
 
@@ -437,27 +334,8 @@ In [`src/syncs/`](../src/syncs/), a file for each tie: a script is read, a write
 answered, a column is followed. Each calls what the concepts decide, and hands what one
 gives to the next.
 
-- home: `Given`, `Gathered`, `Hiding`, `Start`, `Answered`, `Listed`.
-- operations:
-  - `Answered::given`: the answers to the writes of a request, in its order, the refusal of each that is not read among them.
-  - `Answered::all`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.
-  - `Answered::of`: the answer to one write against the catalog, with the places of its steps, its clauses and its output columns' expressions.
-  - `Answered::whole`: the same from the answers to the write's pieces, before its clauses are placed, or why it is refused.
-  - `Answered::merged`: a contribute write's answer from its pieces', with its steps.
-  - `Answered::of_piece`: the answer to one piece of a write, merged into the write's.
-  - `Answered::by_list`: a replace write's answer with the edges that the list of its target's columns tells.
-  - `Answered::unread`: the answer to a write that is refused as it is read.
-  - `Answered::logged`: the answer to a write as it is made, its numbers and its time told in the log.
-  - `Answered::fmt`: the answer as `outline` prints it: a line of its columns, `-` for unknown, then a line for each step, each edge and each of its paths, `via: unknown` where they are unknown, each gap, and its refusal.
-  - `graph_and_catalog`: the graph of scripts, and the catalog that their declarations give.
-  - `Gathered::lineage`: the lineage of the answers to writes, with their gaps, their refusals and what the scripts leave out.
-  - `Hiding::of_findings`: what the scripts' findings may hide.
-  - `Gathered::origin`: where a walk begins, or why it does not.
-  - `Gathered::knows`: whether a declaration or an answer's output names a column.
-  - `Gathered::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
-  - `Gathered::untold`: which writes leave a relation's columns unknown.
-  - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
-  - `Start::write`: the write that an argument names before its last `/`.
+- home: `Given`, `Gathered`, `Hiding`, `Start`, `Answered`, `Listed`, `Fields`.
+- operations: `Gathered::fillings`, `Answered::given`, `Answered::all`, `Answered::of`, `Answered::whole`, `Answered::merged`, `Answered::of_piece`, `Answered::by_list`, `Answered::unread`, `Answered::logged`, `Answered::place_in`, `graph_and_catalog`, `Gathered::lineage`, `Hiding::of_findings`, `Gathered::origin`, `Gathered::knows`, `Gathered::through`, `Gathered::unknown`, `Gathered::untold`, `Gathered::no_hop`, `Gathered::columns`, `Gathered::filling`, `Gathered::doubted`, `Gathered::named_steps`, `Gathered::sure`, `Start::read`, `Start::relation`, `Start::step`, `Start::column`, `Start::write`.
 
 ## Names and other shared values
 
@@ -465,93 +343,17 @@ In [`src/shared/`](../src/shared/): what every concept may use, and which decide
 that one of them decides.
 
 - home: `Name`, `End`, `RelationName`, `Search`.
-- operations:
-  - `Name::of`: a name of its spelling, its text unquoted, and its form normalized by the dialect.
-  - `Name::reported_as`: whether the engine's text for a name is this one's.
-  - `Name::apart_by_case`: whether two names differ under the dialect although the engine, folding case, takes them for one.
-  - `Name::ilike`: whether this name matches a `*`'s `ILIKE` pattern, as the engine matches it.
-  - `RelationName::of`: a relation's name of its parts, as written, and those that complete them.
-  - `RelationName::parts`: the parts of a relation's name, completed.
-  - `RelationName::reported_as`: whether the engine's text for a relation is this one's.
-  - `RelationName::apart_by_case`: whether two relations differ under the dialect although the engine, folding case, takes them for one.
-  - `RelationName::quoted`: the parts of a relation's name, completed, each quoted as the engine is told it.
-  - `listing`: names, or ends of names, as text separated by `, `.
-  - `one_line`: a text, such as polyglot-sql's message in a refusal or a finding, on one line.
-  - `End::of_columns`: the ends of a relation's columns, as a write's target gives them.
-  - `End::key`: the spellings of an end's relation and of its column, by which ends are ordered.
-  - `Search::cycles`: the components of nodes that are cycles, of writes or of columns.
+- operations: `Name::of`, `Name::ilike`, `RelationName::of`, `RelationName::parts`, `listing`, `briefly`, `grouped`, `one_line`, `End::of_columns`, `End::key`, `Search::cycles`.
 
 ## The engine
 
-In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads its tree.
+In [`src/engine/`](../src/engine/): every text that polyglot-sql's parser is given, the words of a text of SQL, and
+what a query of its tree is made of. Write and Answer read that tree too, each for what it decides.
 `Grammar` is what reads SQL by one product's rules, which Dialect alone implements;
 `Known` is what tells a relation's columns, which Catalog implements.
 
-- home: `Grammar`, `Known`, `ScopeKind`, `ScopePath`, `Scoped`, `ClauseUse`, `Sql`, `Words`.
-- operations:
-  - `Sql::name`: the name of an identifier parsed from a text, under the dialect that the text is read under.
-  - `Sql::relation`: the relation that a table reference parsed from a text names, under its dialect and its defaults.
-  - `Sql::one_name`: whether two identifiers parsed from a text are one name.
-  - `Sql::names_cte`: whether a table reference names a CTE, a step, rather than a relation.
-  - `tables_of_one_part`: the tables of one part that a query names at any level.
-  - `projected_as`: whether a projection of the engine's analysis gives an output column.
-  - `of_one_part`: whether a table reference is a name of one part, as a CTE's is.
-  - `reported`: the text by which the engine reports a table reference.
-  - `Words::read`: the tokens of a text of SQL, each with its word in upper case and its depth of parentheses.
-  - `Words::word`: the word of a token, none for a quoted name, a string or a place past the last.
-  - `Words::before`: the word before a token, none for the first of a text.
-  - `Words::preceding`: the words before a token in the parentheses that hold it, the nearest first.
-  - `Words::depth`: the depth of a token outside its own parentheses.
-  - `Words::follow`: whether the words from a token on are the given ones.
-  - `Words::outside`: the first token outside parentheses whose word is one of the given ones.
-  - `Words::among`: the first of some tokens, at the depth of the first of them, whose word is one of the given ones.
-  - `Words::kinds_outside`: the kinds of a text's tokens outside parentheses.
-  - `Words::start`: the first token of the text that holds a token, past a `(` or the word of a set operation.
-  - `Words::closing`: the token that closes a parenthesis.
-  - `Words::inside`: the first word inside a parenthesis, past those that open right after it.
-  - `Words::at`: the first token at an offset or after it.
-  - `first_at`: the same, among tokens that stand without their words.
-  - `covered`: the offsets of the characters that a run of tokens covers.
-  - `Sql::using`: the names of the keys that a join's `USING` lists.
-  - `Sql::merge`: the columns that a join gives a `*`, its merged keys once, in the dialect's order.
-  - `Sql::of_table`: the columns of a table that a query names, a CTE's or a relation's.
-  - `Sql::of_star`: the columns that a `*` reads, of the source that its qualifier names or of all.
-  - `Sql::less_and_renamed`: the columns of a `*` less those that it excludes, as it renames them.
-  - `ScopeKind::held`: the scopes of one kind that a scope of the engine's holds.
-  - `ScopePath::read`: the way to a scope, from the text in which the engine writes it.
-  - `ScopePath::child`: the way to a scope that another holds.
-  - `ScopePath::steps`: the scopes on the way to one, each with its kind and its index.
-  - `ScopePath::subquery`: the outermost subquery on the way to a scope.
-  - `ScopePath::holder`: the scope whose clause holds a subquery.
-  - `ScopePath::holds`: whether a scope is another or holds it.
-  - `Scoped::all`: every scope of a query, with its path and the name of the CTE or derived table that it is or is a branch of.
-  - `Scoped::step_kind`: the kind of the step that a scope is, none for one that is no step.
-  - `Scoped::first_name`: the offset of the first name that a scope's query writes.
-  - `word`: the text of a token as a word of SQL, none for a quoted name or a string.
-  - `parenthesized`: a query, then the one that it holds in parentheses, and so on.
-  - `windows_named`: a window, then the one that it names in the `WINDOW` clause of its `SELECT`, and so on.
-  - `alias_of`: the identifier of a derived table's alias, a step's, told from an equal twin's by their order.
-  - `first_name`: the offset of the first name that a query writes in its own scope.
-  - `in_scope`: the nodes of an expression in its own scope.
-  - `merged_into`: the table that a `MERGE` fills, past its alias.
-  - `same`: whether two queries of the engine's scopes are one, by their names' places too.
-  - `Known::schema`: what the engine is told of the known relations that a write reads.
-  - `Grammar::tokens`: polyglot-sql's tokens of a text under the dialect.
-  - `Grammar::scope`: polyglot-sql's root scope of a query, built under the dialect.
-  - `Grammar::normalized`: the form of an identifier's name by that rule.
-  - `Grammar::parse`: polyglot-sql's tree of a text, one statement.
-  - `Grammar::parse_tokens`: the same, of tokens that may be others than the text's.
-  - `Grammar::prepared`: the scopes of a query prepared as the engine prepares it for its lineage.
-  - `branches`: the two branches of a set operation.
-  - `unwrapped`: a set operation without the parentheses of its branches.
-  - `held`: the query that a statement is, the outermost one where it is parenthesized.
-  - `Grammar::query`: the query that a text holds, the outermost one where it is parenthesized.
-  - `Grammar::checked`: what the engine's check of a query against its relations' columns says of it.
-  - `Grammar::analyzed`: the engine's analysis of a query against its relations' columns.
-  - `Grammar::mapped`: the relations' columns in the form that the engine gives a lineage against.
-  - `Grammar::parts`: the two sides of the last dot of a name.
-  - `Grammar::generated`: the text that polyglot-sql writes for a tree.
-  - `Grammar::polyglot_text`: the text that polyglot-sql reads for a piece's, lowered whole where the dialect ignores case.
+- home: `Grammar`, `Known`, `StepKind`, `Ancestry`, `ClauseHead`, `QueryClause`, `Sql`, `Words`, `Queries`, `Queried`, `Body`, `Operation`, `Tail`, `From`, `Source`, `Origins`, `Heading`, `Condition`, `Paired`, `Unmatched`, `Shown`, `Seen`, `Output`, `Value`, `Stand`, `Named`, `Chosen`, `Worded`.
+- operations: `Sql::name`, `Sql::relation`, `Words::read`, `Words::word`, `Words::before`, `Words::preceding`, `Words::depth`, `Words::follow`, `Words::outside`, `Words::among`, `Words::kinds_outside`, `Words::start`, `Words::closing`, `Words::inside`, `Words::at`, `first_at`, `covered`, `word`, `Grammar::tokens`, `Grammar::parse`, `Grammar::parse_tokens`, `Grammar::parts`, `Grammar::name_kept`, `Grammar::name_said`, `parts_of`, `Grammar::generated`, `literal`, `Dialect::alias_in_pivot`, `Dialect::text_of_pivoted`, `Sql::names`, `Sql::reserved`, `Sql::word`, `Sql::parts_spelled`, `Sql::name_alone`, `Sql::identifies`, `Sql::chosen`, `Sql::arguments`, `Sql::giving_rows`, `Sql::repeats_rows`, `Sql::spreads`, `Sql::repeated`, `Sql::place`, `Sql::path`, `Sql::parts`, `Sql::called`, `Queries::seen_at`, `Queries::qualifying`, `Queries::starred`, `Queries::stars`, `Queries::excepts`, `Output::restarred`, `Queries::named`, `Queries::qualified`, `Queries::around`, `Queries::holds`, `Queries::may_read_unknown`, `Queries::at_place`, `Queries::shown`, `Queries::untold`, `Queries::outside`, `Queries::is`, `Queries::pivoted`, `Queries::columns_named`, `Queries::standing`, `Queries::collects`, `Stand::first`, `Stand::of`, `Stand::in_item`, `Condition::stand`, `Source::of`, `Source::shown`, `Output::called`, `Output::renamed`, `Queries::tails`, `Queries::gives_rows`, `Queries::accounted_for`, `Queries::relations`, `Queries::with`, `Operation::of`, `Tail::of_select`, `Seen::among`, `Seen::place`, `Shown::sides`, `Unmatched::of`, `Heading::named`, `Heading::kept`, `Heading::moved`, `Heading::all_placed`, `Heading::in_place`, `Output::beside`, `Output::paired`.
 
 ## How a caller speaks to the tool
 
@@ -563,36 +365,13 @@ is written.
 | request | one JSON document on standard input: a protocol number, the dialect, a default database and schema, the catalog, and the writes, in any order | `Request`, `Asked`, `Declared` |
 | response | one answer per write of the request, on standard output | `Response` |
 | protocol | the number of the request's and response's format; either side refuses another | `Protocol` |
-| describe | what the build is: its version, protocols, engine, dialects and the address of its documentation | `Description`, `Engine` |
-| command | `graph`, `trace`, `uses`, `outline` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Argument`, `Followed` |
-| format | how a command prints what it finds: as text, as JSON, JSON Lines or CSV, or drawn, in Mermaid or DOT | `Format`, `Printed`, `Drawing`, `Marks` |
+| command | `graph`, `trace`, `uses`, `unused` or `lineage`, as the command line names it, with its dialect, its defaults and its paths | `Command`, `Verb`, `Cli`, `Options`, `Kept`, `Argument`, `Followed`, `Met`, `Sorted`, `Ordered`, `Idle` |
+| format | how a command prints what it finds: as text, its parts cut to 4,000 characters, as JSON, or drawn in Mermaid | `Format`, `Printed`, `Part`, `Line`, `Drawing` |
+| short name | the fewest last parts of a relation's name with which no other relation of the scripts ends, each without its quotes where the dialect reads the same name so | `Names` |
 | graph | the relations and the writes between them: a write links its target to each relation that its query reads | |
-| outline | a short form of one write's answer, with its locations, text or JSON | |
 | base relation | a relation that no write of those given together has as its target; its columns come from the lists | |
 
-- operations:
-  - `Followed::refused`: whether a walk lists a refusal, a write's or a script's.
-  - `Followed::found`: the findings of one kind that a walk's JSON gives.
-  - `Followed::drawing`: a walk's text drawn, each edge an arrow between its ends' nodes, marked by its kind, each other line a note.
-  - `Protocol::of`: the protocol of a request, one that this build reads, or why it is refused.
-  - `Declared::catalog`: the catalog that the request declares.
-  - `Asked::read`: a write as the request gives it, read before it is answered, or why it is not read, and whether it hides its target's columns.
-  - `Cli::given`: the command line that the program is given, or the end of the process where it is misused.
-  - `Cli::log`: the log asked for, by `-v` or by a variable.
-  - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
-  - `Command::files`: the files that a path names, a directory's sorted.
-  - `Command::entries`: the paths that a directory holds, a link to a directory being none.
-  - `Format::comma_separated`: the items of a command's JSON as CSV, a line of headings, then a record per item.
-  - `Format::marks`: the syntax of a format that draws, none for one that does not: the one place that says which formats draw.
-  - `Printed::printed`: what a command finds in a format: its drawing, its lines, or its JSON as the format renders it.
-  - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
-  - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
-  - `Drawing::note`: a note that holds one line of a command's text as it prints it.
-  - `Drawing::printed`: a drawing spelled with a format's marks, in the order and the numbering of `docs/protocol.md`.
-  - `Marks::escaped`: a label with each character that its format reads written as the format's code for it, one character at a time.
-  - `Command::graph`: what `graph` prints, each write's reads spelled as their last replace writes spell them, else as their last declarations do, else as the write names them.
-  - `Command::no_write`: why no write has an id that `outline` is given: the statement at that place refused, as `graph` prints its finding, else no script has that write.
-  - `Command::in_file`: a write's answer and its location part's clauses, with each place in the script's file, the steps', the clauses' and the expressions'.
+- operations: `Followed::found`, `Sorted::of`, `Sorted::some`, `Sorted::bears`, `Followed::followed`, `Followed::opened`, `Followed::opening`, `Followed::failing`, `Followed::sure`, `Followed::unneeded`, `Followed::breaking`, `Followed::needed_in`, `Followed::edgeless`, `Idle::listed`, `Followed::pairs`, `Followed::copied`, `Followed::derived`, `Followed::rows`, `Followed::listed`, `Followed::behind`, `Followed::all_behind`, `Followed::further`, `Followed::every`, `Followed::whole`, `Followed::ended`, `Followed::described`, `Followed::unsourced`, `Followed::unfed`, `Followed::steps`, `Followed::apart`, `Followed::hidden`, `Followed::gaps`, `Followed::gapping`, `Followed::called`, `Followed::gapped`, `Followed::hiding_json`, `Followed::drawing`, `Ordered::line`, `Ordered::layers`, `Ordered::emptied`, `Ordered::beside`, `Ordered::found`, `Names::plain`, `Names::short`, `Names::shortened`, `Names::end`, `Names::alike`, `Names::told_apart`, `Names::unread`, `Names::meant`, `Names::named`, `Protocol::of`, `Declared::catalog`, `Asked::read`, `Cli::given`, `Kept::from`, `Command::kept`, `Command::scripts`, `Command::files`, `Command::entries`, `Printed::printed`, `Part::fitted`, `Part::cut`, `Part::of_skipped`, `with_skipped`, `advice`, `Line::of_finding`, `Line::with`, `Line::under`, `Line::text`, `Part::size`, `Line::aside`, `Line::cut`, `Drawing::node`, `Drawing::arrow`, `Drawing::note`, `Drawing::notes`, `Drawing::printed`, `Drawing::escaped`, `Command::spell`, `Command::walked`.
 
 ## Kept apart
 
@@ -603,23 +382,16 @@ why. Only the owner adds a line, through a plan.
 - `Lineage::join` and `Edge::ordered`: both keep one edge per pair of ends, of the first
   kind, but the lineage's rule (R12) spans writes and keeps each edge's write ids, where
   a write's edges are ordered by their child's place.
-- `filters`, `workaround::filtering_kind` and `Location::clause`: each knows that the second
-  branch of an `INTERSECT` or `EXCEPT` decides rows, but reads another structure: the scope
-  path, the lineage's `set_branch`, and the words of the SQL.
-- `HEADS` and `CLAUSES` in `src/write/location.rs`: the first pairs polyglot-sql's name of a
-  clause with its words, `GROUP BY` and `ORDER BY` among them; the second lists the words that
-  open a clause in the SQL, but those two, which take a word more.
 - `Script::skip` and `FileText::routine`: what a `CREATE` or an `ALTER` makes, for any kind
   that a count may name, and for the four kinds whose body runs to the end of its batch.
 - `Search::cycles` and `Graph::cycles`: columns that reach each other in a walk, and writes
   that depend on each other.
-- `Catalog::define` and `Command::graph`: both spell a relation as its last statement does,
+- `Catalog::define` and `Command::spell`: both spell a relation as its last statement does,
   but the catalog's counts only the statements that give its columns, where `graph` also
   spells a relation whose columns are unknown.
-- The `refused:` lines of `Followed::lines`, `Answered::fmt` and `Finding::fmt`: a met
-  write's refusal, one write's refusal with its detail, and a refused statement by its
-  place; three facts, one word.
-- The `cycle:` lines of `Followed::lines` and `Finding::fmt`: columns that reach each
+- The `refused:` lines of `Followed::hidden` and `Line::of_finding`: a met write's refusal,
+  and a refused statement by its place; two facts, one word.
+- The `cycle:` lines of `Followed::hidden` and `Line::of_finding`: columns that reach each
   other, and writes that depend on each other.
 - `CUTS` in `src/write/script.rs`, `WRITES` in `src/write/mod.rs`, `CLAUSES` in
   `src/write/location.rs`, and `HELD` in `src/engine/workaround.rs`: where a T-SQL window may
@@ -627,9 +399,6 @@ why. Only the owner adds a line, through a plan.
   parenthesized branch of a set operation means the same without its parentheses.
 - The column lists of `Write::read` and of a declaration in `Script::declared`: one field
   of the engine, two facts, a write's renamed outputs and a relation's columns.
-- `tests/protocol/main.rs`'s `outline`, the `Display` of `Edge` and `Gap`, and
-  `Answered::fmt`: the tests take their expectations from the protocol, and cannot link
-  the binary.
 - `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
   reading of `src/`, and a command's reading of scripts with its rule for links.
 - `request_in` and `requests.rs`'s two refusals of a dialect: those tests write the
@@ -637,31 +406,11 @@ why. Only the owner adds a line, through a plan.
 - The edges of `Followed::json` and the serialization of `Edge`: the walk names an
   edge's three fields beside its writes and depth, a line shorter than the edge
   serialized with two fields set.
-- The matches of `ctes_and_left`, `with` and `Reach::limited` on a query's kinds: polyglot-sql's
-  `Union`, `Intersect` and `Except` are three types, and each match reads another field
-  beside the `WITH`: the left branch, the limit, the `WITH` to set.
 - The patterns of a query in `Write::read` and `Write::query`: one pattern each, where a
   shared test would add a guard to each; the statement's takes a parenthesized query
   whole.
-- `Name::reported_as` and `RelationName::reported_as`: one rule over each type's text as
-  written, a line each, where a function that both call would add three.
 - The catalogs of `case` and `merge` in `tests/protocol/cases.rs`, each built from
   `RELATIONS`: one line each, shorter than a function.
-- `workaround::identifier_literals` and `workaround::table_function_calls`: both walk
-  the items of a select's `FROM` and joins (`sources`) for a function under its
-  alias, but the first names a relation by its one string, where the second leaves
-  `IDENTIFIER` and `TABLE` out, takes `OPENJSON` and keeps the alias; the first goes
-  once polyglot-sql places `IDENTIFIER`'s parts, the second once it resolves a table
-  function (R26).
-- `tests/protocol/commands.rs`'s `items` and `Format::rendered`: the tests take a
-  command's items from the protocol, and cannot link the binary.
-- `tests/protocol/main.rs`'s `describe_names_the_build` and `Description::of_build`: the
-  test reads the engine's entry of `Cargo.lock` itself, as the protocol asks of
-  `--describe`, and cannot link the binary.
-- `workaround::folded_keys` and `workaround::keys_a_side_lacks`: both walk the items of
-  a `SELECT`'s `FROM` and joins (`sources`) with the keys of each join's `USING`, but
-  the first finds the columns, apart from a key by case alone, to which polyglot-sql
-  resolves it, the second a key that a side lacks; each goes with its own fault (R26).
 - `assert_refused` and `assert_usage_error` of `tests/protocol/main.rs`: both assert a
   status of 2 and nothing on standard output, but the first a refusal's one line and the
   second clap's usage error of several; one function would need a flag.

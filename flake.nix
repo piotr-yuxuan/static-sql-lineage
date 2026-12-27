@@ -19,8 +19,6 @@
           pkgs.actionlint
           # For `make size`.
           pkgs.tokei
-          # For the test that `dot` reads the commands' DOT.
-          pkgs.graphviz
         ];
       };
       # For `make bench-corpora`: the default shell's packages, and duckdb, whose

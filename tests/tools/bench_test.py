@@ -157,7 +157,7 @@ class Counts(unittest.TestCase):
         )
 
     def test_nothing_from_the_other_ways(self):
-        for way in ("trace", "uses", "outline"):
+        for way in ("trace", "uses", "whole"):
             self.assertEqual(bench.counts(way, b"not json"), {})
         self.assertEqual(bench.counts("lineage", b"not json"), {})
 

@@ -5,9 +5,10 @@
 
 use serde_json::{Value, json};
 
+use super::commands::scratch;
 use super::{
-    answer_in, answers, clauses_and_expressions, lacks, lines, outline, outlines, refused, request, request_in,
-    respond, trace, trace_in, traced, traces, traces_in,
+    answer_in, answers, clauses_and_expressions, finds, lacks, outline, outlines, refused, request, request_in,
+    respond, trace, trace_in, traced, traces, traces_in, walked,
 };
 
 const CTE: &str = "with orders as (select id from raw.orders) select id from orders";
@@ -159,7 +160,139 @@ pub(super) fn stepped(catalog: &[(&str, &[&str])], query: &str) -> Vec<Vec<Strin
     vec![listed.collect(), outline(&answer), all(&answer["edges"]).iter().map(paths).collect()]
 }
 
+/// The relations of the scenarios that name no other.
+const ALL: &[(&str, &[&str])] =
+    &[("s", &["k", "a", "b", "f", "g", "x", "y"]), ("u", &["k", "x"]), ("t", &["k", "a", "b"])];
+
+/// What each of `queries`, of a dialect, gives against [`ALL`].
+#[track_caller]
+fn each(queries: &[(&str, &str)], expected: &[&str]) {
+    for (dialect, query) in queries {
+        traces_in(dialect, ALL, query, expected);
+    }
+}
+
+/// What `graph` finds in the script `sql`, named `name`, in `dialect`, without its place.
+fn ordered(name: &str, dialect: &str, sql: &str) -> Vec<String> {
+    let path = scratch(name, sql);
+    finds(&["graph", "--dialect", dialect, &path]).iter().map(|line| line.replace(&path, "")).collect()
+}
+
 cases! {
+    relation_named_by_a_string: traces(&[("raw.o", &["k"])], "select k from identifier('raw.o')", &["raw.o.k -> t.k copy"]);
+    relation_usual_schema: assert_eq!(ordered("usual.sql", "snowflake", "create table db.public.s (a int);\nuse db;\ncreate view v as select a from s;"),
+        [":3:1 v <- db.public.s", "skipped: 0"]);
+    relation_search_path_names_nothing: assert_eq!(
+        ordered("path.sql", "postgresql", "set search_path = z;\ncreate view v as select a from s;"),
+        [":2:1 v <- s", "skipped: 1 (SET 1)"]);
+    catalog_computed_column_declared: {
+        let sql = "create table s (a int sparse, b as (a * 2));\ncreate view t as select a, b from s;";
+        let path = scratch("computed.sql", sql);
+        for column in ["a", "b"] {
+            let found = walked("trace", "tsql", &format!("t.{column}"), &[&path]);
+            assert_eq!(found, [format!("s.{column} -> t.{column} copy {path}:2:1"), "skipped: 0".to_string()]);
+        }
+    };
+    write_step_begins_with_from: {
+        let query = "create view t as select d.k from (from s select k) as d";
+        let answer = answer_in("duckdb", ALL, query);
+        assert_eq!(outline(&answer), ["s.k -> t.k copy"]);
+        assert_eq!(answer["steps"], json!([{"kind": "derived_table", "name": "d", "place": "1:35"}]));
+    };
+    write_run_by_sp_executesql: assert_eq!(
+        ordered("run.sql", "tsql", "exec dbo.sp_executesql @statement = N'create view v as select a from s'"),
+        [":1:1 v <- s", "skipped: 0"]);
+    write_run_in_another_database: assert_eq!(
+        ordered("other.sql", "tsql", "exec other.sys.sp_executesql @statement = N'create view v as select a from s'"),
+        ["not_read: :1:1 dynamic SQL", "skipped: 0"]);
+    answer_unknown_target: traces(&[("s", &["x"])], "insert into t (a) select x from s",
+        &["s.x -> t.a copy", "gap unknown_relation t -"]);
+    answer_star_by_place:
+        traces(ALL, "insert into t select * from r", &["gap unknown_relation r -", "gap wildcard r -"]);
+    answer_star_as_an_argument: {
+        traces(ALL, "select array_construct(*) as x from r", &["gap unattributed_use - -", "gap unknown_relation r -"]);
+        let found = trace(ALL, "select array_construct(*) as x from s");
+        assert!(!found.is_empty() && found.iter().all(|edge| edge.ends_with(" -> t.x derive")), "{found:?}");
+    };
+    answer_function_not_followed: traces_in("postgresql", &[], "select f.v from f(1) as f",
+        &["gap unattributed_use f -", "gap unresolved_reference - v"]);
+    answer_order_read_in_part: {
+        let told = ["s.k -> t.k copy", "s.x -> t.k rows"];
+        each(&[
+            ("snowflake", "select k from (select k from s order by x) d limit 3"),
+            ("snowflake", "(select k from (select k from s order by x) d) limit 3"),
+            ("duckdb", "select distinct on (k) k from (select k from s order by x) d"),
+        ], &told);
+        traces_in("duckdb", ALL, "select k, row_number() over () as n from (select k from s order by x) d",
+            &["s.k -> t.k copy", "s.x -> t.n derive"]);
+        traces(ALL, "select k from (select k from s order by x) d union all select k from u limit 3",
+            &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy"]);
+    };
+    answer_order_read_whole: {
+        traces(ALL, "select k from (select k from s order by x) d", &["s.k -> t.k copy"]);
+        traces(ALL, "select k, row_number() over w as n from (select k from s order by x) d window w as (order by k)",
+            &["s.k -> t.k copy", "s.k -> t.n derive"]);
+    };
+    edge_own_row: traces(ALL, "update t set a = a + 1", &["t.a -> t.a derive"]);
+    edge_when_reaches_its_action: traces(ALL,
+        "merge into t using s on t.k = s.k when matched and s.f > 0 then update set a = s.x \
+         when not matched and s.g > 0 then insert (b) values (s.y)", &[
+        "s.k -> t.k rows",
+        "s.f -> t.a rows", "s.k -> t.a rows", "s.x -> t.a copy",
+        "s.g -> t.b rows", "s.k -> t.b rows", "s.y -> t.b copy",
+    ]);
+    edge_second_branch_decides_rows: for operation in ["except", "intersect"] {
+        traces(ALL, &format!("select a, b from s {operation} select k, x from u"), &[
+            "s.a -> t.a copy", "s.b -> t.a rows", "u.k -> t.a rows", "u.x -> t.a rows",
+            "s.a -> t.b rows", "s.b -> t.b copy", "u.k -> t.b rows", "u.x -> t.b rows",
+        ]);
+    };
+    edge_key_decides_rows: {
+        let insert = "insert into t (k, a) select k, a from s on conflict (k)";
+        let inserted = ["s.k -> t.k copy", "s.a -> t.a copy", "s.k -> t.a rows"];
+        traces_in("postgresql", ALL, &format!("{insert} do nothing"), &inserted);
+        traces_in("postgresql", ALL, &format!("{insert} do update set b = excluded.a"),
+            &[&inserted[..], &["s.a -> t.b copy", "s.k -> t.b rows"]].concat());
+    };
+    answer_key_not_named: traces_in("duckdb", ALL, "insert or replace into t (k, a) select k, a from s",
+        &["s.k -> t.k copy", "s.a -> t.a copy", "gap analysis_failed - -"]);
+    edge_union_compares_rows: {
+        traces(ALL, "select a, b from s union select k, x from u", &[
+            "s.a -> t.a copy", "s.b -> t.a rows", "u.k -> t.a copy", "u.x -> t.a rows",
+            "s.a -> t.b rows", "s.b -> t.b copy", "u.k -> t.b rows", "u.x -> t.b copy",
+        ]);
+        traces(ALL, "select count(*) as n from (select a from s union select k from u) d", &["s.a -> t.n rows", "u.k -> t.n rows"]);
+    };
+    edge_union_all_compares_rows: {
+        traces(ALL, "select a, b from s union all select k, x from u",
+            &["s.a -> t.a copy", "u.k -> t.a copy", "s.b -> t.b copy", "u.x -> t.b copy"]);
+        traces(ALL, "select count(*) as n from (select a from s union all select k from u) d", &[]);
+    };
+    edge_branch_in_parentheses: traces(ALL, "select a from s union all (select x from u where k > 0)",
+        &["s.a -> t.a copy", "u.k -> t.a rows", "u.x -> t.a copy"]);
+    edge_no_branch_lost: traces(ALL, "select a from s where a in (select k from u) union all select x from u",
+        &["s.a -> t.a copy", "u.k -> t.a rows", "u.x -> t.a copy"]);
+    edge_limit_on_parentheses: each(&[
+        ("snowflake", "(select a from s order by b) limit 3"),
+        ("snowflake", "(select a from s order by b limit 5) limit 3"),
+    ], &["s.a -> t.a copy", "s.b -> t.a rows"]);
+    edge_window_by_name: {
+        traces(ALL, "select sum(a) over v as n from s window w as (partition by b), v as (w order by k)",
+            &["s.a -> t.n derive", "s.b -> t.n derive", "s.k -> t.n derive"]);
+        each(&[
+            ("snowflake", "select a from s qualify row_number() over w = 1 window w as (partition by b)"),
+            ("snowflake", "select a from s window w as (partition by b) order by row_number() over w limit 1"),
+        ], &["s.a -> t.a copy", "s.b -> t.a rows"]);
+    };
+    edge_window_of_its_own_query: traces(ALL,
+        "select sum(a) over w as n from s where k in (select max(k) over w from u window w as (partition by x)) \
+         window w as (partition by b)",
+        &["s.a -> t.n derive", "s.b -> t.n derive", "s.k -> t.n rows", "u.k -> t.n rows", "u.x -> t.n rows"]);
+    edge_query_in_an_array: {
+        each(&[("duckdb", "select array(select k from u) as x from s")], &["u.k -> t.x derive"]);
+        each(&[("postgresql", "select a from s where a = any(array(select k from u))")],
+            &["s.a -> t.a copy", "u.k -> t.a rows"]);
+    };
     relation_cte_is_a_step: traces(&[("raw.orders", &["id"])], CTE, &["raw.orders.id -> t.id copy"]);
     relation_cte_is_an_end: lacks(&trace(&[("raw.orders", &["id"])], CTE), |line| line.starts_with("orders."));
     column_declared_bare: traces(&[("s", &["amount"])], "select AMOUNT as a from s", &["s.amount -> t.a copy"]);
@@ -382,7 +515,7 @@ fn catalog_declared_by_create_table() {
 
 #[test]
 fn catalog_declaration_as_a_write() {
-    let targets = lines(&["graph", "--dialect", "snowflake", DECLARED]);
+    let targets = finds(&["graph", "--dialect", "snowflake", DECLARED]);
     assert!(!targets.iter().any(|line| line.split(' ').nth(1) == Some("s")), "{targets:?}");
     let gaps = traced("trace", "snowflake", "t.a", &[DECLARED])["gaps"].clone();
     let unknown = |gap: &Value| gap["reason"] == "unknown_relation" && gap["relation"] == "s";

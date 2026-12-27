@@ -3,40 +3,72 @@
 
 use std::collections::HashMap;
 use std::io::IsTerminal;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
-use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
-use clap_complete::Shell;
-use serde_json::{Value, json};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use tracing::field::Empty;
 
 use crate::catalog::Catalog;
 use crate::dialect::{Defaults, Dialect};
 use crate::engine::known::Known;
-use crate::format::{Format, Printed};
+use crate::format::{Format, LIMIT, Printed, advice};
+use crate::names::Names;
+use crate::order::Ordered;
+use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
-use crate::shared::text::{listing, spelled};
+use crate::shared::text::unrepeated;
 use crate::syncs::column_is_followed::{Gathered, Start};
 use crate::syncs::script_is_read::graph_and_catalog;
-use crate::syncs::write_is_answered::Answered;
+use crate::unused::Idle;
 use crate::walk::Followed;
-use crate::write::{Clause, Finding, Graph, Location, Mode, Position, Script, Scripted, Write};
+use crate::write::{Graph, Mode, Script, Scripted, Write};
 
-/// The command line: `--describe`, or a command; with neither, a request on standard input.
+/// The end of the program's help: an example, with what its answer says; the lines that hide something;
+/// how to ask of a dbt project; and what no argument means.
+const AFTER: &str = r#"How to read an answer. With this in shop.sql:
+  create table raw.orders (id int, amount int, tax int, status text);
+  create view orders as select id, amount, tax as vat, status from raw.orders;
+  create view paid as select id, amount + vat as total from orders where status = 'paid';
+`static-sql-lineage trace --dialect duckdb paid.total shop.sql` prints:
+  paid.total, filled by shop.sql:3:1
+  1 paid <- orders: derive total from amount, vat
+  2 orders <- raw.orders: copy amount, tax as vat
+  rows of paid by orders: status
+  behind these rows alone, 1 more edges (--all)
+  skipped: 0
+1 and 2: how many columns away the value is, from `paid`. `derive`: computed from these columns; `copy`: taken as it is. `rows of ... by`: these columns decide which rows there are, in a join, a filter, a grouping or an order, and give no value. `skipped`: how many statements are not read, being no query that fills a table, such as a procedure or an `INSERT` of values.
+An edge is one column that reaches another. `behind these rows alone`: more edges, which lead only to what decides rows. `further on`: more edges, past `--depth`. `+3 more (--all)`: what the text leaves out.
+
+What may hide an edge is told, and without such a line nothing is missing:
+  gap: unknown_relation x in y      y reads x, whose columns nobody gives: add `create table x (<column> <type>, ...);`
+  gap: wildcard x in y              y takes the `*` of such an x
+  gap: unresolved_reference in y    a name in y is no known column, or may be one of several
+  gap: unattributed_use in y        a filter, a join or another use in y is not followed
+  gap: analysis_failed in y         y holds a form that the tool does not read
+  refused, not_read                 a statement that is not read, and why
+  skipped, other than 0             statements that fill nothing that the tool can tell, any of which may
+  replaced_twice: x by y, z         two statements define x: which one stands, the scripts do not say
+
+A dbt project: `dbt compile` writes queries, which do not say which relation they fill. Its manifest does, and the catalog of `dbt docs generate` gives the columns of the sources, the seeds and the models that read themselves. With jq:
+  $ jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code) | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
+  $ jq -r --slurpfile manifest target/manifest.json '($manifest[0] | .nodes + .sources) as $known | [.nodes + .sources | to_entries[] | select($known[.key].relation_name) | "create table \($known[.key].relation_name) (\([.value.columns[] | "\"\(.name)\" int"] | join(", ")));"] | unique[]' target/catalog.json > columns.sql
+  $ static-sql-lineage graph --dialect postgresql models.sql columns.sql
+Databricks quotes a column with backticks, where the second command writes `"`. dbt copies an ephemeral model into each model that reads it, as a step named `__dbt__cte__<model>`.
+
+With no argument, a request in JSON on standard input, as `docs/protocol.md` of the repository says."#;
+
+/// The command line: a command or, without one, a request on standard input.
 #[derive(Parser)]
 #[command(version, about, args_conflicts_with_subcommands = true)]
-#[command(after_help = "With no argument, a request of protocol 1 on standard input, unless it is a terminal.")]
+#[command(after_help = AFTER)]
 pub struct Cli {
-    /// Print what this build is, as JSON.
-    #[arg(long, conflicts_with = "verbose")]
-    pub describe: bool,
-    /// Log on standard error: -v info, -vv debug, -vvv trace.
-    #[arg(short, action = ArgAction::Count, global = true)]
-    pub verbose: u8,
+    /// Log on standard error what is read and answered, and the time that it takes.
+    #[arg(short, global = true)]
+    pub verbose: bool,
     #[command(subcommand)]
     pub verb: Option<Verb>,
 }
@@ -46,19 +78,11 @@ impl Cli {
     /// unasked among them, help and the version are clap's to print, and end the process.
     pub fn given() -> Cli {
         let cli = Cli::parse();
-        if !cli.describe && cli.verb.is_none() && std::io::stdin().is_terminal() {
+        if cli.verb.is_none() && std::io::stdin().is_terminal() {
             let reason = "standard input is a terminal: give a request on it, `-` to read one from it, or a command";
             Cli::command().error(ErrorKind::MissingSubcommand, reason).exit()
         }
         cli
-    }
-
-    /// The log asked for: by `-v` when given, else by the first variable set, else none.
-    pub fn log(&self) -> String {
-        let level = [None, Some("info"), Some("debug"), Some("trace")][usize::from(self.verbose.min(3))];
-        let variable = |name| std::env::var(name).ok();
-        let asked = level.map(String::from).or_else(|| variable("STATIC_SQL_LINEAGE_LOG"));
-        asked.or_else(|| variable("RUST_LOG")).unwrap_or_else(|| "off".to_string())
     }
 }
 
@@ -76,105 +100,134 @@ pub struct Options {
     /// the dialect's usual one.
     #[arg(long)]
     schema: Option<String>,
-    /// Print as text, json, jsonl (JSON Lines), csv, mermaid or dot; outline prints text or json.
-    #[arg(long, value_enum, default_value_t = Format::Text)]
-    format: Format,
-    /// As --format json.
-    #[arg(long, conflicts_with = "format")]
+    /// Print everything: without it, a text holds 4,000 characters at most, and counts what it leaves
+    /// out.
+    #[arg(long)]
+    all: bool,
+    /// Print JSON, for a program, whole.
+    #[arg(long)]
     json: bool,
-    /// A file, or a directory whose files ending `.sql` are read, sorted by path.
+    /// Print a drawing, in Mermaid, whole.
+    #[arg(long, conflicts_with = "json")]
+    mermaid: bool,
+    /// A file, or a directory whose files ending `.sql` are read, sorted by path; a link in it to another
+    /// directory is not followed.
     #[arg(required = true)]
     paths: Vec<PathBuf>,
 }
 
-/// A command's argument, a column or a write, then its options and its paths.
+/// Which writes `graph` gives; then its options and its paths.
 #[derive(Args)]
-pub struct Argument {
-    #[arg(value_name = "RELATION.COLUMN")]
-    argument: String,
+pub struct Kept {
+    /// Only the writes to run again once this relation changes: those that fill it, those that read what
+    /// they fill, those that add to a relation that one of them replaces, and so on.
+    #[arg(long, value_name = "RELATION")]
+    after: Option<String>,
+    /// Only the writes that this relation needs: those that fill it, those that fill what they read, and
+    /// so on.
+    #[arg(long, value_name = "RELATION", conflicts_with = "after")]
+    before: Option<String>,
     #[command(flatten)]
     options: Options,
 }
 
-/// The end of a command's help: its examples, each a question and, on the next line, the
-/// command that answers it, both indented, run from the root of a clone of the repository.
+impl Kept {
+    /// The relation that the graph is cut to, as it is given, and whether to what it needs; none for the
+    /// whole graph.
+    pub fn from(&self) -> Option<(&str, bool)> {
+        let after = self.after.as_deref().map(|after| (after, false));
+        after.or(self.before.as_deref().map(|before| (before, true)))
+    }
+}
+
+/// What a walk is from, and how far it goes; then a command's options and its paths.
+#[derive(Args)]
+pub struct Argument {
+    /// `<relation>.<column>`; `<relation>`, for all its columns; or `<relation>/<step>.<column>`, for a
+    /// column of a CTE or of a derived table of the write that fills it. A relation's last part is
+    /// enough, where no other relation has the same.
+    #[arg(value_name = "START")]
+    argument: String,
+    /// Stop after this many edges, 1 at least, and count those further on; without it, a walk from a
+    /// whole relation stops after 1, and any other goes to the end.
+    #[arg(long, value_parser = |text: &str| text.parse::<NonZeroUsize>().map_err(|_| "a number, 1 at least"))]
+    depth: Option<NonZeroUsize>,
+    #[command(flatten)]
+    options: Options,
+}
+
+/// The end of a command's help: its examples, each a question and, on the next line, the command that
+/// answers it, both indented, on the script that the program's help gives; and where the rest is told.
 macro_rules! examples {
     ($($line:literal),+) => {
-        concat!("Examples, from the root of a clone of the repository:", $("\n  ", $line),+)
+        concat!(
+            "Examples, on the shop.sql of `static-sql-lineage --help`, which says how to read an answer, and how to \
+             ask of a dbt project:",
+            $("\n  ", $line),+
+        )
     };
 }
 
 /// What follows `static-sql-lineage`: a command, with its argument, its options and its
-/// paths; `completions` and its shell; or `-`.
+/// paths; or `-`.
 #[derive(Subcommand)]
 pub enum Verb {
-    /// The writes of the scripts, in the order to migrate them in.
+    /// The statements that fill a relation, each with the relations that it reads, in the order to run
+    /// them in; for a large project, its relations by layer, each layer reading those before it.
     #[command(after_help = examples!(
         "In what order should the statements run, so that each comes after what it reads?",
-        "$ static-sql-lineage graph --dialect duckdb examples/tpch",
-        "The same of a T-SQL estate, as JSON for a program:",
-        "$ static-sql-lineage graph --dialect tsql --json examples/legacy-estate",
-        "What does the tool refuse, and what does it miss? `lineage` gives every refusal:",
-        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql"
+        "$ static-sql-lineage graph --dialect duckdb shop.sql",
+        "Which of them should run again once `orders` changes?",
+        "$ static-sql-lineage graph --dialect duckdb --after orders shop.sql"
     ))]
-    Graph(Options),
-    /// A column's edges upstream, through the writes that fill its relation.
+    Graph(Kept),
+    /// Where a column, or a whole relation, comes from.
     #[command(after_help = examples!(
-        "Where does `revenue` in `order_revenue` come from?",
-        "$ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch",
-        "Where does `AverageOrder` in the T-SQL view `dbo.vRegionReport` come from?",
-        "$ static-sql-lineage trace --dialect tsql dbo.vRegionReport.AverageOrder examples/legacy-estate"
+        "Where does `total` in `paid` come from?",
+        "$ static-sql-lineage trace --dialect duckdb paid.total shop.sql",
+        "What is each column of `paid` made of?",
+        "$ static-sql-lineage trace --dialect duckdb paid shop.sql"
     ))]
     Trace(Argument),
-    /// A column's edges downstream, through the writes that read it.
+    /// What a column, or a whole relation, reaches, and which statements fail without it.
     #[command(after_help = examples!(
-        "What would a change to `l_discount` in `lineitem` reach?",
-        "$ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch",
-        "What would a change to `Amount` in the T-SQL table `dbo.Sales` reach?",
-        "$ static-sql-lineage uses --dialect tsql dbo.Sales.Amount examples/legacy-estate"
+        "What breaks without `tax` in `raw.orders`, and what does a change to it reach?",
+        "$ static-sql-lineage uses --dialect duckdb raw.orders.tax shop.sql",
+        "Which columns of `orders` does another relation take?",
+        "$ static-sql-lineage uses --dialect duckdb orders shop.sql"
     ))]
     Uses(Argument),
-    /// One write in brief, by its id as `graph` prints it.
-    #[command(mut_args(|arg| if arg.get_id() == "argument" { arg.value_name("ID") } else { arg }))]
+    /// What nothing in the scripts uses: the relations that no statement reads, and the columns that lead to
+    /// none of these.
     #[command(after_help = examples!(
-        "What does `region_report` do, in brief?",
-        "$ static-sql-lineage outline --dialect duckdb examples/tpch/reports.sql:8:1 examples/tpch",
-        "The same, as JSON for a program:",
-        "$ static-sql-lineage outline --dialect duckdb --json examples/tpch/reports.sql:8:1 examples/tpch"
+        "What could go?",
+        "$ static-sql-lineage unused --dialect duckdb shop.sql",
+        "The same, for a program:",
+        "$ static-sql-lineage unused --dialect duckdb --json shop.sql"
     ))]
-    Outline(Argument),
-    /// Every write's edges, as one lineage, with every gap and every refusal of the scripts.
+    Unused(Options),
+    /// What fills each relation, in numbers of edges, then everything that may hide an edge in the
+    /// scripts; with `--all`, each edge by its columns.
     #[command(after_help = examples!(
-        "What does the tool refuse, and what does it miss, in `reports.sql` read alone?",
-        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql",
-        "Every edge of a T-SQL estate, as CSV for a spreadsheet:",
-        "$ static-sql-lineage lineage --dialect tsql --format csv examples/legacy-estate"
+        "What does the program not understand?",
+        "$ static-sql-lineage lineage --dialect duckdb shop.sql",
+        "Every edge, as a drawing:",
+        "$ static-sql-lineage lineage --dialect duckdb --mermaid shop.sql"
     ))]
-    Lineage {
-        /// Exit with status 1 when it lists a refusal: an answer's refusal or a script's refused
-        /// statement.
-        #[arg(long)]
-        fail_on_refusal: bool,
-        #[command(flatten)]
-        options: Options,
-    },
-    /// A script that completes the command line in a shell.
-    Completions {
-        #[arg(value_parser = PossibleValuesParser::new(["bash", "zsh", "fish"]).try_map(|name: String| name.parse::<Shell>()))]
-        shell: Shell,
-    },
-    /// A request of protocol 1 on standard input, read even from a terminal.
+    Lineage(Options),
+    /// A request in JSON on standard input, read even from a terminal.
     #[command(name = "-")]
     Request,
 }
 
 impl Verb {
-    /// The command's argument, empty for `graph` and `lineage`, and its options.
-    fn parts(&self) -> (&str, &Options) {
+    /// The command's options.
+    fn options(&self) -> &Options {
         match self {
-            Verb::Graph(options) | Verb::Lineage { options, .. } => ("", options),
-            Verb::Trace(given) | Verb::Uses(given) | Verb::Outline(given) => (&given.argument, &given.options),
-            Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
+            Verb::Graph(kept) => &kept.options,
+            Verb::Lineage(options) | Verb::Unused(options) => options,
+            Verb::Trace(given) | Verb::Uses(given) => &given.options,
+            Verb::Request => unreachable!("main reads a request"),
         }
     }
 }
@@ -191,47 +244,82 @@ pub struct Command {
 impl Command {
     /// The command that `verb` gives: `--dialect`, a dialect of the build; `--database` and
     /// `--schema`, the defaults, a database without a schema taking the dialect's usual one.
-    /// `--format`, or JSON for `--json`. Refused for a default that is not one identifier,
-    /// and for `outline` in any format but text and JSON.
+    /// JSON for `--json`, a drawing for `--mermaid`, else text. Refused for a default that is not
+    /// one identifier.
     pub fn read(verb: Verb) -> Result<Command, String> {
-        let (_, options) = verb.parts();
+        let options = verb.options();
         let dialect = options.dialect;
-        let format = if options.json { Format::Json } else { options.format };
-        if matches!(verb, Verb::Outline(_)) && !matches!(format, Format::Text | Format::Json) {
-            return Err("outline prints text or json".to_string());
-        }
+        let format = match (options.json, options.mermaid) {
+            (true, _) => Format::Json,
+            (_, true) => Format::Mermaid,
+            _ => Format::Text,
+        };
         let defaults = Defaults::given(options.database.clone(), options.schema.clone(), dialect).read(dialect)?;
         Ok(Command { verb, dialect, defaults, format })
     }
 
-    /// What the command prints and its status, or why it cannot run: a path that does not
-    /// read, or an argument that names no column or write of the scripts. The scripts that
-    /// [`Command::scripts`] reads give the
-    /// graph of their writes and the catalog of their declarations; then `graph` prints the
-    /// graph as [`Command::graph`] spells it, `lineage` the whole lineage of every write, its
-    /// status 1 where `--fail-on-refusal` holds and it lists a refusal, `trace` and `uses` the walk
-    /// from the argument's column, upstream or downstream, over the lineage of the writes, and
-    /// `outline` the argument's write in brief.
+    /// What the command prints, or why it cannot run: a path that does not read, or an argument that
+    /// names nothing of the scripts. The scripts that [`Command::scripts`] reads give the graph of their
+    /// writes and the catalog of their declarations; then `graph` prints the graph as
+    /// [`Command::spell`] spells it, or the part of it that its options keep, `lineage` the whole lineage of every
+    /// write, and `trace` and `uses` the walk from the argument, upstream or downstream, over the lineage of the writes.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
-    pub fn run(&self) -> Result<(String, ExitCode), String> {
-        let (argument, _) = self.verb.parts();
+    pub fn run(&self) -> Result<String, String> {
         let scripts = self.scripts()?;
         tracing::Span::current().record("files", scripts.len());
-        let (graph, catalog) = graph_and_catalog(scripts);
+        let (mut graph, catalog) = graph_and_catalog(scripts);
         tracing::Span::current().record("writes", graph.writes.len());
-        match self.verb {
-            Verb::Graph(_) => Ok((self.graph(graph, catalog), ExitCode::SUCCESS)),
-            Verb::Lineage { fail_on_refusal, .. } => {
-                let gathered = Gathered::of(&graph, 0..graph.writes.len(), catalog, &self.dialect, false);
-                let lineage = gathered.lineage();
-                let whole = Followed { from: Value::Null, walk: lineage.whole(), skipped: &graph.skipped };
-                let refused = fail_on_refusal && whole.refused();
-                Ok((whole.printed(self.format), ExitCode::from(u8::from(refused))))
-            }
-            Verb::Outline(_) => self.outline(&graph, catalog, argument),
-            Verb::Trace(_) | Verb::Uses(_) => self.walked(&graph, catalog, argument),
-            Verb::Completions { .. } | Verb::Request => unreachable!("main prints completions and reads a request"),
+        if matches!(self.verb, Verb::Graph(_)) {
+            Command::spell(&mut graph, &catalog);
         }
+        let writes = graph.writes.iter().map(|scripted| &scripted.write);
+        let named = writes.flat_map(|write| std::iter::once(&write.target).chain(&write.reads));
+        let named: Vec<RelationName> = unrepeated(named.chain(catalog.relations())).cloned().collect();
+        let names = Names::of(&named, graph.unread(), &self.dialect);
+        match &self.verb {
+            Verb::Graph(kept) => self.kept(graph, &names, kept),
+            Verb::Lineage(_) | Verb::Unused(_) => Ok(self.whole(&graph, &names, catalog)),
+            Verb::Trace(given) | Verb::Uses(given) => self.walked(&graph, &names, catalog, given),
+            Verb::Request => unreachable!("main reads a request"),
+        }
+    }
+
+    /// What `lineage` prints, the whole lineage of the writes of `graph`, or, for `unused`, what nothing in it
+    /// uses, against `catalog`.
+    pub fn whole(&self, graph: &Graph, names: &Names, catalog: Catalog) -> String {
+        let gathered = Gathered::of(graph, 0..graph.writes.len(), catalog, &self.dialect, false);
+        let (lineage, gathered) = (gathered.lineage(), &gathered);
+        let (walk, all) = (lineage.whole(), self.tells_all());
+        let whole = Followed { from: None, upstream: true, depth: None, all, walk, gathered, graph, names };
+        let columns = |relation| End::of_columns(relation, gathered.columns(relation));
+        match self.verb {
+            Verb::Unused(_) => self.printed(&Idle { unused: lineage.unused(columns), whole }),
+            _ => self.printed(&whole),
+        }
+    }
+
+    /// What `graph` prints: `graph`, cut as `kept` says, if at all; or why it is not, for a relation that no
+    /// script names.
+    pub fn kept(&self, mut graph: Graph, names: &Names, kept: &Kept) -> Result<String, String> {
+        let mut cut = None;
+        if let Some((text, upstream)) = kept.from() {
+            let relation = names.named(text, &self.defaults)?;
+            let unnamed = || format!("no script names the relation {text}{}", names.meant(text));
+            let (relation, _) = cut.insert((relation.ok_or_else(unnamed)?, upstream));
+            graph.keep(relation, upstream);
+        }
+        let cut = cut.as_ref().map(|(relation, upstream)| (relation, *upstream));
+        Ok(self.printed(&Ordered { graph: &graph, cut, all: self.tells_all(), names }))
+    }
+
+    /// What `found` prints in the command's format, its text whole with `--all`.
+    fn printed(&self, found: &impl Printed) -> String {
+        found.printed(self.format, (!self.tells_all()).then_some(LIMIT))
+    }
+
+    /// Whether what the command prints leaves out nothing, as with `--all`; so does a drawing.
+    fn tells_all(&self) -> bool {
+        self.verb.options().all || self.format == Format::Mermaid
     }
 
     /// The scripts of the command's paths, read in the order given, the files of each in the order
@@ -239,7 +327,7 @@ impl Command {
     /// read does not.
     pub fn scripts(&self) -> Result<Vec<Script<'_>>, String> {
         let mut scripts = Vec::new();
-        for given in &self.verb.parts().1.paths {
+        for given in &self.verb.options().paths {
             // The bytes of each file, on this thread, up to the first that does not read, which
             // is reported once those before it are read, as they would panic first.
             let mut read = Vec::new();
@@ -287,16 +375,16 @@ impl Command {
         Ok(entries)
     }
 
-    /// Why the command cannot run where `path` does not read.
+    /// Why the command cannot run where `path` cannot be read.
     fn unread(path: &Path, error: &std::io::Error) -> String {
-        format!("{} does not read: {error}", path.display())
+        format!("cannot read {}: {error}", path.display())
     }
 
-    /// What `graph` prints: `graph` in the command's format, each relation that a write reads
-    /// spelled as its last replace write spells it; else, or for the target that a replace write
-    /// reads, as its last declaration in `catalog` does; else as the write names it. A graph knows
-    /// no columns, so a replace write counts whatever its answer would be.
-    pub fn graph(&self, mut graph: Graph, catalog: Catalog) -> String {
+    /// Spells each relation that a write of `graph` reads as its last replace write spells it; else, or
+    /// for the target that a replace write reads, as its last declaration in `catalog` does; else
+    /// leaves it as the write names it. A graph knows no columns, so a replace write counts whatever
+    /// its answer would be.
+    pub fn spell(graph: &mut Graph, catalog: &Catalog) {
         let writes: Vec<&Write> = graph.writes.iter().map(|scripted| &scripted.write).collect();
         let last = |(relation, all): (&RelationName, Vec<usize>)| {
             (relation.clone(), writes[all[all.len() - 1]].target.clone())
@@ -305,101 +393,37 @@ impl Command {
         for Scripted { write, .. } in &mut graph.writes {
             for read in &mut write.reads {
                 let defined = defined.get(read).filter(|_| write.mode == Mode::Contribute || *read != write.target);
-                if let Some(known) = defined.or(catalog.named(read).map(|(known, _)| known)) {
+                if let Some(known) = defined.or(catalog.named_by_any(read).map(|(known, _)| known)) {
                     *read = known.clone();
                 }
             }
         }
-        graph.printed(self.format)
     }
 
-    /// What `trace` or `uses` prints: the walk from `argument`, as [`Start::read`] reads it,
-    /// upstream for `trace`, over the lineage of the writes of `graph` that it needs against
-    /// `catalog`, with paths for a walk from a step. It starts from the writes that fill the
-    /// column's relation, or the step's write's target, and, for `uses`, those that read it
-    /// and every write that reads what one of them fills, transitively.
-    pub fn walked(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
-        let from = Start::read(argument, &graph.writes, &self.dialect, &self.defaults)?;
+    /// What `trace`, `upstream`, or `uses` prints: the walk from what `given` names, as
+    /// [`Start::read`] reads it, over the lineage of the writes of `graph` that it needs against
+    /// `catalog`, with steps and paths for a walk from a step or back from a relation. It starts from
+    /// the writes that fill the relation that it is from, or the step's write's target, and, for `uses`,
+    /// those that read it and every write that reads what one of them fills, transitively. From a whole
+    /// relation, it stops after an edge unless told otherwise. An argument that names nothing is told
+    /// with what to do of the queries that fill nothing, if any.
+    pub fn walked(&self, graph: &Graph, names: &Names, catalog: Catalog, given: &Argument) -> Result<String, String> {
         let upstream = matches!(self.verb, Verb::Trace(_));
-        let relation = match &from {
-            Start::Column(end) => &end.relation,
-            Start::Step { target, .. } => target,
+        let advised =
+            |why| advice(&graph.skipped).map_or_else(|| String::clone(&why), |advice| format!("{why}; {advice}"));
+        let from =
+            Start::read(&given.argument, &graph.writes, names, &self.dialect, &self.defaults).map_err(advised)?;
+        let depth = given.depth.map(NonZeroUsize::get);
+        let (relation, depth, full) = match &from {
+            Start::Column(end) => (&end.relation, depth, false),
+            Start::Relation { relation } => (relation, depth.or(Some(1)), upstream || self.format == Format::Json),
+            Start::Step { target, .. } => (*target, depth, true),
         };
-        let started = (0..graph.writes.len()).filter(|&at| {
-            let write = &graph.writes[at].write;
-            write.target == *relation || !upstream && write.reads.contains(relation)
-        });
-        let from_writes = if upstream { started.collect() } else { Graph::transitive(&graph.writes, started, false) };
-        let gathered = Gathered::of(graph, from_writes, catalog, &self.dialect, matches!(from, Start::Step { .. }));
+        let gathered = Gathered::of(graph, graph.met(relation, upstream), catalog, &self.dialect, full);
         let mut lineage = gathered.lineage();
-        let origin = gathered.origin(&from, &mut lineage)?;
-        let walk = lineage.walk(&origin, upstream);
-        let followed = Followed { from: json!(from), walk, skipped: &graph.skipped };
-        Ok((followed.printed(self.format), ExitCode::SUCCESS))
-    }
-
-    /// The write of `graph` whose id is `argument`, in brief, answered with every write that
-    /// it depends on, transitively, against `catalog`: as JSON, or one field per line, then
-    /// its answer as it displays, each step at its place in the file, then where each output
-    /// column's expression starts and ends, then the words and the place of each of its
-    /// clauses, with where it ends and what it reads where the answer lists it, as
-    /// [`Command::in_file`] places them. Why not: [`Command::no_write`].
-    pub fn outline(&self, graph: &Graph, catalog: Catalog, argument: &str) -> Result<(String, ExitCode), String> {
-        let Some(at) = graph.writes.iter().position(|scripted| scripted.write.id == argument) else {
-            return Err(Command::no_write(graph, argument));
-        };
-        let gathered = Gathered::of(graph, [at], catalog, &self.dialect, true);
-        let Scripted { write, position } = &graph.writes[at];
-        let answer = gathered.answers.into_iter().find(|answer| answer.write == write.id).expect("its write's answer");
-        let (answer, clauses) = Command::in_file(position, answer, Location::of(&write.sql, &self.dialect));
-        let place = position.start();
-        let mode = spelled(&write.mode);
-        if self.format == Format::Json {
-            let clauses = clauses.iter().map(|clause| json!({"keyword": clause.keyword, "place": clause.place}));
-            let clauses: Vec<_> = clauses.collect();
-            let (id, target) = (&write.id, &write.target);
-            let value = json!({
-                "id": id, "target": target, "mode": mode, "place": place, "clauses": clauses, "answer": answer,
-            });
-            return Ok((value.to_string(), ExitCode::SUCCESS));
-        }
-        let fields = [
-            format!("id: {}", write.id),
-            format!("target: {}", write.target),
-            format!("mode: {mode}"),
-            format!("place: {place}"),
-            answer.to_string(),
-        ];
-        let expressions = answer.expressions.iter().flatten().zip(answer.answer.columns.iter().flatten());
-        let expressions = expressions.map(|((place, end), column)| format!("expression: {column} {place} to {end}"));
-        let clauses = clauses.iter().map(|clause| {
-            let listed = answer.listed().find(|listed| listed.clause.place == clause.place);
-            let reads = listed.map(|listed| format!(" to {} reads {}", listed.clause.end, listing(listed.reads)));
-            format!("clause: {} {}{}", clause.keyword, clause.place, reads.unwrap_or_default())
-        });
-        let lines = fields.into_iter().chain(expressions).chain(clauses);
-        Ok((lines.collect::<Vec<_>>().join("\n"), ExitCode::SUCCESS))
-    }
-
-    /// `answer`, to the write that stands at `position` in its file, and the clauses of `location`,
-    /// its location part, with the place in that file of each of their places: the steps', the
-    /// clauses' and the expressions'.
-    pub fn in_file(position: &Position, mut answer: Answered, mut location: Location) -> (Answered, Vec<Clause>) {
-        let steps = answer.steps.iter_mut().filter_map(|step| step.place.as_mut());
-        let clauses = location.clauses.iter_mut().chain(&mut answer.clauses);
-        let clauses = clauses.flat_map(|clause| [&mut clause.place, &mut clause.end]);
-        let expressions = answer.expressions.iter_mut().flatten().flat_map(|(place, end)| [place, end]);
-        steps.chain(clauses).chain(expressions).for_each(|place| *place = position.at(place.offset));
-        (answer, location.clauses)
-    }
-
-    /// Why no write of `graph` has the id `argument`: the statement at that place is refused,
-    /// a write or a declaration, as its finding prints; else no script has that write.
-    pub fn no_write(graph: &Graph, argument: &str) -> String {
-        let refused = graph
-            .findings
-            .iter()
-            .find(|finding| matches!(finding, Finding::Refused { place, .. } if place == argument));
-        refused.map_or(format!("no script has the write {argument}"), ToString::to_string)
+        let origin = gathered.origin(&from, &mut lineage, names)?;
+        let walk = lineage.walk(&origin, upstream, depth);
+        let (from, gathered, all) = (Some(&from), &gathered, self.tells_all());
+        Ok(self.printed(&Followed { from, upstream, depth, all, walk, gathered, graph, names }))
     }
 }

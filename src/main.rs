@@ -5,24 +5,24 @@
 mod answer;
 mod catalog;
 mod command;
-mod describe;
 mod dialect;
 mod engine;
 mod format;
 mod lineage;
+mod names;
+mod order;
 mod request;
 mod shared;
 mod syncs;
+mod unused;
 mod walk;
 mod write;
 
 use std::process::ExitCode;
 
-use clap::CommandFactory;
 use command::{Cli, Command, Verb};
-use describe::Description;
 use request::Request;
-use tracing_subscriber::EnvFilter;
+use tracing::level_filters::LevelFilter;
 use tracing_subscriber::fmt::format::FmtSpan;
 
 /// The longest request read, in bytes: a project of 6,000 models is a few tens of
@@ -31,28 +31,19 @@ const LIMIT: u64 = 512 << 20;
 
 fn main() -> ExitCode {
     let cli = Cli::given();
-    let filter = EnvFilter::new(cli.log());
-    let subscriber = tracing_subscriber::fmt().with_writer(std::io::stderr).with_timer(()).with_env_filter(filter);
+    let level = if cli.verbose { LevelFilter::INFO } else { LevelFilter::OFF };
+    let subscriber = tracing_subscriber::fmt().with_writer(std::io::stderr).with_timer(()).with_max_level(level);
     subscriber.with_span_events(FmtSpan::CLOSE).init();
     let output = match cli {
-        Cli { describe: true, .. } => Ok((
-            serde_json::to_string(&Description::of_build(include_str!("../Cargo.lock")))
-                .expect("a description serializes"),
-            ExitCode::SUCCESS,
-        )),
         Cli { verb: None | Some(Verb::Request), .. } => Request::read(std::io::stdin().lock(), LIMIT)
             .and_then(Request::respond)
-            .map(|response| (serde_json::to_string(&response).expect("a response serializes"), ExitCode::SUCCESS)),
-        Cli { verb: Some(Verb::Completions { shell }), .. } => {
-            clap_complete::generate(shell, &mut Cli::command(), env!("CARGO_PKG_NAME"), &mut std::io::stdout());
-            return ExitCode::SUCCESS;
-        }
+            .map(|response| serde_json::to_string(&response).expect("a response serializes")),
         Cli { verb: Some(verb), .. } => Command::read(verb).and_then(|command| command.run()),
     };
     match output {
-        Ok((output, code)) => {
+        Ok(output) => {
             println!("{output}");
-            code
+            ExitCode::SUCCESS
         }
         Err(reason) => {
             eprintln!("{}: {reason}", env!("CARGO_PKG_NAME"));

@@ -53,7 +53,7 @@ DIALECT = "duckdb"
 # each in a batch of its own, ended by GO.
 DIALECTS = {"wide": "tsql"}
 # The SQL of sql-server-samples, never its data, at one commit; and what trace, uses and
-# outline are given there, as docs/performance.md pins them.
+# the trace of a whole relation are given there, as docs/performance.md pins them.
 SAMPLES = "https://github.com/microsoft/sql-server-samples.git"
 SAMPLES_COMMIT = "26dc1258b431470f515775b8c98ae77e1d66e39a"
 SAMPLES_PATTERNS = (
@@ -246,11 +246,11 @@ def call(*command: str) -> bytes:
 def ways(dialect: str, paths: list[str], column: str, write: str, request: Path | None) -> list:
     """Each way in to time, its arguments and its standard input: protocol 1, if `request`
     is given, then the commands over the scripts at `paths`."""
-    options = {"graph": ["--json"], "lineage": [], "trace": [column], "uses": [column],
-               "outline": [write]}
+    options = {"graph": ["graph", "--json"], "lineage": ["lineage"], "trace": ["trace", column],
+               "uses": ["uses", column], "whole": ["trace", write]}
     found = [("protocol1", [BINARY], request)] if request else []
-    for way, rest in options.items():
-        found.append((way, [BINARY, way, "--dialect", dialect, *rest, *paths], None))
+    for way, (verb, *rest) in options.items():
+        found.append((way, [BINARY, verb, "--dialect", dialect, *rest, *paths], None))
     return found
 
 
@@ -308,7 +308,7 @@ def report(rows: list[dict], path: Path) -> None:
 
 def run(sizes: list[int]) -> None:
     """Time each way in over the estates of each of `sizes`."""
-    version = json.loads(call(BINARY, "--describe"))["version"]
+    version = call(BINARY, "--version").decode().split()[1]
     rows = []
     for size in sizes:
         for shape in SHAPES:
@@ -318,15 +318,15 @@ def run(sizes: list[int]) -> None:
             label = {"shape": shape, "size": size, "dialect": dialect, "version": version}
             written = files["writes.sql"]
             line = written.count("\n", 0, written.rindex("create view last")) + 1
-            paths, outline = ["tables.sql", "writes.sql"], f"writes.sql:{line}:1"
-            for way, argv, stdin in ways(dialect, paths, "last.a", outline, directory / "request.json"):
+            paths, last = ["tables.sql", "writes.sql"], f"writes.sql:{line}:1"
+            for way, argv, stdin in ways(dialect, paths, "last.a", last, directory / "request.json"):
                 rows.append(measure(label, way, argv, directory, stdin))
     report(rows, BENCH / "results.json")
 
 
 def corpora() -> None:
     """Write TPC-DS and fetch sql-server-samples, then time each way in over each."""
-    version = json.loads(call(BINARY, "--describe"))["version"]
+    version = call(BINARY, "--version").decode().split()[1]
     root = BENCH / "corpora"
     if call("duckdb", "-jsonlines", "-c", OFFLINE + LOADED).strip() != b'{"loaded":true}':
         raise commands.ScriptError("this duckdb has no tpcds built in")
@@ -366,7 +366,7 @@ def corpora() -> None:
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     rows, scripts = [], sorted(str(path.relative_to(samples)) for path in samples.rglob("*.sql"))
-    for label, cwd, paths, column, outline, given in (
+    for label, cwd, paths, column, whole, given in (
         ({"shape": "tpcds", "size": len(queries), "dialect": DIALECT}, tpcds,
          ["tables.sql", "queries.sql"], "q01.c_customer_id", "queries.sql:1:1", tpcds / "request.json"),
         ({"shape": "sql-server-samples", "size": len(scripts), "dialect": "tsql"},
@@ -382,7 +382,7 @@ def corpora() -> None:
                 print(f"{label['shape']:<18} crash, status {done.returncode}: {path}", flush=True)
         paths = [path for path in paths if path not in crashes]
         label |= {"version": version, "crashes": crashes}
-        for way, argv, stdin in ways(label["dialect"], paths, column, outline, given):
+        for way, argv, stdin in ways(label["dialect"], paths, column, whole, given):
             rows.append(measure(label, way, argv, cwd, stdin))
     report(rows, BENCH / "corpora.json")
 

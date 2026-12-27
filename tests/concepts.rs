@@ -24,10 +24,10 @@ struct Undeclared {
     homes: BTreeSet<String>,
     /// The names of types defined more than once, which one home cannot tell apart.
     duplicates: BTreeSet<String>,
-    /// The functions that an operations item names and that do not exist, or are not
+    /// The functions that an operations line names and that do not exist, or are not
     /// visible outside their module, or serve tests only.
     operations: BTreeSet<String>,
-    /// The lines that would fill a home or an operations list but are not in its shape.
+    /// The lines that would fill a home or a line of operations but are not in its shape.
     malformed: BTreeSet<String>,
 }
 
@@ -36,7 +36,7 @@ struct Undeclared {
 struct Definitions {
     names: BTreeSet<String>,
     duplicates: BTreeSet<String>,
-    /// The functions that an operations item may name: `name` for a free function,
+    /// The functions that an operations line may name: `name` for a free function,
     /// `Type::name` for one of `Type`'s, each visible outside its module.
     functions: BTreeSet<String>,
 }
@@ -152,59 +152,44 @@ struct Listed {
     malformed: BTreeSet<String>,
 }
 
-/// What `concepts` lists.  A home line is `- home: none yet.` or names in backticks
-/// separated by `, `, then `.`; a Home cell is empty or such names; an operations line is
-/// `- operations: none yet.`, or `- operations:` followed by items, each one line
-/// `` - `name`: what it does ``, indented by two spaces; a line indented by four among
-/// them, an item wrapped, is in no shape.
+/// What `concepts` lists.  A home line is `- home: none yet.` or names in backticks separated by `, `, then `.`,
+/// and so is an operations line, whose names may be `Type::name`; a Home cell is empty or such names.
 fn read_concepts(concepts: &str) -> Listed {
     let mut read = Listed::default();
-    let (mut home_column, mut listing) = (None, false);
+    let mut home_column = None;
     for line in concepts.lines() {
         // A separator row, `|---|` or `| :-- |`, has no cells.
         let cells: Vec<&str> = (line.strip_prefix('|').filter(|row| !row.trim_start().starts_with(['-', ':'])))
             .map(|row| row.split('|').map(str::trim).collect())
             .unwrap_or_default();
-        let item = listing && line.starts_with("  ");
-        listing = item || line == "- operations:";
         // The column found in the header serves the rows after it, so the header itself
         // has no Home cell; it serves while the lines are the table's.
-        let home_cell = home_column.and_then(|column| cells.get(column));
+        let home_cell = home_column.and_then(|column| cells.get(column)).map(|&cell| names_in(cell));
         home_column = cells.iter().position(|cell| *cell == "Home").or(home_column.filter(|_| line.starts_with('|')));
-        let homes = match line.strip_prefix("- home: ") {
-            Some(home) => home.strip_suffix('.').and_then(names_in),
-            None => home_cell.map_or(Some(Vec::new()), |cell| names_in(cell)),
-        };
-        let operation = if item { operation_in(line).map(Some) } else { Some(None) };
-        let list = line.strip_prefix("- operations:").is_none_or(|rest| ["", " none yet."].contains(&rest));
-        match (homes, operation) {
-            (Some(homes), Some(operation)) if list => {
-                read.homes.extend(homes);
-                read.operations.extend(operation.map(str::to_string));
+        let filled = |label| Some(line.strip_prefix(label)?.strip_suffix('.').and_then(names_in));
+        match (filled("- home:").or(home_cell), filled("- operations:")) {
+            (Some(None), _) | (_, Some(None)) => _ = read.malformed.insert(line.to_string()),
+            (homes, operations) => {
+                read.homes.extend(homes.flatten().into_iter().flatten());
+                read.operations.extend(operations.flatten().into_iter().flatten());
             }
-            _ => _ = read.malformed.insert(line.to_string()),
         }
     }
     read
 }
 
-/// The function that an operations item names, when `line` is one in its shape:
-/// `` - `name`: what it does ``, indented by two spaces, `name` an identifier or
-/// `Type::name`.
-fn operation_in(line: &str) -> Option<&str> {
-    let (name, what) = line.strip_prefix("  - `")?.split_once("`: ")?;
-    (name.split("::").all(is_identifier) && !what.is_empty()).then_some(name)
-}
-
-/// The names of a home: none for an empty text or `none yet`, else names in backticks
-/// separated by `, `; none at all when `text` is in no such shape.
+/// The names of a home or of an operations line: none for an empty text or `none yet`, else names in backticks
+/// separated by `, `, each an identifier or `Type::name`; none at all when `text` is in no such shape.
 fn names_in(text: &str) -> Option<Vec<String>> {
-    if text.is_empty() || text == "none yet" {
-        return Some(Vec::new());
+    let named = |name: &&str| name.split("::").all(is_identifier);
+    match text.trim_start() {
+        "" | "none yet" => Some(Vec::new()),
+        names => names
+            .split(", ")
+            .map(|part| part.strip_prefix('`')?.strip_suffix('`').filter(named))
+            .map(|name| Some(name?.to_string()))
+            .collect(),
     }
-    (text.split(", "))
-        .map(|part| part.strip_prefix('`')?.strip_suffix('`').filter(|name| is_identifier(name)).map(str::to_string))
-        .collect()
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -349,9 +334,7 @@ const OPERATIONS: &str = "\
 ## Answer
 
 - home: `Answer`.
-- operations:
-  - `Answer::of`: builds one.
-  - `answer_all`: answers every write.
+- operations: `Answer::of`, `answer_all`.
 ";
 
 fn operations_of(source: &str) -> BTreeSet<String> {
@@ -391,16 +374,14 @@ fn concepts_report_a_malformed_filling() {
 ## Answer
 
 - home: `Answer`; and from now on a CTE is a relation.
+- operations: `Answer::of`, which builds one, `answer_all`.
 - operations:
-  - Answer::of builds one.
-  - `answer_all`: answers every write.
-    And it decides the dialect.
 ";
     let found = undeclared(&["pub struct Answer; pub fn answer_all() {}".to_string()], concepts);
     let malformed = names(&[
         "- home: `Answer`; and from now on a CTE is a relation.",
-        "  - Answer::of builds one.",
-        "    And it decides the dialect.",
+        "- operations: `Answer::of`, which builds one, `answer_all`.",
+        "- operations:",
     ]);
     assert_eq!(found.malformed, malformed);
 }

@@ -7,12 +7,11 @@ use std::ops::Range;
 use polyglot_sql::TokenType;
 use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
-use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
-use crate::engine::scoped::{ClauseUse, ScopePath};
-use crate::engine::words::{COMPARED, LEFT_OUT, SETS, Words};
-use crate::write::{Place, QUERIES, Step};
+use crate::engine::steps::{Ancestry, ClauseHead, QueryClause};
+use crate::engine::words::{COMPARED, LEFT_OUT, QUERIES, SETS, Words};
+use crate::write::{Place, Step};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
 const CLAUSES: [&str; 17] = [
@@ -66,20 +65,13 @@ const CLOSING: [[&str; 2]; 14] = [
     ["WITH", "DATA"],
 ];
 
-/// The head of a use's expression path, polyglot-sql's, and the words of the clause that it
-/// names, `:` between them, for each head but a join's.
-const HEADS: &str = "where_clause:WHERE,group_by:GROUP BY,having:HAVING,qualify:QUALIFY,order_by:ORDER BY,\
-                     from:FROM,lateral_views:FROM,expressions:SELECT,distinct_on:SELECT";
-
-/// A clause of a statement: its words, as `outline` names it; the places of its first and its last
+/// A clause of a statement: its words; the places of its first and its last
 /// character; and the offset of the first character of the text that holds it, the statement's or
 /// that inside the parentheses of a query.
-#[derive(Clone, Serialize)]
 pub struct Clause {
     pub keyword: String,
     pub place: Place,
     pub end: Place,
-    #[serde(skip)]
     within: usize,
 }
 
@@ -100,14 +92,15 @@ pub struct Location {
 
 impl Location {
     /// The location part of the statement `sql` under `dialect`: the clauses of each of its texts
-    /// that hold a query, the statement's, then that inside each `(` before another or one of
-    /// [`QUERIES`], up to its `)`.
+    /// that hold a query, the statement's, then that inside each `(` before another or one of [`QUERIES`], up to its
+    /// `)`; but for `TRIM (FROM ...)`, which holds none.
     pub fn of(sql: &str, dialect: &dyn Grammar) -> Location {
         let (words, starts) = (Words::read(sql, dialect), Place::starts(&sql.chars().collect::<Vec<_>>()));
         let location = Location { words, starts, clauses: Vec::new() };
         let words = &location.words;
+        let query = |word: &str| word == "(" || QUERIES.contains(&word);
         let opens = (0..words.tokens.len())
-            .filter(|&at| words.word(at) == "(" && (QUERIES.contains(&words.word(at + 1)) || words.word(at + 1) == "("))
+            .filter(|&at| words.word(at) == "(" && query(words.word(at + 1)) && words.before(0, at) != "TRIM")
             .map(|open| (words.tokens[open].span.end, open + 1..words.closing(open).unwrap_or(words.tokens.len())));
         let texts = std::iter::once((0, 0..words.tokens.len())).chain(opens);
         let mut clauses: Vec<Clause> =
@@ -213,57 +206,71 @@ impl Location {
         (0..self.clauses.len()).filter(move |&at| self.clauses[at].within == within && self.clauses[at].place >= first)
     }
 
-    /// The clause that holds the use `used` of a query whose steps are `steps`, the piece at
-    /// `piece` among its statement's: the first `INTERSECT`, `EXCEPT` or `MINUS` whose text holds
-    /// the scope's first clause, as [`Location::opening`] finds it; in a subquery, the clause whose
-    /// text holds the outermost subquery's first clause, the innermost; else the clause of the
-    /// scope that [`Location::by_head`] finds.
-    pub fn clause(&self, used: &ClauseUse, steps: &[Step], piece: usize) -> Option<usize> {
-        let (scope, clauses) = (self.opening(&used.path, steps)?, &self.clauses);
-        let filtering =
-            |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(scope.place.offset);
-        let held = match used.path.subquery() {
-            Some(subquery) => self
-                .opening(&subquery, steps)
-                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.place.offset))),
-            None => self.by_head(scope, used.expression, piece),
+    /// The clause that `used`, a clause of a query whose steps are `steps`, the piece at `piece` among its
+    /// statement's, is or stands in: the first `INTERSECT`, `EXCEPT` or `MINUS` whose text holds the first
+    /// clause of its step, as [`Location::opening`] finds it; in a subquery, the clause whose text holds the
+    /// outermost subquery's first clause, the innermost; else that of its step that [`Location::by_head`]
+    /// finds.
+    pub fn clause(&self, used: &QueryClause, steps: &[Step], piece: usize) -> Option<usize> {
+        let opening = self.opening(&used.ancestry, steps)?;
+        // What an `INSERT` changes stands in clauses that no query of its own opens.
+        let changed = piece > 0 && used.ancestry == Ancestry::default() && used.head.words != "WHEN";
+        let within = || match used.ancestry.subquery() {
+            Some(subquery) => self.holding(self.opening(&subquery, steps)?).next_back(),
+            None => self.by_head(opening, used.head).filter(|_| !changed),
         };
-        clauses.iter().position(filtering).or(held)
+        let filtering = |at: &usize| SETS[1..4].contains(&self.clauses[*at].keyword.as_str());
+        self.holding(opening).find(filtering).or_else(within)
     }
 
-    /// The first clause of the scope at `path` of a query whose steps are `steps`: of a step, the
-    /// first at or after its place; of the outermost query, as [`Location::outermost`] finds
-    /// it; none for a step without a place.
-    pub fn opening(&self, path: &ScopePath, steps: &[Step]) -> Option<&Clause> {
-        match steps.iter().find(|step| step.scope == *path) {
+    /// The indices of the clauses whose text holds the start of `clause`.
+    pub fn holding(&self, clause: &Clause) -> impl DoubleEndedIterator<Item = usize> {
+        (0..self.clauses.len()).filter(|&at| self.clauses[at].holds(clause.place.offset))
+    }
+
+    /// The first clause of the step of `ancestry` of a query whose steps are `steps`: the first at or after its
+    /// place; of the outermost query, as [`Location::outermost`] finds it; none for a step without a place.
+    pub fn opening(&self, ancestry: &Ancestry, steps: &[Step]) -> Option<&Clause> {
+        match steps.iter().find(|step| step.ancestry == *ancestry) {
             Some(step) => step.place.and_then(|at| self.clauses.iter().find(|clause| clause.place >= at)),
             None => self.outermost(),
         }
     }
 
-    /// The clause that `head`, the head of a use's expression path, polyglot-sql's, names among
-    /// those that [`Location::onwards`] gives from `clause`, in the piece at `piece` among its
-    /// statement's: the clause whose words [`HEADS`] gives; for a `WHERE` that they lack, a
-    /// `MERGE`'s `ON` for its first piece, its `WHEN` at the piece's index for the others; else a
-    /// join's, as [`Location::by_join`] finds it.
-    pub fn by_head(&self, clause: &Clause, head: &str, piece: usize) -> Option<usize> {
-        let name = head.split(['.', '[']).next().unwrap_or(head);
-        let keyword = HEADS.split(',').find_map(|pair| pair.strip_prefix(name)?.strip_prefix(':'));
-        let word = |at: usize| self.clauses[at].keyword.as_str();
-        let merged = || self.onwards(clause).filter(|&at| ["ON", "WHEN"].contains(&word(at))).nth(piece);
-        let found = self.onwards(clause).find(|&at| Some(word(at)) == keyword);
-        found.or_else(|| merged().filter(|_| keyword == Some("WHERE"))).or_else(|| self.by_join(clause, head))
+    /// The clause that `head` is, among those that [`Location::onwards`] gives from `clause`, else those of the
+    /// parentheses around the query; for a `WHERE` that they lack, the `ON` of a `MERGE`; and, for a `UNION`, the
+    /// innermost whose text holds `clause`, its second branch's first.
+    pub fn by_head(&self, clause: &Clause, head: ClauseHead) -> Option<usize> {
+        if let Some(at) = head.at {
+            return self.by_place(clause, at, head.words);
+        }
+        let is = |at: &usize| self.clauses[*at].keyword == head.opening();
+        if head.words == SETS[0] {
+            return self.holding(clause).rfind(is);
+        }
+        let around = (0..self.clauses.len()).filter(|&at| {
+            let other = &self.clauses[at];
+            other.within < clause.within && other.place > clause.place
+        });
+        let merged = |at: &usize| head.words == "WHERE" && self.clauses[*at].keyword == "ON";
+        self.onwards(clause).chain(around).find(is).or_else(|| self.onwards(clause).find(merged))
     }
 
-    /// The clause that `head`, a use's expression path from `joins[<n>]` on, polyglot-sql's, names
-    /// among those that [`Location::onwards`] gives from `clause`: the n-th join, or the clause
-    /// after it where the path goes on through its `ON` or `USING`.
-    pub fn by_join(&self, clause: &Clause, head: &str) -> Option<usize> {
-        let (index, rest) = head.strip_prefix("joins[")?.split_once(']')?;
+    /// The clause of `words` at `at` among those that [`Location::onwards`] gives from `clause`: the `WHEN`, the
+    /// join, or the clause after it for its condition.
+    pub fn by_place(&self, clause: &Clause, at: usize, words: &str) -> Option<usize> {
+        if words != "WHEN" {
+            return self.by_join(clause, at, words != "JOIN");
+        }
+        self.onwards(clause).filter(|&other| self.clauses[other].keyword == words).nth(at)
+    }
+
+    /// The join at `join` among those that [`Location::onwards`] gives from `clause`, or the clause after it for
+    /// its `condition`, its `ON` or its `USING`.
+    pub fn by_join(&self, clause: &Clause, join: usize, condition: bool) -> Option<usize> {
         let joins = |&at: &usize| JOINED.iter().any(|word| self.clauses[at].keyword.ends_with(word));
-        let at = self.onwards(clause).filter(joins).nth(index.parse().ok()?)?;
-        let on = usize::from(rest.starts_with(".on") || rest.starts_with(".using"));
-        self.onwards(clause).skip_while(|&other| other < at).nth(on)
+        let at = self.onwards(clause).filter(joins).nth(join)?;
+        self.onwards(clause).skip_while(|&other| other < at).nth(usize::from(condition))
     }
 
     /// The places of the first and the last character of the expression of each output column, as
