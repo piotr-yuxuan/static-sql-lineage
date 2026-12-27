@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! A text of SQL with what its names are read under.
 
+use polyglot_sql::ExpressionWalk;
 use polyglot_sql::expressions::{Expression, Function, Identifier, Star, TableRef};
 
 use crate::engine::grammar::{Grammar, literal, parts_of};
@@ -123,16 +124,35 @@ impl<'a> Sql<'a> {
         self.dialect.name_spelled(word).ok()
     }
 
+    /// The name of the function that `node` calls, one that may give rows, and how many arguments it takes.
+    pub fn giving_rows(node: &Expression) -> Option<(&str, usize)> {
+        match node {
+            Expression::Function(call) => Some((&call.name, call.args.len())),
+            Expression::Explode(_) => Some(("explode", 1)),
+            Expression::ExplodeOuter(_) => Some(("explode_outer", 1)),
+            Expression::Unnest(_) => Some(("unnest", 1)),
+            _ => None,
+        }
+    }
+
     /// Whether `node` calls a function that gives a row for each element of what it reads, in a select list.
     pub fn repeats_rows(&self, node: &Expression) -> bool {
-        let function = match node {
-            Expression::Function(call) => &call.name,
-            Expression::Explode(_) => "explode",
-            Expression::ExplodeOuter(_) => "explode_outer",
-            Expression::Unnest(_) => "unnest",
-            _ => return false,
+        Sql::giving_rows(node).is_some_and(|(function, _)| self.dialect.repeats_rows(function))
+    }
+
+    /// Whether `item`, of a select list and no `*`, may stand for several columns, which nothing here counts: the
+    /// fields of a value, `(a).*`; what a function gives; or an expression for each column that `COLUMNS` chooses.
+    pub fn spreads(&self, item: &Expression) -> bool {
+        let (item, named) = match item {
+            Expression::Alias(alias) => (&alias.this, !alias.alias.name.is_empty()),
+            _ => (item, false),
         };
-        self.dialect.repeats_rows(function)
+        let gives = |(function, count)| self.dialect.gives_several(function, count, named);
+        let chooses =
+            |node| Sql::giving_rows(node).is_some_and(|(function, _)| function.eq_ignore_ascii_case("columns"));
+        matches!(item, Expression::Dot(path) if path.field.name == "*")
+            || Sql::giving_rows(item).is_some_and(gives)
+            || self.dialect.chooses_columns() && item.dfs().any(chooses)
     }
 
     /// The columns that a value in `node` chooses: those of DuckDB's `COLUMNS`, of the `IDENTIFIER` of a text, or

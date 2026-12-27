@@ -56,6 +56,9 @@ cases! {
         "insert into t as z (k) select k from s returning *, z.a as b, (select max(x) from u)", "s.k t.a t.k u.x");
     what_an_update_gives_back: mentions("postgresql", "update t set k = 1 from s where s.k = 2 returning t.a, s.b",
         "s.b s.k t.a t.k");
+    what_an_insert_gives_back_from_its_own_ctes: mentions("postgresql",
+        "with c as (select a as z from s) insert into t (k) select k from s returning (select max(z) from c)", "s.a s.k t.k");
+    a_column_after_an_item_of_several: mentions("duckdb", "select y from (select unnest(a), k from s) d (x, y)", "s.a s.k");
     what_a_delete_gives_back: mentions("duckdb", "delete from t where k = 1 returning a", "t.a t.k");
     what_a_merge_gives_back: mentions("postgresql",
         "merge into t using u on t.k = u.k when matched then delete returning t.a, u.x", "t.a t.k u.k u.x");

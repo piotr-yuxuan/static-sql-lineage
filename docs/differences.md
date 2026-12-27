@@ -27,6 +27,8 @@ Read otherwise than the entries say:
 - An alias that the parser drops, after `LIKE ANY` or as Databricks's `posexplode(a) AS (p, e)`, leaves
   the column without a name, and the write is refused.
 - What a computed column of a `CREATE TABLE` reads, as in `c as (a + b)`, gives no edge, **in silence**.
+- DuckDB's `unnest(a) as e` is one column, as for a list; for a struct, whose fields DuckDB gives as columns whatever
+  the alias, the ones after it are taken for others by their places, **in silence**.
 - PostgreSQL 18's `old.a` and `new.a` in a `RETURNING` are not mentioned, **in silence**.
 - `percent(a)`, which no product has, is read as a parameter: its argument is lost **in silence**.
 - `GROUP BY ALL` groups by an aggregate that the parser does not know, as Databricks's `try_sum`, which gives
@@ -60,8 +62,8 @@ Told by a gap or a refusal; a later version may read them:
 - A CTE that changes rows, `with d as (delete ... returning k)`, and a relation with an empty part, as `db..s`, are an
   `analysis_failed` gap, which every `uses` tells. `graph` does not list what they read.
 - What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
-- What an item that stands for several columns gives, as DuckDB's `COLUMNS`, PostgreSQL's `(a).*` or Databricks's
-  `posexplode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap.
+- What an item that stands for several columns gives, as DuckDB's `COLUMNS` or `unnest(a)`, PostgreSQL's `(a).*` or
+  Databricks's `explode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap.
 - The columns that a product adds to each relation, as `rowid`, `ctid`, `level` or `_metadata`, and a
   whole row by the name of its relation, as `row_to_json(s)`, are an `unresolved_reference` gap.
 - A column in parentheses without an alias, `select (k) from s`, has no name: no documentation says it.

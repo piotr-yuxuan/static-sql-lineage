@@ -294,11 +294,21 @@ cases! {
         rule("duckdb", S, "select k from ((select w.y, nope.* from w, nope union all by name select k from s) union all select b, a from s) d",
             "gap unknown_relation nope -");
     };
-    // One item for several columns, `z` after two of them at least: DuckDB's *Star Expression*; PostgreSQL's *Composite
-    // Types*; Databricks' *posexplode*.
+    // One item for several columns, `z` after two of them at least: DuckDB's *Star Expression* and, for a struct, its
+    // `UNNEST` (run); PostgreSQL's *Composite Types*; Databricks' *Table-valued generator functions*.
     a_column_after_an_item_of_several_is_at_no_known_place: {
-        for (dialect, item) in [("duckdb", "columns('k|a')"), ("postgresql", "(s.a).*"), ("databricks", "posexplode(s.a)")] {
-            let rows = if dialect == "databricks" { "s.a -> z rows; " } else { "" };
+        let several = [
+            ("duckdb", "columns('k|a')", false),
+            ("duckdb", "unnest(s.a)", true),
+            ("postgresql", "(s.a).*", false),
+            ("databricks", "json_tuple(s.a, 'x', 'y')", false),
+            ("databricks", "explode(s.a)", true),
+            ("databricks", "posexplode(s.a)", true),
+            ("databricks", "inline(s.a)", true),
+            ("databricks", "stack(1, s.a, 0)", true),
+        ];
+        for (dialect, item, repeats) in several {
+            let rows = if repeats { "s.a -> z rows; " } else { "" };
             rule(dialect, S, &format!("select z from (select {item}, b as z from s) d"), &format!("s.b -> z copy; {rows}"));
             rule(dialect, S, &format!("select z from (select {item}, b as z from s union all select x, z, k from u) d"),
                 &format!("{rows}gap unresolved_reference - z"));
@@ -306,6 +316,12 @@ cases! {
                 &format!("s.b -> z copy; {rows}gap wildcard - -"));
             rule(dialect, T, &format!("insert into t select {item}, b from s"), "gap wildcard - -");
         }
+    };
+    // One alias names one column: DuckDB's `UNNEST` of a list (run), and Databricks' generators.
+    an_item_of_one_alias_is_one_column: {
+        rule("duckdb", "s(k, a) t(p, q)", "insert into t select unnest(a) as e, k from s", "s.a -> p derive; s.k -> q copy; s.a -> q rows");
+        rule("databricks", "s(k, a) t(p, q)", "insert into t select explode(a) as e, k from s", "s.a -> p derive; s.k -> q copy; s.a -> q rows");
+        rule("postgresql", "s(k, a) t(p, q)", "insert into t select unnest(a), k from s", "s.a -> p derive; s.k -> q copy; s.a -> q rows");
     };
     duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
         "s.k, u.k -> k copy; s.a, u.x -> a copy");

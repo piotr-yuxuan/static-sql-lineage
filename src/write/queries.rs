@@ -69,21 +69,6 @@ fn unannotated(item: &Expression) -> &Expression {
     if let Expression::Annotated(annotated) = item { &annotated.this } else { item }
 }
 
-/// The functions that give several columns where they are an item of a select list, whatever the product that has
-/// them.
-const SEVERAL: [&str; 7] =
-    ["inline", "inline_outer", "json_tuple", "parse_url_tuple", "posexplode", "posexplode_outer", "stack"];
-
-/// Whether `item`, of a select list and no `*`, stands for several columns, which nothing here counts: the fields of
-/// a value, `(a).*`; what one of [`SEVERAL`] gives; or an expression for each column that DuckDB's `COLUMNS` chooses.
-fn several(item: &Expression) -> bool {
-    let called = |node: &Expression, names: &[&str]| matches!(node, Expression::Function(call) if names.contains(&&*call.name.to_lowercase()));
-    let item = if let Expression::Alias(alias) = item { &alias.this } else { item };
-    matches!(item, Expression::Dot(path) if path.field.name == "*")
-        || called(item, &SEVERAL)
-        || item.dfs().any(|node| called(node, &["columns"]))
-}
-
 /// The alias of a function that gives rows: its name, if any; the names of its first columns; and its offset
 /// where the parser keeps it.
 #[derive(Default)]
@@ -699,7 +684,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let given = items.iter().enumerate().map(|(at, item)| match unannotated(item) {
             Expression::Star(star) => self.found.starred(from, (at, star), self.sql),
             item => {
-                let placed = if several(item) { 0 } else { 1 };
+                let placed = if self.sql.spreads(item) { 0 } else { 1 };
                 let aliased = workaround::string_aliased(item, self.sql.dialect);
                 let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
                 Heading { known: vec![Output::of(name, Value::Item(at, item))], placed, all: Ok(()) }
@@ -719,19 +704,20 @@ impl<'r, 't> Nesting<'r, 't> {
         }
     }
 
-    /// `columns`, the first of them named as `list` says, by position, by `rename`; those alone that stand at their
-    /// place, where it names any.
+    /// `columns`, the first of them named as `list` says, by position, by `rename`; where it names any, those that
+    /// stand at no known place have no name, and others may have theirs.
     pub fn relisted<T>(
         &self,
         mut columns: Heading<T>,
         list: &[Identifier],
         rename: impl Fn(&mut T, Option<Name>),
     ) -> Heading<T> {
-        if !list.is_empty() {
-            columns = columns.in_place();
+        if !list.is_empty() && !columns.ordered() {
+            columns.known.iter_mut().skip(columns.placed).for_each(|column| rename(column, None));
+            columns.all = columns.all.and(Err(None));
         }
         let named = list.iter().map(|given| workaround::unplaced_name(given, self.sql));
-        columns.known.iter_mut().zip(named).for_each(|(column, given)| rename(column, given));
+        columns.known.iter_mut().take(columns.placed).zip(named).for_each(|(column, given)| rename(column, given));
         columns
     }
 }

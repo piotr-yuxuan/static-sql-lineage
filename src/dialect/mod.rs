@@ -392,6 +392,29 @@ impl Grammar for Dialect {
         named.iter().any(|named| function.eq_ignore_ascii_case(named))
     }
 
+    /// Whether `function`, of `count` arguments, an item of a select list, gives several columns, or may, `named` by
+    /// one alias or not: DuckDB's `UNNEST` (run), of the fields of a struct, whose names are their own, or, with an
+    /// argument more, of what is nested; and Databricks's *Table-valued generator functions*, `EXPLODE` for the two
+    /// of a map, which take an alias for each column.
+    fn gives_several(&self, function: &str, count: usize, named: bool) -> bool {
+        let several: &[&str] = match self {
+            Dialect::Duckdb if !named || count > 1 => &["unnest"],
+            Dialect::Databricks if !named => &[
+                "explode",
+                "explode_outer",
+                "inline",
+                "inline_outer",
+                "json_tuple",
+                "parse_url_tuple",
+                "posexplode",
+                "posexplode_outer",
+                "stack",
+            ],
+            _ => &[],
+        };
+        several.iter().any(|several| function.eq_ignore_ascii_case(several))
+    }
+
     /// Whether `COLUMNS(...)` stands for the columns that its argument chooses: DuckDB's (*Star Expression*).
     fn chooses_columns(&self) -> bool {
         *self == Dialect::Duckdb
