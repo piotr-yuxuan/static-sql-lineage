@@ -178,7 +178,7 @@ impl Answered {
     ) -> Result<Answered, Refusal> {
         let sql = Sql::of(&write.sql, dialect, &write.defaults, Some(catalog));
         let mut queries = Nesting::queries(&piece.tree, &sql);
-        if piece.columns.is_some() {
+        if write.takes_by_position(piece) {
             queries.all[0].taken = usize::MAX;
         }
         let uses = Uses::of(&queries, &sql);
@@ -189,7 +189,7 @@ impl Answered {
             queries: &queries,
             uses: &uses,
             steps: indices.as_deref(),
-            outputs: Write::mapped(&queries.all[0], piece.columns.as_deref()).map_err(Refusal::from),
+            outputs: write.mapped(&queries.all[0], piece).map_err(Refusal::from),
             target: &write.target,
             known: known.map(|(_, columns)| columns),
             own: piece.own.then_some(found),

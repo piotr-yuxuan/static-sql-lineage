@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace_in, traces_in};
+use super::{all_of, answer_in, answered, end, outline, outlines, request, request_in, respond, trace_in, traces_in};
 
 /// The probe's relations: `s` and `u` read, `t` the target of most writes.
 const CATALOG: &[(&str, &[&str])] = &[("s", &["k", "x", "y", "flag"]), ("u", &["k", "z"]), ("t", &["k", "a", "b"])];
@@ -490,6 +490,32 @@ fn a_contribute_write_to_an_unknown_target_is_a_gap() {
     ];
     for (sql, expected) in statements {
         assert_eq!(traced("snowflake", &[("w", sql)]).remove(0), expected, "{sql}");
+    }
+}
+
+#[test]
+fn a_contribute_write_to_an_unknown_target_tells_what_it_reads() {
+    // The entry of Answer: an answer tells each place where an edge may be missing, and each column that the write
+    // mentions, even one from which no edge comes. No list tells the columns of `w`, nor does the statement.
+    let gap = "gap unknown_relation w -";
+    let statements: [(&str, &[&str], &[&str]); 7] = [
+        ("insert into w select k from s where x > 1", &[gap], &["s.k", "s.x"]),
+        ("insert into w select * from s", &[gap], &["s.flag", "s.k", "s.x", "s.y"]),
+        ("insert into w select k + 1 from s", &[gap], &["s.k"]),
+        ("insert into w select k, nope from s", &["gap unresolved_reference - -", gap], &["s.k"]),
+        ("insert into w select a from q", &["gap unknown_relation q -", gap], &[]),
+        ("delete from w where k in (select k from s)", &[gap], &["s.k"]),
+        ("merge into w using s on w.k = s.k when not matched then insert values (s.x, 1)", &[gap], &["s.k", "s.x"]),
+    ];
+    for (sql, expected, mentions) in statements {
+        let answer = &respond(&writes("snowflake", &[("w", sql)]))[0];
+        let mut told = outline(answer);
+        told.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        assert_eq!(told, expected, "{sql}");
+        assert_eq!(all_of(&answer["mentions"]).map(end).collect::<Vec<_>>(), mentions, "{sql}");
+        assert_eq!(answer["columns"], Value::Null, "{sql}");
     }
 }
 

@@ -147,6 +147,13 @@ impl Question<'_, '_> {
         unread.map(|missed| missed.gap(None)).chain([star]).collect()
     }
 
+    /// The gaps of what the output columns past the first `count`, which fill columns that nobody can name, reach by
+    /// `ways`, with `rows`, what their rows reach.
+    pub fn nameless(&self, ways: &Ways, rows: &Reached, count: usize) -> Vec<Gap> {
+        let past = self.uses.columns[0].iter().skip(count).map(|column| ways.reached(column, false));
+        past.flat_map(|values| self.uses.met(&values, rows).1).map(|missed| missed.gap(None)).collect()
+    }
+
     /// The edges to `child`, an output column, from `ends`, those that it reaches, each with its kind, by
     /// `paths`; but for the conditions on the target's own row.
     pub fn edges(&self, ends: Vec<(usize, Kind)>, child: &End, paths: &HashMap<usize, Paths>) -> Vec<Edge> {
@@ -202,6 +209,7 @@ impl Answer {
                 read.extend([&values, &rows].into_iter().flat_map(Ways::by_rows));
             }
         }
+        gaps.extend(asked.nameless(&ways, &rows, outputs.len()));
         let clauses = asked.clauses(&ways, &read);
         let (columns, edges) = (Some(outputs), Edge::ordered(edges));
         Ok(Answer { columns, traced: true, edges, clauses, mentions, ..Answer::default() }.ended(gaps))

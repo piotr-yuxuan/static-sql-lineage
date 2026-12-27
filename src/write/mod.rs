@@ -112,10 +112,10 @@ pub struct Write {
 }
 
 /// One query that a write is read into: its tree in the statement; the target's columns onto which its
-/// output columns map by position, or none where it names them; whether the statement names these columns of the
-/// target, rather than takes them all; whether it reads the target's own row,
-/// whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads its
-/// statement into.
+/// output columns map by position, or none where it names them, or where nobody knows those of a contribute write's
+/// target; whether the statement names these columns of the target, rather than takes them all; whether it reads the
+/// target's own row, whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads
+/// its statement into.
 pub struct Piece {
     pub columns: Option<Vec<Name>>,
     pub named: bool,
@@ -221,8 +221,8 @@ impl Write {
     /// The pieces that the write's statement is read into, and its target as the statement
     /// names it, as [`Write::read`] reads them. A contribute statement's pieces map onto the
     /// target's columns, as `catalog` knows them, or, the target unknown, onto those that the
-    /// statement names; a piece that would need the target's columns is left out. Refused as
-    /// [`Write::of`] refuses it, or when it names a column that the target lacks.
+    /// statement names, if any. Refused as [`Write::of`] refuses it, or when it names a column that the
+    /// target lacks.
     pub fn pieces(&self, catalog: &dyn Known, dialect: &dyn Grammar) -> Result<(RelationName, Vec<Piece>), Unread> {
         let statement = Write::parsed(&self.sql, dialect)?;
         let sql = Sql::of(&self.sql, dialect, &self.defaults, Some(catalog));
@@ -233,9 +233,6 @@ impl Write {
         for (index, (tree, named, own)) in reading.pieces.into_iter().enumerate() {
             let listed = matches!(&named, Columns::Listed(columns) if !columns.is_empty());
             let columns = named.of_target(known, &sql)?;
-            if reading.mode == Mode::Contribute && columns.is_none() {
-                continue;
-            }
             pieces.push(Piece { index, columns, named: listed, own, tree });
         }
         Ok((found, pieces))
@@ -303,10 +300,12 @@ impl Write {
         }
     }
 
-    /// The names of the output columns of `query`, or `columns` onto which they map
-    /// by position, or, where a `*` leaves them unknown, the relation that it reads, if any; refused when
-    /// they are not as many as `columns`, or when one is unnamed, or two are named alike.
-    pub fn mapped(query: &Queried, columns: Option<&[Name]>) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
+    /// The names of the output columns of `query`, that of `piece`, one of this write's, or its columns, onto which
+    /// they map by position; none where nobody knows the target's; or, where a `*` leaves them unknown, the
+    /// relation that it reads, if any. Refused when they are not as many as the columns of `piece`, or when one is
+    /// unnamed, or two are named alike.
+    pub fn mapped(&self, query: &Queried, piece: &Piece) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
+        let columns = piece.columns.as_deref();
         let count = columns.map(<[Name]>::len);
         let names = if count.is_some() { query.names_in_place(count) } else { query.names() };
         let names = match names.told() {
@@ -314,6 +313,7 @@ impl Write {
             Err(relation) => return Ok(Err(relation)),
         };
         let names = match columns {
+            None if self.takes_by_position(piece) => Vec::new(),
             Some(columns) if columns.len() == names.len() => columns.iter().cloned().map(Some).collect(),
             Some(columns) => {
                 let detail = format!("{} output columns for {} columns", names.len(), columns.len());
@@ -321,6 +321,17 @@ impl Write {
             }
             None => names,
         };
+        Write::each_named(names).map(Ok)
+    }
+
+    /// Whether the target takes the output columns of `piece`, one of this write's, by their positions, not by their
+    /// names.
+    pub fn takes_by_position(&self, piece: &Piece) -> bool {
+        self.mode == Mode::Contribute || piece.columns.is_some()
+    }
+
+    /// `names`, those of the output columns of a query; refused where one is unnamed, or two are named alike.
+    pub fn each_named(names: Vec<Option<Name>>) -> Result<Vec<Name>, Unread> {
         if let Some(index) = names.iter().position(Option::is_none) {
             let detail = format!("output column {} has no name", index + 1);
             return Err(Unread::of(UnreadReason::UnnamedColumn, detail));
@@ -330,7 +341,7 @@ impl Write {
             let detail = format!("two output columns are named {name}");
             return Err(Unread::of(UnreadReason::DuplicateColumn, detail));
         }
-        Ok(Ok(names))
+        Ok(names)
     }
 
     /// Of `listed`, the list of the columns of this write's target, those that a `*` of its query, `piece`,
