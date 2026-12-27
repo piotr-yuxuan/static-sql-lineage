@@ -1029,6 +1029,19 @@ fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
 }
 
 #[test]
+fn a_constant_is_not_sure_beside_a_statement_that_may_fill_it() {
+    let hidden = "but what is told below may hide one";
+    // What is not read, and what is refused.
+    for beside in ["exec('update t set a = x from s')", "insert into t (a) select from where"] {
+        let sql = format!("create table s (a int);\ncreate view t as select 1 as a;\n{beside};\n");
+        let path = &scratch("told-unread.sql", &sql);
+        let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
+        assert!(told(&["trace", "t"]).contains(&"no column found that gives a value to: t: a".to_string()), "{beside}");
+        assert_eq!(told(&["trace", "t.a"])[1], format!("no column found that gives it its value, {hidden}"));
+    }
+}
+
+#[test]
 fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
     // A count and a constant have no column behind them, however far the walk is; a column that no
     // write fills is where a value begins, and is no such end.
@@ -1040,15 +1053,10 @@ fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
     assert!(told(&["trace", "w.x"]).contains(&constant));
     assert!(!told(&["trace", "w.x", "--depth", "2"]).contains(&constant), "what is past the depth is not told");
     assert_eq!(told(&["trace", "n.n"])[1], "no column gives it its value, as of a constant or a count");
-    // Nothing is said of a column that no write fills, nor is a constant sure beside a statement that is not
-    // read, which may fill it from a column.
+    // Nothing is said of a column that no write fills.
     assert_eq!(told(&["trace", "s.a"]), ["s.a, which no write fills", "skipped: 0"]);
     assert_eq!(told(&["trace", "s"]), ["s, which no write fills", "skipped: 0"]);
-    let path = &scratch("told-unread.sql", "create view t as select 1 as a;\nexec('update t set a = x from s');\n");
-    let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
-    assert!(told(&["trace", "t"]).contains(&"no column found that gives a value to: t: a".to_string()));
     let hidden = "but what is told below may hide one";
-    assert_eq!(told(&["trace", "t.a"])[1], format!("no column found that gives it its value, {hidden}"));
     // Where a gap may hide a column that the value reaches, or that gives it, nothing is denied.
     let sql = "create table s (a int);\ncreate table u (a int);\ncreate view v as select a as x from s, u;\n";
     let path = &scratch("told-hidden.sql", sql);
@@ -1343,6 +1351,13 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
         let message = format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}");
         assert_says(&output, &message);
     }
+    // A subquery has no name.
+    let sql = "create view v as select id from s where id in (select id from u);\n";
+    let path = &scratch("steps-unnamed.sql", &format!("create table s (id int); create table u (id int);\n{sql}"));
+    let id = format!("{path}:2:1");
+    let why = "the write has no step of that name; none has a name";
+    let output = command(&["trace", "--dialect", "snowflake", &format!("{id}/z.a"), path]);
+    assert_says(&output, &format!("no path of the write {id} has a hop at the column a of a step z: {why}"));
 }
 
 #[test]

@@ -521,7 +521,8 @@ The text, by default, as *The commands' texts* says, in this order:
 
 - where the walk starts, with the ids of the writes that fill its relation, or `which no write
   fills`; then, where no edge of `copy` or `derive` leads on from there, a line that says so, or that
-  none is found where something below may hide one;
+  none is found where something below may hide one; but for `trace` from a column that no write
+  fills, of which nothing more is known, and from a whole relation, whose columns are told further on;
 - a line for each pair of relations that edges of `copy` or `derive` join, the nearest first:
   how many of these edges lie from the start, `<child> <- <parent>:` for `trace` or `<parent> ->
   <child>:` for `uses`, the columns copied, `<parent> as <child>` where the two differ, then
@@ -539,7 +540,8 @@ The text, by default, as *The commands' texts* says, in this order:
 - for `trace`, from a whole relation, `steps:` with the steps of each write that fills it, each with
   its place; then `from no column, as a constant or a count:` with the columns that bear the value,
   or are the relation's, that a write fills and that no edge of `copy` or `derive` reaches; and `no
-  column found that gives a value to:` with those of them for which a gap or a refusal may hide one;
+  column found that gives a value to:` with those of them for which a gap, a refusal or a finding may
+  hide one;
 - for `uses`, from a whole relation, `reaches no column:` with its columns that no edge leaves, or
   `no column found that these reach:` where something below may hide one;
 - `gap: <reason> <relation> in <write> (<column>, ...), ...; <relation> in <write>, ...`, once for
