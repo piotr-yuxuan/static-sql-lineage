@@ -528,12 +528,12 @@ fn aliases_that_each_read_the_last_one_twice_are_read_once() {
     let request = request_in("duckdb", &[("s", &["a"])], &[("t", &format!("select a as x0{items} from s"))]);
     let mut program = binary().stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("the program starts");
     program.stdin.take().expect("its input").write_all(request.to_string().as_bytes()).expect("it reads the request");
-    let done = (0..100).any(|_| {
+    let ended = (0..100).find_map(|_| {
         sleep(Duration::from_millis(50));
-        program.try_wait().expect("the program is awaited").is_some()
+        program.try_wait().expect("the program is awaited")
     });
     program.kill().expect("the program is stopped");
-    assert!(done, "it reads each alias as often as the text names it");
+    assert!(ended.expect("it is done soon").success(), "it answers");
 }
 
 #[test]

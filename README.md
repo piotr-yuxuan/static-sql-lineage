@@ -34,8 +34,9 @@ another tool column lineage over JSON.
   names; `CREATE TABLE` declarations for the columns of base tables.
 - **Five commands, one question each**: `trace`, where a column comes from; `uses`, what a
   change to a column reaches, and which statements fail without it; `unused`, what could go;
-  `graph`, the order to run or to migrate the writes in; `lineage`, every write's edges at once. `trace` and `uses` also start from a whole table
-  or view, or from a column of a CTE.
+  `graph`, the order to run or to migrate the writes in, or with `--after` all that depends on
+  a table; `lineage`, every write's edges at once. `trace` and `uses` also start from a whole
+  table or view, or from a column of a CTE.
 - **Short answers**: 4,000 characters at most, the nearest first, with what is left out
   counted; `--all` prints everything.
 - **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;

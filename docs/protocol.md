@@ -360,7 +360,9 @@ The text, in this order:
 - where the walk starts, with the writes that fill its relation, or `which no write fills`;
 - for `uses`, `fail without it (<n>):` with the writes that mention the column, or that read or fill in part the whole
   relation, then `fail without a column that its value reaches (<n>):` with the others that mention one that edges of
-  `copy` or `derive` lead to, however far, a depth or not; or a line that says that none does;
+  `copy` or `derive` lead to, however far, a depth or not; or a line that says that none does. Where the whole
+  relation is dropped, a write further on may fail that reads no value of it, as over a view that counts its rows:
+  `graph --after <relation>` lists every write that depends on it;
 - a line that says so where no edge of `copy` or `derive` leads on from a column, or that none is found where
   something below may hide one;
 - a line for each pair of relations that edges of `copy` or `derive` join, the nearest first: how many of these edges

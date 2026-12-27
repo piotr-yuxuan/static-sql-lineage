@@ -808,7 +808,6 @@ cases! {
         rule("postgresql duckdb", "s(k, a) u(k, x) t(k, a)",
             "with w as (select x as y from u) insert into t (a) with s as (select y as a from w) select a from s", "u.x -> a copy");
     };
-    // PostgreSQL's *SELECT*: with `RECURSIVE`, a query may read one that is later in the list.
     a_name_beside_a_source_that_is_unknown_may_be_of_either: rule(ALL, S, "select z from s, nope",
         "gap unknown_relation nope -; gap unresolved_reference - z");
     a_list_after_a_star_that_is_unknown_names_nothing: rule(ALL, S, "with c (p, q) as (select nope.*, s.a from nope, s) select p, q from c",
@@ -820,6 +819,7 @@ cases! {
         // Neither product needs the word.
         rule("tsql snowflake", S, &format!("with {sql}"), expected);
     };
+    // PostgreSQL's *SELECT*: with `RECURSIVE`, a query may read one that is later in the list.
     postgresql_a_recursive_list_has_no_order: rule("postgresql", S,
         "with recursive c as (select k from u), u as (select a as k from s) select k from c", "s.a -> k copy");
     // Snowflake's *Querying Semi-structured Data*.

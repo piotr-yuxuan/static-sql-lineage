@@ -1680,10 +1680,15 @@ fn drawings_show_every_line() {
     // text's order, a line break in a name included. D4: an edge's arrow is marked by its kind,
     // and `graph`'s is plain, labeled with its write's id.
     let odd = scratch("every-line.sql", ODD);
-    let cases: [&[&str]; 8] = [
+    // `v` names `b`, which reaches none of its columns.
+    let named =
+        scratch("named-alone.sql", "create table s (a int, b int);\ncreate view v as select a from s order by b;\n");
+    let cases: [&[&str]; 10] = [
         &["graph", "--dialect", "duckdb", "examples/tpch"],
         &["trace", "--dialect", "duckdb", "order_revenue.revenue", "examples/tpch"],
         &["uses", "--dialect", "duckdb", "lineitem.l_discount", "examples/tpch"],
+        &["uses", "--dialect", "duckdb", "orders.o_orderdate", "examples/tpch", "--depth", "1"],
+        &["uses", "--dialect", "duckdb", "s.b", &named],
         &["lineage", "--dialect", "duckdb", "examples/tpch"],
         &["trace", "--dialect", "tsql", "dbo.vBase.Total", LINEAGE],
         &["graph", "--dialect", "databricks", "tests/scripts/databricks/04-merge.sql"],
@@ -1711,7 +1716,17 @@ fn drawings_show_every_line() {
             held.push((at, note));
         }
         assert!(held.is_sorted_by_key(|(at, _)| *at), "{arguments:?}: {held:?}");
-        let left = text.lines().find(|line| telling.iter().any(|kind| line.starts_with(kind)) || line.ends_with(" <-"));
+        // A name of `ODD` that holds a line break would make two lines of one.
+        let text = ["s\nt", "x\ny", "u\nv"].iter().fold(text, |text, name| text.replace(name, "one"));
+        // What the arrows tell: a model beside another; the columns that decide its rows; and those behind these alone.
+        let drawn_by_arrows = |line: &str| {
+            line.contains(" <- ")
+                || line.contains(" -> ")
+                || line.starts_with("rows of ")
+                || line == "behind these rows alone:"
+        };
+        let left =
+            text.lines().find(|line| telling.iter().any(|kind| line.starts_with(kind)) || !drawn_by_arrows(line));
         assert_eq!(left, None, "{arguments:?}: a line with no note");
         // Each arrow, between its nodes, in the order of JSON.
         let kinds = all_of(&json["edges"]).map(|edge| {
