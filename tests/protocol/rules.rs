@@ -595,6 +595,9 @@ cases! {
         rule("duckdb postgresql", S, "select a from (select a from (select a, b, k from s order by b) c order by k) d limit 3",
             "s.a -> a copy; s.b, s.k -> a rows");
         rule("duckdb postgresql", S, "(select a from (select a, k from s order by b) d limit 3) order by k", "s.a -> a copy; s.b -> a rows");
+        // An order that a query which reads itself comes back to is read once.
+        rule("duckdb postgresql", S, "with recursive c as (select a, b from s union all (select a, b from c order by b)) select a from c limit 3",
+            "s.a -> a copy; s.b -> a rows");
         // What an order reads is unknown only where something heeds it.
         rule("duckdb", S, "select a from (select a from s order by nope) d limit 3", "s.a -> a copy; gap unresolved_reference - a");
         rule("duckdb", S, "select a from (select a from s order by nope) d", "s.a -> a copy");
@@ -648,6 +651,7 @@ cases! {
         rule(ALL, S, "select a from s where exists (select k from u intersect select z from u)", "s.a -> a copy; u.k, u.z -> a rows");
         // Nor does it matter to it that rows are alike, but where the query counts them.
         rule(ALL, S, "select a from s where exists (select k from u union all select x from u union select z from u)", "s.a -> a copy");
+        rule(ALL, S, "select a from s where exists (select k from u union select x from u union select z from u)", "s.a -> a copy");
         rule("duckdb postgresql snowflake", S, "select a from s where exists (select k from u union select z from u offset 1)", "s.a -> a copy; u.k, u.z -> a rows");
         rule(ALL, S, "select a from s where (select count(*) from (select k from u union select z from u) d) > 1", "s.a -> a copy; u.k, u.z -> a rows");
     };
@@ -875,6 +879,9 @@ cases! {
             "s.k -> k copy; s.a -> a copy; s.a, t.b -> b derive; s.k -> a, b rows");
         rule("postgresql duckdb", T, "insert into t select k, b, a from s on conflict (k) do update set a = excluded.a where excluded.b > 0",
             "s.k -> k copy; s.b -> a copy; s.a -> b copy; s.k, s.a -> a rows; s.k -> b rows");
+        // The target's own columns decide nothing there, as in the condition of an UPDATE.
+        rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s on conflict (k) do update set a = excluded.a where t.b > 0",
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows");
         rule("postgresql duckdb", T, "insert into t (k) select k from s on conflict (k) do update set b = (select max(x) from u)",
             "s.k -> k copy; u.x -> b derive; s.k -> b rows");
         rule("postgresql", T, "insert into t as q (k, a) select k, a from s where a > 0 on conflict (k) do update set b = q.a",

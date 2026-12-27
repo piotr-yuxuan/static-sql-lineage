@@ -588,6 +588,12 @@ fn an_order_that_another_query_heeds_is_a_hop_through_the_rows_of_its_step() {
     let clauses: Vec<_> =
         all_of(&limited["clauses"]).map(|clause| json!([clause["keyword"], clause["reads"]])).collect();
     assert_eq!(clauses, [json!(["ORDER BY", [{"relation": "s", "column": "b"}]])]);
+    // The order in which the rows of a step come is another stop than these rows: a way may go through both.
+    let looped = answered(
+        "with recursive c as ((select a from s order by b) union all (select a from c limit 1)) select a from c",
+    );
+    let order = all_of(&looped["edges"]).find(|edge| edge["parent"]["column"] == "b").expect("the edge of the order");
+    assert_ne!(order["paths"], json!([]), "{order}");
     // The order gives the number its value there, and decides no rows.
     let numbered = answered("select a, row_number() over () as n from (select a from s order by b) d");
     through(&numbered, "derive");
