@@ -1542,26 +1542,41 @@ fn walks_report_dynamic_sql_not_read() {
 }
 
 #[test]
-fn help_ends_with_examples_that_run() {
-    // Two or three examples after the line that says where they run, each of which succeeds
-    // from the root of the repository and prints a line that is not empty; `graph`'s name
-    // `lineage` for every refusal.
+fn help_shows_examples_that_run() {
+    // The program's help gives a script and what a command prints of it, line for line; the help of
+    // each command, two commands on that script, each of which prints a line that is not empty.
+    let help = stdout(&["--help"]);
+    let (_, shown) = help.split_once("With this in shop.sql:\n").expect("a script");
+    let (script, answer) = shown.split_once('`').expect("a command");
+    let (command, printed) = answer.split_once("` prints:\n").expect("an answer");
+    let script: String = script.lines().map(|line| format!("{}\n", line.trim_start())).collect();
+    let path = &scratch("shop.sql", &script);
+    let run = |command: &str| {
+        let command = command.strip_prefix("static-sql-lineage ").expect("the program").replace("shop.sql", path);
+        lines(&command.split_whitespace().collect::<Vec<_>>())
+    };
+    let printed = printed.lines().map_while(|line| line.strip_prefix("  ")).map(|line| line.replace("shop.sql", path));
+    assert_eq!(run(command), printed.collect::<Vec<_>>());
     for verb in ["graph", "trace", "uses", "lineage"] {
         let help = stdout(&["help", verb]);
-        let (_, examples) = help.split_once("Examples, from the root of a clone of the repository:\n").expect(verb);
-        let commands: Vec<&str> =
-            examples.lines().filter_map(|line| line.strip_prefix("  $ static-sql-lineage ")).collect();
-        assert!((2..=3).contains(&commands.len()), "{help}");
+        let commands: Vec<&str> = help.lines().filter_map(|line| line.strip_prefix("  $ ")).collect();
+        assert_eq!(commands.len(), 2, "{help}");
         for command in commands {
-            let printed = stdout(&command.split_whitespace().collect::<Vec<_>>());
-            assert!(printed.lines().any(|line| !line.is_empty()), "{command}");
+            assert!(run(command).iter().any(|line| !line.is_empty()), "{command}");
         }
     }
-    let graph = stdout(&["help", "graph"]);
-    assert!(
-        graph.contains("`lineage` gives every refusal") && graph.contains("$ static-sql-lineage lineage "),
-        "{graph}"
-    );
+    // Each reason of a gap is explained.
+    let reasons = [
+        "ambiguous_relation",
+        "analysis_failed",
+        "unattributed_use",
+        "unknown_relation",
+        "unresolved_reference",
+        "wildcard",
+    ];
+    for reason in reasons {
+        assert!(help.contains(&format!("  gap: {reason} ")), "{reason}");
+    }
 }
 
 #[test]

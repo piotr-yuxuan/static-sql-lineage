@@ -25,14 +25,38 @@ use crate::syncs::script_is_read::graph_and_catalog;
 use crate::walk::Followed;
 use crate::write::{Graph, Mode, Script, Scripted, Write};
 
-/// The end of the program's help: how to ask of a dbt project, and what no argument means.
-const AFTER: &str = r#"A dbt project: `dbt compile` writes queries, which do not say which relation they fill. Its manifest does; with jq:
-  $ dbt compile
-  $ jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code) | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
-  $ static-sql-lineage graph --dialect postgresql models.sql
-Give the columns of its sources and seeds as `create table <relation> (<column> <type>, ...);`, in one more file.
+/// The end of the program's help: an example, with what its answer says; the lines that hide something;
+/// how to ask of a dbt project; and what no argument means.
+const AFTER: &str = r#"How to read an answer. With this in shop.sql:
+  create table raw.orders (id int, amount int, tax int, status text);
+  create view orders as select id, amount, tax as vat, status from raw.orders;
+  create view paid as select id, amount + vat as total from orders where status = 'paid';
+`static-sql-lineage trace --dialect duckdb paid.total shop.sql` prints:
+  paid.total, filled by shop.sql:3:1
+  1 paid <- orders: derive total from amount, vat
+  2 orders <- raw.orders: copy amount, tax as vat
+  rows of paid by orders: status
+  behind these rows alone, 1 more edges (--all)
+  skipped: 0
+1 and 2 count the steps from `paid`. `derive`: computed from these columns; `copy`: taken as it is. `rows of ... by`: these columns decide which rows there are, in a join, a filter, a grouping or an order, and give no value. `skipped`: the statements that fill nothing, which are not read.
+An edge is one column that reaches another. `behind these rows alone`: more edges, which lead only to what decides rows. `further on`: more edges, past `--depth`. `+3 more (--all)`: what the text leaves out.
 
-With no argument, a request of protocol 1 on standard input, unless it is a terminal."#;
+What may hide an edge is told, and without such a line nothing is missing:
+  gap: unknown_relation x in y      y reads x, whose columns nobody gives: add `create table x (<column> <type>, ...);`
+  gap: wildcard x in y              y takes the `*` of such an x
+  gap: unresolved_reference in y    a name in y is no known column, or may be one of several
+  gap: ambiguous_relation x in y    x may be two relations in y
+  gap: unattributed_use in y        a filter, a join or another use in y is not followed
+  gap: analysis_failed in y         the engine could not follow y
+  refused, not_read                 a statement that is not read, and why
+
+A dbt project: `dbt compile` writes queries, which do not say which relation they fill. Its manifest does, and the catalog of `dbt docs generate` gives the columns of the sources, the seeds and the models that read themselves. With jq:
+  $ jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code) | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
+  $ jq -r --slurpfile manifest target/manifest.json '($manifest[0] | .nodes + .sources) as $known | [.nodes + .sources | to_entries[] | select($known[.key].relation_name) | "create table \($known[.key].relation_name) (\([.value.columns[] | "\"\(.name)\" int"] | join(", ")));"] | unique[]' target/catalog.json > columns.sql
+  $ static-sql-lineage graph --dialect postgresql models.sql columns.sql
+Databricks quotes a column with backticks, where the second command writes `"`. dbt copies an ephemeral model into each model that reads it, as a step named `__dbt__cte__<model>`.
+
+With no argument, a request in JSON on standard input, as `docs/protocol.md` of the repository says."#;
 
 /// The command line: a command or, without one, a request on standard input.
 #[derive(Parser)]
@@ -128,11 +152,15 @@ pub struct Argument {
     options: Options,
 }
 
-/// The end of a command's help: its examples, each a question and, on the next line, the
-/// command that answers it, both indented, run from the root of a clone of the repository.
+/// The end of a command's help: its examples, each a question and, on the next line, the command that
+/// answers it, both indented, on the script that the program's help gives; and where the rest is told.
 macro_rules! examples {
     ($($line:literal),+) => {
-        concat!("Examples, from the root of a clone of the repository:", $("\n  ", $line),+)
+        concat!(
+            "Examples, on the shop.sql of `static-sql-lineage --help`, which says how to read an answer, and how to \
+             ask of a dbt project:",
+            $("\n  ", $line),+
+        )
     };
 }
 
@@ -140,41 +168,41 @@ macro_rules! examples {
 /// paths; or `-`.
 #[derive(Subcommand)]
 pub enum Verb {
-    /// The writes of the scripts, each with the relations that it reads, in the order to run them in.
+    /// The statements that fill a relation, each with the relations that it reads, in the order to run
+    /// them in; for a large project, its relations by layer, each layer reading those before it.
     #[command(after_help = examples!(
         "In what order should the statements run, so that each comes after what it reads?",
-        "$ static-sql-lineage graph --dialect duckdb examples/tpch",
-        "The same of a T-SQL estate, as JSON for a program:",
-        "$ static-sql-lineage graph --dialect tsql --json examples/legacy-estate",
-        "What does the tool refuse, and what does it miss? `lineage` gives every refusal:",
-        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql"
+        "$ static-sql-lineage graph --dialect duckdb shop.sql",
+        "Which of them should run again once `orders` changes?",
+        "$ static-sql-lineage graph --dialect duckdb --after orders shop.sql"
     ))]
     Graph(Kept),
     /// Where a column, or a whole relation, comes from.
     #[command(after_help = examples!(
-        "Where does `revenue` in `order_revenue` come from?",
-        "$ static-sql-lineage trace --dialect duckdb order_revenue.revenue examples/tpch",
-        "Where does `AverageOrder` in the T-SQL view `dbo.vRegionReport` come from?",
-        "$ static-sql-lineage trace --dialect tsql dbo.vRegionReport.AverageOrder examples/legacy-estate"
+        "Where does `total` in `paid` come from?",
+        "$ static-sql-lineage trace --dialect duckdb paid.total shop.sql",
+        "What is each column of `paid` made of?",
+        "$ static-sql-lineage trace --dialect duckdb paid shop.sql"
     ))]
     Trace(Argument),
     /// What a column, or a whole relation, reaches.
     #[command(after_help = examples!(
-        "What would a change to `l_discount` in `lineitem` reach?",
-        "$ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch",
-        "What would a change to `Amount` in the T-SQL table `dbo.Sales` reach?",
-        "$ static-sql-lineage uses --dialect tsql dbo.Sales.Amount examples/legacy-estate"
+        "What would a change to `tax` in `raw.orders` reach?",
+        "$ static-sql-lineage uses --dialect duckdb raw.orders.tax shop.sql",
+        "Which columns of `orders` does another relation take?",
+        "$ static-sql-lineage uses --dialect duckdb orders shop.sql"
     ))]
     Uses(Argument),
-    /// What fills each relation, in numbers of edges, with every gap and every refusal of the scripts.
+    /// What fills each relation, in numbers of edges, then everything that may hide an edge in the
+    /// scripts; with `--all`, each edge by its columns.
     #[command(after_help = examples!(
-        "What does the tool refuse, and what does it miss, in `reports.sql` read alone?",
-        "$ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql",
-        "Every edge of a T-SQL estate, as a drawing:",
-        "$ static-sql-lineage lineage --dialect tsql --mermaid examples/legacy-estate"
+        "What does the program not understand?",
+        "$ static-sql-lineage lineage --dialect duckdb shop.sql",
+        "Every edge, as a drawing:",
+        "$ static-sql-lineage lineage --dialect duckdb --mermaid shop.sql"
     ))]
     Lineage(Options),
-    /// A request of protocol 1 on standard input, read even from a terminal.
+    /// A request in JSON on standard input, read even from a terminal.
     #[command(name = "-")]
     Request,
 }

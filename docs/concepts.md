@@ -462,9 +462,9 @@ gives to the next.
   - `Gathered::origin`: where a walk begins, or why it does not.
   - `Gathered::knows`: whether a declaration or an answer's output names a column.
   - `Gathered::through`: the edges of a write whose paths have a hop at a step's column, from which a walk goes on.
+  - `Gathered::unknown`: why a walk does not begin at a column that no script knows, with those like it.
   - `Gathered::untold`: which writes leave a relation's columns unknown.
   - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
-  - `Gathered::unknown`: why a walk does not begin at a column that no script knows, with those like it.
   - `Gathered::columns`: the columns of a relation that a declaration or an answer names.
   - `Gathered::filling`: the writes that fill a relation, each with its answer.
   - `Gathered::whole`: whether the answers to the writes that fill a column hide nothing of it.
@@ -621,6 +621,7 @@ is written.
   - `Names::short`: a relation's short name.
   - `Names::shortened`: the same from a relation's spelling.
   - `Names::end`: a column as `<relation>.<column>`, both short.
+  - `Names::meant`: the relations like a text that names none.
   - `Names::named`: the relation that a text names, whole or by its last parts.
   - `Protocol::of`: the protocol of a request, one that this build reads, or why it is refused.
   - `Declared::catalog`: the catalog that the request declares.
@@ -629,7 +630,6 @@ is written.
   - `Kept::from`: the relation that `graph` is cut to, and on which side.
   - `Command::kept`: what `graph` prints, cut to what its options keep.
   - `Command::scripts`: the scripts of a command's paths, read in parallel, in their order.
-  - `Names::meant`: the relations like a text that names none.
   - `Command::files`: the files that a path names, a directory's sorted.
   - `Command::entries`: the paths that a directory holds, a link to a directory being none.
   - `Printed::printed`: what a command finds in a format: its text, its JSON or its drawing.
@@ -639,13 +639,13 @@ is written.
   - `Line::with`: a line, then items, each of which may be left out and counted.
   - `Line::under`: the same, under a label.
   - `Line::text`: a line cut to a width.
+  - `Line::aside`: a line that only points to what an option tells, the first to be cut.
+  - `Line::cut`: a line in a text that does not hold whole.
   - `Drawing::node`: the node of a relation's column, in its relation's cluster, or of a relation, by the names' equality under the dialect, added at its first appearance.
   - `Drawing::arrow`: an arrow between two nodes, the parent's added before the child's.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
   - `Drawing::printed`: a drawing in Mermaid, in the order and the numbering of `docs/protocol.md`.
   - `Drawing::escaped`: a label with each character that Mermaid reads written as its code, one character at a time.
-  - `Line::aside`: a line that only points to what an option tells, the first to be cut.
-  - `Line::cut`: a line in a text that does not hold whole.
   - `Command::spell`: each relation that a write reads, spelled as its last replace write spells it, else as its last declaration does, else as the write names it.
   - `Command::walked`: the walk that `trace` or `uses` prints, over the writes that it needs.
 

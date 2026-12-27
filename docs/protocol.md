@@ -511,10 +511,10 @@ without a target, if there are some, and with the relations like it, three at mo
 declaration, edge or answer's output column names, with the ids of the writes that leave the columns
 of its relation unknown, and with the columns like it; or a step's column that no path of its
 write has a hop at: `no path of the write <id> has a hop at the column <column> of a step
-<step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write
-has no step of that name; those with a name: <step>, ...`, `the paths of <n> of its edges are unknown`, and `the step lacks the
-column, or the column reaches no column of the target`, with the reasons of the write's gaps,
-any of which may hide that it does.
+<step>: `, then why, the first that holds of `the write is refused, <reason>`, `the write has no step
+of that name; those with a name: <step>, ...`, `the paths of <n> of its edges are unknown`, and `the
+step lacks the column, or the column reaches no column of the target`, with the reasons of the
+write's gaps, any of which may hide that it does.
 
 The text, by default, as *The commands' texts* says, in this order:
 

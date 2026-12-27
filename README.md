@@ -285,20 +285,24 @@ so. For a program, `--json` prints everything, with each statement's id.
 ### How do I ask this of a dbt project?
 
 `dbt compile` writes each model's SQL, and the name of its table, in
-`target/manifest.json`. With [jq](https://jqlang.org), make each model a view of one
-script, then ask as above:
+`target/manifest.json`; `dbt docs generate` writes the columns of every table in
+`target/catalog.json`. With [jq](https://jqlang.org), make each model a view of one script,
+and the columns of the tables another, then ask as above:
 
 ```sh
-dbt compile
 jq -r '.nodes[] | select(.resource_type == "model" and .relation_name and .compiled_code)
   | "create view \(.relation_name) as\n\(.compiled_code)\n;"' target/manifest.json > models.sql
-static-sql-lineage uses --dialect postgresql stg_orders.amount models.sql
+jq -r --slurpfile manifest target/manifest.json '($manifest[0] | .nodes + .sources) as $known
+  | [.nodes + .sources | to_entries[] | select($known[.key].relation_name)
+    | "create table \($known[.key].relation_name) (\([.value.columns[] | "\"\(.name)\" int"] | join(", ")));"]
+  | unique[]' target/catalog.json > columns.sql
+static-sql-lineage uses --dialect postgresql stg_orders.amount models.sql columns.sql
 ```
 
-Name the columns of the tables that the models start from in `create table` statements,
-in a file given beside `models.sql`: a model that reads a table without them has a gap,
-`unknown_relation`, in the place of the edges from it. In the answers, `models.sql:4:1`
-is a place in the script; `graph` gives the table that each such write fills.
+A name quoted in `columns.sql` takes backticks in Databricks. The types there are all `int`,
+since only the names count. Without that file, a model that reads a source has a gap,
+`unknown_relation`, in the place of the edges from it. dbt copies an ephemeral model into each
+model that reads it, as a step named `__dbt__cte__<model>`.
 
 ### Legacy SQL Server support
 
