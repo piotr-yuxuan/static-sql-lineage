@@ -620,13 +620,13 @@ fn graph_says_a_query_without_a_target_becomes_a_write() {
         told(&said[said.find("queries without").expect("the queries are told")..], count);
     }
     let recipe = stdout(&["--help"]);
-    let readme = read("README.md");
+    let guide = read("docs/how-to/ask-about-a-dbt-project.md");
     // Each filter of jq is the same in both, but for its spaces.
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let filters = |text: &str| -> Vec<String> {
         text.split("jq -r ").skip(1).map(|rest| words(rest.split('\'').nth(1).expect("jq's filter"))).collect()
     };
-    assert_eq!(filters(&recipe), filters(&readme));
+    assert_eq!(filters(&recipe), filters(&guide));
     assert_eq!(filters(&recipe).len(), 2);
     // None where no statement skipped is a query.
     let found = lines(&["graph", "--dialect", "tsql", "tests/scripts/tsql/02-views.sql"]);
