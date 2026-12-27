@@ -157,6 +157,8 @@ cases! {
     // An `IF` whose text ends within its condition or right after it holds no statement: each
     // is skipped, and the write after it read, past `GO` or on the next line.
     tsql_a_write_on_the_line_after_an_if_is_read: prints("graph-25-if-alone");
+    // Such an `IF` ends the write before it on its line, which is read, its condition closed or not.
+    tsql_a_write_before_an_if_alone_is_read: prints("graph-29-if-after-a-write");
     // Comments bear on nothing, `/*+ ... */` in an expression and a line before `s.*` too: the
     // writes are read and none refused.
     tsql_comments_in_a_script_bear_on_nothing: prints("graph-26-comments");

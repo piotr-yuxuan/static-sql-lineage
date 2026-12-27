@@ -154,10 +154,12 @@ pub trait Grammar: Sync {
         self.parse_tokens(self.tokens(text)?, text)
     }
 
-    /// The tree of `tokens`, one statement, those of `text` or others at their places.
+    /// The tree of `tokens`, one statement, those of `text` or others at their places, parsed as
+    /// [`workaround::with_ended_if`] has them.
     fn parse_tokens(&self, tokens: Vec<Token>, text: &str) -> Result<Expression, Error> {
         let config = ParserConfig { dialect: Some(self.polyglot()), ..ParserConfig::default() };
-        let mut trees = Parser::with_source(tokens, config, text.to_string()).parse()?;
+        let parse = |tokens| Parser::with_source(tokens, config, text.to_string()).parse();
+        let mut trees = workaround::with_ended_if(tokens, self.polyglot(), parse)?;
         match trees.len() {
             1 => Ok(trees.remove(0)),
             // As the engine's own `parse_one` refuses it.

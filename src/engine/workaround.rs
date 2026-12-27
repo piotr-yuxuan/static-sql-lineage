@@ -8,12 +8,12 @@ use std::ops::Range;
 
 use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, Literal, ParameterStyle};
 use polyglot_sql::expressions::{TableRef, ViewColumn};
-use polyglot_sql::{DialectType, Token, TokenType};
+use polyglot_sql::{DialectType, Error, Token, TokenType};
 
 use crate::engine::grammar::{Grammar, literal};
 use crate::engine::query::{Operation, Queries};
 use crate::engine::sql::Sql;
-use crate::engine::words::{COMPARED, QUERIES, SETS, Words, covered, first_at};
+use crate::engine::words::{COMPARED, QUERIES, SETS, Words, covered, first_at, nesting};
 use crate::shared::name::Name;
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -159,6 +159,37 @@ pub fn minus_as_a_name(tokens: &mut [Token], minus: Option<&str>) {
         minus.is_none() && token.token_type == TokenType::Except && token.text.eq_ignore_ascii_case("minus")
     };
     tokens.iter_mut().filter(mistaken).for_each(|token| token.token_type = TokenType::Var);
+}
+
+/// The trees that `parse`, polyglot-sql's parser, makes of `tokens`, a text under `dialect`. Where they end within the
+/// condition of a T-SQL `IF (...)`, or right after it, the parser that comes to this `IF` reads past the last token, and
+/// panics (row `tsql_if_without_a_statement`): it is given the `)` that lack and a `;` after them, and the text is
+/// refused at this `IF`, for which a statement must follow, unless the parser refuses it before its end, as it stops
+/// at an `IF` after a complete statement.
+pub fn with_ended_if(
+    mut tokens: Vec<Token>,
+    dialect: DialectType,
+    parse: impl FnOnce(Vec<Token>) -> Result<Vec<Expression>, Error>,
+) -> Result<Vec<Expression>, Error> {
+    let unended = |at: &usize| {
+        let mut depth = 0;
+        let mut condition = tokens[at + 1..tokens.len() - 1].iter();
+        [tokens[*at].token_type, tokens[at + 1].token_type] == [TokenType::If, TokenType::LParen]
+            && condition.all(|token| {
+                depth += nesting(token);
+                depth > 0
+            })
+    };
+    let found = (0..tokens.len().saturating_sub(1)).find(unended).filter(|_| dialect == DialectType::TSQL);
+    let Some(at) = found else { return parse(tokens) };
+    let (opening, mut after) = (tokens[at].span, tokens[tokens.len() - 1].span);
+    after.start = after.end;
+    let lacking: i32 = tokens[at + 1..].iter().map(nesting).sum();
+    let added = (0..lacking).map(|_| (TokenType::RParen, ")")).chain([(TokenType::Semicolon, ";")]);
+    tokens.extend(added.map(|(kind, text)| Token::new(kind, text, after)));
+    let refused = parse(tokens).err().filter(|error| error.start().is_some_and(|start| start < after.start));
+    let error = "Expected a statement after IF's condition";
+    Err(refused.unwrap_or(Error::parse(error, opening.line, opening.column, opening.start, opening.end)))
 }
 
 /// The names of `words`, a text under `dialect`, that polyglot-sql takes for a word of the language, by its text
