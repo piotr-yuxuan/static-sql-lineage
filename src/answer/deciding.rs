@@ -232,9 +232,11 @@ impl<'t> Uses<'_, 't> {
     pub fn grouped(&mut self, at: usize, group: &'t GroupBy) -> Vec<Deciding> {
         let stand = Stand::of(at, self.sql.dialect.groups_by_aliases());
         let mut grouped = self.clause(&stand, "GROUP BY", []);
-        let all = group.all == Some(true) || group.expressions.iter().any(is_all);
+        let keys = keys(group);
+        // Before keys, as PostgreSQL and T-SQL write it, `ALL` only says which of their groups are kept.
+        let all = keys.is_empty() && group.all == Some(true) || keys.iter().any(|key| is_all(key));
         if !all {
-            keys(group).into_iter().for_each(|key| self.key(&stand, key, false, Kind::Rows, &mut grouped.uses));
+            keys.into_iter().for_each(|key| self.key(&stand, key, false, Kind::Rows, &mut grouped.uses));
         }
         let mut found = vec![grouped];
         if all {

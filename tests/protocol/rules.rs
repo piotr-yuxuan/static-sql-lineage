@@ -399,8 +399,16 @@ cases! {
         rule("duckdb postgresql snowflake", S, "select k, sum(a) as n from s group by grouping sets ((1), ())", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
         rule("duckdb snowflake databricks redshift", S, "select k, sum(a) as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
     };
+    // PostgreSQL's and SQL Server's `GROUP BY`: before keys, `ALL` only says which of their groups are kept.
+    a_group_by_all_of_keys_groups_by_them: {
+        rule("postgresql tsql", S, "select count(*) as n from s group by all a, b", "s.a, s.b -> n rows");
+        rule("postgresql", S, "select k, sum(b) as n from s group by all k, rollup (a)",
+            "s.k -> k copy; s.b -> n derive; s.a -> k rows; s.k, s.a -> n rows");
+    };
     // DuckDB (run): a window is no key, and a query that would need it as one is refused.
     a_group_by_all_groups_by_no_window: {
+        rule("duckdb snowflake databricks", S, "select k, rank() over (order by a) as r, sum(b) as n from s group by all",
+            "s.k -> k copy; s.a -> r derive; s.b -> n derive; s.k -> r, n rows");
         rule("duckdb snowflake databricks", S, "select k, sum(sum(a)) over () as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
         rule("duckdb snowflake databricks", S, "select k, rank() over (order by sum(a)) as n from s group by all", "s.k -> k copy; s.a -> n derive; s.k -> n rows");
     };
