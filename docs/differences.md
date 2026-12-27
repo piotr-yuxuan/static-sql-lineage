@@ -68,6 +68,7 @@ Told by a gap or a refusal; a later version may read them:
 - What an item that stands for several columns gives, as DuckDB's `COLUMNS` or `unnest(a)`, PostgreSQL's `(a).*` or
   Databricks's `explode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap,
   unless the items are as many as the columns that they fill, one each.
+- In DuckDB, what orders a set operation by a name that its second branch alone gives is an `unresolved_reference` gap.
 - In DuckDB, after a second branch that begins with `FROM`, a set operation of another kind than the one before it is an
   `analysis_failed` gap (`from_first_branch_takes_what_follows`).
 - Databricks's `INSERT INTO t PARTITION (p = 1)` without a list is refused, since the column `p` takes no column of the

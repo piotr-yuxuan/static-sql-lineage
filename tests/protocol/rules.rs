@@ -351,6 +351,15 @@ cases! {
         rule("duckdb", S, "select x from (select x from u union all by name select columns('k|a') from s) d",
             "u.x -> x copy; gap wildcard - -");
     };
+    // DuckDB (run): a name that the second branch alone gives stands for its place, and for no column around.
+    an_order_by_a_name_of_the_second_branch_is_told: {
+        for dialect in ["duckdb", "postgresql"] {
+            rule(dialect, S, "select d.k from (select k, a from s union all select x, z from u order by z limit 1) d, u",
+                "s.k, u.x -> k copy; gap unresolved_reference - k");
+            rule(dialect, S, "select k from u where x in (select k from s union all select k from s limit u.z)",
+                "u.k -> k copy; u.x, u.z, s.k -> k rows");
+        }
+    };
     a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
         "s.a -> a copy; s.k -> a rows; gap unresolved_reference - -");

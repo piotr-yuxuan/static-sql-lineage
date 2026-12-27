@@ -545,11 +545,14 @@ impl<'t> Queries<'t> {
 
     /// What `parts` is in the query of `stand`: the column of a source that its first parts name; a column
     /// that its sources show, then the alias of an item, that its first part names; or a name that only a
-    /// source some of whose columns are unknown may give. None where it is none.
+    /// source some of whose columns are unknown may give. None where it is none, but of a set operation, whose
+    /// clauses read no name around it that stands alone.
     fn named_in(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
         let query = &self.all[stand.query];
         if matches!(query.body, Body::Set { .. }) {
-            return Some(Named::Alias(stand.query, query.first(&parts[0])?, parts.len() > 1));
+            let found = query.first(&parts[0]).map(|column| Named::Alias(stand.query, column, parts.len() > 1));
+            let missing = Named::Unresolved(format!("the first branch gives no column {}", parts[0]));
+            return found.or((parts.len() == 1).then_some(missing));
         }
         let alias = || Some(Named::Alias(stand.query, self.alias(stand, &parts[0])?, parts.len() > 1));
         let shown = || self.shown(stand, parts);
