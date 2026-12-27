@@ -4,8 +4,9 @@
 use std::slice::from_ref;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, Column, CreateTable, Delete, Expression, From, Identifier, Insert, Join, JoinKind, Merge, Null,
-    OnConflict, OrderBy, Ordered, Select, Subquery, TableRef, Tuple, Update, ViewColumn, When, Where, With,
+    AlterViewAction, Column, CreateTable, Delete, Expression, From, Identifier, Insert, Join, JoinKind, Limit, Literal,
+    Merge, Null, OnConflict, OrderBy, Ordered, Select, Subquery, TableRef, Tuple, Update, ViewColumn, When, Where,
+    With,
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
@@ -194,7 +195,12 @@ impl<'a> Reading<'a> {
         let columns = filled.iter().map(|name| Identifier::new(name.to_string())).collect();
         let join = Join { on: Some(found), ..paired(proposed(query, columns), Vec::new()) };
         let nulls = vec![Expression::Null(Null); filled.len()];
-        let decided = synthetic(nulls, Vec::new(), vec![join.clone()], None, None);
+        let mut decided = synthetic(nulls, Vec::new(), vec![join.clone()], None, None);
+        if let Expression::Select(decided) = &mut decided {
+            // Of two rows proposed that have one key, one comes in, as they come: some of them alone are kept.
+            let one = Expression::Literal(Box::new(Literal::Number("1".to_string())));
+            decided.limit = Some(Limit { this: one, percent: false, comments: Vec::new() });
+        }
         let mut pieces = vec![(decided, Columns::Listed(insert.columns.clone()), false)];
         if let Some(Expression::Tuple(set)) = conflict.action.as_deref() {
             let (named, mut values) = Reading::set(&set.expressions)?;

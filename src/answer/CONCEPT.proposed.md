@@ -62,9 +62,10 @@ unknown is not none.
   table function. A `UNION` without `ALL`, an `INTERSECT` and an `EXCEPT` compare whole rows: there every column of
   both branches decides which rows are kept, as under a `DISTINCT`. Where a query keeps only some of the rows that a
   step gives it in an order, the step's `ORDER BY` counts as one of the query's own, though some products promise no
-  such order. Where a window that has no order numbers these rows, it counts as the window's. Where an `INSERT` says
-  what becomes of a row whose key the target has already, as by an `ON CONFLICT`, the columns of that key decide which
-  rows come in; a statement that does not name them has a gap.
+  such order. Where a `row_number()` whose window has no order numbers these rows, it counts as the window's. Where an
+  `INSERT` says what becomes of a row whose key the target has already, as by an `ON CONFLICT`, the columns of that key
+  decide which rows come in, and so does an `ORDER BY` of its query, since of two rows with one key the first comes in;
+  a statement that does not name the key has a gap.
 - path: the columns of steps through which an edge's parent reaches its child.
 - gap: a place where an edge may be missing, with its reason: a `*` whose columns are unknown; a relation that the
   catalog does not know; a reference that resolves to nothing known; a clause whose reach the analysis cannot place, or
