@@ -1195,6 +1195,10 @@ fn a_constant_is_not_sure_beside_a_statement_that_may_fill_it() {
         ];
         assert_eq!(told(&["uses", "t"])[1..4], uses, "{beside}");
         assert!(told(&["unused"])[0].starts_with("no write uses what follows, but what is told at the end may"));
+        for start in ["s", "s.a"] {
+            let none = format!("{start}: no write found that fills it, but what is told below may");
+            assert_eq!([&told(&["trace", start])[0], &told(&["uses", start])[0]], [&none, &none], "{beside}");
+        }
         let [filled, either] = ["fills s", "fills or reads s"]
             .map(|does| format!("no write found that {does}, but what is told below may"));
         assert_eq!([&told(&["graph", "--before", "s"])[0], &told(&["graph", "--after", "s"])[0]], [&filled, &either]);
@@ -1309,7 +1313,8 @@ fn a_name_that_names_nothing_is_told_with_those_like_it() {
     let sql = "create view v as select a from s;\ninsert into t by name select a from u;\ncall fill();\n";
     let path = &scratch("told-unread-name.sql", sql);
     let told = "; statements that were not read, as `graph` tells them, may name it: 2";
-    for arguments in [["trace", "u.a"], ["uses", "u"], ["graph --after", "u"], ["graph --before", "u"]] {
+    for arguments in [["trace", "u.a"], ["uses", "u"], ["graph --after", "u"], ["graph --before", "u"], ["uses", "s.b"]]
+    {
         let [verb, name] = arguments;
         let verb = verb.split(' ').collect::<Vec<_>>();
         assert_refused(&command(&[&verb[..], &[name, "--dialect", "duckdb", path]].concat()), told);

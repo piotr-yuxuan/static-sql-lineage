@@ -79,15 +79,19 @@ impl<'n> Names<'n> {
     }
 
     /// What to ask instead of `text`, which names no relation, as [`meant`] says it: relations like it, or
-    /// like what is before its last part, where that may be a column; and how many statements that were not read may
-    /// name it, if any.
+    /// like what is before its last part, where that may be a column; and what [`Names::unread`] says.
     pub fn meant(&self, text: &str) -> String {
         let known = |text: &str| meant(text, self.relations.iter().map(|relation| self.short(relation)));
         let found = known(text);
         let before = self.dialect.parts(text).filter(|_| found.is_empty());
-        let found = before.map_or(found, |(relation, _)| known(&relation));
+        before.map_or(found, |(relation, _)| known(&relation)) + &self.unread()
+    }
+
+    /// What says, after the reason why a relation or a column is not known, how many statements that were not read may
+    /// name it; nothing where every one was.
+    pub fn unread(&self) -> String {
         let unread = format!("; statements that were not read, as `graph` tells them, may name it: {}", self.unread);
-        if self.unread > 0 { found + &unread } else { found }
+        if self.unread > 0 { unread } else { String::new() }
     }
 
     /// The relation that `text` names: under `defaults`, or by its last parts where they are those of

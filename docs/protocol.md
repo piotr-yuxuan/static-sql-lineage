@@ -365,8 +365,9 @@ relation is on the way when the walk follows a column of it, the first one inclu
 
 The text, in this order:
 
-- where the walk starts, with the writes that fill its relation, or `which no write fills`; then, on a line, the
-  relations that the scripts name with fewer or more parts, as `s` and `public.s`, which are other relations here;
+- where the walk starts, with the writes that fill its relation, or `which no write fills`, or, where a statement that
+  was not read may, that none is found; then, on a line, the relations that the scripts name with fewer or more parts,
+  as `s` and `public.s`, which are other relations here;
 - for `uses`, `fail without it (<n>):` with the writes that mention the column, by its name or its place, or that read
   or fill in part the whole relation, then `fail without a column that its value reaches (<n>):` with the others that mention one that edges of
   `copy` or `derive` lead to, however far, a depth or not; or a line that says that none does. Where the whole

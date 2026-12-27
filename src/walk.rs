@@ -104,9 +104,9 @@ impl Followed<'_> {
     }
 
     /// Whether nothing told beside the walk may hide what it lacks: no gap, no refusal, no finding, and no statement
-    /// that is skipped.
+    /// that was not read.
     pub fn sure(&self) -> bool {
-        self.walk.hiding.is_empty() && self.graph.skipped.total() == 0
+        self.walk.hiding.is_empty() && self.graph.unread() == 0
     }
 
     /// Adds to `value`, the JSON of a walk downstream from `start`, the writes that mention each column that it
@@ -197,7 +197,8 @@ impl Followed<'_> {
         (!left.is_empty()).then(line)
     }
 
-    /// Where the walk is from, with the writes that fill its relation, those that contribute told.
+    /// Where the walk is from, with the writes that fill its relation, those that contribute told; or that none does,
+    /// or that none is found where a statement that was not read may.
     pub fn opening(&self, start: &Start) -> Line {
         let (named, relation) = match start {
             Start::Column(end) => (self.names.end(end), &end.relation),
@@ -211,7 +212,11 @@ impl Followed<'_> {
             Mode::Contribute => format!("{} (contribute)", write.id),
         });
         let mut writes = writes.peekable();
-        let none = if writes.peek().is_none() { ", which no write fills" } else { "" };
+        let none = match (writes.peek().is_none(), self.graph.unread() > 0) {
+            (false, _) => "",
+            (true, false) => ", which no write fills",
+            (true, true) => ": no write found that fills it, but what is told below may",
+        };
         Line::from(format!("{named}{none}")).with(", filled by ", writes)
     }
 

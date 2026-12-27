@@ -132,10 +132,11 @@ impl<'w> Gathered<'w> {
         }
     }
 
-    /// Why a walk does not begin at the column `end`, which no script knows, with those like it.
+    /// Why a walk does not begin at the column `end`, which no script knows, with those like it, and what
+    /// [`Names::unread`] says.
     pub fn unknown(&self, end: &End, names: &Names) -> String {
         let like = meant(&names.plain(&end.column), self.columns(&end.relation).map(|column| names.plain(column)));
-        format!("no script knows the column {end}{}{like}", self.untold(&end.relation))
+        format!("no script knows the column {end}{}{like}{}", self.untold(&end.relation), names.unread())
     }
 
     /// What says that the columns of `relation` are unknown, with the ids of the writes that leave
