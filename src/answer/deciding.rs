@@ -275,6 +275,10 @@ impl<'t> Uses<'_, 't> {
     pub fn key(&mut self, stand: &Stand, key: &'t Expression, first: bool, kind: Kind, uses: &mut Vec<Use>) {
         let columns = match self.placed(stand.query, key, first) {
             Some(column) => column..column + 1,
+            None if self.unplaced(stand.query, key) => {
+                let missed = self.missed(kind, Missed::starred(None));
+                return uses.push(missed);
+            }
             None if is_all(key) => 0..self.columns[stand.query].len(),
             None => return self.read(stand, key, kind, uses),
         };
@@ -287,10 +291,18 @@ impl<'t> Uses<'_, 't> {
     pub fn placed(&self, query: usize, key: &Expression, first: bool) -> Option<usize> {
         if let Expression::Literal(literal) = key {
             let Literal::Number(number) = &**literal else { return None };
-            return number.parse::<usize>().ok()?.checked_sub(1);
+            let at = number.parse::<usize>().ok()?.checked_sub(1)?;
+            return Some(at).filter(|at| *at < self.queries.all[query].columns.placed);
         }
         let name = self.sql.path(key).filter(|parts| first && parts.len() == 1)?.pop()?;
         self.queries.all[query].columns.known.iter().rposition(|column| column.called() == Some(&name))
+    }
+
+    /// Whether `key`, that of a query whose output columns are the ones of the query at `query`, is the number of one
+    /// of these that nobody can tell, since others are unknown.
+    pub fn unplaced(&self, query: usize, key: &Expression) -> bool {
+        let number = matches!(key, Expression::Literal(literal) if matches!(**literal, Literal::Number(_)));
+        number && !self.queries.all[query].columns.ordered() && self.placed(query, key, true).is_none()
     }
 
     /// What decides which rows of the query at `at` are kept, where its end, or that of parentheses around

@@ -69,6 +69,21 @@ fn unannotated(item: &Expression) -> &Expression {
     if let Expression::Annotated(annotated) = item { &annotated.this } else { item }
 }
 
+/// The functions that give several columns where they are an item of a select list, whatever the product that has
+/// them.
+const SEVERAL: [&str; 7] =
+    ["inline", "inline_outer", "json_tuple", "parse_url_tuple", "posexplode", "posexplode_outer", "stack"];
+
+/// Whether `item`, of a select list and no `*`, stands for several columns, which nothing here counts: the fields of
+/// a value, `(a).*`; what one of [`SEVERAL`] gives; or an expression for each column that DuckDB's `COLUMNS` chooses.
+fn several(item: &Expression) -> bool {
+    let called = |node: &Expression, names: &[&str]| matches!(node, Expression::Function(call) if names.contains(&&*call.name.to_lowercase()));
+    let item = if let Expression::Alias(alias) = item { &alias.this } else { item };
+    matches!(item, Expression::Dot(path) if path.field.name == "*")
+        || called(item, &SEVERAL)
+        || item.dfs().any(|node| called(node, &["columns"]))
+}
+
 /// The alias of a function that gives rows: its name, if any; the names of its first columns; and its offset
 /// where the parser keeps it.
 #[derive(Default)]
@@ -205,9 +220,9 @@ impl<'r, 't> Nesting<'r, 't> {
             Expression::JoinedTable(joined) => self.joined(index, joined, "FROM".into(), &mut joining),
             _ => self.source(index, core, "FROM".into(), &mut joining),
         }
-        let Heading { known, all } = joining.from.starred(&self.found);
+        let Heading { known, placed, all } = joining.from.starred(&self.found);
         self.found.all[index].from = joining.from;
-        Heading { known: known.iter().map(Shown::listed).collect(), all }
+        Heading { known: known.iter().map(Shown::listed).collect(), placed, all }
     }
 
     /// Whether the query that `held` says what it is, a CTE, may read itself by its name.
@@ -279,7 +294,8 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// The output columns of a set operation of the queries at `first` and at `second`, none while it is
     /// not read, the columns paired by name or by place, as far as this is known; the first branch names them,
-    /// but for the first ones, which `list` names.
+    /// but for the first ones, which `list` names. Where others of the first branch are unknown, those of the second
+    /// that no known one pairs with have no name.
     fn branches(
         &self,
         first: usize,
@@ -287,30 +303,17 @@ impl<'r, 't> Nesting<'r, 't> {
         (by_name, list): (bool, &[Identifier]),
     ) -> Heading<Output<'t>> {
         let names = |index: usize| {
-            let Heading { mut known, all } = self.found.all[index].names();
-            known.truncate(if by_name { known.len() } else { self.placed(index) });
-            Heading { known, all }
+            let names = self.found.all[index].names();
+            if by_name { names } else { names.in_place() }
         };
-        let (left, right) = (names(first), second.map_or(Heading::whole(Vec::new()), names));
-        let all = left.all.and(if by_name { right.all } else { Ok(()) });
-        let columns = Heading { known: Output::paired(&left.known, &right.known, by_name), all };
-        self.relisted(columns, list, Output::renamed)
-    }
-
-    /// How many of the known columns of the query at `index` are at their place: all, or, where others are
-    /// unknown, those of a select list before its first `*`, and those that branches pair by place.
-    pub fn placed(&self, index: usize) -> usize {
-        let Queried { node, body, columns, .. } = &self.found.all[index];
-        let by_name = || Operation::of(node).is_some_and(|operation| operation.by_name);
-        match body {
-            _ if columns.all.is_ok() => columns.known.len(),
-            Body::Set { .. } if !by_name() => columns.known.len(),
-            Body::Select(select) => {
-                let items = select.expressions.iter().map(unannotated);
-                items.take_while(|item| !matches!(item, Expression::Star(_))).count()
-            }
-            _ => 0,
+        let (left, mut right) = (names(first), second.map_or(Heading::whole(Vec::new()), names));
+        if !by_name && left.all.is_ok() {
+            right.known.truncate(left.known.len());
         }
+        let known = Output::paired(&left.known, &right.known, by_name);
+        let all = left.all.and(if by_name { right.all } else { Ok(()) });
+        let placed = if by_name && all.is_err() { 0 } else { known.len() };
+        self.relisted(Heading { known, placed, all }, list, Output::renamed)
     }
 
     /// Reads the queries that the expressions of the one at `index` hold, `nodes` being its node and the
@@ -377,7 +380,7 @@ impl<'r, 't> Nesting<'r, 't> {
             if !view.column_aliases.is_empty() {
                 // The list of a lateral view names all its columns.
                 source.columns.known.pop();
-                source.columns.all = Ok(());
+                source.columns = Heading::whole(source.columns.known);
             }
             self.add(source, joining);
         }
@@ -592,7 +595,7 @@ impl<'r, 't> Nesting<'r, 't> {
             None => (relation.clone(), Vec::new(), Err(Some(relation))),
         };
         let known = columns.iter().cloned().map(Some).collect();
-        Source { parts, what: Origins::Relation(relation, columns), columns: Heading { known, all }, hidden: false }
+        Source { parts, what: Origins::Relation(relation, columns), columns: Heading::of(known, all), hidden: false }
     }
 
     /// The relation that `call`, the `IDENTIFIER` or the `TABLE` of a string, names, if it is one.
@@ -660,7 +663,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let outputs = listed.into_iter().chain([None]);
         let known = outputs.map(|name| Output::of(name, Value::Computed(reads.clone()))).collect();
         self.found.all[step].body = Body::Function(name, reads);
-        self.found.all[step].columns = Heading { known, all: Err(None) };
+        self.found.all[step].columns = Heading::of(known, Err(None));
         Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), hidden: false }
     }
 
@@ -693,22 +696,16 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// The output columns that `items`, a select list over `from`, gives.
     fn listed(&self, items: &'t [Expression], from: &From<'t>) -> Heading<Output<'t>> {
-        let mut columns = Heading::whole(Vec::new());
-        for (at, item) in items.iter().enumerate() {
-            match unannotated(item) {
-                Expression::Star(star) => {
-                    let Heading { known, all } = self.found.starred(from, (at, star), self.sql);
-                    columns.known.extend(known);
-                    columns.all = columns.all.and(all);
-                }
-                item => {
-                    let aliased = workaround::string_aliased(item, self.sql.dialect);
-                    let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
-                    columns.known.push(Output::of(name, Value::Item(at, item)));
-                }
+        let given = items.iter().enumerate().map(|(at, item)| match unannotated(item) {
+            Expression::Star(star) => self.found.starred(from, (at, star), self.sql),
+            item => {
+                let placed = if several(item) { 0 } else { 1 };
+                let aliased = workaround::string_aliased(item, self.sql.dialect);
+                let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
+                Heading { known: vec![Output::of(name, Value::Item(at, item))], placed, all: Ok(()) }
             }
-        }
-        columns
+        });
+        given.fold(Heading::whole(Vec::new()), Heading::then)
     }
 
     /// The name that `item`, of a select list over `from`, gives its column: its alias, or the last part of the
@@ -722,16 +719,16 @@ impl<'r, 't> Nesting<'r, 't> {
         }
     }
 
-    /// `columns`, the first of them named as `list` says, by position, by `rename`; none known where others
-    /// are not, since nobody can tell then which come first.
+    /// `columns`, the first of them named as `list` says, by position, by `rename`; those alone that stand at their
+    /// place, where it names any.
     pub fn relisted<T>(
         &self,
         mut columns: Heading<T>,
         list: &[Identifier],
         rename: impl Fn(&mut T, Option<Name>),
     ) -> Heading<T> {
-        if !list.is_empty() && columns.all.is_err() {
-            columns.known.clear();
+        if !list.is_empty() {
+            columns = columns.in_place();
         }
         let named = list.iter().map(|given| workaround::unplaced_name(given, self.sql));
         columns.known.iter_mut().zip(named).for_each(|(column, given)| rename(column, given));

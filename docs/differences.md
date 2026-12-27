@@ -60,6 +60,8 @@ Told by a gap or a refusal; a later version may read them:
 - A CTE that changes rows, `with d as (delete ... returning k)`, and a relation with an empty part, as `db..s`, are an
   `analysis_failed` gap, which every `uses` tells. `graph` does not list what they read.
 - What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
+- What an item that stands for several columns gives, as DuckDB's `COLUMNS`, PostgreSQL's `(a).*` or Databricks's
+  `posexplode(a)`, is not worked out: a column after it is known by its name, and by its place it is a gap.
 - The columns that a product adds to each relation, as `rowid`, `ctid`, `level` or `_metadata`, and a
   whole row by the name of its relation, as `row_to_json(s)`, are an `unresolved_reference` gap.
 - A column in parentheses without an alias, `select (k) from s`, has no name: no documentation says it.

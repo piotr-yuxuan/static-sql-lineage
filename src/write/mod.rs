@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
+use crate::engine::query::Heading;
 use crate::engine::sql::Sql;
 use crate::engine::steps::{StepKind, StepPath};
 use crate::engine::words::{QUERIES, Words, covered};
@@ -302,10 +303,10 @@ impl Write {
     /// by position, or, where a `*` leaves them unknown, the relation that it reads, if any; refused when
     /// they are not as many as `columns`, or when one is unnamed, or two are named alike.
     pub fn mapped(
-        names: Result<Vec<Option<Name>>, Option<String>>,
+        names: Heading<Option<Name>>,
         columns: Option<&[Name]>,
     ) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
-        let names = match names {
+        let names = match if columns.is_some() { names.in_place() } else { names }.told() {
             Ok(names) => names,
             Err(relation) => return Ok(Err(relation)),
         };

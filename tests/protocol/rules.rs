@@ -286,9 +286,26 @@ cases! {
             "w.y, s.k, s.b -> y copy; gap unknown_relation nope -");
         rule(ALL, S, "select k, a from s union all select w.y, nope.* from w, nope union all select b, a from s",
             "s.k, w.y, s.b -> k copy; s.a -> a copy; gap unknown_relation nope -");
+        rule(ALL, S, "select k, a from s union all (select w.y, nope.* from w, nope union all select b, k from s)",
+            "s.k, w.y, s.b -> k copy; s.a -> a copy; s.k -> a copy; gap unknown_relation nope -");
+        rule(ALL, S, "select k from s where a in (select nope.* from nope union all select x from u)",
+            "s.k -> k copy; s.a, u.x -> k rows; gap unknown_relation nope -");
         // Paired by name, what `nope` has may stand before `k`, so that nobody can tell which column of `s` is beside it.
         rule("duckdb", S, "select k from ((select w.y, nope.* from w, nope union all by name select k from s) union all select b, a from s) d",
             "gap unknown_relation nope -");
+    };
+    // One item for several columns, `z` after two of them at least: DuckDB's *Star Expression*; PostgreSQL's *Composite
+    // Types*; Databricks' *posexplode*.
+    a_column_after_an_item_of_several_is_at_no_known_place: {
+        for (dialect, item) in [("duckdb", "columns('k|a')"), ("postgresql", "(s.a).*"), ("databricks", "posexplode(s.a)")] {
+            let rows = if dialect == "databricks" { "s.a -> z rows; " } else { "" };
+            rule(dialect, S, &format!("select z from (select {item}, b as z from s) d"), &format!("s.b -> z copy; {rows}"));
+            rule(dialect, S, &format!("select z from (select {item}, b as z from s union all select x, z, k from u) d"),
+                &format!("{rows}gap unresolved_reference - z"));
+            rule(dialect, S, &format!("select z from (select {item}, b as z from s order by 2 limit 3) d"),
+                &format!("s.b -> z copy; {rows}gap wildcard - -"));
+            rule(dialect, T, &format!("insert into t select {item}, b from s"), "gap wildcard - -");
+        }
     };
     duckdb_a_union_by_name_pairs_names: rule("duckdb", S, "select k, a from s union all by name select x as a, k from u",
         "s.k, u.k -> k copy; s.a, u.x -> a copy");
@@ -607,14 +624,19 @@ cases! {
              s.k -> a, b, x, z rows; u.k -> k, a, b, x, z rows");
     };
     // DuckDB (run): the merged key goes only where the `*` leaves out both its sides; without the first one alone it
-    // stands among the columns of the other, so that nobody here can tell the order.
+    // stands among the columns of the other, so that `a` is the first column.
     duckdb_a_star_keeps_a_key_of_which_it_leaves_out_a_side: {
         rule("duckdb", "s(k, a) u(k, x)", "select * exclude (u.k) from s join u using (k)",
             "s.k, u.k -> k copy; s.a -> a copy; u.x -> x copy; s.k, u.k -> a, x rows");
         rule("duckdb", "s(k, a) u(k, x)", "select k from (select * exclude (u.k) from s natural join u) d", "s.k, u.k -> k copy");
         rule("duckdb", "s(k, a) u(k, x)", "select * exclude (s.k, u.k) from s join u using (k)",
             "s.a -> a copy; u.x -> x copy; s.k, u.k -> a, x rows");
-        rule("duckdb", "s(k, a) u(k, x)", "select * exclude (s.k) from s join u using (k)", "gap wildcard - -");
+        rule("duckdb", "s(k, a) u(k, x)", "select * exclude (s.k) from s join u using (k)",
+            "s.k, u.k -> k copy; s.a -> a copy; u.x -> x copy; s.k, u.k -> a, x rows");
+        rule("duckdb", "s(k, a) u(k, x)", "select x from (select distinct on (1) * exclude (s.k) from s join u using (k)) d",
+            "u.x -> x copy; s.k, u.k, s.a -> x rows");
+        rule("duckdb", "s(k, a) u(x, k) w(k, y) t(p, q, r, s)", "insert into t select * exclude (s.k, u.k) from s join u using (k) join w using (k)",
+            "s.a -> p copy; u.x -> q copy; s.k, u.k, w.k -> r copy; w.y -> s copy; s.k, u.k, w.k -> p, q, s rows");
     };
     // Databricks' *Star clause*: the field that `EXCEPT` names goes from its struct.
     a_star_that_leaves_out_a_field_computes_its_column: rule("databricks", S, "select * except (a.f) from s",

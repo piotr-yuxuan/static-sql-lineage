@@ -53,7 +53,7 @@ impl<'t> Nesting<'_, 't> {
             _ => self.gathered(index, node),
         };
         let count = known.len();
-        let columns = self.relisted(Heading { known, all }, own, Output::renamed);
+        let columns = self.relisted(Heading::of(known, all), own, Output::renamed);
         let columns = columns.named(self.sql.dialect.pivots() || own.len() >= count);
         self.found.all[index].columns = self.relisted(columns, list, Output::renamed);
     }

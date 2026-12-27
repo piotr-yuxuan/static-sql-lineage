@@ -105,11 +105,12 @@ pub struct From<'t> {
     pub shown: Vec<Shown>,
 }
 
-/// The columns of a query or of a source: those that are known; and whether they are all, in their
-/// order, or else the relation that leaves the others unknown, if it is one.
+/// The columns of a query or of a source: those that are known; how many of the first of these are known to stand
+/// at their place; and whether they are all, or else the relation that leaves the others unknown, if it is one.
 #[derive(Clone)]
 pub struct Heading<T> {
     pub known: Vec<T>,
+    pub placed: usize,
     pub all: Result<(), Option<RelationName>>,
 }
 
@@ -296,31 +297,38 @@ impl<'t> Queries<'t> {
 
     /// The output columns that `star`, the item at `at` of a select list over `from`, or an argument in one,
     /// stands for, as `sql` writes it: all that the sources show, or those of the one that it names, but for those
-    /// that it leaves out. They are not known in their order where it leaves out the first side of a merged key
-    /// alone, which then stands where another side does.
+    /// that it leaves out. A merged key of which it leaves out the first side alone stands where another side does:
+    /// their places are known where the dialect leaves the other keys in theirs.
     pub fn starred(&self, from: &From<'t>, (at, star): (usize, &'t Star), sql: &Sql) -> Heading<Output<'t>> {
-        let Heading { known, mut all } = match &star.table {
+        let shown = match &star.table {
             None => from.starred(self),
             Some(table) => from.starred_of(&workaround::qualified(table, sql), self),
         };
         let except = star.except.iter().flatten().map(|other| workaround::qualified(other, sql));
         let except: Vec<Vec<Name>> = except.collect();
-        let columns = known.into_iter().filter_map(|shown| {
-            let (part, first) = self.stars(from, (star, &except), &shown)?;
-            all = all.clone().and(if first { Ok(()) } else { Err(None) });
-            Some(Output::restarred((at, star), shown.name, Value::Listed(shown.seen, part), sql))
+        let listed = shown.kept(|shown| {
+            let (part, side, moved) = self.stars(from, (star, &except), &shown)?;
+            Some((side, moved, Output::restarred((at, star), shown.name, Value::Listed(shown.seen, part), sql)))
         });
-        Heading { known: columns.collect(), all }
+        listed.moved(!sql.dialect.keys_first())
     }
 
     /// Whether `star`, over `from`, lists the column `shown` without a part of its value, `except` being the names
-    /// that it leaves out, and whether it lists the first side of it, a key; none where it lists no side of it.
-    pub fn stars(&self, from: &From, (star, except): (&Star, &[Vec<Name>]), shown: &Shown) -> Option<(bool, bool)> {
+    /// that it leaves out; the first side of it, a key, that it lists; and whether this is another than the first
+    /// one of all. None where it lists no side of it.
+    pub fn stars(
+        &self,
+        from: &From,
+        (star, except): (&Star, &[Vec<Name>]),
+        shown: &Shown,
+    ) -> Option<(bool, Seen, bool)> {
         let liked = |like: &String| shown.name.as_ref().is_some_and(|name| name.ilike(like));
         let said = |side: &Shown| except.iter().filter_map(|parts| self.excepts(from, parts, side)).collect();
-        let said: Vec<Vec<bool>> = shown.sides().iter().map(said).collect();
-        let listed = star.ilike.as_ref().is_none_or(liked) && said.iter().any(|said| !said.contains(&true));
-        listed.then(|| (said.iter().any(|said| said.contains(&false)), !said[0].contains(&true)))
+        let sides = shown.sides();
+        let said: Vec<Vec<bool>> = sides.iter().map(said).collect();
+        let first =
+            said.iter().position(|said| !said.contains(&true)).filter(|_| star.ilike.as_ref().is_none_or(liked))?;
+        Some((said.iter().any(|said| said.contains(&false)), sides[first].seen.clone(), first > 0))
     }
 
     /// Whether `parts`, a name that a `*` over `from` leaves out, is `shown`, a column of one source, or only a part
@@ -546,9 +554,9 @@ impl<'t> Queries<'t> {
         else {
             return Named::Unresolved(format!("${place} may be a column of several sources, or of none"));
         };
-        match place.checked_sub(1).filter(|column| *column < read.columns.known.len()) {
-            _ if read.columns.all.is_err() => Named::Untold(at),
+        match place.checked_sub(1).filter(|column| *column < read.columns.placed) {
             Some(column) => Named::Column(Seen::Column(at, column), false),
+            None if !read.columns.ordered() => Named::Untold(at),
             None => Named::Unresolved(format!("no source has a column ${place}")),
         }
     }
@@ -683,8 +691,10 @@ impl From<'_> {
     pub fn starred(&self, found: &Queries) -> Heading<Shown> {
         let shown = self.shown.iter().filter(|shown| !found.hides(&shown.seen));
         let sources = self.sources.iter().map(|at| &found.sources[*at]).filter(|source| !source.hidden);
-        let all = sources.map(|source| source.columns.all.clone()).find(Result::is_err).unwrap_or(Ok(()));
-        Heading { known: shown.cloned().collect(), all }
+        let all = sources.clone().map(|source| source.columns.all.clone()).find(Result::is_err).unwrap_or(Ok(()));
+        let known: Vec<Shown> = shown.cloned().collect();
+        let placed = if sources.map(|source| &source.columns).all(Heading::ordered) { known.len() } else { 0 };
+        Heading { known, placed, all }
     }
 
     /// The columns that a `*` over the source that `parts` names lists, none known where it names none, or one of
@@ -692,7 +702,7 @@ impl From<'_> {
     pub fn starred_of(&self, parts: &[Name], found: &Queries) -> Heading<Shown> {
         let sources = self.sources.iter().map(|at| (*at, &found.sources[*at])).filter(|(_, source)| !source.hidden);
         let Some(Ok((at, source))) = found.qualifying(sources, parts) else { return Heading::default() };
-        Heading { known: source.shown(at).collect(), all: source.columns.all.clone() }
+        Heading { known: source.shown(at).collect(), placed: source.columns.placed, all: source.columns.all.clone() }
     }
 }
 
@@ -707,7 +717,7 @@ impl Source {
 impl<T> Default for Heading<T> {
     /// None known, and others unknown.
     fn default() -> Heading<T> {
-        Heading { known: Vec::new(), all: Err(None) }
+        Heading::of(Vec::new(), Err(None))
     }
 }
 
@@ -735,9 +745,53 @@ impl Unmatched {
 }
 
 impl<T> Heading<T> {
+    /// Those that `known` gives, whose places are known where they are `all`.
+    pub fn of(known: Vec<T>, all: Result<(), Option<RelationName>>) -> Heading<T> {
+        Heading { placed: if all.is_ok() { known.len() } else { 0 }, known, all }
+    }
+
     /// Those that `known` gives, all of them.
     pub fn whole(known: Vec<T>) -> Heading<T> {
-        Heading { known, all: Ok(()) }
+        Heading::of(known, Ok(()))
+    }
+
+    /// What `make` makes of each of these, but those of which it makes nothing.
+    pub fn kept<U>(self, make: impl Fn(T) -> Option<U>) -> Heading<U> {
+        let made = self.known.into_iter().enumerate().filter_map(|(at, one)| Some((at < self.placed, make(one)?)));
+        let (at_place, known): (Vec<bool>, Vec<U>) = made.unzip();
+        Heading { known, placed: at_place.into_iter().filter(|placed| *placed).count(), all: self.all }
+    }
+
+    /// Whether they are all known, each at its place.
+    pub fn ordered(&self) -> bool {
+        self.all.is_ok() && self.placed == self.known.len()
+    }
+
+    /// These columns, then those of `next`, whose places are known where all of these are.
+    pub fn then(mut self, next: Heading<T>) -> Heading<T> {
+        self.placed += if self.ordered() { next.placed } else { 0 };
+        self.known.extend(next.known);
+        Heading { all: self.all.and(next.all), ..self }
+    }
+
+    /// Those of them that stand at their place, the others unknown.
+    pub fn in_place(mut self) -> Heading<T> {
+        self.all = if self.ordered() { Ok(()) } else { self.all.and(Err(None)) };
+        self.known.truncate(self.placed);
+        self
+    }
+}
+
+impl<T> Heading<(Seen, bool, T)> {
+    /// These columns of a `*`, each with the side by which it is listed, a key among them, and whether this is another
+    /// than its first one. Where one is, all are sorted by their sources, if the dialect leaves the keys `in_place`,
+    /// and else at no known place.
+    pub fn moved(mut self, in_place: bool) -> Heading<T> {
+        if self.known.iter().any(|(_, moved, _)| *moved) {
+            self.placed = if self.ordered() && in_place { self.placed } else { 0 };
+            self.known.sort_by_key(|(side, ..)| side.place());
+        }
+        self.kept(|(.., column)| Some(column))
     }
 }
 
@@ -745,7 +799,7 @@ impl Heading<Output<'_>> {
     /// These columns, but not all known where they are not `told`, or where one has no name.
     pub fn named(self, told: bool) -> Self {
         let named = told && self.known.iter().all(|column| column.name.is_some());
-        Heading { all: self.all.and(if named { Ok(()) } else { Err(None) }), known: self.known }
+        Heading { all: self.all.and(if named { Ok(()) } else { Err(None) }), ..self }
     }
 }
 
@@ -799,16 +853,23 @@ impl<'t> Output<'t> {
         Output::of(renamed.unwrap_or(name), replaced.map_or(listed, |alias| Value::Item(at, &alias.this)))
     }
 
+    /// The place, among the columns that `names` names, of the one that a set operation pairs with the one of its
+    /// other branch at `at`, named `name`: by its name where it pairs them so, else by its place.
+    pub fn beside(names: &[Option<Name>], (at, name): (usize, &Option<Name>), by_name: bool) -> Option<usize> {
+        match by_name {
+            true => names.iter().position(|other| other == name && name.is_some()),
+            false => Some(at).filter(|at| *at < names.len()),
+        }
+    }
+
     /// The columns of a set operation of branches whose columns `left` and `right` name, paired by name where
-    /// it does so, those of the second one alone last, else by place; the first branch names them.
+    /// it does so, else by place; those of the second one alone last. The first branch names them.
     pub fn paired(left: &[Option<Name>], right: &[Option<Name>], by_name: bool) -> Vec<Output<'t>> {
-        let other = |(at, name): (usize, &Option<Name>)| {
-            if by_name { right.iter().position(|other| other == name) } else { Some(at).filter(|at| *at < right.len()) }
-        };
-        let both = left.iter().enumerate().map(|(at, name)| (name, [Some(at), other((at, name))]));
-        let alone = right.iter().enumerate().filter(|(_, name)| by_name && !left.contains(name));
-        let all = both.chain(alone.map(|(at, name)| (name, [None, Some(at)])));
-        all.map(|(name, columns)| Output::of(name.clone(), Value::Branches(columns))).collect()
+        let both = left.iter().enumerate();
+        let both = both.map(|one| (one.1.clone(), [Some(one.0), Output::beside(right, one, by_name)]));
+        let alone = right.iter().enumerate().filter(|one| Output::beside(left, *one, by_name).is_none());
+        let all = both.chain(alone.map(|(at, name)| (name.clone().filter(|_| by_name), [None, Some(at)])));
+        all.map(|(name, columns)| Output::of(name, Value::Branches(columns))).collect()
     }
 }
 
@@ -825,11 +886,17 @@ impl<'t> Queried<'t> {
     /// The names of its output columns.
     pub fn names(&self) -> Heading<Option<Name>> {
         let known = self.columns.known.iter().map(|column| column.name.clone()).collect();
-        Heading { known, all: self.columns.all.clone() }
+        Heading { known, placed: self.columns.placed, all: self.columns.all.clone() }
     }
 }
 
 impl Seen {
+    /// The index of the source of this column, and its own there; none for one that is not known or that a join
+    /// merges.
+    pub fn place(&self) -> Option<(usize, usize)> {
+        if let Seen::Column(source, column) = self { Some((*source, *column)) } else { None }
+    }
+
     /// What of it the sources at `sees` show, if any.
     pub fn among(&self, sees: &Range<usize>) -> Option<Seen> {
         match self {

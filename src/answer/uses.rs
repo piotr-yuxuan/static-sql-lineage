@@ -184,7 +184,11 @@ impl<'q, 't> Uses<'q, 't> {
         for (branch, column) in branches.iter().zip(columns).take(given) {
             uses.extend(column.map(|column| Use { kind: Kind::Copy, read: Used::Column(*branch, column) }));
         }
-        if branches.iter().any(|branch| queries.all[*branch].columns.all == Err(None)) {
+        let unknown = |branch: &usize| {
+            let columns = &queries.all[*branch].columns;
+            !matches!(columns.all, Err(Some(_))) && !columns.ordered()
+        };
+        if branches.iter().zip(columns).any(|(branch, column)| column.is_none() && unknown(branch)) {
             uses.push(self.missed(Kind::Copy, Missed::starred(None)));
         }
     }
@@ -390,7 +394,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// lists; and what is unknown, where it does not list them all.
     fn star(&mut self, stand: &Stand, star: &'t Star, kind: Kind, uses: &mut Vec<Use>) {
         let queries = self.queries;
-        let Heading { known, all } = queries.starred(&queries.all[stand.query].from, (0, star), self.sql);
+        let Heading { known, all, .. } = queries.starred(&queries.all[stand.query].from, (0, star), self.sql);
         if all.is_err() || known.is_empty() {
             let detail = "a function reads every column of a source whose columns are unknown".to_string();
             let missed = Missed { whole: true, ..Missed::of(GapReason::UnattributedUse, detail) };
