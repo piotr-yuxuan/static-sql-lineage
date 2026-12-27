@@ -55,6 +55,16 @@ impl<'t> Nesting<'_, 't> {
         self.found.all[index].columns = self.relisted(columns, list, named);
     }
 
+    /// Keeps `body` as that of the query at `index`, a pivot or an unpivot, by the clause that it stands in or,
+    /// for DuckDB's statement, which stands in none, by its own word, `word`.
+    pub fn decided(&mut self, index: usize, word: &str, body: Body<'t>) {
+        let query = &mut self.found.all[index];
+        query.body = body;
+        if query.clause.is_empty() {
+            query.clause.push_str(word);
+        }
+    }
+
     /// Reads `input`, what a pivot, the query at `index`, reads, into `joining`.
     pub fn pivoting(&mut self, index: usize, input: &'t Expression, joining: &mut Joining<'t>) {
         // DuckDB's `PIVOT s ON ...`, whose relation the parser reads as a column.
@@ -88,7 +98,7 @@ impl<'t> Nesting<'_, 't> {
             let read = aggregate.into_iter().chain(of.iter().copied()).collect();
             columns.push(Output { name: values.as_ref().and_then(name), value: Value::Computed(read) });
         }
-        self.found.all[index].body = Body::Pivot(grouping.into_iter().map(|shown| shown.seen).collect(), Vec::new());
+        self.decided(index, "PIVOT", Body::Pivot(grouping.into_iter().map(|shown| shown.seen).collect(), Vec::new()));
         columns
     }
 
@@ -131,8 +141,9 @@ impl<'t> Nesting<'_, 't> {
         })
     }
 
-    /// The columns of the unpivot `node`, the query at `index`: those that it does not list; that of names, which holds no value; and those of values, which hold in turn what each
-    /// listed column does. The listed ones decide its rows, unless it keeps those whose values are null.
+    /// The columns of the unpivot `node`, the query at `index`: those that it does not list; that of names,
+    /// which holds no value; and those of values, which hold in turn what each listed column does. The listed
+    /// ones decide its rows, unless it keeps those whose values are null.
     pub fn gathered(&mut self, index: usize, node: &'t Expression) -> Vec<Output<'t>> {
         let Some(Unpivoted { cells, named, values, nulls }) = self.unpivoted(node) else { return Vec::new() };
         let listed: Vec<&Expression> = cells.iter().flatten().copied().collect();
@@ -142,7 +153,7 @@ impl<'t> Nesting<'_, 't> {
             name,
             value: Value::Each(cells.iter().filter_map(|cell| cell.get(at).copied()).collect()),
         }));
-        self.found.all[index].body = Body::Pivot(Vec::new(), if nulls { Vec::new() } else { listed });
+        self.decided(index, "UNPIVOT", Body::Pivot(Vec::new(), if nulls { Vec::new() } else { listed }));
         columns
     }
 

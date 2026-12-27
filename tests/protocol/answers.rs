@@ -384,6 +384,16 @@ cases! {
         clauses_and_expressions("snowflake", catalog, "select a from s order by b limit 3", &["ORDER BY 1:17 1:26 s.b", "1:8 1:8"]);
         clauses_and_expressions("snowflake", catalog, "select a from s order by b", &["1:8 1:8"]);
     };
+    // Listed by its words, after those that have a place.
+    a_clause_without_a_place_is_listed_all_the_same: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "b"])];
+        for (sql, expected) in [
+            ("with p as (pivot s on a in (1) using sum(k) group by b) select b from p", ["PIVOT - - s.b", "1:64 1:64"]),
+            ("with p as (unpivot s on a, b into name n value v) select n from p", ["UNPIVOT - - s.a, s.b", "1:58 1:58"]),
+        ] {
+            clauses_and_expressions("duckdb", catalog, sql, &expected);
+        }
+    };
     clauses_end_at_their_last_character: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b", "offset", "fetch"])];
         let closing = [("tsql", "option (recompile)"), ("postgresql", "offset 5"), ("postgresql", "for update"),
