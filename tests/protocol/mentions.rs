@@ -323,6 +323,21 @@ fn a_statement_that_reads_what_nobody_can_name_is_told_of_every_relation() {
 }
 
 #[test]
+fn a_write_that_adds_to_a_relation_that_nobody_describes_is_told() {
+    // The entry of Lineage: such a write may mention any column of it. The second `insert` has no list, and nobody
+    // knows which columns it fills.
+    let sql = "create table s (a int);\ncreate table z (x int);\ninsert into t (a) select a from s;\n\
+               insert into t select x from z;\ncreate view v as select a from t;\n";
+    let path = &scratch("adds-to-what-nobody-describes.sql", sql);
+    for start in ["t.a", "t"] {
+        let json = printed_json(&["uses", "--json", "--dialect", "duckdb", start, path]);
+        let gap =
+            json!({"write": format!("{path}:4:1"), "reason": "unknown_relation", "relation": "t", "column": null});
+        assert!(all_of(&json["gaps"]).any(|told| *told == gap), "{start}: {json}");
+    }
+}
+
+#[test]
 fn a_write_that_adds_to_a_relation_further_on_is_told() {
     // The entry of Lineage: each write that mentions a column that this one's value reaches, however far, and the
     // refusal of one that fills a relation on the way without replacing it. The second `insert` reads nothing that
