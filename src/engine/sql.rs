@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! A text of SQL with what its names are read under.
 
-use polyglot_sql::expressions::{Expression, Identifier, TableRef};
+use polyglot_sql::expressions::{Expression, Function, Identifier, Star, TableRef};
 
-use crate::engine::grammar::Grammar;
+use crate::engine::grammar::{Grammar, literal};
 use crate::engine::known::Known;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -17,6 +17,18 @@ pub struct Sql<'a> {
     pub dialect: &'a dyn Grammar,
     pub defaults: &'a [Name],
     pub catalog: Option<&'a dyn Known>,
+}
+
+/// The columns that a value in an expression chooses.
+pub enum Chosen<'e> {
+    /// Those that a `*` lists.
+    Star(&'e Star),
+    /// Those of these names, each its parts.
+    Named(Vec<Vec<Name>>),
+    /// Those whose names a pattern or a condition matches.
+    Matched,
+    /// One that only a value, or the definition of a table, tells.
+    Untold,
 }
 
 impl<'a> Sql<'a> {
@@ -45,9 +57,14 @@ impl<'a> Sql<'a> {
     /// qualify, or a path into its value, as Redshift may write as a table; none for any other expression.
     pub fn path(&self, node: &Expression) -> Option<Vec<Name>> {
         match workaround::path_in_one_name(node) {
-            Some(text) => Some(self.dialect.relation_spelled(text, &[]).ok()?.parts().to_vec()),
+            Some(text) => self.parts_spelled(text),
             None => self.parts(node)?.into_iter().map(|part| self.name(part)).collect(),
         }
+    }
+
+    /// The names of the parts of the name that `text` spells, if it is one.
+    pub fn parts_spelled(&self, text: &str) -> Option<Vec<Name>> {
+        Some(self.dialect.relation_spelled(text, &[]).ok()?.parts().to_vec())
     }
 
     /// The parts of the name that `node` is, as the parser reads them; none where it is none.
@@ -70,10 +87,85 @@ impl<'a> Sql<'a> {
     /// place; or of a path into a value, as Redshift may write as a table.
     pub fn names(&self, node: &Expression) -> bool {
         match node {
-            Expression::Column(_) | Expression::Dot(_) => true,
+            Expression::Column(column) => column.table.is_some() || !self.reserved(&column.name),
+            Expression::Dot(_) => true,
             Expression::Table(_) => self.dialect.navigates(),
-            Expression::Parameter(_) => self.dialect.counts_columns(),
+            Expression::Parameter(parameter) => self.dialect.counts_columns() && parameter.index.is_some(),
             _ => false,
+        }
+    }
+
+    /// Whether `name`, which the parser reads as that of a column, is none: a word that the dialect reserves,
+    /// `DEFAULT`, or a variable, as T-SQL's `@n`.
+    pub fn reserved(&self, name: &Identifier) -> bool {
+        let (text, dialect) = (&name.name, self.dialect);
+        !name.quoted && (text.starts_with('@') || text.eq_ignore_ascii_case("default") || dialect.reserves(text))
+    }
+
+    /// The word that `node` is, a part of the language, as `interval` or `now`, unless a column has it for its
+    /// name; none for one that the dialect reserves, nor for any other expression.
+    pub fn word(&self, node: &Expression) -> Option<Name> {
+        let word = match node {
+            Expression::Identifier(word) => &word.name,
+            Expression::Function(call) if call.no_parens && !self.dialect.reserves(&call.name) => &call.name,
+            _ => return None,
+        };
+        self.dialect.name_spelled(word).ok()
+    }
+
+    /// Whether `node` calls a function that gives a row for each element of what it reads, in a select list.
+    pub fn repeats_rows(&self, node: &Expression) -> bool {
+        let function = match node {
+            Expression::Function(call) => &call.name,
+            Expression::Explode(_) => "explode",
+            Expression::ExplodeOuter(_) => "explode_outer",
+            Expression::Unnest(_) => "unnest",
+            _ => return false,
+        };
+        self.dialect.repeats_rows(function)
+    }
+
+    /// The columns that a value in `node` chooses: those of DuckDB's `COLUMNS`, of the `IDENTIFIER` of a text, or
+    /// the one that only the definition of its table tells; none for any other expression.
+    pub fn chosen<'e>(&self, node: &'e Expression) -> Option<Chosen<'e>> {
+        match node {
+            Expression::Columns(columns) => Some(self.listed(&columns.this)),
+            Expression::Function(call) if let [argument] = &call.args[..] => self.chosen_by(&call.name, argument),
+            Expression::Parameter(told) => self.dialect.told_by_table(told.name.as_deref()?).then_some(Chosen::Untold),
+            _ => None,
+        }
+    }
+
+    /// The columns that `argument`, that of the function `function`, chooses, if it does.
+    pub fn chosen_by<'e>(&self, function: &str, argument: &'e Expression) -> Option<Chosen<'e>> {
+        let is = |name: &str| function.eq_ignore_ascii_case(name);
+        if is("columns") && self.dialect.chooses_columns() {
+            return Some(self.listed(argument));
+        }
+        if !is("identifier") || !self.dialect.names_by_text() {
+            return None;
+        }
+        let parts = literal(argument).and_then(|text| self.parts_spelled(text));
+        Some(parts.map_or(Chosen::Untold, |parts| Chosen::Named(vec![parts])))
+    }
+
+    /// The arguments of `call`, but for a first one that is no expression: a word that its function takes there,
+    /// or the `*` of T-SQL's `count_big(*)`.
+    pub fn arguments<'e>(&self, call: &'e Function) -> &'e [Expression] {
+        let counts = call.name.eq_ignore_ascii_case("count_big") && matches!(call.args[..], [Expression::Star(_)]);
+        let opens = counts || self.dialect.opens_by_word(&call.name, call.args.len());
+        &call.args[usize::from(opens)..]
+    }
+
+    /// The columns that `argument`, that of DuckDB's `COLUMNS`, chooses: those of a `*`, or of a list of names.
+    pub fn listed<'e>(&self, argument: &'e Expression) -> Chosen<'e> {
+        match argument {
+            Expression::Star(star) => Chosen::Star(star),
+            Expression::ArrayFunc(list) => {
+                let named = list.expressions.iter().map(|name| Some(vec![self.dialect.name_quoted(literal(name)?)?]));
+                named.collect::<Option<_>>().map_or(Chosen::Matched, Chosen::Named)
+            }
+            _ => Chosen::Matched,
         }
     }
 

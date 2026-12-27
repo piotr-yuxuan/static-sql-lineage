@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::fmt::Display;
 
 use polyglot_sql::expressions::{Expression, NamedWindow, Over, Star, WindowFrameBound, WindowFunction};
+use polyglot_sql::is_aggregate;
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::answer::{Deciding, Gap, GapReason, Kind, Reached};
 use crate::engine::query::{Body, Heading, Named, Origins, Queries, Seen, Stand, Value};
-use crate::engine::sql::Sql;
+use crate::engine::sql::{Chosen, Sql};
 use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::Name;
@@ -132,14 +133,22 @@ impl<'q, 't> Uses<'q, 't> {
         (ends, unknown)
     }
 
-    /// Adds what each output column of the query at `at` reads by its value.
+    /// Adds what each output column of the query at `at` reads by its value; where one value is made of its
+    /// rows, with the keys of their order, of which it is computed too.
     pub fn values(&mut self, at: usize) {
         let queries = self.queries;
+        let kind = if queries.collects(at) { Kind::Derive } else { Kind::Copy };
         self.columns.push(Vec::new());
         for column in &queries.all[at].columns.known {
             let mut uses = Vec::new();
-            self.valued(&Stand { query: at, sees: None, items: 0 }, &column.value, Kind::Copy, &mut uses);
+            self.valued(&self.stand(at, false), &column.value, kind, &mut uses);
             self.columns[at].push(uses);
+        }
+        if queries.collects(at) {
+            let (stand, mut ordered) = (self.stand(at, self.sql.dialect.reads_aliases()), Vec::new());
+            let keys = queries.tails(at).into_iter().flat_map(|tail| tail.keys);
+            keys.for_each(|key| self.key(&stand, key, true, kind, &mut ordered));
+            self.columns[at].iter_mut().for_each(|uses| uses.extend(&ordered));
         }
     }
 
@@ -200,10 +209,11 @@ impl<'q, 't> Uses<'q, 't> {
             return;
         }
         match node {
-            _ if self.sql.names(node) => self.name(stand, node, kind, uses),
             Expression::Alias(alias) => self.read(stand, &alias.this, kind, uses),
             Expression::Paren(paren) => self.read(stand, &paren.this, kind, uses),
             Expression::Annotated(annotated) => self.read(stand, &annotated.this, kind, uses),
+            _ if self.sql.names(node) => self.name(stand, node, kind, uses),
+            _ if self.said(stand, node, kind, uses) => {}
             _ => self.computed(stand, node, kind.max(Kind::Derive), uses),
         }
     }
@@ -221,22 +231,87 @@ impl<'q, 't> Uses<'q, 't> {
         }
     }
 
-    /// Adds to `uses` what `node`, at `stand`, holds, read with `kind`; but the `*` of T-SQL's
-    /// `count_big(*)`, which reads no column.
-    pub fn within(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) {
-        let counts = matches!(node, Expression::Function(call) if call.name.eq_ignore_ascii_case("count_big"));
-        let held = node.children().into_iter().filter(|child| !(counts && matches!(child, Expression::Star(_))));
-        held.for_each(|child| self.read(stand, child, kind, uses));
+    /// Adds to `uses` what `node`, at `stand`, reads with `kind`, where it stands for columns otherwise than by
+    /// their names: those that a value in it chooses, or the one that has the word that it is for its name; and
+    /// whether it does.
+    pub fn said(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) -> bool {
+        if let Some(chosen) = self.sql.chosen(node) {
+            self.chosen(stand, chosen, kind, uses);
+            return true;
+        }
+        let Some(word) = self.sql.word(node) else { return false };
+        let named = self.queries.named(stand, std::slice::from_ref(&word));
+        let found = matches!(named, Named::Column(..) | Named::Alias(..));
+        if found {
+            self.meant(named, &[word], kind, uses);
+        }
+        found
     }
 
-    /// Adds to `uses` what `node`, at `stand`, reads with `kind`, where it holds a name that the parser keeps
-    /// as a word; and whether it is such a form.
+    /// Adds to `uses` what `node`, at `stand`, holds, read with `kind`.
+    pub fn within(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) {
+        // In an aggregate, no alias comes before a column.
+        let grouped = stand.grouped.clone().filter(|_| !is_aggregate(node));
+        let stand = Stand { grouped, ..stand.clone() };
+        self.held(&stand, node).into_iter().for_each(|child| self.read(&stand, child, kind, uses));
+    }
+
+    /// What `node`, at `stand`, holds, but what is no column there: what [`Sql::arguments`] leaves out of those of
+    /// a function; the bare key of a struct, as in `{k: a}`; the name of a sequence; and the schema of a function.
+    pub fn held(&self, stand: &Stand, node: &'t Expression) -> Vec<&'t Expression> {
+        match node {
+            Expression::Function(call) => self.sql.arguments(call).iter().collect(),
+            Expression::MapFunc(map) if map.curly_brace_syntax && !map.with_map_keyword => {
+                let keys = map.keys.iter().filter(|key| !matches!(key, Expression::Column(_)));
+                keys.chain(&map.values).collect()
+            }
+            Expression::NextValueFor(next) => next.order.as_deref().into_iter().collect(),
+            Expression::MethodCall(call) if self.schema(stand, &call.this) => call.args.iter().collect(),
+            _ => node.children(),
+        }
+    }
+
+    /// Whether `node`, what stands at `stand` before the name of a function, is the name of its schema: a name
+    /// that is no column there, nor may be one of a source whose columns are unknown with nothing told of it.
+    pub fn schema(&self, stand: &Stand, node: &Expression) -> bool {
+        let Some(parts) = self.sql.path(node).filter(|_| self.sql.names(node)) else { return false };
+        if matches!(self.queries.named(stand, &parts), Named::Column(..) | Named::Alias(..)) {
+            return false;
+        }
+        let mut seen = self.queries.around(stand).flat_map(|around| self.queries.seen_at(around));
+        !seen.any(|(_, source)| source.columns.all == Err(None) && !self.queries.gives_rows(source))
+    }
+
+    /// Adds to `uses` what `chosen`, the columns that a value at `stand` chooses, reads with `kind`; and what is
+    /// unknown, where it does not say which they are.
+    pub fn chosen(&mut self, stand: &Stand, chosen: Chosen<'t>, kind: Kind, uses: &mut Vec<Use>) {
+        let missed = match chosen {
+            Chosen::Star(star) => return self.star(stand, star, kind, uses),
+            Chosen::Named(names) => return names.iter().for_each(|parts| self.parts(stand, parts, kind, uses)),
+            Chosen::Matched => {
+                let detail = "a pattern chooses the columns that are read".to_string();
+                Missed { whole: true, ..Missed::of(GapReason::UnattributedUse, detail) }
+            }
+            Chosen::Untold => {
+                let detail = "a value or a table's definition says which column it is".to_string();
+                Missed::of(GapReason::UnresolvedReference, detail)
+            }
+        };
+        uses.push(self.missed(kind, missed));
+    }
+
+    /// Adds to `uses` what `node`, at `stand`, reads with `kind`, where it holds names that the parser keeps
+    /// as words; and whether it is such a form.
     pub fn worded(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) -> bool {
-        let Some((word, others)) = workaround::worded(node, self.sql.dialect) else { return false };
+        let known = [workaround::worded, workaround::absolute, workaround::arrowed, workaround::indexed];
+        let found = known.into_iter().find_map(|held| held(node, self.sql));
+        let Some((names, others)) = found else { return false };
         others.into_iter().for_each(|other| self.read(stand, other, kind, uses));
-        match self.sql.dialect.relation_spelled(word, &[]) {
-            Ok(name) => self.parts(stand, name.parts(), kind, uses),
-            Err(_) => self.unknown.push("a word in the place of a name"),
+        for name in names {
+            match name {
+                Some(parts) => self.parts(stand, &parts, kind, uses),
+                None => self.unknown.push("a word in the place of a name"),
+            }
         }
         true
     }
@@ -333,9 +408,11 @@ impl<'q, 't> Uses<'q, 't> {
         self.parts(stand, &parts, kind, uses);
     }
 
-    /// Adds to `uses` what `parts`, those of a name at `stand`, read with `kind`.
+    /// Adds to `uses` what `parts`, those of a name at `stand`, read with `kind`; nothing for the number of a
+    /// sequence, unless a source has its name.
     fn parts(&mut self, stand: &Stand, parts: &[Name], kind: Kind, uses: &mut Vec<Use>) {
-        if self.parameters.contains(&parts[0]) {
+        let counted = parts.len() > 1 && self.sql.dialect.is_of_sequence(&parts[parts.len() - 1].to_string());
+        if self.parameters.contains(&parts[0]) || counted && self.queries.qualified(stand, parts).is_none() {
             return;
         }
         let named = self.queries.named(stand, parts);

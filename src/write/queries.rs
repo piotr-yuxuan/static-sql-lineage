@@ -5,13 +5,15 @@
 use std::cell::LazyCell;
 use std::ops::Range;
 
-use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Sample};
+use polyglot_sql::expressions::{
+    Cte, Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Sample,
+};
 use polyglot_sql::expressions::{Select, TableRef, Values, With};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::query::{
-    Body, Condition, From, Heading, Named, Operation, Origins, Output, Paired, Queried, Queries, Seen, Shown, Source,
-    Stand, Unmatched, Value,
+    Body, Condition, From, Heading, Operation, Origins, Output, Paired, Queried, Queries, Seen, Shown, Source, Stand,
+    Unmatched, Value,
 };
 use crate::engine::sql::Sql;
 use crate::engine::steps::{ClauseHead, StepKind, StepPath};
@@ -121,7 +123,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let within = held.within.clone().or_else(|| above?.within.clone());
         self.found.all.push(Queried {
             kind: if paired { None } else { held.kind },
-            name: held.name.and_then(|name| self.sql.name(name)),
+            name: held.name.and_then(|name| workaround::unplaced_name(name, self.sql)),
             path,
             clause: held.clause,
             within,
@@ -131,6 +133,7 @@ impl<'r, 't> Nesting<'r, 't> {
             body: Body::Unread,
             from: From::default(),
             columns: Heading::default(),
+            collected: false,
         });
         index
     }
@@ -146,7 +149,7 @@ impl<'r, 't> Nesting<'r, 't> {
             }
             _ => return self.unread(index, core),
         };
-        self.found.all[index].columns = self.relisted(columns, list, |column, name| column.name = name);
+        self.found.all[index].columns = self.relisted(columns, list, Output::renamed);
     }
 
     /// Tells that nothing reads `core`, the query at `index`, a form unknown here, and keeps the relations that
@@ -180,9 +183,9 @@ impl<'r, 't> Nesting<'r, 't> {
         self.found.all[index].body = Body::Plain;
         let rows: Vec<_> = values.expressions.iter().map(|row| &row.expressions).collect();
         let count = rows.iter().map(|row| row.len()).max().unwrap_or(0);
-        let column = |at: usize| Output {
-            name: self.sql.dialect.name_of_value(at),
-            value: Value::Each(rows.iter().filter_map(|row| row.get(at)).collect()),
+        let column = |at: usize| {
+            let given = rows.iter().filter_map(|row| row.get(at)).collect();
+            Output::of(self.sql.dialect.name_of_value(at), Value::Each(given))
         };
         Heading::whole((0..count).map(column).collect())
     }
@@ -198,7 +201,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let Heading { known, all } = joining.from.starred(&self.found);
         self.found.all[index].from = joining.from;
-        let known = known.into_iter().map(|(name, seen)| Output { name, value: Value::Listed(seen, false) });
+        let known = known.into_iter().map(|(name, seen)| Output::of(name, Value::Listed(seen, false)));
         Heading { known: known.collect(), all }
     }
 
@@ -209,9 +212,34 @@ impl<'r, 't> Nesting<'r, 't> {
         with.is_some_and(|with| with.recursive || self.sql.dialect.recursive_unmarked())
     }
 
-    /// Reads the CTEs of `with`, that of the query at `index`, each in the scope of those before it.
+    /// Adds to `ordered` the CTE at `at` of `ctes`, after those that it reads, unless it is `seen` already, which
+    /// the CTEs that read each other are.
+    pub fn ctes(&self, ctes: &'t [Cte], at: usize, seen: &mut Vec<usize>, ordered: &mut Vec<&'t Cte>) {
+        if seen.contains(&at) {
+            return;
+        }
+        seen.push(at);
+        for node in ctes[at].this.dfs() {
+            let Expression::Table(table) = node else { continue };
+            let name = self.sql.name(&table.name).filter(|_| table.schema.is_none());
+            let read = ctes.iter().position(|other| name.is_some() && self.sql.name(&other.alias) == name);
+            read.into_iter().for_each(|read| self.ctes(ctes, read, seen, ordered));
+        }
+        ordered.push(&ctes[at]);
+    }
+
+    /// Reads the CTEs of `with`, that of the query at `index`, each in the scope of those before it, in the order
+    /// of the text or, where the dialect lets one read a later one, as [`Nesting::ctes`] orders them.
     pub fn with(&mut self, index: usize, with: Option<&'t With>) {
-        for cte in with.iter().flat_map(|with| &with.ctes) {
+        let mut ctes: Vec<&Cte> = with.iter().flat_map(|with| &with.ctes).collect();
+        if let Some(With { ctes: listed, recursive: true, .. }) = with
+            && self.sql.dialect.reads_later_ctes()
+        {
+            let mut seen = Vec::new();
+            ctes.clear();
+            (0..listed.len()).for_each(|at| self.ctes(listed, at, &mut seen, &mut ctes));
+        }
+        for cte in ctes {
             let (kind, parent, name) = (Some(StepKind::Cte), Some(index), Some(&cte.alias));
             let step = self.query(&cte.this, Held { kind, parent, name, list: &cte.columns, ..Held::default() });
             if !cte.key_expressions.is_empty() {
@@ -262,7 +290,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let right = if right.all.is_ok() { &right.known[..] } else { &[] };
         let columns = Heading::whole(Output::paired(&left.known, right, by_name));
-        self.relisted(columns, list, |column, name| column.name = name)
+        self.relisted(columns, list, Output::renamed)
     }
 
     /// Reads the queries that the expressions of the one at `index` hold, `nodes` being its node and the
@@ -272,7 +300,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let joins = self.found.all[index].from.joins.iter().map(|joined| (joined.sees.clone(), joined.join));
         self.conditions(index, joins.collect());
         let reads = self.sql.dialect.reads_aliases();
-        let stand = |items: usize| Stand { query: index, sees: None, items: if reads { items } else { 0 } };
+        let stand = |items: usize| Stand { query: index, items: if reads { items } else { 0 }, ..Stand::default() };
         for node in nodes {
             if let Expression::Select(select) = node {
                 let items = select.expressions.iter().enumerate();
@@ -290,7 +318,8 @@ impl<'r, 't> Nesting<'r, 't> {
     pub fn conditions(&mut self, index: usize, joins: Vec<(Range<usize>, &'t Join)>) {
         let items = if self.sql.dialect.reads_aliases() { usize::MAX } else { 0 };
         for (sees, join) in joins {
-            self.subqueries(&Stand { query: index, sees: Some(sees), items }, join.on.iter().collect());
+            let stand = Stand { query: index, sees: Some(sees), items, ..Stand::default() };
+            self.subqueries(&stand, join.on.iter().collect());
         }
     }
 
@@ -304,8 +333,15 @@ impl<'r, 't> Nesting<'r, 't> {
             if matches!(node, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(node).is_some() {
                 let (kind, parent, within) = (Some(StepKind::Subquery), Some(stand.query), Some(stand.clone()));
                 self.query(node, Held { kind, parent, within, ..Held::default() });
-            } else {
-                self.subqueries(stand, node.children());
+                continue;
+            }
+            self.subqueries(stand, node.children());
+            if let Expression::Function(call) = node
+                && call.name.eq_ignore_ascii_case("array")
+            {
+                let queries = call.args.iter().flat_map(Queries::parenthesized);
+                let collected: Vec<usize> = queries.filter_map(|query| self.found.at(query)).collect();
+                collected.into_iter().for_each(|query| self.found.all[query].collected = true);
             }
         }
     }
@@ -435,6 +471,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// The source that `node` is, in the clause `clause` of the query at `index`, which is no name of a
     /// relation: a query, or what is read as one; else a function that gives rows.
     pub fn held(&mut self, index: usize, node: &'t Expression, clause: ClauseHead, lateral: bool) -> Source {
+        let lateral = lateral || self.sql.dialect.lateral_unmarked();
         if let Some((value, names)) = workaround::walked(node, self.sql.dialect) {
             let name = |name| self.spelled(name, false).or_else(|| self.spelled(name, true));
             let mut names = names.into_iter().map(name);
@@ -454,15 +491,18 @@ impl<'r, 't> Nesting<'r, 't> {
         Source { parts, what: Origins::Step(step), columns, hidden: false }
     }
 
+    /// Where a source of the query at `query` stands that may read the names of those before it.
+    pub fn before(&self, query: usize) -> Stand {
+        Stand { query, sees: Some(0..self.found.sources.len()), ..Stand::default() }
+    }
+
     /// The query that `node`, in a `FROM`, holds, with `held` completed by its alias and the list after it;
     /// none where it holds no query. A derived table may read the names of the sources before it where it says
-    /// so, or where its join is `lateral`.
+    /// so, or where it is `lateral`, by its join or by the dialect.
     pub fn derived(&self, node: &'t Expression, held: Held<'t>, lateral: bool) -> Option<(&'t Expression, Held<'t>)> {
         Some(match node {
             Expression::Subquery(derived) => {
-                let sees = Some(0..self.found.sources.len());
-                let before = held.parent.map(|query| Stand { query, sees, items: 0 });
-                let within = before.filter(|_| derived.lateral || lateral);
+                let within = held.parent.filter(|_| lateral || derived.lateral).map(|query| self.before(query));
                 let (kind, name) = (Some(StepKind::DerivedTable), derived.alias.as_ref());
                 (node, Held { kind, name, list: &derived.column_aliases, within, ..held })
             }
@@ -542,10 +582,11 @@ impl<'r, 't> Nesting<'r, 't> {
         Source { parts, what: Origins::Relation(relation, columns), columns: Heading { known, all }, hidden: false }
     }
 
-    /// The relation that `call`, Snowflake's `IDENTIFIER` or `TABLE` of a string, names, if it is one.
+    /// The relation that `call`, the `IDENTIFIER` or the `TABLE` of a string, names, if it is one.
     fn identified(&self, call: &Expression) -> Option<Source> {
         let Expression::Function(function) = call else { return None };
         let named = ["identifier", "table"].contains(&&*function.name.to_lowercase());
+        let named = named && self.sql.dialect.names_by_text();
         let [Expression::Literal(literal)] = &function.args[..] else { return None };
         let Literal::String(text) = &**literal else { return None };
         let relation = self.sql.dialect.relation_spelled(text, self.sql.defaults);
@@ -599,7 +640,7 @@ impl<'r, 't> Nesting<'r, 't> {
         Alias { mut parts, listed, at }: Alias,
         clause: ClauseHead,
     ) -> Source {
-        let within = Some(Stand { query: index, sees: Some(0..self.found.sources.len()), items: 0 });
+        let within = Some(self.before(index));
         let held = Held { parent: Some(index), clause, within, ..Held::default() };
         let step = self.hold(call, &held);
         let (name, reads) = self.reads(step, call, at);
@@ -608,7 +649,7 @@ impl<'r, 't> Nesting<'r, 't> {
             parts = last.filter_map(|name| self.sql.dialect.name_spelled(name).ok()).collect();
         }
         let outputs = listed.into_iter().chain([None]);
-        let known = outputs.map(|name| Output { name, value: Value::Computed(reads.clone()) }).collect();
+        let known = outputs.map(|name| Output::of(name, Value::Computed(reads.clone()))).collect();
         self.found.all[step].body = Body::Function(name, reads);
         self.found.all[step].columns = Heading { known, all: Err(None) };
         Source { parts, what: Origins::Step(step), columns: self.found.all[step].names(), hidden: false }
@@ -654,21 +695,22 @@ impl<'r, 't> Nesting<'r, 't> {
                 }
                 _ => {
                     let aliased = workaround::string_aliased(item, self.sql.dialect);
-                    let (name, item) = aliased.unwrap_or_else(|| (self.named(item), item));
-                    columns.known.push(Output { name, value: Value::Item(at, item) });
+                    let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
+                    columns.known.push(Output::of(name, Value::Item(at, item)));
                 }
             }
         }
         columns
     }
 
-    /// The name that `item`, of a select list, gives its column: its alias, or the last part of the name, or of
-    /// the path into a value, that it is; none for any other.
-    fn named(&self, item: &Expression) -> Option<Name> {
+    /// The name that `item`, of a select list over `from`, gives its column: its alias, or the last part of the
+    /// name, or of the path into a value, that it is, a word that a column has for its name among them; none for
+    /// any other.
+    fn named(&self, item: &Expression, from: &From) -> Option<Name> {
         match item {
             Expression::Alias(alias) => self.sql.name(&alias.alias),
-            Expression::Column(_) | Expression::Dot(_) => self.sql.path(item)?.pop(),
-            _ => None,
+            Expression::Column(_) | Expression::Dot(_) if self.sql.names(item) => self.sql.path(item)?.pop(),
+            _ => self.sql.word(item).filter(|word| from.shown.iter().any(|shown| shown.name.as_ref() == Some(word))),
         }
     }
 
@@ -683,19 +725,9 @@ impl<'r, 't> Nesting<'r, 't> {
         if !list.is_empty() && columns.all.is_err() {
             columns.known.clear();
         }
-        columns.known.iter_mut().zip(list).for_each(|(column, given)| rename(column, self.sql.name(given)));
+        let named = list.iter().map(|given| workaround::unplaced_name(given, self.sql));
+        columns.known.iter_mut().zip(named).for_each(|(column, given)| rename(column, given));
         columns
-    }
-
-    /// The columns of the sources of the query at `index` that the names in `nodes` name.
-    pub fn columns_named(&self, index: usize, nodes: &[&Expression]) -> Vec<Seen> {
-        let stand = Stand { query: index, sees: None, items: 0 };
-        let named = nodes.iter().flat_map(|node| self.found.names_in(node, self.sql));
-        let seen = named.filter_map(|name| match self.found.named(&stand, &self.sql.path(name)?) {
-            Named::Column(seen, _) => Some(seen),
-            _ => None,
-        });
-        seen.collect()
     }
 }
 

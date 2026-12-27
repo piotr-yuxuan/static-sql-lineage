@@ -50,10 +50,10 @@ impl<'t> Nesting<'_, 't> {
             Expression::Pivot(pivot) if !pivot.unpivot => self.spread(index, pivot),
             _ => self.gathered(index, node),
         };
-        let (count, named) = (known.len(), |column: &mut Output, name| column.name = name);
-        let columns = self.relisted(Heading { known, all }, own, named);
+        let count = known.len();
+        let columns = self.relisted(Heading { known, all }, own, Output::renamed);
         let columns = columns.named(self.sql.dialect.pivots() || own.len() >= count);
-        self.found.all[index].columns = self.relisted(columns, list, named);
+        self.found.all[index].columns = self.relisted(columns, list, Output::renamed);
     }
 
     /// Keeps `body` as that of the query at `index`, a pivot or an unpivot, by the clause that it stands in or,
@@ -97,7 +97,7 @@ impl<'t> Nesting<'_, 't> {
         for (values, aggregate) in combined.iter().flat_map(|values| given.iter().map(move |given| (values, *given))) {
             let name = |values: &Vec<_>| sql.dialect.name_of_pivoted(values, aggregate, alone, &sql.chars);
             let read = aggregate.into_iter().chain(of.iter().copied()).collect();
-            columns.push(Output { name: values.as_ref().and_then(name), value: Value::Computed(read) });
+            columns.push(Output::of(values.as_ref().and_then(name), Value::Computed(read)));
         }
         self.decided(index, "PIVOT", Body::Pivot(grouping.into_iter().map(|shown| shown.seen).collect(), Vec::new()));
         columns
@@ -107,7 +107,7 @@ impl<'t> Nesting<'_, 't> {
     /// `GROUP BY`, `group`, names or, without one, those that `read`, its aggregates and what its values are
     /// of, do not.
     pub fn grouping(&self, index: usize, group: Option<&'t Expression>, read: &[&'t Expression]) -> Vec<Shown> {
-        let named = self.columns_named(index, group.as_ref().map_or(read, std::slice::from_ref));
+        let named = self.found.columns_named(index, group.as_ref().map_or(read, std::slice::from_ref), self.sql);
         let shown = self.found.all[index].from.shown.iter();
         shown.filter(|shown| named.iter().any(|seen| seen.meets(&shown.seen)) == group.is_some()).cloned().collect()
     }
@@ -115,8 +115,6 @@ impl<'t> Nesting<'_, 't> {
     /// What `node`, an unpivot of either form, says. DuckDB names its columns `name` and `value` without an
     /// `INTO`.
     pub fn unpivoted(&self, node: &'t Expression) -> Option<Unpivoted<'t>> {
-        let named = |node: &Expression| self.sql.path(node)?.pop();
-        let spelled = |text: &str| self.sql.dialect.name_spelled(text).ok();
         let (listed, nulls, name, values) = match node {
             Expression::Unpivot(unpivot) => {
                 let values = std::iter::once(&unpivot.value_column).chain(&unpivot.extra_value_columns);
@@ -126,9 +124,9 @@ impl<'t> Nesting<'_, 't> {
             Expression::Pivot(pivot) => {
                 let (name, values) = match pivot.into.as_deref() {
                     Some(Expression::UnpivotColumns(into)) => {
-                        (named(&into.this), into.expressions.iter().map(named).collect())
+                        (self.worded(&into.this), into.expressions.iter().map(|value| self.worded(value)).collect())
                     }
-                    _ => (spelled("name"), vec![spelled("value")]),
+                    _ => (self.spelled("name", false), vec![self.spelled("value", false)]),
                 };
                 (&pivot.expressions, pivot.include_nulls, name, values)
             }
@@ -142,6 +140,14 @@ impl<'t> Nesting<'_, 't> {
         })
     }
 
+    /// The name that `node`, one that DuckDB's `INTO` gives, is.
+    fn worded(&self, node: &Expression) -> Option<Name> {
+        match node {
+            Expression::Var(word) => self.spelled(&word.this, false),
+            _ => self.sql.path(node)?.pop(),
+        }
+    }
+
     /// The columns of the unpivot `node`, the query at `index`: those that it does not list; that of names,
     /// which holds no value; and those of values, which hold in turn what each listed column does. The listed
     /// ones decide its rows, unless it keeps those whose values are null.
@@ -149,11 +155,9 @@ impl<'t> Nesting<'_, 't> {
         let Some(Unpivoted { cells, named, values, nulls }) = self.unpivoted(node) else { return Vec::new() };
         let listed: Vec<&Expression> = cells.iter().flatten().copied().collect();
         let mut columns: Vec<Output> = self.grouping(index, None, &listed).iter().map(Shown::listed).collect();
-        columns.push(Output { name: named, value: Value::Each(Vec::new()) });
-        columns.extend(values.into_iter().enumerate().map(|(at, name)| Output {
-            name,
-            value: Value::Each(cells.iter().filter_map(|cell| cell.get(at).copied()).collect()),
-        }));
+        columns.push(Output::of(named, Value::Each(Vec::new())));
+        let given = |at: usize| Value::Each(cells.iter().filter_map(|cell| cell.get(at).copied()).collect());
+        columns.extend(values.into_iter().enumerate().map(|(at, name)| Output::of(name, given(at))));
         self.decided(index, "UNPIVOT", Body::Pivot(Vec::new(), if nulls { Vec::new() } else { listed }));
         columns
     }

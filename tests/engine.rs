@@ -282,9 +282,43 @@ cases! {
     };
     // The bounds of a slice are two expressions (PostgreSQL's *Accessing Arrays*), columns here, the
     // second at the offset 11. Not filed.
-    #[ignore = "src/engine/workaround.rs worded"]
+    #[ignore = "src/engine/workaround.rs arrowed"]
     postgresql_slice_between_columns: {
         assert!(printed("select a[b:c] from s.t", PostgreSQL).contains("start: 11,"));
+    };
+    // Redshift's *Mathematical operator symbols*: `@` is the absolute value of what follows it, `a` here,
+    // at the offset 9. Not filed.
+    #[ignore = "src/engine/workaround.rs absolute"]
+    redshift_absolute_value: {
+        assert!(printed("select @ a from t", Redshift).contains("start: 9,"));
+    };
+    // PostgreSQL has no lambda: `->` takes a field of what stands before it, a column here (PostgreSQL's *JSON
+    // Functions and Operators*), also among the arguments of a function. Not filed.
+    #[ignore = "src/engine/workaround.rs arrowed"]
+    postgresql_arrow_in_a_function: {
+        assert!(!printed("select f(a -> 'k') from t", PostgreSQL).contains("Lambda"));
+    };
+    // The index of an element in a path is an expression (Snowflake's *Querying Semi-structured Data*:
+    // `src:vehicle[0]`), a column here, whose name stands at the offset 11. Not filed.
+    #[ignore = "src/engine/workaround.rs indexed"]
+    snowflake_index_in_a_path: {
+        assert!(printed("select a:x[b] from t", Snowflake).contains("start: 11,"));
+    };
+    // A quoted identifier is a name, never a key word (PostgreSQL's *Lexical Structure*); and `list` is no word
+    // that DuckDB reserves (its *Keywords and Identifiers*), so that `list[1]` is an element of the column
+    // (run). Not filed.
+    #[ignore = "src/engine/workaround.rs paired"]
+    name_that_is_a_word: for (sql, dialect) in
+        [("select \"now\" from t", PostgreSQL), ("select list[1] from t", DuckDB), ("select \"array\"[1] from t", DuckDB)]
+    {
+        let named = |node: &Expression| matches!(node, Expression::Column(_) | Expression::Identifier(_));
+        assert!(parse_one(sql, dialect).is_ok_and(|tree| tree.dfs().any(named)), "{sql}");
+    };
+    // Databricks' *VALUES clause*: `VALUES (...) [, ...] [table_alias]`: `v` stands at the offset 28. Not
+    // filed.
+    #[ignore = "src/engine/workaround.rs unplaced_name"]
+    alias_of_values_without_parentheses: {
+        assert!(printed("select x from values (1) as v (x)", Databricks).contains("start: 28,"));
     };
     // Snowflake's *SELECT*: `[<object_name>|<alias>.]*`, a relation's name being of several parts: `p`
     // stands at the offset 7, `s` at the offset 9. Not filed.
@@ -299,7 +333,7 @@ cases! {
     };
     // A quoted name keeps its case (PostgreSQL's *Lexical Structure*), that of a window among them. Not
     // filed.
-    #[ignore = "src/engine/workaround.rs quoted"]
+    #[ignore = "src/engine/workaround.rs written"]
     quoted_window_name: {
         assert!(printed("select sum(a) over \"W\" from t window \"W\" as (order by b)", PostgreSQL).contains("quoted: true"));
     };

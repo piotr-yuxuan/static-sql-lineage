@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use polyglot_sql::expressions::{Expression, Identifier, Literal, TableRef, ViewColumn};
+use polyglot_sql::expressions::{Expression, Identifier, Literal, ParameterStyle, TableRef, ViewColumn};
 use polyglot_sql::{DialectType, Token, TokenType};
 
 use crate::engine::grammar::{Grammar, literal};
@@ -18,6 +18,37 @@ use crate::shared::name::Name;
 /// parentheses, for it to mean the same without them: a set operation's, the first four, as
 /// [`SETS`] gives them, then those of a query's own order and limit.
 const HELD: [&str; 9] = [SETS[0], SETS[1], SETS[2], SETS[3], "ORDER", "LIMIT", "OFFSET", "FETCH", "TOP"];
+
+/// What a text of SQL never holds, after the text of a name that polyglot-sql would take for a word.
+const MARK: char = '\0';
+
+/// The names that polyglot-sql reads as functions without parentheses, or as what makes a list or an array.
+const WORDS: [&str; 24] = [
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "current_datetime",
+    "current_user",
+    "current_role",
+    "current_schema",
+    "current_catalog",
+    "localtime",
+    "localtimestamp",
+    "systimestamp",
+    "getdate",
+    "sysdate",
+    "sysdatetime",
+    "now",
+    "utc_date",
+    "utc_time",
+    "utc_timestamp",
+    "session_user",
+    "system_user",
+    "pi",
+    "curdate",
+    "list",
+    "array",
+];
 
 /// Every comment of `chars`, whose tokens are `tokens`, as spaces by [`blank`]: the
 /// characters between tokens and after the last, a text of no token left as it is, and
@@ -92,16 +123,39 @@ pub fn parsed(text: &str, words: &Words, dialect: &dyn Grammar) -> Result<Expres
 
 /// The tokens under `dialect` of `text`, a statement whose words are `words`, those of its grants and
 /// tags among them, with each query that [`operands`] and [`arrays`] find in two more pairs of
-/// parentheses, which change nothing of its meaning; none where it finds none. Each added token
-/// stands at the place of the one beside it, so that every place is that of `text`.
+/// parentheses, which change nothing of its meaning, and each name that [`mistaken`] finds with a [`MARK`]; none where they find none. Each added token stands at the place of the one
+/// beside it, so that every place is that of `text`, by which a name is read.
 fn paired(text: &str, words: &Words, dialect: &dyn Grammar) -> Option<Vec<Token>> {
-    operands(words).chain(arrays(words)).next()?;
-    let words = Words::read(text, dialect);
+    let found = operands(words).chain(arrays(words)).flatten().chain(mistaken(words, dialect)).next();
+    found?;
+    let mut words = Words::read(text, dialect);
+    for at in mistaken(&words, dialect).collect::<Vec<_>>() {
+        let named = &mut words.tokens[at];
+        named.text.push(MARK);
+        if named.token_type != TokenType::QuotedIdentifier {
+            named.token_type = TokenType::Var;
+        }
+    }
     let places: Vec<usize> =
         operands(&words).chain(arrays(&words)).flatten().map(|at| words.tokens[at].span.start).collect();
     let times = |place| if places.contains(&place) { 3 } else { 1 };
     let tokens = words.tokens.iter().flat_map(|token| std::iter::repeat_n(token.clone(), times(token.span.start)));
     Some(tokens.collect())
+}
+
+/// The names of `words`, a text under `dialect`, that polyglot-sql takes for a word of the language, by its text
+/// alone: a quoted one of [`WORDS`], but where it calls a function; and before a `[`, `list`, and `array` where the
+/// dialect makes no array so (row `name_that_is_a_word`).
+fn mistaken(words: &Words, dialect: &dyn Grammar) -> impl Iterator<Item = usize> {
+    let elements = if dialect.makes_arrays() { &["LIST"][..] } else { &["LIST", "ARRAY"] };
+    (0..words.tokens.len()).filter(move |&at| {
+        let Token { text, token_type, .. } = &words.tokens[at];
+        match (*token_type == TokenType::QuotedIdentifier, words.word(at + 1)) {
+            (true, next) => next != "(" && WORDS.iter().any(|word| text.eq_ignore_ascii_case(word)),
+            (false, "[") => elements.contains(&words.word(at)),
+            _ => false,
+        }
+    })
 }
 
 /// The `(` and the `)` of each query in parentheses of `words` that ends an expression or a join right
@@ -162,6 +216,17 @@ fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: &dyn Gram
     }
 }
 
+/// The name of `identifier`, parsed from `sql`, by its text alone where polyglot-sql keeps no place of it, as that
+/// of the alias of a `VALUES` without parentheses (row `alias_of_values_without_parentheses`), or where the
+/// statement leaves the name unsaid.
+pub fn unplaced_name(identifier: &Identifier, sql: &Sql) -> Option<Name> {
+    let spelled = || match identifier.quoted {
+        true => sql.dialect.name_quoted(&identifier.name),
+        false => sql.dialect.name_spelled(&identifier.name).ok(),
+    };
+    sql.name(identifier).or_else(spelled)
+}
+
 /// The parts of the name that `identifier`, parsed from `sql`, is, where polyglot-sql keeps those of a qualified
 /// one as one text, as `p.s` in `p.s.*` (row `qualified_star`) and `s.k` in `* EXCLUDE (s.k)` (row
 /// `qualified_name_that_a_star_leaves_out`); none for one that the parser made.
@@ -173,31 +238,65 @@ pub fn qualified(identifier: &Identifier, sql: &Sql) -> Vec<Name> {
     named.map_or_else(|| sql.name(identifier).into_iter().collect(), |name| name.parts().to_vec())
 }
 
-/// `identifier`, quoted where `spelling`, that of its name in its text, is: polyglot-sql keeps no quotes of the
-/// name of a window (row `quoted_window_name`).
-pub fn quoted(identifier: &Identifier, spelling: &str) -> Identifier {
+/// `identifier` as `spelling`, that of its name in its text, writes it: quoted, though polyglot-sql keeps no quotes
+/// of the name of a window (row `quoted_window_name`); and without the [`MARK`] that [`paired`] gives it.
+pub fn written(identifier: &Identifier, spelling: &str) -> Identifier {
     let quoted = identifier.quoted || spelling.starts_with(['"', '`', '[']);
-    Identifier { quoted, ..identifier.clone() }
+    Identifier { name: identifier.name.trim_end_matches(MARK).to_string(), quoted, ..identifier.clone() }
 }
 
-/// The names that polyglot-sql keeps as a word, without their quotes nor their places: `node`'s, with the
-/// other expressions that it holds, where it is what `CONNECT_BY_ROOT` reads (row
-/// `name_after_connect_by_root`), the key of an aggregate that makes an object (row
-/// `key_of_a_json_aggregate`), or, in PostgreSQL, the end of a slice, which it reads as a path into the
-/// value of its start (row `postgresql_slice_between_columns`); none elsewhere.
-pub fn worded<'e>(node: &'e Expression, dialect: &dyn Grammar) -> Option<(&'e str, Vec<&'e Expression>)> {
+/// The names that an expression holds as words, each its parts, or none where it is no name; and the other
+/// expressions that it holds.
+pub type Worded<'e> = (Vec<Option<Vec<Name>>>, Vec<&'e Expression>);
+
+/// The name that polyglot-sql keeps as a word, with the other expressions that `node` holds, where it is what
+/// `CONNECT_BY_ROOT` reads (row `name_after_connect_by_root`), or the key of an aggregate that makes an object
+/// (row `key_of_a_json_aggregate`); none elsewhere.
+pub fn worded<'e>(node: &'e Expression, sql: &Sql) -> Option<Worded<'e>> {
+    let (word, others) = match node {
+        Expression::ConnectByRoot(root) => (&root.this, Vec::new()),
+        Expression::JSONKeyValue(pair) => (&*pair.this, vec![&*pair.expression]),
+        _ => return None,
+    };
+    let Expression::Var(word) = word else { return None };
+    Some((vec![sql.parts_spelled(&word.this)], others))
+}
+
+/// The name of what Redshift's `@` takes the absolute value of, which polyglot-sql reads as a variable (row
+/// `redshift_absolute_value`), as [`worded`] gives it; none elsewhere.
+pub fn absolute<'e>(node: &'e Expression, sql: &Sql) -> Option<Worded<'e>> {
+    let Expression::Parameter(value) = node else { return None };
+    let taken = sql.dialect.takes_absolute() && value.style == ParameterStyle::At;
+    Some((vec![sql.parts_spelled(value.name.as_deref().filter(|_| taken)?)], Vec::new()))
+}
+
+/// The names that polyglot-sql keeps apart in a path into a value of PostgreSQL's, as [`worded`] gives them: the
+/// end of a slice, which it reads as a path into the value of its start (row
+/// `postgresql_slice_between_columns`); and what stands before an arrow in the arguments of a function, which it
+/// reads as the parameter of a lambda, though the dialect has none (row `postgresql_arrow_in_a_function`); none
+/// elsewhere.
+pub fn arrowed<'e>(node: &'e Expression, sql: &Sql) -> Option<Worded<'e>> {
     match node {
-        Expression::ConnectByRoot(root) if let Expression::Var(var) = &root.this => Some((&var.this, Vec::new())),
-        Expression::JSONKeyValue(pair) if let Expression::Var(var) = &*pair.this => {
-            Some((&var.this, vec![&*pair.expression]))
+        Expression::Subscript(slice) if sql.dialect.slices() => {
+            let Expression::JSONExtract(path) = &slice.index else { return None };
+            Some((vec![sql.parts_spelled(literal(&path.expression)?)], vec![&slice.this, &*path.this]))
         }
-        Expression::Subscript(slice)
-            if let (Expression::JSONExtract(path), true) = (&slice.index, dialect.slices()) =>
-        {
-            Some((literal(&path.expression)?, vec![&slice.this, &*path.this]))
+        Expression::Lambda(arrow) if !sql.dialect.takes_lambdas() => {
+            let read = arrow.parameters.iter().map(|value| Some(vec![sql.name(value)?]));
+            Some((read.collect(), vec![&arrow.body]))
         }
         _ => None,
     }
+}
+
+/// The names of the columns that index a path into a value of Snowflake's, as `a:x[b]`, which polyglot-sql keeps
+/// in the text of the path (row `snowflake_index_in_a_path`), as [`worded`] gives them; none elsewhere.
+pub fn indexed<'e>(node: &'e Expression, sql: &Sql) -> Option<Worded<'e>> {
+    let Expression::JSONExtract(path) = node else { return None };
+    path.variant_extract.as_ref()?;
+    let held = literal(&path.expression)?.split('[').skip(1).filter_map(|held| held.split(']').next());
+    let words = held.filter(|held| held.starts_with(|first: char| first.is_alphabetic() || first == '_'));
+    Some((words.map(|word| sql.parts_spelled(word)).collect(), vec![&*path.this]))
 }
 
 /// The text of `node`, the path into a value that Redshift's `FROM` walks into with the name of an index, as

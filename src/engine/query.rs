@@ -34,7 +34,8 @@ pub struct Queries<'t> {
 /// derived table's; its path, that of the query around it for what is no step; the clause of that query
 /// that holds it; where it stands there, if it may read its names beside its own, as a subquery or a
 /// lateral derived table does; its node, without the parentheses around it, and these, the outermost
-/// first; the identifier that names it; what it is made of; what its `FROM` shows; and its columns.
+/// first; the identifier that names it; what it is made of; what its `FROM` shows; its columns; and whether an
+/// array collects its rows, in their order.
 pub struct Queried<'t> {
     pub kind: Option<StepKind>,
     pub name: Option<Name>,
@@ -47,6 +48,7 @@ pub struct Queried<'t> {
     pub body: Body<'t>,
     pub from: From<'t>,
     pub columns: Heading<Output<'t>>,
+    pub collected: bool,
 }
 
 /// A set operation, whichever of the three that the parser keeps apart it is: whether it keeps the rows of
@@ -171,10 +173,12 @@ pub enum Unmatched {
     Both,
 }
 
-/// An output column of a query: its name, if it has one; and what gives it.
+/// An output column of a query: its name, if it has one; the one that the query itself knows it by, where the
+/// list after its step gives it another; and what gives it.
 #[derive(Clone)]
 pub struct Output<'t> {
     pub name: Option<Name>,
+    pub own: Option<Option<Name>>,
     pub value: Value<'t>,
 }
 
@@ -194,12 +198,14 @@ pub enum Value<'t> {
 }
 
 /// Where an expression stands: in a query; in the condition of a join that sees some of its sources
-/// alone, if any; and the number of its select list's items whose aliases it may read.
-#[derive(Clone, Debug)]
+/// alone, if any; the number of its select list's items whose aliases it may read; and, in a `HAVING` outside
+/// an aggregate, the columns that the query groups by, which alone come there before these aliases.
+#[derive(Clone, Default)]
 pub struct Stand {
     pub query: usize,
     pub sees: Option<Range<usize>>,
     pub items: usize,
+    pub grouped: Option<Vec<Seen>>,
 }
 
 /// What a name in an expression is.
@@ -214,6 +220,17 @@ pub enum Named {
     Unresolved(String),
     /// Nothing: its first part names no source.
     Unqualified,
+}
+
+impl Stand {
+    /// Whether `named`, what a name is among the columns of the sources there, comes before an alias.
+    pub fn first(&self, named: &Named) -> bool {
+        match (&self.grouped, named) {
+            (None, _) => true,
+            (Some(grouped), Named::Column(seen, _)) => grouped.contains(seen),
+            _ => false,
+        }
+    }
 }
 
 impl<'t> Queries<'t> {
@@ -323,6 +340,15 @@ impl<'t> Queries<'t> {
         steps.collect()
     }
 
+    /// Whether the rows of the query at `index` are made into one value, in their order: an array, or the text of
+    /// T-SQL's `FOR XML` or `FOR JSON`.
+    pub fn collects(&self, index: usize) -> bool {
+        let query = &self.all[index];
+        let written =
+            matches!(query.body, Body::Select(select) if !(select.for_xml.is_empty() && select.for_json.is_empty()));
+        query.collected || written
+    }
+
     /// The ends of the query at `index`, its own first, then those of the parentheses around it, the
     /// innermost first.
     pub fn tails(&self, index: usize) -> Vec<Tail<'t>> {
@@ -339,18 +365,34 @@ impl<'t> Queries<'t> {
         matches!(seen, Seen::Column(source, _) if self.sources[*source].hidden)
     }
 
+    /// What `node` holds outside the queries in it, itself among them, but for what stands in one that `stops`.
+    pub fn outside<'e>(&self, node: &'e Expression, stops: impl Fn(&Expression) -> bool) -> Vec<&'e Expression> {
+        let (mut pending, mut found) = (vec![node], Vec::new());
+        while let Some(node) = pending.pop() {
+            if self.at(node).is_none() {
+                found.push(node);
+                pending.extend(node.children().into_iter().filter(|_| !stops(node)));
+            }
+        }
+        found
+    }
+
     /// The names of columns, and the paths into their values, that `node`, parsed from `sql`, holds outside the
     /// queries in it.
     pub fn names_in<'e>(&self, node: &'e Expression, sql: &Sql) -> Vec<&'e Expression> {
-        let (mut pending, mut names) = (vec![node], Vec::new());
-        while let Some(node) = pending.pop() {
-            match node {
-                _ if self.at(node).is_some() => {}
-                _ if sql.names(node) => names.push(node),
-                _ => pending.extend(node.children()),
-            }
-        }
-        names
+        let held = self.outside(node, |node| sql.names(node)).into_iter();
+        held.filter(|node| sql.names(node)).collect()
+    }
+
+    /// The columns of the sources of the query at `index` that the names in `nodes`, parsed from `sql`, name.
+    pub fn columns_named(&self, index: usize, nodes: &[&Expression], sql: &Sql) -> Vec<Seen> {
+        let stand = Stand { query: index, ..Stand::default() };
+        let named = nodes.iter().flat_map(|node| self.names_in(node, sql));
+        let seen = named.filter_map(|name| match self.named(&stand, &sql.path(name)?) {
+            Named::Column(seen, _) => Some(seen),
+            _ => None,
+        });
+        seen.collect()
     }
 
     /// The offset of the first name, a column, a relation or an alias, that `query`, one of its own, or its
@@ -423,13 +465,14 @@ impl<'t> Queries<'t> {
     fn named_in(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
         let query = &self.all[stand.query];
         if matches!(query.body, Body::Set { .. }) {
-            let named = |column: &Output| column.name.as_ref() == Some(&parts[0]);
+            let named = |column: &Output| column.called() == Some(&parts[0]);
             let at = query.columns.known.iter().position(named)?;
             return Some(Named::Alias(stand.query, at, parts.len() > 1));
         }
         let alias = || Some(Named::Alias(stand.query, self.alias(stand, &parts[0])?, parts.len() > 1));
-        let found = self.qualified(stand, parts).or_else(|| self.shown(stand, parts)).or_else(alias);
-        found.or_else(|| self.untold(stand, parts))
+        let shown = || self.shown(stand, parts);
+        let found = self.qualified(stand, parts).or_else(|| shown().filter(|named| stand.first(named))).or_else(alias);
+        found.or_else(shown).or_else(|| self.untold(stand, parts))
     }
 
     /// What `parts`, a name written at `stand`, is by its first ones, the most of them that name a source there: a
@@ -508,7 +551,7 @@ impl<'t> Queries<'t> {
     fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
         self.all[stand.query].columns.known.iter().position(|column| {
             let aliased = matches!(column.value, Value::Item(item, Expression::Alias(_)) if item < stand.items);
-            aliased && column.name.as_ref() == Some(name)
+            aliased && column.called() == Some(name)
         })
     }
 }
@@ -551,7 +594,8 @@ impl<'t> Tail<'t> {
         let ordered = order.iter().flat_map(|order| &order.expressions);
         let sorted = sort.iter().flat_map(|sort| &sort.expressions);
         let clustered = cluster.iter().flat_map(|cluster| &cluster.expressions);
-        let (keys, counts) = (ordered.chain(sorted).chain(clustered), counts.collect::<Vec<_>>());
+        let counts: Vec<_> = counts.filter(|(_, count)| !unlimited(count)).collect();
+        let keys = ordered.chain(sorted).chain(clustered);
         let order = match (sort, cluster) {
             (Some(_), _) => "SORT BY",
             (_, Some(_)) => "CLUSTER BY",
@@ -575,6 +619,15 @@ impl<'t> Tail<'t> {
         let counts = around.limit.iter().map(|limit| ("LIMIT", &limit.this));
         let counts = counts.chain(around.offset.iter().map(|offset| ("OFFSET", &offset.this)));
         Tail::of((&around.order_by, &around.sort_by, &around.cluster_by), counts)
+    }
+}
+
+/// Whether `count`, that of a limit, keeps every row: `ALL` or `NULL`.
+fn unlimited(count: &Expression) -> bool {
+    match count {
+        Expression::Null(_) => true,
+        Expression::Column(column) => column.table.is_none() && column.name.name.eq_ignore_ascii_case("all"),
+        _ => false,
     }
 }
 
@@ -656,11 +709,27 @@ impl Heading<Option<Name>> {
 impl Shown {
     /// The output column of a query that lists this one.
     pub fn listed<'t>(&self) -> Output<'t> {
-        Output { name: self.name.clone(), value: Value::Listed(self.seen.clone(), false) }
+        Output::of(self.name.clone(), Value::Listed(self.seen.clone(), false))
     }
 }
 
 impl<'t> Output<'t> {
+    /// The output column of the name `name`, if any, that `value` gives.
+    pub fn of(name: Option<Name>, value: Value<'t>) -> Output<'t> {
+        Output { name, own: None, value }
+    }
+
+    /// The name by which its query itself knows it, if it has one.
+    pub fn called(&self) -> Option<&Name> {
+        self.own.as_ref().unwrap_or(&self.name).as_ref()
+    }
+
+    /// Names it `name` outside its query, as the list after a step does.
+    pub fn renamed(&mut self, name: Option<Name>) {
+        let own = std::mem::replace(&mut self.name, name);
+        self.own.get_or_insert(own);
+    }
+
     /// The output column that `star`, the item at `at` of a select list that `sql` writes, gives for the column
     /// `name`, whose value is `listed`: with the value that its `REPLACE` gives, if any, and the name of its
     /// `RENAME`.
@@ -668,7 +737,7 @@ impl<'t> Output<'t> {
         let is = |other: &Identifier| name.is_some() && name == sql.name(other);
         let replaced = star.replace.iter().flatten().find(|alias| is(&alias.alias));
         let renamed = star.rename.iter().flatten().find(|(from, _)| is(from)).map(|(_, to)| sql.name(to));
-        Output { name: renamed.unwrap_or(name), value: replaced.map_or(listed, |alias| Value::Item(at, &alias.this)) }
+        Output::of(renamed.unwrap_or(name), replaced.map_or(listed, |alias| Value::Item(at, &alias.this)))
     }
 
     /// The columns of a set operation of branches whose columns `left` and `right` name, paired by name where
@@ -680,7 +749,7 @@ impl<'t> Output<'t> {
         let both = left.iter().enumerate().map(|(at, name)| (name, [Some(at), other((at, name))]));
         let alone = right.iter().enumerate().filter(|(_, name)| by_name && !left.contains(name));
         let all = both.chain(alone.map(|(at, name)| (name, [None, Some(at)])));
-        all.map(|(name, columns)| Output { name: name.clone(), value: Value::Branches(columns) }).collect()
+        all.map(|(name, columns)| Output::of(name.clone(), Value::Branches(columns))).collect()
     }
 }
 

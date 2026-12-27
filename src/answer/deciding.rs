@@ -5,11 +5,10 @@ use std::collections::HashSet;
 
 use polyglot_sql::expressions::{Expression, GroupBy, Literal, Select};
 use polyglot_sql::is_aggregate;
-use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::answer::uses::followed;
 use crate::answer::{GapReason, Kind, Missed, Use, Uses};
-use crate::engine::query::{Body, Condition, Stand, Value};
+use crate::engine::query::{Body, Condition, Seen, Stand, Value};
 use crate::engine::steps::{ClauseHead, ClauseUse};
 
 /// What decides the rows of a query: a clause; or its sources, whose rows it reads, no clause.
@@ -80,8 +79,8 @@ impl<'t> Uses<'_, 't> {
     }
 
     /// Where a clause of the query at `at` stands, which reads its aliases where the dialect lets it.
-    fn stand(&self, at: usize, aliases: bool) -> Stand {
-        Stand { query: at, sees: None, items: if aliases { usize::MAX } else { 0 } }
+    pub fn stand(&self, at: usize, aliases: bool) -> Stand {
+        Stand { query: at, items: if aliases { usize::MAX } else { 0 }, ..Stand::default() }
     }
 
     /// What decides the rows of the function `name`, or of a walk into a value without one, that the query at
@@ -133,8 +132,8 @@ impl<'t> Uses<'_, 't> {
             exclude,
             vertica,
             settings,
-            // What Write reads: the columns, the sources and the steps.
-            expressions: _,
+            expressions,
+            // What Write reads: the sources and the steps.
             from: _,
             joins: _,
             lateral_views: _,
@@ -178,14 +177,16 @@ impl<'t> Uses<'_, 't> {
         ];
         self.unknown.extend(unknown.into_iter().filter(|(stands, _)| *stands).map(|(_, form)| form));
         let stand = self.stand(at, self.sql.dialect.reads_aliases());
+        let grouped = Some(self.grouping(at, group_by.as_ref()));
         let mut found = vec![
             self.clause(&stand, "WHERE", where_clause.iter().map(|held| &held.this)),
-            self.clause(&stand, "HAVING", having.iter().map(|held| &held.this)),
+            self.clause(&Stand { grouped, ..stand.clone() }, "HAVING", having.iter().map(|held| &held.this)),
             self.clause(&stand, "QUALIFY", qualify.iter().map(|held| &held.this)),
             self.clause(&stand, "CONNECT BY", connect.iter().flat_map(|held| held.start.iter().chain([&held.connect]))),
+            self.repeating(at, expressions),
         ];
         let mut kept = self.clause(&stand, "DISTINCT ON", []);
-        distinct_on.iter().flatten().for_each(|key| self.key(&stand, key, true, &mut kept.uses));
+        distinct_on.iter().flatten().for_each(|key| self.key(&stand, key, true, Kind::Rows, &mut kept.uses));
         found.push(kept);
         if *distinct && distinct_on.is_none() {
             found.push(self.listed(at, (0..self.columns[at].len()).collect()));
@@ -196,6 +197,14 @@ impl<'t> Uses<'_, 't> {
         found
     }
 
+    /// What decides the rows of the query at `at` among `items`, its select list: what the functions read that
+    /// give a row for each element of it.
+    pub fn repeating(&mut self, at: usize, items: &'t [Expression]) -> Deciding {
+        let held = items.iter().flat_map(|item| self.queries.outside(item, |_| false));
+        let calls: Vec<&Expression> = held.filter(|node| self.sql.repeats_rows(node)).collect();
+        self.clause(&self.stand(at, false), "SELECT", calls)
+    }
+
     /// The list of the output columns of the query at `at`, as a clause that reads those of `columns`.
     pub fn listed(&mut self, at: usize, columns: Vec<usize>) -> Deciding {
         let mut listed = self.clause(&self.stand(at, false), "SELECT", []);
@@ -203,20 +212,14 @@ impl<'t> Uses<'_, 't> {
         listed
     }
 
-    /// The keys of `group`, by which the query at `at` groups its rows, those in the lists of a `ROLLUP`, of a
-    /// `CUBE` or of `GROUPING SETS` among them; and its columns that are no aggregate, for an `ALL`.
+    /// The keys of `group`, by which the query at `at` groups its rows; and its columns that are no aggregate,
+    /// for an `ALL`, which stands alone.
     pub fn grouped(&mut self, at: usize, group: &'t GroupBy) -> Vec<Deciding> {
         let stand = self.stand(at, self.sql.dialect.groups_by_aliases());
         let mut grouped = self.clause(&stand, "GROUP BY", []);
-        // An `ALL` stands alone.
         let all = group.all == Some(true) || group.expressions.iter().any(is_all);
-        let mut keys: Vec<&Expression> = if all { Vec::new() } else { group.expressions.iter().collect() };
-        while let Some(key) = keys.pop() {
-            match key {
-                Expression::Tuple(list) => keys.extend(&list.expressions),
-                Expression::Function(sets) if GROUPING.contains(&&*sets.name) => keys.extend(&sets.args),
-                _ => self.key(&stand, key, false, &mut grouped.uses),
-            }
+        if !all {
+            keys(group).into_iter().for_each(|key| self.key(&stand, key, false, Kind::Rows, &mut grouped.uses));
         }
         let mut found = vec![grouped];
         if all {
@@ -226,35 +229,40 @@ impl<'t> Uses<'_, 't> {
         found
     }
 
+    /// The columns of the sources of the query at `at` that the keys of `group` are or hold, those that a number
+    /// says among them.
+    pub fn grouping(&self, at: usize, group: Option<&'t GroupBy>) -> Vec<Seen> {
+        let keys = group.into_iter().flat_map(keys);
+        let said = keys.map(|key| self.placed(at, key, false).and_then(|column| self.item(at, column)).unwrap_or(key));
+        self.queries.columns_named(at, &said.collect::<Vec<_>>(), self.sql)
+    }
+
+    /// The item of the select list of the query at `at` that gives its output column at `column`, if one does.
+    pub fn item(&self, at: usize, column: usize) -> Option<&'t Expression> {
+        match self.queries.all[at].columns.known.get(column)?.value {
+            Value::Item(_, item) => Some(item),
+            _ => None,
+        }
+    }
+
     /// Whether the output column at `column` of the query at `at` is an aggregate, by which no `GROUP BY ALL`
     /// groups.
     pub fn aggregates(&self, at: usize, column: usize) -> bool {
-        let Some(Value::Item(_, item)) = self.queries.all[at].columns.known.get(column).map(|column| &column.value)
-        else {
-            return false;
-        };
-        let mut pending = vec![*item];
-        while let Some(node) = pending.pop() {
-            match node {
-                Expression::WindowFunction(_) => {}
-                node if self.queries.at(node).is_some() => {}
-                node if is_aggregate(node) => return true,
-                node => pending.extend(node.children()),
-            }
-        }
-        false
+        let windowed = |node: &Expression| matches!(node, Expression::WindowFunction(_));
+        let held = self.item(at, column).into_iter().flat_map(|item| self.queries.outside(item, windowed));
+        held.filter(|node| !windowed(node)).any(is_aggregate)
     }
 
-    /// Adds to `uses` what `key`, by which a query groups or orders its rows, at `stand`, reads: every output
-    /// column, for an `ALL`; the one that it says, as [`Uses::placed`] finds it; else what the expression
-    /// reads.
-    fn key(&mut self, stand: &Stand, key: &'t Expression, first: bool, uses: &mut Vec<Use>) {
+    /// Adds to `uses` what `key`, by which a query groups or orders its rows, at `stand`, reads with `kind`: every
+    /// output column, for an `ALL`; the one that it says, as [`Uses::placed`] finds it; else what the
+    /// expression reads.
+    pub fn key(&mut self, stand: &Stand, key: &'t Expression, first: bool, kind: Kind, uses: &mut Vec<Use>) {
         let columns = match self.placed(stand.query, key, first) {
             Some(column) => column..column + 1,
             None if is_all(key) => 0..self.columns[stand.query].len(),
-            None => return self.read(stand, key, Kind::Rows, uses),
+            None => return self.read(stand, key, kind, uses),
         };
-        columns.for_each(|column| self.output(stand.query, column, Kind::Rows, uses));
+        columns.for_each(|column| self.output(stand.query, column, kind, uses));
     }
 
     /// The output column of the query at `query` that `key`, one of its `GROUP BY`, `ORDER BY` or `DISTINCT ON`, says
@@ -264,9 +272,9 @@ impl<'t> Uses<'_, 't> {
             let Literal::Number(number) = &**literal else { return None };
             return number.parse::<usize>().ok()?.checked_sub(1);
         }
-        let name = self.sql.path(key).filter(|parts| first && parts.len() == 1)?.pop();
+        let name = self.sql.path(key).filter(|parts| first && parts.len() == 1)?.pop()?;
         let columns = self.queries.all[query].columns.known.iter().enumerate();
-        let mut named = columns.filter(|(_, column)| column.name == name);
+        let mut named = columns.filter(|(_, column)| column.called() == Some(&name));
         let (at, _) = named.next()?;
         named.next().is_none().then_some(at)
     }
@@ -289,7 +297,7 @@ impl<'t> Uses<'_, 't> {
                 }
                 (replaced, unread) = (false, false);
                 let mut ordered = self.clause(&stand, order, []);
-                keys.iter().for_each(|key| self.key(&stand, key, true, &mut ordered.uses));
+                keys.iter().for_each(|key| self.key(&stand, key, true, Kind::Rows, &mut ordered.uses));
                 found.push(ordered);
                 found.extend(tail.counts.into_iter().map(|(word, count)| self.clause(&stand, word, [count])));
             }
@@ -323,6 +331,19 @@ impl<'t> Uses<'_, 't> {
         let detail = "the order of a step may decide which of its rows are kept".to_string();
         self.missed(kind, Missed { whole: true, ..Missed::of(GapReason::UnattributedUse, detail) })
     }
+}
+
+/// The keys of `group`, those in the lists of a `ROLLUP`, of a `CUBE` or of `GROUPING SETS` among them.
+fn keys(group: &GroupBy) -> Vec<&Expression> {
+    let (mut pending, mut keys): (Vec<&Expression>, _) = (group.expressions.iter().collect(), Vec::new());
+    while let Some(key) = pending.pop() {
+        match key {
+            Expression::Tuple(list) => pending.extend(&list.expressions),
+            Expression::Function(sets) if GROUPING.contains(&&*sets.name) => pending.extend(&sets.args),
+            _ => keys.push(key),
+        }
+    }
+    keys
 }
 
 /// Whether `key`, of a `GROUP BY` or an `ORDER BY`, is the word `ALL`.

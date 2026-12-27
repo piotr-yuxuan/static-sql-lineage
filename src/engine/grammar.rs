@@ -77,6 +77,43 @@ pub trait Grammar: Sync {
     /// Whether `$2` is the second column of what a query reads, and no parameter.
     fn counts_columns(&self) -> bool;
 
+    /// Whether a CTE may read one that is after it, under `RECURSIVE`.
+    fn reads_later_ctes(&self) -> bool;
+
+    /// Whether `word`, unquoted, means something of the language even where a column has this name.
+    fn reserves(&self, word: &str) -> bool;
+
+    /// Whether `ARRAY[...]` makes an array, and is no element of a column of this name.
+    fn makes_arrays(&self) -> bool;
+
+    /// Whether `x -> y` in the arguments of a function is a function of `x`, and no path into its value.
+    fn takes_lambdas(&self) -> bool;
+
+    /// Whether `function`, in a select list, gives a row for each element of what it reads.
+    fn repeats_rows(&self, function: &str) -> bool;
+
+    /// Whether `COLUMNS(...)` stands for the columns that its argument chooses.
+    fn chooses_columns(&self) -> bool;
+
+    /// Whether `IDENTIFIER('...')` is what the text in it names.
+    fn names_by_text(&self) -> bool;
+
+    /// Whether `$name` is a column that the definition of a table alone tells, and no parameter.
+    fn told_by_table(&self, name: &str) -> bool;
+
+    /// Whether the first of the `count` arguments of `function` is a word, as a part of a date or a type, and no
+    /// column.
+    fn opens_by_word(&self, function: &str, count: usize) -> bool;
+
+    /// Whether `name`, after that of a sequence, is a number of this sequence.
+    fn is_of_sequence(&self, name: &str) -> bool;
+
+    /// Whether `@ a` is the absolute value of `a`, which the parser reads as a variable.
+    fn takes_absolute(&self) -> bool;
+
+    /// Whether a derived table may read what stands before it without the word `LATERAL`.
+    fn lateral_unmarked(&self) -> bool;
+
     /// Whether a script holds batches, and statements that need no `;` between them.
     fn batches(&self) -> bool;
 

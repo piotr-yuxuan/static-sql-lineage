@@ -573,7 +573,7 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
 `Grammar` is what reads SQL by one product's rules, which Dialect alone implements;
 `Known` is what tells a relation's columns, which Catalog implements.
 
-- home: `Grammar`, `Known`, `StepKind`, `StepPath`, `ClauseHead`, `ClauseUse`, `Sql`, `Words`, `Queries`, `Queried`, `Body`, `Operation`, `Tail`, `From`, `Source`, `Origins`, `Heading`, `Condition`, `Paired`, `Unmatched`, `Shown`, `Seen`, `Output`, `Value`, `Stand`, `Named`.
+- home: `Grammar`, `Known`, `StepKind`, `StepPath`, `ClauseHead`, `ClauseUse`, `Sql`, `Words`, `Queries`, `Queried`, `Body`, `Operation`, `Tail`, `From`, `Source`, `Origins`, `Heading`, `Condition`, `Paired`, `Unmatched`, `Shown`, `Seen`, `Output`, `Value`, `Stand`, `Named`, `Chosen`, `Worded`.
 - operations:
   - `Sql::name`: the name of an identifier parsed from a text, under the dialect that the text is read under.
   - `Sql::relation`: the relation that a table reference parsed from a text names, under its dialect and its defaults.
@@ -603,6 +603,12 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Dialect::alias_in_pivot`: what the names that a pivot gives take of an aggregate's alias.
   - `Dialect::text_of_pivoted`: the alias of a pivot's value, else its text.
   - `Sql::names`: whether an expression is read as a name.
+  - `Sql::reserved`: whether what the parser reads as the name of a column is a word of the language.
+  - `Sql::word`: the word that an expression is, which may be the name of a column.
+  - `Sql::parts_spelled`: the names of the parts of a name, by its text alone.
+  - `Sql::chosen`: the columns that a value chooses, as in DuckDB's `COLUMNS`.
+  - `Sql::arguments`: the arguments of a function, but for a word that opens them.
+  - `Sql::repeats_rows`: whether a call gives a row for each element of what it reads.
   - `Sql::place`: the place by which a name says a column, where the dialect counts them.
   - `Sql::path`: the names of the parts of a column, of a path into a value, or of a word.
   - `Sql::parts`: the identifiers of the same, as the parser reads them.
@@ -621,6 +627,12 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Queries::at_place`: what a name that says a column's place means.
   - `Queries::shown`: the same, of a name that the sources of its query show.
   - `Queries::untold`: the same, of one that no source shows.
+  - `Queries::outside`: what an expression holds outside the queries in it.
+  - `Queries::columns_named`: the columns that the names in some expressions name.
+  - `Queries::collects`: whether the rows of a query are made into one value, in their order.
+  - `Stand::first`: whether a column comes there before an alias of the same name.
+  - `Output::called`: the name by which its query itself knows an output column.
+  - `Output::renamed`: the output column under the name that the list after its step gives it.
   - `Queries::tails`: the orders and the limits of a query, and of the parentheses around it.
   - `Queries::gives_rows`: whether a source is a function that gives rows.
   - `Queries::relations`: the relations that a write's queries read.

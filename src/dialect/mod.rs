@@ -157,8 +157,9 @@ impl Grammar for Dialect {
         if *self == Dialect::Tsql && spelling.starts_with('\'') {
             return self.name_quoted(&identifier.name);
         }
-        let normalized = self.normalized(&workaround::quoted(identifier, &spelling));
-        Some(Name::of(spelling, identifier.name.clone(), normalized))
+        let identifier = workaround::written(identifier, &spelling);
+        let normalized = self.normalized(&identifier);
+        Some(Name::of(spelling, identifier.name, normalized))
     }
 
     /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
@@ -310,6 +311,125 @@ impl Grammar for Dialect {
     /// `[<alias>.]$<position>` (*SELECT*).
     fn counts_columns(&self) -> bool {
         *self == Dialect::Snowflake
+    }
+
+    /// Whether a CTE may read one that is after it, under `RECURSIVE`: PostgreSQL's (*SELECT*, *WITH Clause*).
+    fn reads_later_ctes(&self) -> bool {
+        *self == Dialect::Postgresql
+    }
+
+    /// Whether `word`, unquoted, means something of the language even where a column has this name: the words of
+    /// the standard for the time and for who runs the query, which each product but DuckDB (run) and Databricks
+    /// (*Name resolution*) reserves; and those that PostgreSQL and Redshift alone do.
+    fn reserves(&self, word: &str) -> bool {
+        const STANDARD: [&str; 5] =
+            ["current_date", "current_time", "current_timestamp", "current_user", "session_user"];
+        const LOCAL: [&str; 6] =
+            ["localtime", "localtimestamp", "current_role", "current_catalog", "current_schema", "user"];
+        let of = |words: &[&str]| words.iter().any(|reserved| word.eq_ignore_ascii_case(reserved));
+        match self {
+            Dialect::Duckdb | Dialect::Databricks => false,
+            Dialect::Postgresql | Dialect::Redshift => of(&STANDARD) || of(&LOCAL),
+            Dialect::Snowflake => of(&STANDARD[..4]) || of(&LOCAL[..2]),
+            Dialect::Tsql => of(&STANDARD) || of(&["system_user", "user"]),
+        }
+    }
+
+    /// Whether `ARRAY[...]` makes an array, and is no element of a column of this name: where the word is
+    /// reserved, or as DuckDB does (run).
+    fn makes_arrays(&self) -> bool {
+        !matches!(self, Dialect::Snowflake | Dialect::Databricks)
+    }
+
+    /// Whether `x -> y` in the arguments of a function is a function of `x`, and no path into its value: but in
+    /// PostgreSQL (*JSON Functions and Operators*), whose grammar Redshift has; the parser tells DuckDB's apart.
+    fn takes_lambdas(&self) -> bool {
+        !matches!(self, Dialect::Postgresql | Dialect::Redshift)
+    }
+
+    /// Whether `function`, in a select list, gives a row for each element of what it reads: DuckDB's `UNNEST`
+    /// (*Unnesting*), PostgreSQL's *Set Returning Functions*, with those of its JSON values and of its strings,
+    /// and Databricks's *Table-valued generator functions*.
+    fn repeats_rows(&self, function: &str) -> bool {
+        let named: &[&str] = match self {
+            Dialect::Duckdb => &["unnest"],
+            Dialect::Postgresql => &[
+                "unnest",
+                "generate_series",
+                "generate_subscripts",
+                "json_array_elements",
+                "json_array_elements_text",
+                "jsonb_array_elements",
+                "jsonb_array_elements_text",
+                "json_each",
+                "json_each_text",
+                "jsonb_each",
+                "jsonb_each_text",
+                "json_object_keys",
+                "jsonb_object_keys",
+                "json_populate_recordset",
+                "jsonb_populate_recordset",
+                "jsonb_path_query",
+                "jsonb_path_query_tz",
+                "regexp_matches",
+                "regexp_split_to_table",
+                "string_to_table",
+            ],
+            Dialect::Databricks => {
+                &["explode", "explode_outer", "posexplode", "posexplode_outer", "inline", "inline_outer", "stack"]
+            }
+            Dialect::Snowflake | Dialect::Redshift | Dialect::Tsql => &[],
+        };
+        named.iter().any(|named| function.eq_ignore_ascii_case(named))
+    }
+
+    /// Whether `COLUMNS(...)` stands for the columns that its argument chooses: DuckDB's (*Star Expression*).
+    fn chooses_columns(&self) -> bool {
+        *self == Dialect::Duckdb
+    }
+
+    /// Whether `IDENTIFIER('...')` is what the text in it names: Snowflake's (*Literals and Variables as
+    /// Identifiers*) and Databricks's (*IDENTIFIER clause*).
+    fn names_by_text(&self) -> bool {
+        matches!(self, Dialect::Snowflake | Dialect::Databricks)
+    }
+
+    /// Whether `$name` is a column that the definition of a table alone tells: T-SQL's `$IDENTITY` and
+    /// `$ROWGUID` (*SELECT Clause*), whose variables begin by `@`.
+    fn told_by_table(&self, name: &str) -> bool {
+        *self == Dialect::Tsql && ["identity", "rowguid"].iter().any(|told| name.eq_ignore_ascii_case(told))
+    }
+
+    /// Whether the first of the `count` arguments of `function` is a word: a part of a date in Databricks, whose
+    /// functions of two arguments take none, and in T-SQL's `DATE_BUCKET`; a type in T-SQL's `IDENTITY` and in
+    /// Redshift's `CONVERT`. The parser knows the others.
+    fn opens_by_word(&self, function: &str, count: usize) -> bool {
+        let named: &[&str] = match self {
+            Dialect::Databricks if count == 3 => {
+                &["dateadd", "date_add", "datediff", "date_diff", "timestampadd", "timestampdiff"]
+            }
+            Dialect::Tsql => &["date_bucket", "identity"],
+            Dialect::Redshift => &["convert"],
+            _ => &[],
+        };
+        named.iter().any(|named| function.eq_ignore_ascii_case(named))
+    }
+
+    /// Whether `name`, after that of a sequence, is a number of it: Snowflake's `NEXTVAL` (*Using Sequences*).
+    fn is_of_sequence(&self, name: &str) -> bool {
+        *self == Dialect::Snowflake && name.eq_ignore_ascii_case("nextval")
+    }
+
+    /// Whether `@ a` is the absolute value of `a`, which the parser reads as a variable: Redshift's
+    /// (*Mathematical operator symbols*); it knows PostgreSQL's and DuckDB's.
+    fn takes_absolute(&self) -> bool {
+        *self == Dialect::Redshift
+    }
+
+    /// Whether a derived table may read what stands before it without the word `LATERAL`: in DuckDB (*FROM and
+    /// JOIN Clauses*).
+    fn lateral_unmarked(&self) -> bool {
+        *self == Dialect::Duckdb
     }
 
     /// Whether a script holds batches, which lines of `GO` separate, and statements that need no

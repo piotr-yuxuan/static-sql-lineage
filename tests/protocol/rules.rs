@@ -8,6 +8,9 @@ use super::trace_in;
 /// The relations of a rule that names no others.
 const S: &str = "s(k, a, b) u(k, x, z) w(k, y)";
 
+/// The same, with the target of a contribute write.
+const T: &str = "s(k, a, b) u(k, x, z) t(k, a, b)";
+
 /// Every dialect.
 const ALL: &str = "snowflake tsql duckdb postgresql redshift databricks";
 
@@ -545,4 +548,153 @@ cases! {
     a_window_is_named_by_the_rule_for_case: rule("postgresql", S,
         "select sum(a) over \"W\" as n from s window w as (partition by k), \"W\" as (partition by b)",
         "s.a, s.b -> n derive");
+    // DuckDB's *Star Expression*: `COLUMNS` of a list of names, or of a pattern, which the data's names meet.
+    duckdb_columns_of_a_list_are_read: {
+        rule("duckdb", S, "select coalesce(*columns(['a', 'b'])) as c from s", "s.a, s.b -> c derive");
+        rule("duckdb", S, "select k from s where columns(['a', 'b']) > 0", "s.k -> k copy; s.a, s.b -> k rows");
+        rule("duckdb", S, "select sum(columns(* exclude (k, b))) as c from s", "s.a -> c derive");
+    };
+    duckdb_columns_of_a_pattern_are_told: {
+        rule("duckdb", S, "select max(columns('a|b')) as c from s", "gap unattributed_use - -");
+        rule("duckdb", S, "select k from s where columns(c -> c = 'a') > 0", "s.k -> k copy; gap unattributed_use - -");
+        rule("duckdb", S, "with c as (unpivot s on columns('a|b') into name n value v) select k, v from c",
+            "s.k -> k copy; gap unattributed_use - -");
+    };
+    duckdb_an_unpivot_names_its_columns_after_into: rule("duckdb", S,
+        "with c as (unpivot s on a, b into name n value v) select k, n, v from c",
+        "s.k -> k copy; s.a, s.b -> v copy; s.a, s.b -> k, n rows");
+    // T-SQL's *FOR Clause* makes one text of the rows, in their order.
+    rows_made_into_one_text_are_computed: {
+        rule("tsql", S, "select (select x from u where u.k = s.k for xml path('')) as c from s", "u.x -> c derive; u.k, s.k -> c rows");
+        rule("tsql", S, "select (select x, z from u for json path) as c from s", "u.x, u.z -> c derive");
+        rule("tsql", S, "select stuff((select ',' + x from u order by z for xml path(''), type).value('.', 'varchar(max)'), 1, 1, '') as c from s",
+            "u.x, u.z -> c derive");
+    };
+    // PostgreSQL's *Array Constructors*; DuckDB's array follows the order (run).
+    an_array_of_a_query_is_in_its_order: rule("postgresql duckdb", S,
+        "select array(select x from u order by z) as c from s", "u.x, u.z -> c derive");
+    // Databricks' *IDENTIFIER clause*; T-SQL's *SELECT Clause*.
+    a_name_that_a_value_gives_is_told: {
+        rule("databricks", S, "select identifier('s.a') as c from s", "s.a -> c copy");
+        rule("databricks", S, "select identifier(:c) as c from s", "gap unresolved_reference - c");
+        rule("databricks", S, "select a from s where identifier(:c) = 1", "s.a -> a copy; gap unresolved_reference - a");
+        rule("tsql", S, "select $identity as c, $rowguid as d from s", "gap unresolved_reference - c; gap unresolved_reference - d");
+    };
+    redshift_an_absolute_value_reads_its_column: rule("redshift", S, "select @ a as c from s where @ b > 1",
+        "s.a -> c derive; s.b -> c rows");
+    // Each product's page on the function: its first argument is a part of a date, or a type.
+    a_part_of_a_date_is_no_column: {
+        let relations = "s(k, a, b, day)";
+        rule("databricks", relations, "select dateadd(day, k, a) as c, datediff(day, a, b) as d from s", "s.k, s.a -> c derive; s.a, s.b -> d derive");
+        rule("databricks", relations, "select date_add(day, 1) as c, datediff(day, a) as d from s", "s.day -> c derive; s.day, s.a -> d derive");
+        rule("databricks", S, "select timestampadd(MONTH, 1, a) as c, date_diff(MONTH, a, b) as d from s", "s.a -> c derive; s.a, s.b -> d derive");
+        rule("tsql", S, "select date_bucket(week, 1, a) as c from s", "s.a -> c derive");
+        rule("redshift", S, "select convert(int, a) as c from s", "s.a -> c derive");
+    };
+    duckdb_the_key_of_a_struct_is_no_column: {
+        rule("duckdb", S, "select {k: a, 'j': b} as c from s", "s.a, s.b -> c derive");
+        rule("duckdb", S, "select map {k: a} as c from s", "s.k, s.a -> c derive");
+    };
+    // PostgreSQL's *SELECT*: `LIMIT ALL` and `LIMIT NULL` keep every row.
+    a_limit_of_nothing_keeps_every_row: {
+        rule("postgresql duckdb redshift databricks", S, "select a from s order by b limit all", "s.a -> a copy");
+        rule("postgresql duckdb", S, "select a from s order by b limit null", "s.a -> a copy");
+    };
+    // SQL Server's *CREATE FUNCTION*: a scalar function is called by a name of two parts at least.
+    a_function_of_a_schema_reads_its_arguments: {
+        rule(ALL, S, "select sch.f(a, b) as c from s where sch.g(k) = 1", "s.a, s.b -> c derive; s.k -> c rows");
+        rule("tsql", S, "select db.sch.f(a) as c from s", "s.a -> c derive");
+        rule("tsql", S, "select s.a.value('.', 'int') as c, b.value('.', 'int') as d from s", "s.a -> c derive; s.b -> d derive");
+        rule("duckdb", S, "select a.upper() as c from s", "s.a -> c derive");
+    };
+    a_variable_is_no_column: {
+        rule("snowflake", S, "select a from s where b = $p and k = :q", "s.a -> a copy; s.b, s.k -> a rows");
+        rule("tsql", S, "select top (@n) a from s where b = @p and @@rowcount > 0 order by k offset @m rows",
+            "s.a -> a copy; s.b, s.k -> a rows");
+    };
+    // Snowflake's *Using Sequences*; SQL Server's *NEXT VALUE FOR*.
+    the_number_of_a_sequence_has_no_parent: {
+        rule("snowflake", S, "select sq.nextval as i, a from s", "s.a -> a copy");
+        rule("snowflake", S, "select db.sch.sq.nextval + a as i from s", "s.a -> i derive");
+        rule("tsql", S, "select next value for dbo.sq as i, next value for dbo.sq over (order by k) as j from s", "s.k -> j derive");
+    };
+    a_default_has_no_parent: {
+        rule("tsql postgresql redshift duckdb databricks", T, "update t set a = default, b = s.b from s where s.k = t.k",
+            "s.b -> b copy; s.k -> a, b rows");
+        rule("tsql", T, "merge into t using s on t.k = s.k when not matched then insert (k, a) values (s.k, default);",
+            "s.k -> k copy; s.k -> a, b rows");
+    };
+    a_list_of_values_without_parentheses_has_its_alias: rule("databricks snowflake", S,
+        "select v.x, s.a from s join values (1, 2) as v (x, y) on s.k = v.y", "s.a -> a copy; s.k -> x, a rows");
+    // DuckDB's *FROM and JOIN Clauses*: the word `LATERAL` is optional.
+    duckdb_a_derived_table_reads_what_stands_before_it: rule("duckdb", S,
+        "select s.a, l.y from s, (select s.b + 1 as y) l", "s.a -> a copy; s.b -> y derive");
+    // The list after a CTE or a derived table names its columns outside alone (DuckDB, run).
+    a_list_after_a_step_renames_nothing_inside: {
+        rule(ALL, S, "with c (q, p, r) as (select a as p, b as q, k as z from s) select q, p, r from c",
+            "s.a -> q copy; s.b -> p copy; s.k -> r copy");
+        rule("duckdb snowflake databricks redshift", S,
+            "with c (q, p, r) as (select a as p, b as q, p + 1 as z from s) select r from c", "s.a -> r derive");
+        rule("duckdb postgresql snowflake databricks redshift", S,
+            "with c (m, q) as (select x as z, k from u order by z limit 1) select q from c", "u.k -> q copy; u.x -> q rows");
+        rule("duckdb postgresql snowflake databricks redshift", S,
+            "select d.k from (select k as b, z as x from u order by x limit 1) as d (k, a)", "u.k -> k copy; u.z -> k rows");
+        rule("tsql", S, "with c (m, q) as (select top 1 x as z, k from u order by z) select q from c", "u.k -> q copy; u.x -> q rows");
+        rule("duckdb postgresql", S,
+            "with c (b, q) as (select a, b from s union all select x, z from u order by b limit 1) select q from c",
+            "s.b, u.z -> q copy");
+    };
+    // DuckDB (run): a column comes before the word; the other products reserve some of them.
+    a_word_that_a_column_has_is_the_column: {
+        let relations = "n(k, interval, now, list, type, user, \"current_date\", \"array\")";
+        rule("postgresql duckdb databricks", relations, "select max(interval) as c, k from n where interval > 1 group by k",
+            "n.interval -> c derive; n.k -> k copy; n.interval -> k rows; n.k -> c rows");
+        rule("postgresql tsql duckdb databricks", relations, "select now as c, k from n where now > 1",
+            "n.now -> c copy; n.k -> k copy; n.now -> k rows");
+        rule("duckdb postgresql", relations, "select list[1] as c, \"list\"[k] as d, \"array\"[1] as e from n",
+            "n.list -> c derive; n.list, n.k -> d derive; n.\"array\" -> e derive");
+        rule("duckdb", relations, "select type.upper() as c from n", "n.type -> c derive");
+        rule("duckdb postgresql redshift", relations, "select \"current_date\" as c from n", "n.\"current_date\" -> c copy");
+        rule("duckdb", relations, "select current_date as c, user as d from n", "n.\"current_date\" -> c copy; n.user -> d copy");
+        rule("postgresql redshift", relations, "select current_date as c, user as d from n", "");
+        rule("tsql", "n([getdate])", "select [getdate] as c, getdate() as d from n", "n.[getdate] -> c copy");
+    };
+    a_word_that_no_column_has_reads_nothing: rule(ALL, S, "select a, current_timestamp as c from s", "s.a -> a copy");
+    // PostgreSQL's *JSON Functions and Operators*: it has no lambda, so that `->` is always its operator.
+    an_arrow_in_a_function_reads_the_value: {
+        rule("postgresql duckdb", S, "select nullif(a -> 'x', 'null') as c from s where f(b -> 'y')", "s.a -> c derive; s.b -> c rows");
+        rule("postgresql", S, "select nullif(a -> 'x' ->> 'y', '') as c, f(s.a -> b) as d from s", "s.a -> c derive; s.a, s.b -> d derive");
+        rule("databricks", S, "select transform(a, b -> b + k) as c from s", "s.a, s.k -> c derive");
+    };
+    // PostgreSQL's *SELECT*: with `RECURSIVE`, a query may read one that is later in the list.
+    postgresql_a_recursive_list_has_no_order: rule("postgresql", S,
+        "with recursive c as (select k from u), u as (select a as k from s) select k from c", "s.a -> k copy");
+    // Snowflake's *Querying Semi-structured Data*.
+    snowflake_an_index_in_a_path_reads_its_column: {
+        rule("snowflake", S, "select a:x[b] as c, a:x[b].c[k] as d, a:x[0]['y'] as e from s",
+            "s.a, s.b -> c derive; s.a, s.b, s.k -> d derive; s.a -> e derive");
+    };
+    // DuckDB (run): a row for each element, none for an empty list; PostgreSQL's *Set Returning Functions*;
+    // Databricks' *explode*.
+    a_function_that_repeats_rows_decides_them: {
+        rule("duckdb postgresql", S, "select k, unnest(a) as e from s", "s.k -> k copy; s.a -> e derive; s.a -> k rows");
+        rule("postgresql", S, "select k, generate_series(1, a) as e from s", "s.k -> k copy; s.a -> e derive; s.a -> k rows");
+        rule("postgresql", S, "select k, (jsonb_each(a)).key as e from s", "s.k -> k copy; s.a -> e derive; s.a -> k rows");
+        rule("databricks", S, "select k, explode(a) as e from s", "s.k -> k copy; s.a -> e derive; s.a -> k rows");
+        rule("databricks", S, "select k, posexplode(split(a, b)) from s", "refused unnamed_column");
+        rule("duckdb", S, "select k, generate_series(1, a) as e from s", "s.k -> k copy; s.a -> e derive");
+        rule("duckdb", S, "select count(*) as n from (select unnest(a) as e from s)", "s.a -> n rows");
+    };
+    // DuckDB (run): a column that the query groups by, then an alias, then any other; the last alone in an
+    // aggregate.
+    a_having_reads_an_alias_before_a_column_not_grouped: {
+        rule("duckdb snowflake databricks", S, "select max(a) as b, k from s group by k having b > 1",
+            "s.a -> b derive; s.k -> k copy; s.k -> b rows; s.a -> k rows");
+        rule("duckdb", S, "select k as q, max(a) as k from s group by s.k having k > 5", "s.k -> q copy; s.a -> k derive; s.k -> k rows");
+        rule("duckdb", S, "select k as q, max(a) as k from s group by 1 having k > 5", "s.k -> q copy; s.a -> k derive; s.k -> k rows");
+        rule("duckdb snowflake", S, "select k, min(a) as b from s group by k having max(b) > 1",
+            "s.k -> k copy; s.a -> b derive; s.b -> k, b rows; s.k -> b rows");
+        rule("postgresql tsql", S, "select k, min(a) as b from s group by k, b having b > 1",
+            "s.k -> k copy; s.a -> b derive; s.b -> k, b rows; s.k -> b rows");
+    };
 }
