@@ -13,11 +13,11 @@ use serde_json::{Value, json};
 
 use crate::engine::grammar::Grammar;
 use crate::engine::sql::Sql;
-use crate::engine::words::{Words, covered, nesting, word};
+use crate::engine::words::{QUERIES, Words, covered, nesting, word};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::listing;
-use crate::write::{Place, QUERIES, Write};
+use crate::write::{Place, Write};
 
 /// The first words of T-SQL's statements, before which a window may end; not `WITH`, which
 /// also starts a table hint.
@@ -125,7 +125,7 @@ impl Skipped {
         std::iter::once(skipped).chain(self.advice()).collect()
     }
 
-    /// What to do with the queries among these statements, those that begin with `SELECT` or `WITH`,
+    /// What to do with the queries among these statements, those that begin with one of [`QUERIES`],
     /// which fill nothing; none where there is none.
     pub fn advice(&self) -> Option<String> {
         let queries: usize = QUERIES.iter().filter_map(|keyword| self.counts.get(*keyword)).sum();

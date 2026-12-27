@@ -110,10 +110,9 @@ impl<'a> Reading<'a> {
         let query = with(insert.query.clone().filter(|_| !insert.by_name)?, insert.with.clone());
         let mut pieces = vec![(query.clone(), Columns::Listed(insert.columns.clone()), false)];
         if !insert.replace_using.is_empty() {
-            let (nulls, table) =
-                (vec![Expression::Null(Null); width], Expression::Table(Box::new(insert.table.clone())));
+            let table = Expression::Table(Box::new(insert.table.clone()));
             let join = paired(proposed(query.clone(), insert.columns.clone()), insert.replace_using.clone());
-            pieces.push((synthetic(nulls, vec![table], vec![join], None, None), Columns::Listed(Vec::new()), true));
+            pieces.push(Reading::deciding(width, |nulls| synthetic(nulls, vec![table], vec![join], None, None)));
         }
         if let Some(Expression::OnConflict(conflict)) = insert.on_conflict.as_deref()
             && let Some(Expression::Tuple(set)) = conflict.action.as_deref()
@@ -151,12 +150,19 @@ impl<'a> Reading<'a> {
         Some((tree, Columns::Listed(named), true))
     }
 
-    /// The columns that `insert`, parsed from `sql`, fills: those of its list or, without one, those of its
-    /// target, by their places, none where it is unknown.
+    /// The piece that only decides which rows its target keeps, all of whose `width` columns they are: what `over`
+    /// makes of a `NULL` for each of these.
+    pub fn deciding(width: usize, over: impl FnOnce(Vec<Expression>) -> Expression) -> (Expression, Columns, bool) {
+        (over(vec![Expression::Null(Null); width]), Columns::Listed(Vec::new()), true)
+    }
+
+    /// The columns that `insert`, parsed from `sql`, fills, as [`Columns::of_target`] gives them; none where they
+    /// are unknown or refused.
     pub fn filled(insert: &Insert, sql: &Sql) -> Vec<Identifier> {
         let known = sql.relation(&insert.table).and_then(|table| sql.columns(&table));
-        let known = known.into_iter().flat_map(|(_, columns)| columns).map(|name| Identifier::new(name.to_string()));
-        if insert.columns.is_empty() { known.collect() } else { insert.columns.clone() }
+        let filled = Columns::Listed(insert.columns.clone()).of_target(known.map(|(_, columns)| columns), sql);
+        let filled = filled.ok().flatten().into_iter().flatten();
+        filled.map(|name| Identifier::new(name.to_string())).collect()
     }
 
     /// The reading of `update`, parsed from `sql`: one piece, the `SELECT` of its values over its
@@ -192,10 +198,9 @@ impl<'a> Reading<'a> {
         let alias = delete.alias.clone().or_else(|| delete.table.alias.clone());
         let sources = std::iter::once(TableRef { alias, ..delete.table.clone() }).chain(delete.using.iter().cloned());
         let sources = sources.map(|source| Expression::Table(Box::new(source))).collect();
-        let nulls = vec![Expression::Null(Null); width];
-        let piece = synthetic(nulls, sources, delete.joins.clone(), delete.where_clause.clone(), delete.with.clone());
-        let pieces = vec![(piece, Columns::Listed(Vec::new()), true)];
-        Reading { table: Some(&delete.table), mode: Mode::Contribute, pieces }
+        let (joins, condition) = (delete.joins.clone(), delete.where_clause.clone());
+        let piece = Reading::deciding(width, |nulls| synthetic(nulls, sources, joins, condition, delete.with.clone()));
+        Reading { table: Some(&delete.table), mode: Mode::Contribute, pieces: vec![piece] }
     }
 
     /// The reading of `merge`, the `MERGE` that `statement` is: a piece for its `ON`, or for the keys of its
@@ -205,9 +210,8 @@ impl<'a> Reading<'a> {
     pub fn of_merge(statement: &'a Expression, merge: &Merge, width: usize) -> Option<Reading<'a>> {
         // Past its alias.
         let Some(Expression::Table(table)) = get_merge_target(statement) else { return None };
-        let nulls = vec![Expression::Null(Null); width];
-        let on = Reading::over(merge, nulls.clone(), merge.on.as_deref().cloned());
-        let mut pieces = vec![(on, Columns::Listed(Vec::new()), true)];
+        let on = Reading::deciding(width, |nulls| Reading::over(merge, nulls, merge.on.as_deref().cloned()));
+        let (nulls, mut pieces) = (vec![Expression::Null(Null); width], vec![on]);
         let clauses = merge.whens.iter().flat_map(|whens| whens.children());
         let whens = clauses.filter_map(|clause| if let Expression::When(when) = clause { Some(&**when) } else { None });
         let whens: Vec<&When> = whens.collect();

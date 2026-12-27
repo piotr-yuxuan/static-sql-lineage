@@ -11,7 +11,7 @@ use polyglot_sql::{DialectType, Token, TokenType};
 
 use crate::engine::grammar::{Grammar, literal};
 use crate::engine::sql::Sql;
-use crate::engine::words::{COMPARED, SETS, Words, covered, first_at};
+use crate::engine::words::{COMPARED, QUERIES, SETS, Words, covered, first_at};
 use crate::shared::name::Name;
 
 /// The words that a parenthesized branch of a set operation holds none of outside its own
@@ -164,7 +164,7 @@ fn mistaken(words: &Words, dialect: &dyn Grammar) -> impl Iterator<Item = usize>
 /// after `FROM`, but that of `IS DISTINCT FROM`, `IN` or `EXISTS` with its `)`. DuckDB's query may
 /// begin with its `FROM`, as the operand of `TRIM (FROM ...)`, which is no query, does.
 fn operands(words: &Words) -> impl Iterator<Item = [usize; 2]> {
-    let query = |at: &usize| words.word(*at) == "(" && ["SELECT", "WITH", "FROM"].contains(&words.inside(*at));
+    let query = |at: &usize| words.word(*at) == "(" && QUERIES.contains(&words.inside(*at));
     (0..words.tokens.len()).filter(query).filter_map(|open| {
         let close = words.closing(open)?;
         let ended = ["FROM", "IN", "EXISTS", "TRIM"].contains(&words.before(0, open));
@@ -184,7 +184,7 @@ fn arrays(words: &Words) -> impl Iterator<Item = [usize; 2]> {
     let array = |open: &usize| words.word(*open) == "(" && words.before(0, *open) == "ARRAY";
     const NAMED: [&str; 6] = ["INSERT", "INTO", "OVERWRITE", "TABLE", "EXISTS", "."];
     let value = |open: &usize| !NAMED.contains(&words.before(0, open - 1));
-    let query = |open: &usize| ["SELECT", "WITH", "FROM"].contains(&words.inside(*open));
+    let query = |open: &usize| QUERIES.contains(&words.inside(*open));
     (0..words.tokens.len()).filter(array).filter(value).filter(query).filter_map(|open| {
         let limited = words.word(open + 1) == "(" && HELD[4..].contains(&words.word(words.closing(open + 1)? + 1));
         (!limited).then_some([open, words.closing(open)?])

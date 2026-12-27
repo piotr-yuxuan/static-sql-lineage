@@ -16,6 +16,9 @@ pub const SETS: [&str; 6] = ["UNION", "INTERSECT", "EXCEPT", "MINUS", "ORDER BY"
 /// and no set operation.
 pub const LEFT_OUT: [&str; 2] = ["*", "EXCEPT"];
 
+/// The words that open a query, but a `(`; the last one, in DuckDB alone.
+pub const QUERIES: [&str; 3] = ["SELECT", "WITH", "FROM"];
+
 /// The end of `IS DISTINCT FROM` and of `IS NOT DISTINCT FROM`, which compare two values: no `FROM`
 /// of a query.
 pub const COMPARED: [&str; 2] = ["DISTINCT", "FROM"];

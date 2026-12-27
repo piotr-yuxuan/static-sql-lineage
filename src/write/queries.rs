@@ -830,7 +830,7 @@ impl Step {
         };
         let found: Vec<Option<Step>> = queries.all.iter().map(step).collect();
         let steps = Step::merged(found.iter().flatten().cloned().collect());
-        let at = |found: Option<Step>| steps.iter().position(|step| Some(step) == found.as_ref());
+        let at = |found: Option<Step>| steps.iter().position(|step| found.as_ref().is_some_and(|found| step.is(found)));
         let indices = found.into_iter().map(at).collect();
         (steps, indices)
     }

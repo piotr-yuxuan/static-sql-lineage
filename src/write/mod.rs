@@ -11,7 +11,7 @@ use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::sql::Sql;
 use crate::engine::steps::{StepKind, StepPath};
-use crate::engine::words::{Words, covered};
+use crate::engine::words::{QUERIES, Words, covered};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::{repeated, unrepeated};
@@ -31,9 +31,6 @@ pub use queries::Nesting;
 use reading::Columns;
 pub use reading::Reading;
 pub use script::{Finding, Position, Script, Scripted, Skipped};
-
-/// The words that open a query, but a `(`.
-const QUERIES: [&str; 2] = ["SELECT", "WITH"];
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
 /// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its
@@ -66,7 +63,7 @@ pub enum Mode {
     Contribute,
 }
 
-/// Why a statement is not read as a write, and nothing of it is known.
+/// Why a statement is not read as a write, or why the write that it is is refused.
 #[derive(Debug)]
 pub struct Unread {
     pub reason: UnreadReason,
@@ -74,13 +71,13 @@ pub struct Unread {
 }
 
 impl Unread {
-    /// What is not read for `reason`.
+    /// What is not read, or refused, for `reason`.
     pub fn of(reason: UnreadReason, detail: impl Into<String>) -> Unread {
         Unread { reason, detail: detail.into() }
     }
 }
 
-/// The reasons for which a statement is not read.
+/// The reasons for which a statement is not read, then those for which a write is refused.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnreadReason {
