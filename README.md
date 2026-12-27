@@ -2,11 +2,12 @@
 
 **Ask a folder of SQL where a column comes from, what breaks if you drop it, and what
 nothing uses.** The answer comes from the text of the SQL alone: no database, no warehouse,
-no running pipeline. Where something may be missing from it, the answer says so.
+no running pipeline. The answer says what it could not trace, but for
+[some known forms](#is-anything-missing-from-an-answer).
 
-It is for whoever must change SQL that already runs: a dbt project, through the SQL that it
-compiles to, or a SQL Server estate to port to Snowflake. People and agents read its short
-text; `--mermaid` draws an answer, and `--json` gives it to a program.
+It is for whoever must change SQL that already runs, such as a dbt project, through the SQL
+that it compiles to, or a SQL Server estate to port to Snowflake. People and agents read its
+short text; `--mermaid` draws an answer, and `--json` gives it to a program.
 
 [![CI](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/piotr-yuxuan/static-sql-lineage?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
@@ -73,6 +74,9 @@ m1>"Sales, filled by examples/legacy-estate/load.sql:1:1 (contribute)"]
 m2>"skipped: 0"]
 ```
 
+`(contribute)` says that the statement adds to `Sales`, or changes its rows, without defining
+it; `skipped: 0`, that no statement of the files was skipped.
+
 The commands follow these arrows from one statement to the next, across files. They print
 three words of their own:
 
@@ -102,23 +106,24 @@ gives one command in full, with examples.
 
 ## Ask about your own SQL
 
-Begin with `graph`, which shows what was read and what was not:
+Begin with `lineage`, which tells what could not be traced, then ask your question:
 
 ```sh
-static-sql-lineage graph --dialect snowflake path/to/sql
+static-sql-lineage lineage --dialect snowflake path/to/sql
 ```
 
 - **`--dialect` is always needed**: `snowflake`, `tsql`, `duckdb`, `postgresql`, `redshift`
   or `databricks`.
 - **A path is a file or a folder**, whose `.sql` files are read at any depth.
 - **The columns of your base tables come from their `CREATE TABLE` statements.** Put them
-  among the files: a table that nothing describes leaves a gap in the answer.
+  among the files: a table that nothing describes leaves a `gap`, a place where an edge may be
+  missing.
 - **`--database` and `--schema` complete short names**, as a `USE` in a script does.
 
 ### A dbt project
 
 dbt's compiled files hold queries, which do not say which table each one fills. Its manifest
-does, so two [jq](https://jqlang.org) commands make scripts of the whole project.
+does, so two [jq](https://jqlang.org) commands make scripts of its models.
 
 <details><summary>The commands, from <code>dbt compile</code> to the first answer</summary>
 
@@ -184,12 +189,12 @@ skipped: 0
 - **The first line gives the write that fills the relation**, by its file, line and column.
 - **A numbered line joins two relations**, the nearest first: the number is the distance from
   the column that you ask about.
-- **`rows of` names the columns that only decide which rows there are**, by a filter, a join
-  or a grouping.
+- **`rows of` names the columns that only decide which rows there are**, by a filter, a join,
+  a grouping, or an order under a limit.
 - **`behind these rows alone` counts the edges that lead only to such columns.** `--all`
   prints them.
-- **`skipped` counts the statements that are no write**, or that the tool does not read, such
-  as a procedure.
+- **`skipped` counts the statements that are no write**, or that the tool does not read yet,
+  such as a procedure. A write that does not parse is `refused` instead.
 
 </details>
 
@@ -299,8 +304,9 @@ skipped: 0
 - **`fail without it` lists the writes that name the column**, or take it by its place, even
   where its value goes nowhere, as in an `ORDER BY`.
 - **`fail without a column that its value reaches` lists the writes further on**, however far.
-- **The numbered lines follow the value**, copied or computed, to each column that a change
-  alters.
+- **The numbered lines follow the value** to each column that copies it or is computed from it.
+- **`rows of` and `behind these rows alone` tell what the column changes without giving its
+  value**, where it decides which rows there are.
 - **To drop a whole table or view, ask `graph --after <relation>` too**: a write may depend on
   it and take no value from it, as a view that counts its rows does.
 
@@ -388,7 +394,8 @@ columns that a write mentions, but that lead to none of these relations (0)
 skipped: 0
 ```
 
-Only the files count here: a dashboard may read what no write does.
+`unused` knows the files alone: a dashboard may read what no write does. It lists what the
+writes fill, not the columns of your base tables: ask `uses` of one of these.
 
 <details><summary>How to read it</summary>
 
@@ -424,6 +431,8 @@ skipped: 0
 ```
 
 <details><summary>The same answer, drawn with <code>--mermaid</code></summary>
+
+Here an arrow joins two relations, not two columns, and its label is the place of the write.
 
 ```console
 $ static-sql-lineage graph --dialect duckdb --mermaid examples/tpch
@@ -497,10 +506,10 @@ skipped: 0
 
 ### Is anything missing from an answer?
 
-Nothing is missing where an answer ends with `skipped: 0` and has no `gap`, `refused`,
-`not_read` or `replaced_twice`. `lineage` checks every write at once: it counts the edges
-between each two relations, then lists every gap. Here `reports.sql` is read alone, and
-nothing in it says which columns `customer_revenue` has.
+An answer tells what it could not trace, each thing on a line of its own: `gap`, `refused`,
+`not_read`, `replaced_twice`, `told apart`, or a `skipped` other than 0. `lineage` checks every
+write at once: it counts the edges between each two relations, then prints these lines. Here
+`reports.sql` is read alone, and nothing in it says which columns `customer_revenue` has.
 
 ```console
 $ static-sql-lineage lineage --dialect duckdb examples/tpch/reports.sql
@@ -508,6 +517,13 @@ region_report <- nation_revenue: 1 copy, 3 derive, 2 rows
 gap: unknown_relation customer_revenue in nation_revenue, top_customers
 skipped: 0
 ```
+
+Two cases have no such line:
+
+- **`graph` works without columns**: it tells no gap, and it lists writes that the other
+  commands refuse.
+- **Some forms pass in silence**, such as what a computed column of a `CREATE TABLE` reads.
+  [The differences](docs/differences.md) list those that are known.
 
 <details><summary>The lines that say what may be missing, and what to do</summary>
 
@@ -520,6 +536,7 @@ skipped: 0
 | `not_read:` | dynamic SQL, what `OUTPUT ... INTO` puts elsewhere, or a file that is not text | read it yourself |
 | `skipped: 3 (EXEC 1, SET 2)` | statements that are no write, or not read yet, by their first words | see whether one of them fills a table |
 | `replaced_twice: x by y, z` | two writes define `x` | leave out the one that no longer holds |
+| `told apart, though public.s may be the same relation: s` | the files give one name with more parts than the other, and what reads `s` is not in the answer | complete the short names with `--schema` and `--database` |
 
 </details>
 
@@ -569,7 +586,7 @@ skipped: 0
 - **It does not read stored procedures or the bodies of functions yet**: it counts them as
   skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
 - **It does not say what a table's own declaration needs**, as a foreign key or a computed
-  column does.
+  column does, and prints no warning of it.
 - **It does not read BigQuery or ClickHouse yet.**
 
 ## Further reading
