@@ -78,8 +78,8 @@ impl Dialect {
     }
 
     /// The row of this dialect's rules. Each rule for case is the one that the Dialect entry
-    /// states: SQL Server's is that of its default collation, where polyglot-sql's rule for T-SQL
-    /// keeps a delimited name's case (row `tsql_ignores_case` of `tests/engine.rs`).
+    /// states: SQL Server's is that of its default collation, where polyglot-sql's own rule for T-SQL
+    /// keeps a delimited name's case.
     fn rules(self) -> Rules {
         use NormalizationStrategy as Case;
         // Name, polyglot-sql's name, case, default schema, keys first.
@@ -154,8 +154,7 @@ impl Grammar for Dialect {
         let span = identifier.span?;
         let spelling: String = sql.get(span.start..span.end)?.iter().collect();
         if *self == Dialect::Tsql && spelling.starts_with('\'') {
-            let named = Expression::Identifier(Identifier::quoted(identifier.name.clone()));
-            return self.name_spelled(&self.generated(&named).ok()?).ok();
+            return self.name_quoted(&identifier.name);
         }
         let normalized = self.normalized(identifier);
         Some(Name::of(spelling, identifier.name.clone(), normalized))
@@ -183,7 +182,7 @@ impl Grammar for Dialect {
                 if text.contains("'") {
                     return None;
                 }
-                self.name_spelled(&format!("\"'{}'\"", text.replace("\"", "\"\""))).ok()
+                self.name_quoted(&format!("'{text}'"))
             }
             _ => None,
         }
@@ -206,7 +205,7 @@ impl Grammar for Dialect {
         let after = self.alias_in_pivot(aggregate, alone)?.map(Some);
         let said = values.iter().map(|value| Dialect::text_of_pivoted(value)).chain(after);
         let text = said.collect::<Option<Vec<&str>>>()?.join("_");
-        self.name_spelled(&text).or_else(|_| self.name_spelled(&format!("\"{}\"", text.replace('"', "\"\"")))).ok()
+        self.name_spelled(&text).ok().or_else(|| self.name_quoted(&text))
     }
 
     /// The name of the column at `at` of a list of `VALUES` that nothing names: `column1`, as Snowflake

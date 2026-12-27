@@ -11,7 +11,7 @@ use polyglot_sql::expressions::{
 };
 use polyglot_sql::traversal::ExpressionWalk;
 
-use crate::engine::scoped::{ScopeKind, ScopePath};
+use crate::engine::steps::{ClauseHead, StepKind, StepPath};
 use crate::shared::name::{Name, RelationName};
 
 /// The queries that a tree holds, the outermost one first; the sources that they read, all together,
@@ -34,10 +34,10 @@ pub struct Queries<'t> {
 /// lateral derived table does; its node, without the parentheses around it, and these, the outermost
 /// first; the identifier that names it; what it is made of; what its `FROM` shows; and its columns.
 pub struct Queried<'t> {
-    pub kind: Option<ScopeKind>,
+    pub kind: Option<StepKind>,
     pub name: Option<Name>,
-    pub path: ScopePath,
-    pub clause: String,
+    pub path: StepPath,
+    pub clause: ClauseHead,
     pub within: Option<Stand>,
     pub node: &'t Expression,
     pub around: Vec<&'t Subquery>,
@@ -130,7 +130,7 @@ pub enum Origins {
 /// keys that its `USING` or its `NATURAL` pairs.
 pub struct Condition<'t> {
     pub join: &'t Join,
-    pub clause: String,
+    pub clause: ClauseHead,
     pub sees: Range<usize>,
     pub keys: Vec<Paired>,
 }
@@ -228,6 +228,17 @@ impl<'t> Queries<'t> {
     /// The sources of the query at `index`, each with its index.
     pub fn read_by(&self, index: usize) -> impl Iterator<Item = (usize, &Source)> {
         self.all[index].from.sources.iter().map(|at| (*at, &self.sources[*at]))
+    }
+
+    /// `query`, then the one that it holds in parentheses, or of which it takes a sample, and so on to the one
+    /// that holds none so.
+    pub fn parenthesized(query: &Expression) -> impl Iterator<Item = &Expression> {
+        std::iter::successors(Some(query), |query| match query {
+            Expression::Subquery(held) => Some(&held.this),
+            Expression::Paren(held) => Some(&held.this),
+            Expression::TableSample(held) => held.this.as_deref(),
+            _ => None,
+        })
     }
 
     /// The queries that the rows of the one at `index` come from, by its sources or its branches.

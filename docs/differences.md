@@ -20,12 +20,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   asks for, and a chain of them over a derived table are refused `unparsed`, where the
   Write entry reads them: polyglot-sql does not parse them, in Snowflake and Databricks no
   more than in T-SQL (row `tsql_pivots_parse`). Class: a defect of the code.
-- A statement, as `CREATE VIEW ... AS`, that holds an unpivot that follows a join is
-  refused `unparsed`, through protocol 1 as through the commands, and `graph` lists none
-  of its relations, where the Write entry reads it: polyglot-sql generates its piece with
-  `NULL` before `UNPIVOT`, which does not parse again (row
-  `unpivot_after_a_join_generated`). A bare query, which is not generated, gets a gap, as
-  a pivot that follows a join does. Class: a defect of the code.
 - A pivot's `FOR` column is a `derive`, where `definition.md` of the proof of concept
   calls it `rows`: a pivot aggregates a `CASE` on that column, which the Answer entry
   calls a derive. Class: a defect of the definition.
@@ -229,7 +223,7 @@ code, a defect of the definition, an aspiration or an intended gap.
   whose own first branch keeps its parentheses, as `k in (((select k from s limit 1) union
   select k from u) except select k from w)`, is refused `unparsed`, where the Write entry reads
   it: polyglot-sql parses no operation after those parentheses (row
-  `set_operation_in_an_in_after_a_parenthesized_branch` of `tests/engine.rs`). Class: a
+  `set_operation_after_one_in_parentheses` of `tests/engine.rs`). Class: a
   defect of the code.
 - In Snowflake, a `CREATE VIEW` with an aggregation policy or a join policy, and a `*` that
   renames a column to `key`, as `select * rename (k as key) from t`, are refused
@@ -254,6 +248,6 @@ code, a defect of the definition, an aspiration or an intended gap.
   `OFFSET` after the parentheses, as `with c as (select a, b from s) (select a from c
   where b > 0) offset 1`, gives an `unknown_relation` gap for the CTE and no edge, where
   the Write entry reads a CTE as a relation of the write: polyglot-sql's tree of the
-  statement holds no `WITH` there, and its analysis takes the CTE for a table (row
+  statement holds no `WITH` there, so that the CTE is read as a relation (row
   `ctes_before_a_parenthesized_query_with_a_tail` of `tests/engine.rs`). Class: a defect
   of the code.

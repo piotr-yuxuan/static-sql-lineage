@@ -10,6 +10,7 @@ use polyglot_sql::traversal::ExpressionWalk;
 use crate::answer::{Deciding, Gap, GapReason, Kind, Reached};
 use crate::engine::query::{Body, Named, Origins, Queries, Seen, Stand, Value};
 use crate::engine::sql::Sql;
+use crate::engine::workaround;
 use crate::shared::end::End;
 use crate::shared::name::Name;
 
@@ -229,7 +230,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// Adds to `uses` what `node`, at `stand`, reads with `kind`, where it holds a name that the parser keeps
     /// as a word; and whether it is such a form.
     pub fn worded(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) -> bool {
-        let Some((word, others)) = self.sql.worded(node) else { return false };
+        let Some((word, others)) = workaround::worded(node, self.sql.dialect) else { return false };
         others.into_iter().for_each(|other| self.read(stand, other, kind, uses));
         match self.sql.dialect.relation_spelled(word, &[]) {
             Ok(name) => self.parts(stand, name.parts(), kind, uses),

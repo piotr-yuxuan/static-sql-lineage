@@ -108,10 +108,12 @@ src/                 a folder for each concept, which the next section lists; wh
 src/dialect/         the dialects: how each reads a name, and what completes one
 src/catalog/         what is known of each relation's columns
 src/write/           statements read as writes: reading.rs, how each kind of statement is
-                     read; location.rs and place.rs, where its clauses lie; script.rs, files
-                     read as scripts; graph.rs, the migration order
-src/answer/          what is said of one write: edge.rs, its edges; reach.rs, how far each of
-                     its clauses reaches; routes.rs, the paths of its edges
+                     read; queries.rs and pivot.rs, the queries of its tree, their steps and
+                     their columns; location.rs and place.rs, where its clauses lie; script.rs,
+                     files read as scripts; graph.rs, the migration order
+src/answer/          what is said of one write: uses.rs, what each of its queries reads;
+                     deciding.rs, what decides their rows; ways.rs, the ways through them, with
+                     the paths of its edges; edge.rs, its edges
 src/lineage/         the edges of several writes joined, and the walk over them
 src/syncs/           what ties the concepts together, a file for each tie: a script is read, a
                      write is answered, a column is followed
@@ -120,11 +122,11 @@ src/command.rs       the command line; format.rs beside it, the formats, the cut
                      the drawings; walk.rs, how a walk prints; order.rs, how `graph` does; names.rs,
                      the short names of relations
 src/request.rs       protocol 1: a request read and answered
-src/engine/          polyglot-sql: every text that it is given to read, whose trees the other
-                     folders read too; the words of a text of SQL, and the columns that a query
-                     names through the engine's scopes
+src/engine/          polyglot-sql: every text that its parser is given, whose trees the other
+                     folders read too; the words of a text of SQL; and what a query of a tree
+                     is made of and what a name in it means
 src/engine/workaround.rs
-                     every workaround of polyglot-sql's faults (R26), a function each,
+                     every workaround of the faults of polyglot-sql's parser (R26), a function each,
                      naming its faults, their issues if any and their rows of
                      tests/engine.rs; no other module holds one
 tests/concepts.rs    the concept check

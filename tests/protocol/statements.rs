@@ -503,9 +503,7 @@ fn set_with_a_qualified_target_is_read() {
 }
 
 #[test]
-fn tsql_a_quote_in_a_national_string_is_read_once_generated() {
-    // A statement generated into its piece, a national string with a quote in it among it
-    // (`polyglot_581`), is read as the same query not generated.
+fn tsql_a_quote_in_a_national_string_is_read() {
     let condition = "where flag <> N'it''s'";
     let expected = ["s.flag -> t.k rows", "s.k -> t.k copy"];
     expect("tsql", &format!("create view t as select k from s {condition}"), &expected);

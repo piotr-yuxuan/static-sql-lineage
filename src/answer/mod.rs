@@ -3,31 +3,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use polyglot_sql::expressions::Expression;
-use polyglot_sql::validation::ValidationSchema;
-use polyglot_sql::{QueryAnalysis, ValidationError, ValidationSeverity};
 use serde::Serialize;
 
 use crate::engine::known::Known;
-use crate::engine::naming::projected_as;
 use crate::engine::query::Queries;
-use crate::engine::scoped::{ClauseUse, ScopePath, Scoped};
-use crate::engine::sql::Sql;
-use crate::engine::workaround;
+use crate::engine::steps::ClauseUse;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 
 mod deciding;
 mod edge;
-mod reach;
-mod routes;
 mod uses;
 mod ways;
 
 pub use deciding::Deciding;
 pub use edge::{Edge, Hop, Kind, Paths};
-pub use reach::{Holder, Key, Reach, Reaching, filters};
-pub use routes::Routes;
 pub use uses::{Missed, Use, Used, Uses};
 pub use ways::{Reached, Ways};
 
@@ -36,7 +26,7 @@ pub use ways::{Reached, Ways};
 pub struct Answer {
     /// The output columns, when they are all known and the write is not refused.
     pub columns: Option<Vec<Name>>,
-    /// Whether the engine traced the query: where it did not, a gap or the refusal says why.
+    /// Whether the query is traced: where it did not, a gap or the refusal says why.
     pub traced: bool,
     pub edges: Vec<Edge>,
     /// The clauses that hold a use from which an edge comes, in their order in the write.
@@ -50,44 +40,17 @@ pub struct Answer {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ClauseAt {
     Placed(usize),
-    Unplaced([usize; 2], String),
+    Unplaced([usize; 2], &'static str),
 }
 
-/// A clause that an answer lists; and the columns of relations that it reads, each the parent of an edge that
-/// one of its uses gives, with those edges.
+/// A clause that an answer lists; and the columns of relations that it reads, each the parent of one of its
+/// edges.
 pub struct ClauseReads {
     pub clause: ClauseAt,
     pub reads: Vec<End>,
-    edges: Vec<Edge>,
 }
 
-/// What paths need of the steps of a query, in their order in the write: the path of each one's
-/// scope and the names of its columns; none where nobody asks for paths.
-pub type Steps<'q> = Option<Vec<(&'q ScopePath, &'q [Option<Name>])>>;
-
-/// A query whose columns are followed, with what is read of it in its write: its text, `sql`, and
-/// its tree there; the text and the tree that its statement gives it, its own where the statement
-/// is that query; its scopes; the relations that it reads; its steps; the
-/// names of its output columns, or the relation whose `*` leaves them unknown, if any, or why they
-/// make the write refused; whether they map by position onto those of the write's target,
-/// `target`; `own`, that target as the statement names it, where the query reads the target's own
-/// row, whose conditions give no edge; and the index of the clause of the write that holds a use,
-/// none where nobody asks for clauses.
-pub struct Query<'q> {
-    pub sql: &'q Sql<'q>,
-    pub tree: &'q Expression,
-    pub written: (&'q str, &'q Expression),
-    pub scopes: &'q [Scoped<'q>],
-    pub relations: Vec<RelationName>,
-    pub steps: Steps<'q>,
-    pub outputs: Result<Result<Vec<Name>, Option<String>>, Refusal>,
-    pub mapped: bool,
-    pub target: &'q RelationName,
-    pub own: Option<&'q RelationName>,
-    pub clause: &'q dyn Fn(&ClauseUse) -> Option<usize>,
-}
-
-/// A query whose columns are followed by the walk, with what is read of it in its write: the queries
+/// A query whose columns are followed, with what is read of it in its write: the queries
 /// that it holds, itself the first, and what these read; the step that each is, by its index among the
 /// write's, none where nobody asks for paths; the names of its output columns, or the relation whose
 /// `*` leaves them unknown, if any, or why they make the write refused; the write's target, with its
@@ -149,7 +112,6 @@ impl Gap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GapReason {
-    AmbiguousRelation,
     AnalysisFailed,
     UnattributedUse,
     UnknownRelation,
@@ -163,21 +125,6 @@ pub struct Refusal {
     /// The reason, one word, as protocol 1 spells it.
     pub reason: String,
     pub detail: String,
-}
-
-impl Refusal {
-    /// The refusal of `query`, a write's, as the engine's check of it, `checked`, finds it invalid;
-    /// none where it does not. A relation that nobody describes, `E200`, and a column that a
-    /// relation lacks, `E201`, are gaps, which their references give, but in a write that holds a
-    /// derived table's column list.
-    pub fn invalid(checked: &[ValidationError], query: &Expression) -> Option<Refusal> {
-        let errors: Vec<String> = (checked.iter())
-            .filter(|error| error.severity == ValidationSeverity::Error && !["E200", "E201"].contains(&&*error.code))
-            .map(|error| error.message.clone())
-            .chain(workaround::unlisted(checked, query))
-            .collect();
-        (!errors.is_empty()).then(|| Refusal { reason: "invalid".to_string(), detail: errors.join("; ") })
-    }
 }
 
 impl Question<'_, '_> {
@@ -213,53 +160,9 @@ impl Question<'_, '_> {
 }
 
 impl Answer {
-    /// The answer to `query` against `catalog`: its output columns, its edges and its gaps, with
-    /// their paths and its clauses where it gives what they need; or why its write is refused.
-    pub fn of(query: &Query, catalog: &dyn Known) -> Result<Answer, Refusal> {
-        let (sql, tree, dialect) = (query.sql, query.tree, query.sql.dialect);
-        let lacked = workaround::keys_a_side_lacks(query.scopes, sql);
-        let mut gaps: Vec<Gap> = Gap::unknown(&query.relations, catalog).chain(lacked).collect();
-        let schema = catalog.schema(&query.relations);
-        // But for the columns of a table function, which the engine does not know.
-        let checked = workaround::without_function_columns(dialect.checked(sql.text, &schema), tree, sql);
-        gaps.extend(workaround::unread_functions(query.written, dialect));
-        let (keys, natural) =
-            (workaround::folded_keys(query.scopes, sql), workaround::folded_natural(query.scopes, sql));
-        let through = workaround::folded_through_pivots(query.scopes, sql);
-        let folded = [workaround::folded(&checked, query.scopes, sql), keys, natural, through].concat();
-        if let Some(refusal) = Refusal::invalid(&checked, tree) {
-            return Err(refusal);
-        }
-        let outputs = match query.outputs.clone()? {
-            Ok(outputs) => outputs,
-            Err(relation) => {
-                gaps.push(Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") });
-                return Ok(Answer::default().ended(gaps));
-            }
-        };
-        let (analysis, order) = match Answer::analyzed(query, &schema, &outputs) {
-            Ok(analyzed) => analyzed,
-            Err(untraced) => {
-                gaps.extend(untraced);
-                return Ok(Answer { columns: Some(outputs), ..Answer::default() }.ended(gaps));
-            }
-        };
-        gaps.extend(workaround::wildcard_arguments(tree, &analysis, sql.text));
-        gaps.extend(workaround::dropped_through_pivots(&checked, tree, sql, &analysis, &order, &outputs));
-        let children = End::of_columns(query.target, &outputs);
-        let reach = Reach::of(query).with_outputs(&order, &schema);
-        let (edges, found, uses) = Edge::of_analysis(&analysis, &reach, &children, catalog, &folded);
-        gaps.extend(found);
-        let read = |(used, edge)| {
-            Some(ClauseReads { clause: ClauseAt::Placed((query.clause)(&used)?), reads: Vec::new(), edges: vec![edge] })
-        };
-        let clauses = uses.into_iter().filter_map(read).collect();
-        Ok(Answer { columns: Some(outputs), traced: true, edges, clauses, ..Answer::default() }.ended(gaps))
-    }
-
-    /// The answer to `asked` against `catalog`, by the walk: its output columns, its edges and its gaps,
+    /// The answer to `asked` against `catalog`: its output columns, its edges and its gaps,
     /// with their paths and its clauses where it gives what they need; or why its write is refused.
-    pub fn walked(asked: &Question, catalog: &dyn Known) -> Result<Answer, Refusal> {
+    pub fn of(asked: &Question, catalog: &dyn Known) -> Result<Answer, Refusal> {
         if let Some(detail) = &asked.uses.refused {
             return Err(Refusal { reason: "invalid".to_string(), detail: detail.clone() });
         }
@@ -292,13 +195,6 @@ impl Answer {
     /// The answer to a write that is refused: nothing of it is traced.
     pub fn refused(refusal: Refusal) -> Answer {
         Answer { refusal: Some(refusal), ..Answer::default() }
-    }
-
-    /// This answer to a whole write, its clauses without the edges that their uses give, many times
-    /// what they read: no other query's answer is to be merged with it.
-    pub fn told(mut self) -> Answer {
-        self.clauses.iter_mut().for_each(|listed| listed.edges = Vec::new());
-        self
     }
 
     /// The relation from which a `*` takes the output columns that this answer, to a query that
@@ -359,36 +255,6 @@ impl Answer {
         Answer { columns, traced, edges: Edge::ordered(edges), clauses, ..Answer::default() }.ended(gaps)
     }
 
-    /// The engine's analysis of `query` against `schema`, that of the known relations, with the
-    /// place of the projection that gives each of `outputs`, its output columns; or the gaps that
-    /// say why there is none: those of a query that the engine misreads, which is not analyzed, its
-    /// columns kept, or that of an analysis that fails.
-    pub fn analyzed(
-        query: &Query,
-        schema: &ValidationSchema,
-        outputs: &[Name],
-    ) -> Result<(QueryAnalysis, Vec<usize>), Vec<Gap>> {
-        let (sql, tree, dialect) = (query.sql, query.tree, query.sql.dialect);
-        let known: Vec<_> = query.relations.iter().filter(|relation| sql.columns(relation).is_some()).collect();
-        let misread: Vec<Gap> = workaround::ambiguous_relations(&known)
-            .chain(workaround::taken_for_ctes(tree, query.scopes, sql))
-            .chain(workaround::unread_pivots(tree))
-            .chain(workaround::misnamed_pivots(tree))
-            .chain(workaround::listed_tables(tree))
-            .chain(workaround::folded_pivot_columns(tree, sql))
-            .collect();
-        if !misread.is_empty() {
-            return Err(misread);
-        }
-        let failed = |detail: String| vec![Gap::of(GapReason::AnalysisFailed, None, detail)];
-        let analysis = dialect.analyzed(sql.text, schema).map_err(|error| failed(error.to_string()))?;
-        let order = Answer::order(outputs, query.mapped, &analysis);
-        let order = workaround::unswapped(order, query.mapped, sql, tree, &analysis);
-        let order = workaround::unswapped_by_derived_tables(order, tree, dialect);
-        let order = workaround::order_without_cte_lists(order, tree, query.scopes, dialect);
-        Ok((analysis, order.ok_or_else(|| failed("the analysis names other output columns".to_string()))?))
-    }
-
     /// The edges whose paths have a hop at `column` of one of `steps`, by their indices.
     pub fn through(&self, steps: &[usize], column: &Name) -> impl Iterator<Item = &Edge> {
         let hopped = move |hop: &Hop| steps.contains(&hop.step) && hop.column.as_ref() == Some(column);
@@ -400,41 +266,21 @@ impl Answer {
         self.edges.iter().filter(|edge| edge.paths.is_none()).count()
     }
 
-    /// The index of the projection of `analysis` that names each of `outputs`, a query's
-    /// output columns: the one at its index, else as `workaround::reordered` finds it; for
-    /// outputs that are `mapped` by position, the one at its index. None where the analysis
-    /// has more or fewer projections, or one names no projection.
-    pub fn order(outputs: &[Name], mapped: bool, analysis: &QueryAnalysis) -> Option<Vec<usize>> {
-        let projections = &analysis.projections;
-        let found = (outputs.iter().enumerate()).map(|(index, output)| {
-            if mapped || projected_as(&projections[index], output) {
-                Some(index)
-            } else {
-                workaround::reordered(projections, output)
-            }
-        });
-        (projections.len() == outputs.len()).then_some(found).and_then(Iterator::collect)
-    }
-
-    /// This answer with `gaps`, in their order, each once; and its clauses in their order,
-    /// each once with the edges of all its uses whose ends are those of one of its
-    /// edges, and their parents as what it reads, or those of the columns that the walk says that it
-    /// reads, ordered as edges' parents are, each once, a clause that reads none left out.
+    /// This answer with `gaps`, in their order, each once; and its clauses in their order, each once, with what
+    /// it reads that one of its edges comes from, ordered as edges' parents are, a clause that reads nothing so
+    /// left out.
     fn ended(mut self, mut gaps: Vec<Gap>) -> Answer {
         gaps.sort_by_cached_key(Gap::key);
         gaps.dedup_by_key(|gap| gap.key());
         self.gaps = gaps;
         self.clauses.sort_by(|one, other| one.clause.cmp(&other.clause));
-        let ends: HashSet<(&End, &End)> = self.edges.iter().map(|edge| (&edge.parent, &edge.child)).collect();
+        let parents: HashSet<&End> = self.edges.iter().map(|edge| &edge.parent).collect();
         let alike = self.clauses.chunk_by(|one, other| one.clause == other.clause).map(|alike| {
-            let edges = alike.iter().flat_map(|listed| listed.edges.clone());
-            let edges: Vec<Edge> = edges.filter(|edge| ends.contains(&(&edge.parent, &edge.child))).collect();
-            let walked = alike.iter().filter(|listed| listed.edges.is_empty()).flat_map(|listed| &listed.reads);
-            let walked = walked.filter(|end| self.edges.iter().any(|edge| edge.parent == **end));
-            let mut reads: Vec<End> = edges.iter().map(|edge| &edge.parent).chain(walked).cloned().collect();
+            let reads = alike.iter().flat_map(|listed| &listed.reads);
+            let mut reads: Vec<End> = reads.filter(|end| parents.contains(end)).cloned().collect();
             reads.sort_by_cached_key(End::key);
             reads.dedup();
-            ClauseReads { clause: alike[0].clause.clone(), reads, edges }
+            ClauseReads { clause: alike[0].clause.clone(), reads }
         });
         self.clauses = alike.filter(|listed| !listed.reads.is_empty()).collect();
         self

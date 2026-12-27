@@ -10,14 +10,11 @@ use polyglot_sql::traversal::ExpressionWalk;
 use crate::answer::uses::followed;
 use crate::answer::{GapReason, Kind, Missed, Use, Uses};
 use crate::engine::query::{Body, Condition, Stand, Value};
-use crate::engine::scoped::ScopePath;
+use crate::engine::steps::{ClauseHead, ClauseUse};
 
-/// What decides the rows of a query: a clause, by the path of the scope that holds it and by its words, or, a
-/// join's, as [`ClauseUse`] names it; or its sources, whose rows it reads, no clause.
-///
-/// [`ClauseUse`]: crate::engine::scoped::ClauseUse
+/// What decides the rows of a query: a clause; or its sources, whose rows it reads, no clause.
 pub struct Deciding {
-    pub clause: Option<(ScopePath, String)>,
+    pub clause: Option<ClauseUse>,
     pub uses: Vec<Use>,
 }
 
@@ -34,7 +31,7 @@ impl<'t> Uses<'_, 't> {
             Body::Select(select) => deciding.extend(self.clauses(at, select)),
             Body::Function(name, nodes) => deciding.extend(self.arguments(at, name.as_deref(), nodes)),
             Body::Pivot(grouping, listed) => {
-                let mut clause = self.clause(&self.stand(at, false), &query.clause, listed.iter().copied());
+                let mut clause = self.clause(&self.stand(at, false), query.clause, listed.iter().copied());
                 grouping.iter().for_each(|seen| self.seen(seen, Kind::Rows, &mut clause.uses));
                 deciding.push(clause);
             }
@@ -48,12 +45,12 @@ impl<'t> Uses<'_, 't> {
 
     /// The columns of the query at `branch`, the second branch of the set operation `word`, an `INTERSECT` or an
     /// `EXCEPT`, which decide the rows of the first one.
-    pub fn filtering(&self, word: &str, branch: usize) -> Deciding {
+    pub fn filtering(&self, word: &'static str, branch: usize) -> Deciding {
         let mut first = branch;
         while let Body::Set { branches, .. } = &self.queries.all[first].body {
             first = branches[0];
         }
-        let clause = (self.queries.all[first].path.clone(), word.to_string());
+        let clause = ClauseUse { path: self.queries.all[first].path.clone(), head: word.into() };
         Deciding { clause: Some(clause), uses: self.all_columns(branch, Kind::Rows).collect() }
     }
 
@@ -70,10 +67,16 @@ impl<'t> Uses<'_, 't> {
     }
 
     /// The clause `head` of the query at `at`, which reads `nodes`, that stand at `stand`.
-    fn clause(&mut self, stand: &Stand, head: &str, nodes: impl IntoIterator<Item = &'t Expression>) -> Deciding {
+    fn clause(
+        &mut self,
+        stand: &Stand,
+        head: impl Into<ClauseHead>,
+        nodes: impl IntoIterator<Item = &'t Expression>,
+    ) -> Deciding {
         let mut uses = Vec::new();
         nodes.into_iter().for_each(|node| self.read(stand, node, Kind::Rows, &mut uses));
-        Deciding { clause: Some((self.queries.all[stand.query].path.clone(), head.to_string())), uses }
+        let path = self.queries.all[stand.query].path.clone();
+        Deciding { clause: Some(ClauseUse { path, head: head.into() }), uses }
     }
 
     /// Where a clause of the query at `at` stands, which reads its aliases where the dialect lets it.
@@ -84,7 +87,7 @@ impl<'t> Uses<'_, 't> {
     /// What decides the rows of the function `name`, or of a walk into a value without one, that the query at
     /// `at` is: `nodes`, its arguments; and what is unknown, where it may read more than these.
     pub fn arguments(&mut self, at: usize, name: Option<&str>, nodes: &[&'t Expression]) -> Vec<Deciding> {
-        let read = self.clause(&self.stand(at, false), &self.queries.all[at].clause, nodes.iter().copied());
+        let read = self.clause(&self.stand(at, false), self.queries.all[at].clause, nodes.iter().copied());
         let unread = name.filter(|name| !followed(name)).map(|name| {
             let detail = "a table function, which the tool does not read".to_string();
             let missed = Missed::of(GapReason::UnattributedUse, detail);
@@ -99,10 +102,10 @@ impl<'t> Uses<'_, 't> {
     pub fn joined(&mut self, at: usize, joined: &Condition<'t>) -> Vec<Deciding> {
         let stand = Stand { sees: Some(joined.sees.clone()), ..self.stand(at, self.sql.dialect.reads_aliases()) };
         let nearest = joined.join.nearest.iter().flat_map(|nearest| [&nearest.count, &nearest.metric]);
-        let on = self.clause(&stand, &format!("{}.on", joined.clause), &joined.join.on);
-        let own = self.clause(&stand, &joined.clause, joined.join.match_condition.iter().chain(nearest));
-        let using = if joined.join.using.is_empty() { "" } else { ".using" };
-        let mut keys = self.clause(&stand, &format!("{}{using}", joined.clause), []);
+        let on = self.clause(&stand, joined.clause.condition("ON"), &joined.join.on);
+        let own = self.clause(&stand, joined.clause, joined.join.match_condition.iter().chain(nearest));
+        let using = if joined.join.using.is_empty() { joined.clause } else { joined.clause.condition("USING") };
+        let mut keys = self.clause(&stand, using, []);
         for key in &joined.keys {
             key.sides.iter().for_each(|side| self.seen(side, Kind::Rows, &mut keys.uses));
             if let Some(detail) = key.missing.clone() {

@@ -5,18 +5,16 @@
 use std::cell::LazyCell;
 use std::ops::Range;
 
-use polyglot_sql::TokenType;
 use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Sample};
 use polyglot_sql::expressions::{Select, Star, TableRef, Values, With};
 use polyglot_sql::traversal::ExpressionWalk;
 
-use crate::engine::naming::parenthesized;
 use crate::engine::query::{
     Body, Condition, From, Heading, Named, Operation, Origins, Output, Paired, Queried, Queries, Seen, Shown, Source,
     Stand, Unmatched, Value,
 };
-use crate::engine::scoped::{ScopeKind, ScopePath};
 use crate::engine::sql::Sql;
+use crate::engine::steps::{ClauseHead, StepKind, StepPath};
 use crate::engine::words::Words;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -46,11 +44,11 @@ struct First<'t> {
 /// that holds it; and where it stands, if it may read the names of that query.
 #[derive(Clone, Default)]
 pub struct Held<'t> {
-    kind: Option<ScopeKind>,
+    kind: Option<StepKind>,
     parent: Option<usize>,
     name: Option<&'t Identifier>,
     list: &'t [Identifier],
-    clause: String,
+    clause: ClauseHead,
     within: Option<Stand>,
 }
 
@@ -85,7 +83,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// Reads `node`, a query, as what `held` says that it is, and gives its index. The CTEs of its own
     /// `WITH` are in scope in it alone.
     fn query(&mut self, node: &'t Expression, held: Held<'t>) -> usize {
-        let nodes: Vec<&Expression> = parenthesized(node).collect();
+        let nodes: Vec<&Expression> = Queries::parenthesized(node).collect();
         let around = |node: &&'t Expression| if let Expression::Subquery(held) = node { Some(&**held) } else { None };
         let core = nodes[nodes.len() - 1];
         let index = self.hold(core, &held);
@@ -113,19 +111,19 @@ impl<'r, 't> Nesting<'r, 't> {
     /// operation that is a branch of another is no step.
     pub fn hold(&mut self, core: &'t Expression, held: &Held<'t>) -> usize {
         let index = self.found.all.len();
-        let paired = held.kind == Some(ScopeKind::Branch) && Operation::of(core).is_some();
+        let paired = held.kind == Some(StepKind::Branch) && Operation::of(core).is_some();
         let above = held.parent.map(|parent| &self.found.all[parent]);
         let path = match (above, held.kind) {
             (Some(above), Some(kind)) => above.path.child(kind, index),
             (Some(above), None) => above.path.clone(),
-            (None, _) => ScopePath::default(),
+            (None, _) => StepPath::default(),
         };
         let within = held.within.clone().or_else(|| above?.within.clone());
         self.found.all.push(Queried {
             kind: if paired { None } else { held.kind },
             name: held.name.and_then(|name| self.sql.name(name)),
             path,
-            clause: held.clause.clone(),
+            clause: held.clause,
             within,
             node: core,
             around: Vec::new(),
@@ -158,7 +156,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let mut joining = Joining::default();
         let within = core.dfs().filter(|node| !std::ptr::eq(*node, core));
         let tables = within.filter(|node| matches!(node, Expression::Table(_)));
-        tables.for_each(|table| self.source(index, table, "FROM", &mut joining));
+        tables.for_each(|table| self.source(index, table, "FROM".into(), &mut joining));
         self.found.all[index].from = joining.from;
     }
 
@@ -169,7 +167,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let mut joining = Joining::default();
         for node in select.from.iter().flat_map(|from| &from.expressions) {
             joining.since = (self.found.sources.len(), joining.from.shown.len());
-            self.source(index, node, "FROM", &mut joining);
+            self.source(index, node, "FROM".into(), &mut joining);
         }
         self.joins(index, (&select.joins, &select.lateral_views), None, &mut joining);
         let columns = self.listed(&select.expressions, &joining.from);
@@ -195,8 +193,8 @@ impl<'r, 't> Nesting<'r, 't> {
         self.found.all[index].body = Body::Plain;
         let mut joining = Joining::default();
         match core {
-            Expression::JoinedTable(joined) => self.joined(index, joined, "FROM", &mut joining),
-            _ => self.source(index, core, "FROM", &mut joining),
+            Expression::JoinedTable(joined) => self.joined(index, joined, "FROM".into(), &mut joining),
+            _ => self.source(index, core, "FROM".into(), &mut joining),
         }
         let Heading { known, all } = joining.from.starred(&self.found);
         self.found.all[index].from = joining.from;
@@ -206,7 +204,7 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// Whether the query that `held` says what it is, a CTE, may read itself by its name.
     fn recursive(&self, held: &Held) -> bool {
-        let with = held.parent.filter(|_| held.kind == Some(ScopeKind::Cte));
+        let with = held.parent.filter(|_| held.kind == Some(StepKind::Cte));
         let with = with.and_then(|parent| self.found.all[parent].with());
         with.is_some_and(|with| with.recursive || self.sql.dialect.recursive_unmarked())
     }
@@ -214,7 +212,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// Reads the CTEs of `with`, that of the query at `index`, each in the scope of those before it.
     pub fn with(&mut self, index: usize, with: Option<&'t With>) {
         for cte in with.iter().flat_map(|with| &with.ctes) {
-            let (kind, parent, name) = (Some(ScopeKind::Cte), Some(index), Some(&cte.alias));
+            let (kind, parent, name) = (Some(StepKind::Cte), Some(index), Some(&cte.alias));
             let step = self.query(&cte.this, Held { kind, parent, name, list: &cte.columns, ..Held::default() });
             if !cte.key_expressions.is_empty() {
                 self.found.unknown.push("the USING KEY of a CTE");
@@ -236,7 +234,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         first.sets.push((index, list));
         let recursive = first.recursive.clone();
-        let held = Held { kind: Some(ScopeKind::Branch), parent: Some(index), ..Held::default() };
+        let held = Held { kind: Some(StepKind::Branch), parent: Some(index), ..Held::default() };
         self.first = first;
         let left = self.query(operation.branches[0], held.clone());
         self.first = First::default();
@@ -277,7 +275,7 @@ impl<'r, 't> Nesting<'r, 't> {
             if matches!(child, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(child).is_some() {
                 let items = if self.sql.dialect.reads_aliases() { usize::MAX } else { 0 };
                 let within = Some(Stand { query: index, sees: None, items });
-                let (kind, parent) = (Some(ScopeKind::Subquery), Some(index));
+                let (kind, parent) = (Some(StepKind::Subquery), Some(index));
                 self.query(child, Held { kind, parent, within, ..Held::default() });
             } else {
                 self.subqueries(index, child);
@@ -291,16 +289,16 @@ impl<'r, 't> Nesting<'r, 't> {
         &mut self,
         index: usize,
         (joins, views): (&'t [Join], &'t [LateralView]),
-        clause: Option<&str>,
+        clause: Option<ClauseHead>,
         joining: &mut Joining<'t>,
     ) {
         for (at, join) in joins.iter().enumerate() {
-            self.join(index, join, clause.map_or_else(|| format!("joins[{at}]"), str::to_string), joining);
+            self.join(index, join, clause.unwrap_or(ClauseHead { words: "JOIN", join: Some(at) }), joining);
         }
         for view in views {
             let named = view.column_aliases.iter().map(|name| self.sql.name(name)).collect();
             let parts = view.table_alias.iter().filter_map(|name| self.sql.name(name)).collect();
-            let clause = clause.unwrap_or("LATERAL VIEW");
+            let clause = clause.unwrap_or("LATERAL VIEW".into());
             let mut source = self.function(index, &view.this, Alias { parts, listed: named, at: None }, clause);
             if !view.column_aliases.is_empty() {
                 // The list of a lateral view names all its columns.
@@ -313,7 +311,7 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// Reads `join`, of the query at `index` and the clause `clause`, into `joining`: its source, its keys,
     /// and the pivots of all that stands since the last comma.
-    fn join(&mut self, index: usize, join: &'t Join, clause: String, joining: &mut Joining<'t>) {
+    fn join(&mut self, index: usize, join: &'t Join, clause: ClauseHead, joining: &mut Joining<'t>) {
         let (count, right) = (joining.from.sources.len(), joining.from.shown.len());
         if join.kind == JoinKind::Implicit {
             joining.since = (self.found.sources.len(), right);
@@ -327,7 +325,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         use JoinKind as Kind;
         joining.lateral = matches!(join.kind, Kind::CrossApply | Kind::OuterApply | Kind::Lateral | Kind::LeftLateral);
-        self.source(index, &join.this, &clause, joining);
+        self.source(index, &join.this, clause, joining);
         joining.lateral = false;
         joining.from.sources[count..].iter().for_each(|at| self.found.sources[*at].hidden = hides);
         let names = if natural {
@@ -337,11 +335,11 @@ impl<'r, 't> Nesting<'r, 't> {
         };
         let keys = joining.keys(names, (count, right), kept, self.sql.dialect.keys_first(), &self.found);
         let sees = joining.since.0..self.found.sources.len();
-        joining.from.joins.push(Condition { join, clause: clause.clone(), sees, keys });
+        joining.from.joins.push(Condition { join, clause, sees, keys });
         for pivot in &join.pivots {
             let since = joining.since;
             let taken = joining.taken();
-            let held = Held { parent: Some(index), clause: clause.clone(), ..Held::default() };
+            let held = Held { parent: Some(index), clause, ..Held::default() };
             let step = self.hold(pivot, &held);
             self.found.stands(pivot, step);
             self.moved(index, step, &taken);
@@ -370,7 +368,7 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// Reads `joined`, a join in parentheses in the clause `clause` of the query at `index`, into `joining`.
-    fn joined(&mut self, index: usize, joined: &'t JoinedTable, clause: &str, joining: &mut Joining<'t>) {
+    fn joined(&mut self, index: usize, joined: &'t JoinedTable, clause: ClauseHead, joining: &mut Joining<'t>) {
         let since = joining.since;
         joining.since = (self.found.sources.len(), joining.from.shown.len());
         self.source(index, &joined.left, clause, joining);
@@ -379,7 +377,7 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// Reads `node`, a source in the clause `clause` of the query at `index`, into `joining`.
-    pub fn source(&mut self, index: usize, node: &'t Expression, clause: &str, joining: &mut Joining<'t>) {
+    pub fn source(&mut self, index: usize, node: &'t Expression, clause: ClauseHead, joining: &mut Joining<'t>) {
         let source = match node {
             Expression::Table(table) => {
                 self.table(index, (node, table), (table.alias.as_ref(), &table.column_aliases), clause, joining)
@@ -411,11 +409,15 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// The source that `node` is, in the clause `clause` of the query at `index`, which is no name of a
     /// relation: a query, or what is read as one; else a function that gives rows.
-    pub fn held(&mut self, index: usize, node: &'t Expression, clause: &str, lateral: bool) -> Source {
-        if let Some((value, alias)) = self.walk(node) {
+    pub fn held(&mut self, index: usize, node: &'t Expression, clause: ClauseHead, lateral: bool) -> Source {
+        if let Some((value, names)) = workaround::walked(node, self.sql.dialect) {
+            let name = |name| self.spelled(name, false).or_else(|| self.spelled(name, true));
+            let mut names = names.into_iter().map(name);
+            let parts = names.next().flatten().into_iter().collect();
+            let alias = Alias { parts, listed: names.collect(), at: None };
             return self.function(index, value, alias, clause);
         }
-        let held = Held { parent: Some(index), clause: clause.to_string(), ..Held::default() };
+        let held = Held { parent: Some(index), clause, ..Held::default() };
         if matches!(node, Expression::Pivot(_) | Expression::Unpivot(_)) {
             let step = self.query(node, held);
             return self.pivot_source(step, node);
@@ -436,7 +438,7 @@ impl<'r, 't> Nesting<'r, 't> {
                 let sees = Some(0..self.found.sources.len());
                 let before = held.parent.map(|query| Stand { query, sees, items: 0 });
                 let within = before.filter(|_| derived.lateral || lateral);
-                let (kind, name) = (Some(ScopeKind::DerivedTable), derived.alias.as_ref());
+                let (kind, name) = (Some(StepKind::DerivedTable), derived.alias.as_ref());
                 (node, Held { kind, name, list: &derived.column_aliases, within, ..held })
             }
             Expression::Alias(alias) if matches!(alias.this, Expression::Paren(_) | Expression::TableSample(_)) => {
@@ -448,19 +450,6 @@ impl<'r, 't> Nesting<'r, 't> {
             }
             _ => return None,
         })
-    }
-
-    /// The value that `node` walks into, and its alias, where it is Redshift's `UNPIVOT o.a AS v AT z`, whose
-    /// two names the parser keeps as one.
-    pub fn walk(&self, node: &'t Expression) -> Option<(&'t Expression, Alias)> {
-        let Expression::Pivot(walk) = node else { return None };
-        if !walk.unpivot || !self.sql.dialect.navigates() {
-            return None;
-        }
-        let names = walk.alias.iter().flat_map(|alias| alias.name.split(" AT "));
-        let mut names = names.map(|name| self.spelled(name, false).or_else(|| self.spelled(name, true)));
-        let parts = names.next().flatten().into_iter().collect();
-        Some((&walk.this, Alias { parts, listed: names.collect(), at: None }))
     }
 
     /// Adds `source` to `joining`, which shows its columns after the others.
@@ -481,7 +470,7 @@ impl<'r, 't> Nesting<'r, 't> {
         index: usize,
         (node, table): (&'t Expression, &'t TableRef),
         (alias, list): (Option<&Identifier>, &[Identifier]),
-        clause: &str,
+        clause: ClauseHead,
         joining: &Joining<'t>,
     ) -> Source {
         self.sampled(table.table_sample.as_deref());
@@ -540,7 +529,7 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// The source that `node`, a call in the clause `clause` of the query at `index`, is: the relation that
     /// it names, or a function that gives rows, by its alias and the list after it.
-    fn called(&mut self, index: usize, node: &'t Expression, clause: &str) -> Source {
+    fn called(&mut self, index: usize, node: &'t Expression, clause: ClauseHead) -> Source {
         let node = if let Expression::AtIndex(at) = node { &at.this } else { node };
         let (call, named) = self.aliased(node);
         match self.identified(call) {
@@ -571,8 +560,8 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// The name that `text` spells, which the parser keeps without its quotes, and whether it had some.
     pub fn spelled(&self, text: &str, quoted: bool) -> Option<Name> {
-        let text = if quoted { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.to_string() };
-        self.sql.dialect.name_spelled(&text).ok()
+        let dialect = self.sql.dialect;
+        if quoted { dialect.name_quoted(text) } else { dialect.name_spelled(text).ok() }
     }
 
     /// The source that `call`, a function that gives rows, or a walk into a value, in the clause `clause` of
@@ -583,10 +572,10 @@ impl<'r, 't> Nesting<'r, 't> {
         index: usize,
         call: &'t Expression,
         Alias { mut parts, listed, at }: Alias,
-        clause: &str,
+        clause: ClauseHead,
     ) -> Source {
         let within = Some(Stand { query: index, sees: Some(0..self.found.sources.len()), items: 0 });
-        let held = Held { parent: Some(index), clause: clause.to_string(), within, ..Held::default() };
+        let held = Held { parent: Some(index), clause, within, ..Held::default() };
         let step = self.hold(call, &held);
         let (name, reads) = self.reads(step, call, at);
         if parts.is_empty() {
@@ -638,7 +627,11 @@ impl<'r, 't> Nesting<'r, 't> {
                     columns.known.extend(known);
                     columns.all = columns.all.and(all);
                 }
-                _ => columns.known.push(Output { name: self.named(item, from), value: Value::Item(at, item) }),
+                _ => {
+                    let aliased = workaround::string_aliased(item, self.sql.dialect);
+                    let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
+                    columns.known.push(Output { name, value: Value::Item(at, item) });
+                }
             }
         }
         columns
@@ -676,11 +669,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// column that it is, its relation named by several parts or not; none for any other.
     fn named(&self, item: &Expression, from: &From) -> Option<Name> {
         match item {
-            Expression::Alias(alias) => self.sql.name(&alias.alias).or_else(|| {
-                // T-SQL's `N'x' = a`, whose alias `workaround::strings_aliased` makes.
-                let made = Expression::Identifier(alias.alias.clone());
-                self.sql.dialect.generated(&made).ok().and_then(|text| self.spelled(&text, false))
-            }),
+            Expression::Alias(alias) => self.sql.name(&alias.alias),
             Expression::Column(column) => self.sql.name(&column.name),
             Expression::Dot(_) => {
                 let mut parts = self.sql.path(item)?;
@@ -846,7 +835,7 @@ impl Step {
         let step = |query: &Queried| {
             let place = Step::opens(query, queries, &words).map(|at| Place::at(&starts, at));
             let columns = query.names().known;
-            Some(Step { kind: query.kind?, name: query.name.clone(), place, scope: query.path.clone(), columns })
+            Some(Step { kind: query.kind?, name: query.name.clone(), place, path: query.path.clone(), columns })
         };
         let found: Vec<Option<Step>> = queries.all.iter().map(step).collect();
         let steps = Step::merged(found.iter().flatten().cloned().collect());
@@ -861,13 +850,11 @@ impl Step {
     /// finds it before the first name that its own query writes.
     pub fn opens(query: &Queried, queries: &Queries, words: &Words) -> Option<usize> {
         let named = query.named.and_then(|name| name.span).map(|span| span.start);
-        if query.kind == Some(ScopeKind::Cte) {
+        if query.kind == Some(StepKind::Cte) {
             return named;
         }
         if matches!(query.node, Expression::Values(_)) {
-            let before = named.or_else(|| queries.first_name(query))?;
-            let mut before = words.tokens[..words.at(before)].iter().rev();
-            return before.find(|token| token.token_type == TokenType::Values).map(|token| token.span.start);
+            return workaround::unplaced_values(words, named.or_else(|| queries.first_name(query))?);
         }
         workaround::unplaced_queries(words, queries.first_name(query)?)
     }

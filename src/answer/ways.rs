@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::answer::{ClauseAt, ClauseReads, Hop, Kind, Paths, Use, Used, Uses};
-use crate::engine::scoped::ClauseUse;
+use crate::engine::steps::ClauseUse;
 
 /// The number of ways past which the paths of an edge are not listed.
 const LISTED: usize = 1000;
@@ -68,15 +68,13 @@ impl Ways<'_, '_, '_> {
     /// for what decides rows and stands in no clause.
     pub fn clause(&self, at: [usize; 2], clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Option<ClauseReads> {
         let deciding = &self.uses.rows[at[0]][at[1]];
-        let (path, head) = deciding.clause.as_ref()?;
-        let held = ClauseUse { path: path.clone(), at: None, expression: head };
-        let clause = clause(&held).map(ClauseAt::Placed);
-        let clause = clause.unwrap_or_else(|| ClauseAt::Unplaced(at, held.keyword().to_string()));
+        let held = deciding.clause.as_ref()?;
+        let clause = clause(held).map_or(ClauseAt::Unplaced(at, held.head.words), ClauseAt::Placed);
         let ends = self.reached(&deciding.uses, true).into_keys().filter_map(|read| match read {
             Used::End(end) => Some(self.uses.ends[end].clone()),
             _ => None,
         });
-        Some(ClauseReads { clause, reads: ends.collect(), edges: Vec::new() })
+        Some(ClauseReads { clause, reads: ends.collect() })
     }
 
     /// The paths by which the output column at `column` of the outermost query reaches each end, by its

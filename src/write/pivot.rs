@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! Pivots and unpivots, each read as a query over what it reads, whatever its form.
 
-use polyglot_sql::expressions::{Expression, Identifier, Pivot, TableRef};
+use polyglot_sql::expressions::{Expression, Identifier, Pivot};
 
 use crate::engine::query::{Body, Heading, Origins, Output, Shown, Source, Value};
+use crate::engine::workaround;
 use crate::shared::name::Name;
 use crate::write::queries::{Joining, Nesting};
 
@@ -57,19 +58,19 @@ impl<'t> Nesting<'_, 't> {
 
     /// Keeps `body` as that of the query at `index`, a pivot or an unpivot, by the clause that it stands in or,
     /// for DuckDB's statement, which stands in none, by its own word, `word`.
-    pub fn decided(&mut self, index: usize, word: &str, body: Body<'t>) {
+    pub fn decided(&mut self, index: usize, word: &'static str, body: Body<'t>) {
         let query = &mut self.found.all[index];
         query.body = body;
-        if query.clause.is_empty() {
-            query.clause.push_str(word);
+        if query.clause.words.is_empty() {
+            query.clause.words = word;
         }
     }
 
     /// Reads `input`, what a pivot, the query at `index`, reads, into `joining`.
     pub fn pivoting(&mut self, index: usize, input: &'t Expression, joining: &mut Joining<'t>) {
-        // DuckDB's `PIVOT s ON ...`, whose relation the parser reads as a column.
-        let Expression::Column(column) = input else { return self.source(index, input, "FROM", joining) };
-        let table = TableRef { schema: column.table.clone(), ..TableRef::from_identifier(column.name.clone()) };
+        let Some(table) = workaround::pivoted(input) else {
+            return self.source(index, input, "FROM".into(), joining);
+        };
         if let Some(source) = self.relation(&table) {
             self.add(source, joining);
         }

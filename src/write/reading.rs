@@ -5,9 +5,8 @@ use polyglot_sql::expressions::{
     AlterViewAction, CreateTable, Delete, Expression, From, Identifier, Insert, Join, Merge, Null, Select, TableRef,
     Update, ViewColumn, Where, With,
 };
-use polyglot_sql::traversal::ExpressionWalk;
+use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
-use crate::engine::naming::{known_by, merged_into};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -49,12 +48,12 @@ impl Columns {
 
 /// A write's statement read without the catalog: the table that it names as its target,
 /// none for a query's; its mode; whether its pieces read its own
-/// row; and each piece, its tree or none for the statement's own text, with its columns.
+/// row; and each piece, its tree with its columns.
 pub struct Reading<'a> {
     pub table: Option<&'a TableRef>,
     pub mode: Mode,
     pub own: bool,
-    pub pieces: Vec<(Option<Expression>, Columns)>,
+    pub pieces: Vec<(Expression, Columns)>,
 }
 
 impl<'a> Reading<'a> {
@@ -70,6 +69,7 @@ impl<'a> Reading<'a> {
         let detail = || format!("the statement does not write {}", other());
         found.ok_or_else(|| Unread::of(UnreadReason::OtherTarget, detail()))
     }
+
     /// The query that `actions`, those of an `ALTER VIEW`, give the view; none where none does.
     pub fn altered(actions: &[AlterViewAction]) -> Option<&Expression> {
         actions.iter().find_map(|action| match action {
@@ -87,7 +87,7 @@ impl<'a> Reading<'a> {
             table: Some(name),
             mode: Mode::Replace,
             own: false,
-            pieces: vec![(Some(query.clone()), Columns::Named(columns))],
+            pieces: vec![(query.clone(), Columns::Named(columns))],
         }
     }
 
@@ -97,7 +97,7 @@ impl<'a> Reading<'a> {
         let query = with(create.as_select.clone()?, create.with_cte.clone());
         let columns = create.columns.iter().map(|column| sql.name(&column.name));
         let columns = columns.collect::<Option<Vec<Name>>>().filter(|columns| !columns.is_empty());
-        let pieces = vec![(Some(query), Columns::Named(Ok(columns)))];
+        let pieces = vec![(query, Columns::Named(Ok(columns)))];
         Some(Reading { table: Some(&create.name), mode: Mode::Replace, own: false, pieces })
     }
 
@@ -105,7 +105,7 @@ impl<'a> Reading<'a> {
     /// without a query or `BY NAME`.
     pub fn of_insert(insert: &'a Insert) -> Option<Reading<'a>> {
         let query = with(insert.query.clone().filter(|_| !insert.by_name)?, insert.with.clone());
-        let pieces = vec![(Some(query), Columns::Listed(insert.columns.clone()))];
+        let pieces = vec![(query, Columns::Listed(insert.columns.clone()))];
         Some(Reading { table: Some(&insert.table), mode: Mode::Contribute, own: false, pieces })
     }
 
@@ -115,7 +115,7 @@ impl<'a> Reading<'a> {
     pub fn of_update(update: &'a Update, sql: &Sql) -> Option<Reading<'a>> {
         // T-SQL's `UPDATE a ... FROM t AS a` names as its target the source that `a`
         // names; any other target is added to the sources.
-        let known_as = |table: &TableRef| sql.name(known_by(table));
+        let known_as = |table: &TableRef| sql.name(table.alias.as_ref().unwrap_or(&table.name));
         let froms = update.from_clause.iter().flat_map(|from| &from.expressions);
         let named = froms.clone().find_map(|source| match source {
             Expression::Table(table) if known_as(table) == known_as(&update.table) => Some(&**table),
@@ -131,8 +131,7 @@ impl<'a> Reading<'a> {
         values.extend(given);
         let sources = added.into_iter().chain(froms.cloned()).collect();
         let (joins, condition) = (update.from_joins.clone(), update.where_clause.clone());
-        let pieces =
-            vec![(Some(synthetic(values, sources, joins, condition, update.with.clone())), Columns::Listed(set))];
+        let pieces = vec![(synthetic(values, sources, joins, condition, update.with.clone()), Columns::Listed(set))];
         Some(Reading { table: Some(named.unwrap_or(&update.table)), mode: Mode::Contribute, own: true, pieces })
     }
 
@@ -144,7 +143,7 @@ impl<'a> Reading<'a> {
         let sources = sources.map(|source| Expression::Table(Box::new(source))).collect();
         let nulls = vec![Expression::Null(Null); width];
         let piece = synthetic(nulls, sources, delete.joins.clone(), delete.where_clause.clone(), delete.with.clone());
-        let pieces = vec![(Some(piece), Columns::Listed(Vec::new()))];
+        let pieces = vec![(piece, Columns::Listed(Vec::new()))];
         Reading { table: Some(&delete.table), mode: Mode::Contribute, own: true, pieces }
     }
 
@@ -153,7 +152,8 @@ impl<'a> Reading<'a> {
     /// of its values over the target and the source, where its condition holds, as
     /// [`Reading::action`] reads it; none where a clause names a target that is not a column.
     pub fn of_merge(statement: &'a Expression, merge: &Merge, width: usize) -> Option<Reading<'a>> {
-        let table = merged_into(statement)?;
+        // Past its alias.
+        let Some(Expression::Table(table)) = get_merge_target(statement) else { return None };
         let with = match merge.with_.as_deref() {
             Some(Expression::With(with)) => Some((**with).clone()),
             _ => None,
@@ -162,7 +162,7 @@ impl<'a> Reading<'a> {
         let nulls = vec![Expression::Null(Null); width];
         let condition = |on: &Option<Box<Expression>>| on.as_deref().map(|this| Where { this: this.clone() });
         let on = synthetic(nulls.clone(), sources.clone(), Vec::new(), condition(&merge.on), with.clone());
-        let mut pieces = vec![(Some(on), Columns::Listed(Vec::new()))];
+        let mut pieces = vec![(on, Columns::Listed(Vec::new()))];
         let whens = match merge.whens.as_deref() {
             Some(Expression::Whens(whens)) => whens.expressions.as_slice(),
             _ => &[],
@@ -171,7 +171,7 @@ impl<'a> Reading<'a> {
             let Expression::When(when) = clause else { continue };
             let (values, columns) = Reading::action(&when.then, &nulls)?;
             let piece = synthetic(values, sources.clone(), Vec::new(), condition(&when.condition), with.clone());
-            pieces.push((Some(piece), columns));
+            pieces.push((piece, columns));
         }
         Some(Reading { table: Some(table), mode: Mode::Contribute, own: true, pieces })
     }
@@ -214,7 +214,7 @@ impl<'a> Reading<'a> {
         Some(read)
     }
 
-    /// The reading of `query`: one piece, its own text, which writes the table of its `INTO`, in
+    /// The reading of `query`: one piece, itself, which writes the table of its `INTO`, in
     /// the `SELECT` or in the left branch of a set operation, if any; none for a statement that is
     /// no query, or an `INTO` that names no table.
     pub fn of_query(query: &'a Expression) -> Option<Reading<'a>> {
@@ -232,7 +232,7 @@ impl<'a> Reading<'a> {
             Some(_) => return None,
             None => None,
         };
-        let pieces = vec![(None, Columns::Named(Ok(None)))];
+        let pieces = vec![(query.clone(), Columns::Named(Ok(None)))];
         queries.then_some(Reading { table, mode: Mode::Replace, own: false, pieces })
     }
 }
