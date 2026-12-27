@@ -356,6 +356,15 @@ impl<'t> Queries<'t> {
         })
     }
 
+    /// The `WITH` of `node`, a query, if it has one.
+    pub fn with(node: &'t Expression) -> Option<&'t With> {
+        match node {
+            Expression::Select(select) => select.with.as_ref(),
+            Expression::Pivot(pivot) => pivot.with.as_ref(),
+            node => Operation::of(node)?.with,
+        }
+    }
+
     /// Whether `node` is a query: a `SELECT`, a set operation, or one of these in parentheses.
     pub fn is(node: &Expression) -> bool {
         matches!(node, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(node).is_some()
@@ -874,15 +883,6 @@ impl<'t> Output<'t> {
 }
 
 impl<'t> Queried<'t> {
-    /// Its `WITH`, if it has one.
-    pub fn with(&self) -> Option<&'t With> {
-        match self.node {
-            Expression::Select(select) => select.with.as_ref(),
-            Expression::Pivot(pivot) => pivot.with.as_ref(),
-            node => Operation::of(node)?.with,
-        }
-    }
-
     /// The names of its output columns.
     pub fn names(&self) -> Heading<Option<Name>> {
         let known = self.columns.known.iter().map(|column| column.name.clone()).collect();

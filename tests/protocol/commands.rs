@@ -442,6 +442,71 @@ fn a_broken_query_that_no_write_holds_is_skipped() {
     }
 }
 
+#[test]
+fn a_write_of_a_form_that_is_not_read_is_refused_with_its_place() {
+    // It fills `t`, or changes it, and no script says so otherwise.
+    let sql = "create table s (k int, a int);\ncreate table t (k int, a int);\n\
+               insert into t by name select k, a from s;\nupdate t set (k, a) = (select k, a from s);\n\
+               insert into t values (1, 2);\n";
+    let path = &scratch("unread-forms.sql", sql);
+    let refused = |line: usize| format!("refused: {path}:{line}:1 not a write that the tool reads");
+    let expected = [refused(3), refused(4), "skipped: 1 (INSERT 1)".to_string()];
+    assert_eq!(lines(&["graph", "--dialect", "duckdb", path]), expected);
+    let told = lines(&["uses", "--dialect", "duckdb", "s.a", path]);
+    let hedged = [
+        "no write found that names it, but what is told below may hide one",
+        "no column found that its value reaches, but what is told below may hide one",
+    ];
+    assert_eq!(told[1..3], hedged);
+}
+
+#[test]
+fn a_statement_skipped_may_hide_what_a_walk_does_not_find() {
+    let sql = "create table s (k int, a int);\ncreate view v as select k, 1 as one from s;\n";
+    let hiding = "but what is told below may hide one";
+    for (name, more, known) in [("kept", "", true), ("skipped", "call fill();\n", false)] {
+        let path = &scratch(&format!("nothing-{name}.sql"), &format!("{sql}{more}"));
+        let told = |verb: &str, start: &str| lines(&[verb, "--dialect", "postgresql", start, path]).join("\n");
+        for (verb, start) in [("uses", "s.a"), ("uses", "v"), ("trace", "v.one")] {
+            assert_eq!(told(verb, start).contains(hiding), !known, "{verb} {start}: {}", told(verb, start));
+        }
+    }
+}
+
+#[test]
+fn a_tsql_statement_names_its_target_by_the_alias_of_a_source() {
+    // SQL Server's *UPDATE* and *DELETE*: the target is the source that has this alias, wherever it stands; a CTE or a
+    // derived table stands for the table behind it, which the tool does not find.
+    let sql = "create table fix (id int, new int);\ncreate table stage (id int, zz int); create table old (id int);\ngo\n\
+               update x set zz = f.new from fix f join stage x on f.id = x.id;\n\
+               delete x from fix f join stage x on f.id = x.id;\n\
+               delete o from old o join stage x on o.id = x.id;\ngo\n\
+               with c as (select id, zz from stage) update c set zz = 1;\ngo\n\
+               with c as (select id, zz from stage) delete from c where zz > 1;\ngo\n\
+               with c as (select id, zz from stage) insert into c select id, new from fix;\ngo\n\
+               update x set zz = 1 from (select top 3 * from stage order by id) x;\n";
+    let path = &scratch("tsql-targets.sql", sql);
+    let write = |line: usize, reads: &str| format!("{path}:{line}:1 {reads}");
+    let refused = |line: usize, name: &str| {
+        format!(
+            "refused: {path}:{line}:1 the statement writes through the query {name}, which the tool does not follow"
+        )
+    };
+    let expected = [
+        write(4, "stage <- fix, stage"),
+        write(5, "stage <- fix, stage"),
+        write(6, "old <- old, stage"),
+        refused(8, "c"),
+        refused(10, "c"),
+        refused(12, "c"),
+        refused(14, "x"),
+        "skipped: 0".to_string(),
+    ];
+    let mut told = lines(&["graph", "--dialect", "tsql", path]);
+    told[..3].sort();
+    assert_eq!(told, expected);
+}
+
 /// The scripts whose statements are skipped under each keyword that the protocol names.
 const SKIPPED: [&str; 2] = ["tests/scripts/tsql/27-skipped.sql", "tests/scripts/snowflake/10-skipped.sql"];
 

@@ -253,7 +253,7 @@ impl Write {
             Expression::CreateTable(create) => Reading::of_table(create, sql),
             Expression::Insert(insert) => Reading::of_insert(insert, sql, width),
             Expression::Update(update) => Reading::of_update(update, sql),
-            Expression::Delete(delete) => Some(Reading::of_delete(delete, width)),
+            Expression::Delete(delete) => Some(Reading::of_delete(delete, sql, width)),
             Expression::Merge(merge) => Reading::of_merge(statement, merge, width),
             query => Reading::of_query(query),
         };

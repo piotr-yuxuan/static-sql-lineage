@@ -348,13 +348,18 @@ impl<'g> Script<'g> {
         let (kinds, write) = (words.kinds_outside(), Write::mode_by_words(&words).is_some());
         let head = kinds.split(|kind| *kind == TokenType::As).next().unwrap_or_default();
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
-            let place = self.id(&position);
-            self.findings.push(Finding::Refused { place, detail });
-            let sql = Sql::of(text, self.dialect, &self.defaults, None);
-            self.untold.extend(Write::target_by_words(&sql, &words));
+            self.refuse(text, self.id(&position), detail);
         } else {
             self.skip(text, self.id(&position));
         }
+    }
+
+    /// Tells `text`, a write or a declaration whose place is `id`, as refused, for `detail`, and keeps the target that
+    /// it replaces, if any.
+    fn refuse(&mut self, text: &str, id: String, detail: String) {
+        self.findings.push(Finding::Refused { place: id, detail });
+        let sql = Sql::of(text, self.dialect, &self.defaults, None);
+        self.untold.extend(Write::target_by_words(&sql, &Words::read(text, self.dialect)));
     }
 
     /// The id of the statement at `position`: its place, after the path of the script.
@@ -385,21 +390,26 @@ impl<'g> Script<'g> {
         *self.skipped.counts.entry(keyword).or_default() += 1;
     }
 
-    /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write; a
-    /// declaration, as [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does;
-    /// dynamic SQL, not read but for the statement that [`Script::run`] finds; any other statement,
-    /// skipped.
+    /// Reads `tree`, the tree of `text`, a statement of the script at `position`: a write, refused where it is of a
+    /// form that the tool does not read; or what [`Script::beside`] reads.
     fn parsed(&mut self, tree: Expression, text: &str, position: Position) {
-        let dialect = self.dialect;
-        let id = self.id(&position);
-        let defaults = self.defaults.clone();
-        let sql = Sql::of(text, dialect, &defaults, None);
-        if let Ok(write) = Write::of(id.clone(), &tree, &sql, None) {
-            self.findings.extend(Finding::put_out(&tree, id));
-            self.writes.push(Scripted { write, position });
-            return;
+        let (id, defaults) = (self.id(&position), self.defaults.clone());
+        match Write::of(id.clone(), &tree, &Sql::of(text, self.dialect, &defaults, None), None) {
+            Ok(write) => {
+                self.findings.extend(Finding::put_out(&tree, id));
+                self.writes.push(Scripted { write, position });
+            }
+            Err(unread) if Reading::fills(&tree) => self.refuse(text, id, unread.detail),
+            Err(_) => self.beside(&tree, text, position),
         }
-        match &tree {
+    }
+
+    /// Reads `tree`, the tree of `text`, a statement of the script at `position` that is no write: a declaration, as
+    /// [`Script::declared`] reads it; a `USE`, as [`Script::after_use`] does; dynamic SQL, not read but for the
+    /// statement that [`Script::run`] finds; any other statement, skipped.
+    pub fn beside(&mut self, tree: &Expression, text: &str, position: Position) {
+        let (id, defaults) = (self.id(&position), self.defaults.clone());
+        match tree {
             // A `USE` that dynamic SQL runs holds for that SQL alone.
             Expression::Use(used)
                 if position.run.is_none()
@@ -407,10 +417,12 @@ impl<'g> Script<'g> {
             {
                 self.defaults = defaults;
             }
-            Expression::Execute(execute) if Script::dynamic(&Words::read(text, dialect)) => {
+            Expression::Execute(execute) if Script::dynamic(&Words::read(text, self.dialect)) => {
                 self.execute(execute, text, position, id);
             }
-            Expression::CreateTable(create) if Script::declares(create) => self.declare(create, &sql, id),
+            Expression::CreateTable(create) if Script::declares(create) => {
+                self.declare(create, &Sql::of(text, self.dialect, &defaults, None), id);
+            }
             _ => self.skip(text, id),
         }
     }

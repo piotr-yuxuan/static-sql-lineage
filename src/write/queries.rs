@@ -213,7 +213,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// Whether the query that `held` says what it is, a CTE, may read itself by its name.
     fn recursive(&self, held: &Held) -> bool {
         let with = held.parent.filter(|_| held.kind == Some(StepKind::Cte));
-        let with = with.and_then(|parent| self.found.all[parent].with());
+        let with = with.and_then(|parent| Queries::with(self.found.all[parent].node));
         with.is_some_and(|with| with.recursive || self.sql.dialect.recursive_unmarked())
     }
 

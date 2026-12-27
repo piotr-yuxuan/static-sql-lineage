@@ -484,6 +484,12 @@ impl Grammar for Dialect {
         matches!(self, Dialect::Tsql | Dialect::Databricks | Dialect::Duckdb)
     }
 
+    /// T-SQL's `UPDATE`, `DELETE`, `INSERT` and `MERGE`, whose target may be a CTE or a derived table that stands for
+    /// the one table whose columns it takes (*UPDATE*, on *common table expressions*).
+    fn writes_through_queries(&self) -> bool {
+        *self == Dialect::Tsql
+    }
+
     /// The names by which what a statement gives back calls the rows of its target: those of T-SQL's `OUTPUT`,
     /// which takes the target's own name for none of them.
     fn returned(&self) -> &'static [&'static str] {

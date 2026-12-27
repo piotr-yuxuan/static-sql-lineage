@@ -40,7 +40,7 @@ another tool column lineage over JSON.
 - **Short answers**: 4,000 characters at most, the nearest first, with what is left out
   counted; `--all` prints everything.
 - **Unknown is never taken for none**: what it cannot trace is a gap, with its reason;
-  a write that does not parse is refused; dynamic SQL, or a file that is not text, is
+  a write that it cannot read is refused; dynamic SQL, or a file that is not text, is
   `not_read`; any other statement is counted as skipped; and `graph` tells each cycle of
   writes.
 - **Output for people and for programs**: short text by default; JSON with `--json`; or a
@@ -236,7 +236,7 @@ skipped: 0
 One line per write: its id (file, line, column), the table or view that it fills, and
 what it reads. Each write comes after those it depends on, whatever the files' order.
 `skipped` counts the statements that it does not read, such as stored procedures. A
-write that does not parse has a line `refused:`, with its place and why.
+write that it cannot read has a line `refused:`, with its place and why.
 
 ### What does it miss?
 

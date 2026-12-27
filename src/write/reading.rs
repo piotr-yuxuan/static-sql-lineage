@@ -60,9 +60,15 @@ pub struct Reading<'a> {
 
 impl<'a> Reading<'a> {
     /// The target as the statement, parsed from `sql`, names it, or, for a query, `given`, a
-    /// request's; refused when there is neither, or when the statement names another relation than
-    /// `given`.
+    /// request's; refused when there is neither, when the statement names another relation than
+    /// `given`, or when it writes through a query, as [`Reading::through`] finds.
     pub fn target(&self, given: Option<&RelationName>, sql: &Sql) -> Result<RelationName, Unread> {
+        if sql.dialect.writes_through_queries()
+            && let Some(name) = self.through(sql)
+        {
+            let detail = format!("the statement writes through the query {name}, which the tool does not follow");
+            return Err(Unread::of(UnreadReason::OtherTarget, detail));
+        }
         let found = match self.table {
             None => given.cloned(),
             Some(table) => sql.relation(table).filter(|found| given.is_none_or(|given| given == found)),
@@ -70,6 +76,40 @@ impl<'a> Reading<'a> {
         let other = || given.map_or("a relation that reads".to_string(), ToString::to_string);
         let detail = || format!("the statement does not write {}", other());
         found.ok_or_else(|| Unread::of(UnreadReason::OtherTarget, detail()))
+    }
+
+    /// The name that its target, in `sql`, shares with a CTE or a derived table of its pieces, if it does.
+    pub fn through(&self, sql: &Sql) -> Option<Name> {
+        let name = sql.name_alone(self.table?)?;
+        let named = |alias: &Identifier| sql.name(alias).as_ref() == Some(&name);
+        let holds = |node: &Expression| match node {
+            Expression::Subquery(held) => held.alias.as_ref().is_some_and(named),
+            node => Queries::with(node).is_some_and(|with| with.ctes.iter().any(|cte| named(&cte.alias))),
+        };
+        self.pieces.iter().any(|(tree, ..)| tree.dfs().any(holds)).then_some(name)
+    }
+
+    /// The first of `tables`, those that a statement parsed from `sql` reads, that `named`, its target, calls by its
+    /// alias or by its name, as in T-SQL's `UPDATE a ... FROM t AS a`; none where none is.
+    pub fn called<'t>(
+        named: &TableRef,
+        tables: impl IntoIterator<Item = &'t TableRef>,
+        sql: &Sql,
+    ) -> Option<&'t TableRef> {
+        let known_as = |table: &TableRef| sql.name(table.alias.as_ref().unwrap_or(&table.name));
+        tables.into_iter().find(|table| known_as(table) == known_as(named))
+    }
+
+    /// Whether `statement` is a write, whether the tool reads its form or not: one that fills a table or a view from a
+    /// query, or that changes or removes rows.
+    pub fn fills(statement: &Expression) -> bool {
+        match statement {
+            Expression::CreateView(_) | Expression::Update(_) | Expression::Delete(_) | Expression::Merge(_) => true,
+            Expression::AlterView(view) => Reading::altered(&view.actions).is_some(),
+            Expression::CreateTable(create) => create.as_select.is_some(),
+            Expression::Insert(insert) => insert.query.is_some(),
+            _ => false,
+        }
     }
 
     /// The query that `actions`, those of an `ALTER VIEW`, give the view; none where none does.
@@ -169,14 +209,9 @@ impl<'a> Reading<'a> {
     /// sources, its target among them, onto the columns that it sets; none where one of these is
     /// not a column.
     pub fn of_update(update: &'a Update, sql: &Sql) -> Option<Reading<'a>> {
-        // T-SQL's `UPDATE a ... FROM t AS a` names as its target the source that `a`
-        // names; any other target is added to the sources.
-        let known_as = |table: &TableRef| sql.name(table.alias.as_ref().unwrap_or(&table.name));
         let froms = update.from_clause.iter().flat_map(|from| &from.expressions);
-        let named = froms.clone().find_map(|source| match source {
-            Expression::Table(table) if known_as(table) == known_as(&update.table) => Some(&**table),
-            _ => None,
-        });
+        let sources = froms.clone().chain(update.from_joins.iter().map(|join| &join.this));
+        let named = Reading::called(&update.table, sources.filter_map(table), sql);
         let added = named.is_none().then(|| Expression::Table(Box::new(update.table.clone())));
         // polyglot gives every target as an expression, in `assignments`, once any is
         // qualified.
@@ -185,6 +220,7 @@ impl<'a> Reading<'a> {
         let (mut set, mut values): (Vec<Identifier>, Vec<Expression>) = update.set.iter().cloned().unzip();
         set.extend(others);
         values.extend(given);
+        // A target that is none of the sources is one more.
         let sources = added.into_iter().chain(froms.cloned()).collect();
         let (joins, condition) = (update.from_joins.clone(), update.where_clause.clone());
         let tree = synthetic(values, sources, joins, condition, update.with.clone());
@@ -192,15 +228,18 @@ impl<'a> Reading<'a> {
         Some(Reading { table: Some(named.unwrap_or(&update.table)), mode: Mode::Contribute, pieces })
     }
 
-    /// The reading of `delete`: one piece, the `SELECT` over its sources of a `NULL` for each of
+    /// The reading of `delete`, parsed from `sql`: one piece, the `SELECT` over its sources of a `NULL` for each of
     /// the target's `width` columns, whose rows it decides.
-    pub fn of_delete(delete: &'a Delete, width: usize) -> Reading<'a> {
+    pub fn of_delete(delete: &'a Delete, sql: &Sql, width: usize) -> Reading<'a> {
         let alias = delete.alias.clone().or_else(|| delete.table.alias.clone());
+        let others = delete.using.iter().chain(delete.joins.iter().filter_map(|join| table(&join.this)));
+        // T-SQL's `DELETE a FROM t JOIN u AS a` names its target apart from its sources.
+        let named = delete.tables.first().and_then(|named| Reading::called(named, others, sql));
         let sources = std::iter::once(TableRef { alias, ..delete.table.clone() }).chain(delete.using.iter().cloned());
         let sources = sources.map(|source| Expression::Table(Box::new(source))).collect();
         let (joins, condition) = (delete.joins.clone(), delete.where_clause.clone());
         let piece = Reading::deciding(width, |nulls| synthetic(nulls, sources, joins, condition, delete.with.clone()));
-        Reading { table: Some(&delete.table), mode: Mode::Contribute, pieces: vec![piece] }
+        Reading { table: Some(named.unwrap_or(&delete.table)), mode: Mode::Contribute, pieces: vec![piece] }
     }
 
     /// The reading of `merge`, the `MERGE` that `statement` is: a piece for its `ON`, or for the keys of its
@@ -382,6 +421,11 @@ fn synthetic(
     (select.expressions, select.joins, select.where_clause, select.with) = (values, joins, condition, with);
     select.from = Some(From { expressions: sources });
     Expression::Select(Box::new(select))
+}
+
+/// The table that `source`, of a `FROM` or of a join, is, if it is one.
+fn table(source: &Expression) -> Option<&TableRef> {
+    if let Expression::Table(table) = source { Some(table) } else { None }
 }
 
 /// `query` under `with`, the `WITH` that its statement writes before it, whose CTEs its own come after.

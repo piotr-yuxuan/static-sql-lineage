@@ -39,7 +39,7 @@ const AFTER: &str = r#"How to read an answer. With this in shop.sql:
   rows of paid by orders: status
   behind these rows alone, 1 more edges (--all)
   skipped: 0
-1 and 2: how many columns away the value is, from `paid`. `derive`: computed from these columns; `copy`: taken as it is. `rows of ... by`: these columns decide which rows there are, in a join, a filter, a grouping or an order, and give no value. `skipped`: the statements that fill nothing, which are not read.
+1 and 2: how many columns away the value is, from `paid`. `derive`: computed from these columns; `copy`: taken as it is. `rows of ... by`: these columns decide which rows there are, in a join, a filter, a grouping or an order, and give no value. `skipped`: how many statements are not read, being no query that fills a table, such as a procedure or an `INSERT` of values.
 An edge is one column that reaches another. `behind these rows alone`: more edges, which lead only to what decides rows. `further on`: more edges, past `--depth`. `+3 more (--all)`: what the text leaves out.
 
 What may hide an edge is told, and without such a line nothing is missing:
