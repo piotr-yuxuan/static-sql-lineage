@@ -31,17 +31,20 @@ impl StepPath {
     }
 }
 
-/// What a clause of a query is: its words; and, for one of a join, the index of this join in its query.
+/// What a clause of a query is: its words; for one of a join, the index of this join in its query, and for a
+/// `WHEN`, its own in its `MERGE`; and whether it is that of a join that holds others in its parentheses, whose
+/// conditions stand in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClauseHead {
     pub words: &'static str,
-    pub join: Option<usize>,
+    pub at: Option<usize>,
+    pub holds: bool,
 }
 
 impl From<&'static str> for ClauseHead {
-    /// The clause of `words`, which is none of a join's.
+    /// The clause of `words`, which is none of a join's, nor a `WHEN`.
     fn from(words: &'static str) -> ClauseHead {
-        ClauseHead { words, join: None }
+        ClauseHead { words, at: None, holds: false }
     }
 }
 
@@ -49,7 +52,7 @@ impl ClauseHead {
     /// The clause `words` of the join that this is, its `ON` or its `USING`; this one, which holds the whole
     /// join, where the join stands in the parentheses of another clause.
     pub fn condition(self, words: &'static str) -> ClauseHead {
-        ClauseHead { words: if self.join.is_some() { words } else { self.words }, ..self }
+        ClauseHead { words: if self.at.is_some() && !self.holds { words } else { self.words }, ..self }
     }
 
     /// The word that opens the clause of the text that holds this one.

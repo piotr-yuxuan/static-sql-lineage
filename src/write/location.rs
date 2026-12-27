@@ -211,16 +211,20 @@ impl Location {
     /// outermost subquery's first clause, the innermost; else that of its step that [`Location::by_head`]
     /// finds.
     pub fn clause(&self, used: &ClauseUse, steps: &[Step], piece: usize) -> Option<usize> {
-        let (opening, clauses) = (self.opening(&used.path, steps)?, &self.clauses);
-        let filtering =
-            |clause: &Clause| SETS[1..4].contains(&clause.keyword.as_str()) && clause.holds(opening.place.offset);
-        let held = match used.path.subquery() {
-            Some(subquery) => self
-                .opening(&subquery, steps)
-                .and_then(|outer| clauses.iter().rposition(|clause| clause.holds(outer.place.offset))),
-            None => self.by_head(opening, used.head, piece),
+        let opening = self.opening(&used.path, steps)?;
+        // What an `INSERT` changes stands in clauses that no query of its own opens.
+        let changed = piece > 0 && used.path == StepPath::default() && used.head.words != "WHEN";
+        let within = || match used.path.subquery() {
+            Some(subquery) => self.holding(self.opening(&subquery, steps)?).next_back(),
+            None => self.by_head(opening, used.head).filter(|_| !changed),
         };
-        clauses.iter().position(filtering).or(held)
+        let filtering = |at: &usize| SETS[1..4].contains(&self.clauses[*at].keyword.as_str());
+        self.holding(opening).find(filtering).or_else(within)
+    }
+
+    /// The indices of the clauses whose text holds the start of `clause`.
+    pub fn holding(&self, clause: &Clause) -> impl DoubleEndedIterator<Item = usize> {
+        (0..self.clauses.len()).filter(|&at| self.clauses[at].holds(clause.place.offset))
     }
 
     /// The first clause of the step at `path` of a query whose steps are `steps`: the first at or after its
@@ -233,25 +237,27 @@ impl Location {
     }
 
     /// The clause that `head` is, among those that [`Location::onwards`] gives from `clause`, else those of the
-    /// parentheses around the query; or, for a `WHERE` that they lack, the condition of the piece at `piece` of
-    /// a `MERGE`.
-    pub fn by_head(&self, clause: &Clause, head: ClauseHead, piece: usize) -> Option<usize> {
-        if let Some(join) = head.join {
-            return self.by_join(clause, join, head.words != "JOIN");
+    /// parentheses around the query; or, for a `WHERE` that they lack, the `ON` of a `MERGE`.
+    pub fn by_head(&self, clause: &Clause, head: ClauseHead) -> Option<usize> {
+        if let Some(at) = head.at {
+            return self.by_place(clause, at, head.words);
         }
         let is = |at: &usize| self.clauses[*at].keyword == head.opening();
         let around = (0..self.clauses.len()).filter(|&at| {
             let other = &self.clauses[at];
             other.within < clause.within && other.place > clause.place
         });
-        let merged = || self.merged(clause, piece).filter(|_| head.words == "WHERE");
-        self.onwards(clause).chain(around).find(is).or_else(merged)
+        let merged = |at: &usize| head.words == "WHERE" && self.clauses[*at].keyword == "ON";
+        self.onwards(clause).chain(around).find(is).or_else(|| self.onwards(clause).find(merged))
     }
 
-    /// The condition of the piece at `piece` of a `MERGE`, from `clause` on: its `ON` for the first, the `WHEN`
-    /// at the piece's index for the others.
-    pub fn merged(&self, clause: &Clause, piece: usize) -> Option<usize> {
-        self.onwards(clause).filter(|&at| ["ON", "WHEN"].contains(&self.clauses[at].keyword.as_str())).nth(piece)
+    /// The clause of `words` at `at` among those that [`Location::onwards`] gives from `clause`: the `WHEN`, the
+    /// join, or the clause after it for its condition.
+    pub fn by_place(&self, clause: &Clause, at: usize, words: &str) -> Option<usize> {
+        if words != "WHEN" {
+            return self.by_join(clause, at, words != "JOIN");
+        }
+        self.onwards(clause).filter(|&other| self.clauses[other].keyword == words).nth(at)
     }
 
     /// The join at `join` among those that [`Location::onwards`] gives from `clause`, or the clause after it for

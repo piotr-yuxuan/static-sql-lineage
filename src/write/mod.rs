@@ -171,7 +171,7 @@ impl Write {
         let read = Write::read(tree, sql, 0)?;
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
-        let related = read.pieces.iter().map(|(query, _)| {
+        let related = read.pieces.iter().map(|(query, ..)| {
             let mut relations: Vec<RelationName> = Nesting::queries(query, sql).relations().cloned().collect();
             relations.sort_by_key(ToString::to_string);
             relations
@@ -202,12 +202,12 @@ impl Write {
         let reading = Write::read(&statement, &sql, known.map_or(0, <[Name]>::len))?;
         let found = reading.target(Some(&self.target), &sql)?;
         let mut pieces = Vec::new();
-        for (index, (tree, named)) in reading.pieces.into_iter().enumerate() {
+        for (index, (tree, named, own)) in reading.pieces.into_iter().enumerate() {
             let columns = named.of_target(known, &sql)?;
             if reading.mode == Mode::Contribute && columns.is_none() {
                 continue;
             }
-            pieces.push(Piece { index, columns, own: reading.own, tree });
+            pieces.push(Piece { index, columns, own, tree });
         }
         Ok((found, pieces))
     }
@@ -222,7 +222,7 @@ impl Write {
                 Reading::altered(&view.actions).map(|query| Reading::of_view(&view.name, &view.columns, query, sql))
             }
             Expression::CreateTable(create) => Reading::of_table(create, sql),
-            Expression::Insert(insert) => Reading::of_insert(insert),
+            Expression::Insert(insert) => Reading::of_insert(insert, sql, width),
             Expression::Update(update) => Reading::of_update(update, sql),
             Expression::Delete(delete) => Some(Reading::of_delete(delete, width)),
             Expression::Merge(merge) => Reading::of_merge(statement, merge, width),

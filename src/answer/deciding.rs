@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use polyglot_sql::expressions::{Expression, GroupBy, Literal, Select};
+use polyglot_sql::expressions::{Expression, GroupBy, Literal, Select, Where};
 use polyglot_sql::is_aggregate;
 
 use crate::answer::uses::followed;
@@ -178,13 +178,13 @@ impl<'t> Uses<'_, 't> {
         self.unknown.extend(unknown.into_iter().filter(|(stands, _)| *stands).map(|(_, form)| form));
         let stand = self.stand(at, self.sql.dialect.reads_aliases());
         let grouped = Some(self.grouping(at, group_by.as_ref()));
-        let mut found = vec![
-            self.clause(&stand, "WHERE", where_clause.iter().map(|held| &held.this)),
+        let mut found = self.conditions(&stand, where_clause.as_ref());
+        found.extend([
             self.clause(&Stand { grouped, ..stand.clone() }, "HAVING", having.iter().map(|held| &held.this)),
             self.clause(&stand, "QUALIFY", qualify.iter().map(|held| &held.this)),
             self.clause(&stand, "CONNECT BY", connect.iter().flat_map(|held| held.start.iter().chain([&held.connect]))),
             self.repeating(at, expressions),
-        ];
+        ]);
         let mut kept = self.clause(&stand, "DISTINCT ON", []);
         distinct_on.iter().flatten().for_each(|key| self.key(&stand, key, true, Kind::Rows, &mut kept.uses));
         found.push(kept);
@@ -195,6 +195,18 @@ impl<'t> Uses<'_, 't> {
             found.extend(self.grouped(at, group));
         }
         found
+    }
+
+    /// The `WHERE` at `stand` that `condition` is; or, of a tuple, as Write makes for an action of a `MERGE`, the
+    /// conditions of each `WHEN` up to its own.
+    pub fn conditions(&mut self, stand: &Stand, condition: Option<&'t Where>) -> Vec<Deciding> {
+        let when = |at: usize| ClauseHead { words: "WHEN", at: Some(at), holds: false };
+        match condition.map(|held| &held.this) {
+            Some(Expression::Tuple(held)) => {
+                held.expressions.iter().enumerate().map(|(at, held)| self.clause(stand, when(at), [held])).collect()
+            }
+            held => vec![self.clause(stand, "WHERE", held)],
+        }
     }
 
     /// What decides the rows of the query at `at` among `items`, its select list: what the functions read that

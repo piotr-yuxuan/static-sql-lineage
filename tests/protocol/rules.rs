@@ -548,6 +548,27 @@ cases! {
     a_window_is_named_by_the_rule_for_case: rule("postgresql", S,
         "select sum(a) over \"W\" as n from s window w as (partition by k), \"W\" as (partition by b)",
         "s.a, s.b -> n derive");
+    // PostgreSQL's *INSERT*: `excluded` holds the row proposed, and the keys choose the rows to change.
+    an_update_on_conflict_reads_the_proposed_row: {
+        rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s on conflict (k) do update set b = excluded.a + t.b",
+            "s.k -> k copy; s.a -> a copy; s.a, t.b -> b derive; s.k -> b rows");
+        rule("postgresql duckdb", T, "insert into t select k, b, a from s on conflict (k) do update set a = excluded.a where excluded.b > 0",
+            "s.k -> k copy; s.b -> a copy; s.a -> b copy; s.k, s.a -> a rows");
+        rule("postgresql duckdb", T, "insert into t (k) select k from s on conflict (k) do update set b = (select max(x) from u)",
+            "s.k -> k copy; u.x -> b derive; s.k -> b rows");
+        rule("postgresql", T, "insert into t as q (k, a) select k, a from s where a > 0 on conflict (k) do update set b = q.a",
+            "s.k -> k copy; s.a -> a copy; s.a -> k rows; t.a -> b copy; s.k, s.a -> b rows");
+        rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s on conflict (k) do nothing",
+            "s.k -> k copy; s.a -> a copy");
+    };
+    // DuckDB's *MERGE INTO*: an action without a list pairs the columns by name or by place.
+    a_merge_action_without_a_list_is_refused: {
+        rule("duckdb", T, "merge into t using s on t.k = s.k when matched then update", "refused not_a_query");
+        rule("duckdb", T, "merge into t using s on t.k = s.k when not matched then insert", "refused not_a_query");
+        rule("duckdb", T, "merge into t using s on t.k = s.k when matched then delete", "s.k -> k, a, b rows");
+    };
+    a_merge_pairs_its_rows_by_the_keys_of_using: rule("duckdb", T,
+        "merge into t using s using (k) when matched then update set a = s.a", "s.a -> a copy; s.k -> k, a, b rows");
     // DuckDB's *Star Expression*: `COLUMNS` of a list of names, or of a pattern, which the data's names meet.
     duckdb_columns_of_a_list_are_read: {
         rule("duckdb", S, "select coalesce(*columns(['a', 'b'])) as c from s", "s.a, s.b -> c derive");
@@ -666,6 +687,11 @@ cases! {
         rule("postgresql", S, "select nullif(a -> 'x' ->> 'y', '') as c, f(s.a -> b) as d from s", "s.a -> c derive; s.a, s.b -> d derive");
         rule("databricks", S, "select transform(a, b -> b + k) as c from s", "s.a, s.k -> c derive");
     };
+    the_ctes_before_a_statement_are_read_by_its_query: {
+        rule("postgresql duckdb", "s(k, a) u(k, x) t(k, a)", "with s as (select x as a from u) insert into t (a) (select a from s)", "u.x -> a copy");
+        rule("postgresql duckdb", "s(k, a) u(k, x) t(k, a)",
+            "with w as (select x as y from u) insert into t (a) with s as (select y as a from w) select a from s", "u.x -> a copy");
+    };
     // PostgreSQL's *SELECT*: with `RECURSIVE`, a query may read one that is later in the list.
     postgresql_a_recursive_list_has_no_order: rule("postgresql", S,
         "with recursive c as (select k from u), u as (select a as k from s) select k from c", "s.a -> k copy");
@@ -685,6 +711,18 @@ cases! {
         rule("duckdb", S, "select k, generate_series(1, a) as e from s", "s.k -> k copy; s.a -> e derive");
         rule("duckdb", S, "select count(*) as n from (select unnest(a) as e from s)", "s.a -> n rows");
     };
+    // An action runs where the condition of none before it holds (DuckDB, run).
+    a_merge_action_waits_for_those_before_it: {
+        rule("tsql snowflake databricks postgresql duckdb", T,
+            "merge into t using s on t.k = s.k when matched and s.a > 0 then update set b = s.b when matched then update set a = 1;",
+            "s.b -> b copy; s.k, s.a -> a, b rows; s.k -> k rows");
+        rule("tsql snowflake databricks postgresql duckdb", T,
+            "merge into t using s on t.k = s.k when matched and s.a > 0 then update set b = s.b when not matched then insert (k) values (s.k);",
+            "s.b -> b copy; s.k -> k copy; s.k, s.a -> b rows; s.k -> a rows");
+        rule("postgresql", T,
+            "merge into t using s on t.k = s.k when matched and s.a > 0 then do nothing when matched then update set b = 1",
+            "s.k -> k, a, b rows; s.a -> b rows");
+    };
     // DuckDB (run): a column that the query groups by, then an alias, then any other; the last alone in an
     // aggregate.
     a_having_reads_an_alias_before_a_column_not_grouped: {
@@ -696,5 +734,17 @@ cases! {
             "s.k -> k copy; s.a -> b derive; s.b -> k, b rows; s.k -> b rows");
         rule("postgresql tsql", S, "select k, min(a) as b from s group by k, b having b > 1",
             "s.k -> k copy; s.a -> b derive; s.b -> k, b rows; s.k -> b rows");
+    };
+    // Databricks' *INSERT INTO*: the rows of the table whose keys the query gives are replaced.
+    databricks_an_insert_replaces_the_rows_of_its_keys: rule("databricks", T,
+        "insert into t replace using (k) select k, a, b from s", "s.k -> k copy; s.a -> a copy; s.b -> b copy; s.k -> a, b rows");
+    // The key is that of a constraint, which nothing here says.
+    a_key_that_a_statement_does_not_name_is_told: {
+        rule("postgresql", T, "insert into t (k, a) select k, a from s on conflict on constraint c do update set b = excluded.a",
+            "s.k -> k copy; s.a -> a copy; s.a -> b copy; gap analysis_failed - -");
+        rule("duckdb", T, "insert into t (k, a) select k, a from s on conflict do update set b = excluded.a",
+            "s.k -> k copy; s.a -> a copy; s.a -> b copy; gap analysis_failed - -");
+        rule("postgresql", T, "insert into t (k, a) select k, a from s on conflict (lower(k)) do update set b = excluded.a",
+            "s.k -> k copy; s.a -> a copy; s.a -> b copy; s.k -> b rows");
     };
 }

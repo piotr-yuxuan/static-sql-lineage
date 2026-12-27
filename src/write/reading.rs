@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! A write's statement read into pieces, each a `SELECT`, by its kind.
 
+use std::slice::from_ref;
+
 use polyglot_sql::expressions::{
-    AlterViewAction, CreateTable, Delete, Expression, From, Identifier, Insert, Join, Merge, Null, Select, TableRef,
-    Update, ViewColumn, Where, With,
+    AlterViewAction, CreateTable, Delete, Expression, From, Identifier, Insert, Join, JoinKind, Merge, Null,
+    OnConflict, Select, Subquery, TableRef, Tuple, Update, ViewColumn, When, Where, With,
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
@@ -47,13 +49,12 @@ impl Columns {
 }
 
 /// A write's statement read without the catalog: the table that it names as its target,
-/// none for a query's; its mode; whether its pieces read its own
-/// row; and each piece, its tree with its columns.
+/// none for a query's; its mode; and each piece, its tree with its columns, and whether it
+/// reads the target's own row.
 pub struct Reading<'a> {
     pub table: Option<&'a TableRef>,
     pub mode: Mode,
-    pub own: bool,
-    pub pieces: Vec<(Expression, Columns)>,
+    pub pieces: Vec<(Expression, Columns, bool)>,
 }
 
 impl<'a> Reading<'a> {
@@ -86,8 +87,7 @@ impl<'a> Reading<'a> {
         Reading {
             table: Some(name),
             mode: Mode::Replace,
-            own: false,
-            pieces: vec![(query.clone(), Columns::Named(columns))],
+            pieces: vec![(query.clone(), Columns::Named(columns), false)],
         }
     }
 
@@ -97,16 +97,59 @@ impl<'a> Reading<'a> {
         let query = with(create.as_select.clone()?, create.with_cte.clone());
         let columns = create.columns.iter().map(|column| sql.name(&column.name));
         let columns = columns.collect::<Option<Vec<Name>>>().filter(|columns| !columns.is_empty());
-        let pieces = vec![(query, Columns::Named(Ok(columns)))];
-        Some(Reading { table: Some(&create.name), mode: Mode::Replace, own: false, pieces })
+        let pieces = vec![(query, Columns::Named(Ok(columns)), false)];
+        Some(Reading { table: Some(&create.name), mode: Mode::Replace, pieces })
     }
 
-    /// The reading of `insert`: one piece, its query, onto its column list; none for an `INSERT`
-    /// without a query or `BY NAME`.
-    pub fn of_insert(insert: &'a Insert) -> Option<Reading<'a>> {
+    /// The reading of `insert`, parsed from `sql`, into a target of `width` columns: its query, onto its column
+    /// list; then the rows of the target that its `REPLACE USING` removes, those whose keys the query gives; and
+    /// what its `ON CONFLICT` changes, as [`Reading::of_conflict`] reads it. None for an `INSERT` without a query
+    /// or `BY NAME`, or whose `ON CONFLICT` sets what is not a column.
+    pub fn of_insert(insert: &'a Insert, sql: &Sql, width: usize) -> Option<Reading<'a>> {
         let query = with(insert.query.clone().filter(|_| !insert.by_name)?, insert.with.clone());
-        let pieces = vec![(query, Columns::Listed(insert.columns.clone()))];
-        Some(Reading { table: Some(&insert.table), mode: Mode::Contribute, own: false, pieces })
+        let mut pieces = vec![(query.clone(), Columns::Listed(insert.columns.clone()), false)];
+        if !insert.replace_using.is_empty() {
+            let (nulls, table) =
+                (vec![Expression::Null(Null); width], Expression::Table(Box::new(insert.table.clone())));
+            let join = paired(proposed(query.clone(), insert.columns.clone()), insert.replace_using.clone());
+            pieces.push((synthetic(nulls, vec![table], vec![join], None, None), Columns::Listed(Vec::new()), true));
+        }
+        if let Some(Expression::OnConflict(conflict)) = insert.on_conflict.as_deref()
+            && let Some(Expression::Tuple(set)) = conflict.action.as_deref()
+        {
+            pieces.push(Reading::of_conflict((insert, query), (conflict, &set.expressions), sql)?);
+        }
+        Some(Reading { table: Some(&insert.table), mode: Mode::Contribute, pieces })
+    }
+
+    /// The piece of `insert`, whose query is `query`, that changes the rows of the target that `conflict` finds
+    /// there: the `SELECT` of the values of `set` over the target and the rows proposed, paired by the columns
+    /// of its key, or by a key that nothing reads where it does not name them; none where it sets what is not a
+    /// column.
+    pub fn of_conflict(
+        (insert, query): (&Insert, Expression),
+        (conflict, set): (&OnConflict, &[Expression]),
+        sql: &Sql,
+    ) -> Option<(Expression, Columns, bool)> {
+        let (named, values) = Reading::set(set)?;
+        let keys = conflict.conflict_keys.iter().flat_map(|keys| keys.dfs()).filter_map(assigned);
+        let join = paired(proposed(query, Reading::filled(insert, sql)), keys.cloned().collect());
+        let condition = match join.using.is_empty() {
+            true => Some(Expression::OnConflict(Box::new(conflict.clone()))),
+            false => conflict.where_.as_deref().cloned(),
+        };
+        let target = TableRef { alias: insert.alias.clone(), ..insert.table.clone() };
+        let sources = vec![Expression::Table(Box::new(target))];
+        let tree = synthetic(values, sources, vec![join], condition.map(|this| Where { this }), None);
+        Some((tree, Columns::Listed(named), true))
+    }
+
+    /// The columns that `insert`, parsed from `sql`, fills: those of its list or, without one, those of its
+    /// target, by their places, none where it is unknown.
+    pub fn filled(insert: &Insert, sql: &Sql) -> Vec<Identifier> {
+        let known = sql.relation(&insert.table).and_then(|table| sql.columns(&table));
+        let known = known.into_iter().flat_map(|(_, columns)| columns).map(|name| Identifier::new(name.to_string()));
+        if insert.columns.is_empty() { known.collect() } else { insert.columns.clone() }
     }
 
     /// The reading of `update`, parsed from `sql`: one piece, the `SELECT` of its values over its
@@ -131,8 +174,9 @@ impl<'a> Reading<'a> {
         values.extend(given);
         let sources = added.into_iter().chain(froms.cloned()).collect();
         let (joins, condition) = (update.from_joins.clone(), update.where_clause.clone());
-        let pieces = vec![(synthetic(values, sources, joins, condition, update.with.clone()), Columns::Listed(set))];
-        Some(Reading { table: Some(named.unwrap_or(&update.table)), mode: Mode::Contribute, own: true, pieces })
+        let tree = synthetic(values, sources, joins, condition, update.with.clone());
+        let pieces = vec![(tree, Columns::Listed(set), true)];
+        Some(Reading { table: Some(named.unwrap_or(&update.table)), mode: Mode::Contribute, pieces })
     }
 
     /// The reading of `delete`: one piece, the `SELECT` over its sources of a `NULL` for each of
@@ -143,37 +187,48 @@ impl<'a> Reading<'a> {
         let sources = sources.map(|source| Expression::Table(Box::new(source))).collect();
         let nulls = vec![Expression::Null(Null); width];
         let piece = synthetic(nulls, sources, delete.joins.clone(), delete.where_clause.clone(), delete.with.clone());
-        let pieces = vec![(piece, Columns::Listed(Vec::new()))];
-        Reading { table: Some(&delete.table), mode: Mode::Contribute, own: true, pieces }
+        let pieces = vec![(piece, Columns::Listed(Vec::new()), true)];
+        Reading { table: Some(&delete.table), mode: Mode::Contribute, pieces }
     }
 
-    /// The reading of `merge`, the `MERGE` that `statement` is: a piece for its `ON`, as a
-    /// `DELETE`'s over the target's `width` columns, then one for each `WHEN` clause, the `SELECT`
-    /// of its values over the target and the source, where its condition holds, as
-    /// [`Reading::action`] reads it; none where a clause names a target that is not a column.
+    /// The reading of `merge`, the `MERGE` that `statement` is: a piece for its `ON`, or for the keys of its
+    /// `USING`, as a `DELETE`'s over the target's `width` columns; then one for each `WHEN` clause, the `SELECT`
+    /// of its values, as [`Reading::action`] reads it, where [`Reading::waiting`] says; none where a clause names
+    /// a target that is not a column.
     pub fn of_merge(statement: &'a Expression, merge: &Merge, width: usize) -> Option<Reading<'a>> {
         // Past its alias.
         let Some(Expression::Table(table)) = get_merge_target(statement) else { return None };
-        let with = match merge.with_.as_deref() {
-            Some(Expression::With(with)) => Some((**with).clone()),
-            _ => None,
-        };
-        let sources = vec![(*merge.this).clone(), (*merge.using).clone()];
         let nulls = vec![Expression::Null(Null); width];
-        let condition = |on: &Option<Box<Expression>>| on.as_deref().map(|this| Where { this: this.clone() });
-        let on = synthetic(nulls.clone(), sources.clone(), Vec::new(), condition(&merge.on), with.clone());
-        let mut pieces = vec![(on, Columns::Listed(Vec::new()))];
-        let whens = match merge.whens.as_deref() {
-            Some(Expression::Whens(whens)) => whens.expressions.as_slice(),
-            _ => &[],
-        };
-        for clause in whens {
-            let Expression::When(when) = clause else { continue };
+        let on = Reading::over(merge, nulls.clone(), merge.on.as_deref().cloned());
+        let mut pieces = vec![(on, Columns::Listed(Vec::new()), true)];
+        let clauses = merge.whens.iter().flat_map(|whens| whens.children());
+        let whens = clauses.filter_map(|clause| if let Expression::When(when) = clause { Some(&**when) } else { None });
+        let whens: Vec<&When> = whens.collect();
+        for (at, when) in whens.iter().enumerate() {
             let (values, columns) = Reading::action(&when.then, &nulls)?;
-            let piece = synthetic(values, sources.clone(), Vec::new(), condition(&when.condition), with.clone());
-            pieces.push((piece, columns));
+            let condition = Reading::waiting(when, &whens[..at]);
+            pieces.push((Reading::over(merge, values, Some(condition)), columns, true));
         }
-        Some(Reading { table: Some(table), mode: Mode::Contribute, own: true, pieces })
+        Some(Reading { table: Some(table), mode: Mode::Contribute, pieces })
+    }
+
+    /// The `SELECT` of `values` over the target and the source of `merge`, where `condition` holds or, without
+    /// one, paired by the keys of its `USING`.
+    pub fn over(merge: &Merge, values: Vec<Expression>, condition: Option<Expression>) -> Expression {
+        let keys = merge.using_cond.iter().filter(|_| condition.is_none()).flat_map(|keys| keys.dfs());
+        let join = paired((*merge.using).clone(), keys.filter_map(assigned).cloned().collect());
+        let with =
+            if let Some(Expression::With(with)) = merge.with_.as_deref() { Some((**with).clone()) } else { None };
+        synthetic(values, vec![(*merge.this).clone()], vec![join], condition.map(|this| Where { this }), with)
+    }
+
+    /// The condition of `when`, a clause of a `MERGE`, after those of the ones `before` it, a `NULL` for one that
+    /// waits for other rows, or has none: it runs where none of these holds.
+    pub fn waiting(when: &When, before: &[&When]) -> Expression {
+        let alike = |other: &When| (&other.matched, &other.source) == (&when.matched, &when.source);
+        let conditions = before.iter().chain([&when]).map(|other| other.condition.as_deref().filter(|_| alike(other)));
+        let expressions = conditions.map(|held| held.cloned().unwrap_or(Expression::Null(Null))).collect();
+        Expression::Tuple(Box::new(Tuple { expressions }))
     }
 
     /// The columns that `assignments`, those of a `SET`, set, and their values; none where one sets
@@ -189,23 +244,25 @@ impl<'a> Reading<'a> {
     /// The values that `action`, that of a `WHEN` clause, gives, with the columns that its `UPDATE
     /// SET` or its `INSERT` lists: none listed for an `INSERT` without a list, whose values follow
     /// the target's columns, nor for a `DELETE`, whose values are `nulls`, one for each column of
-    /// the target. An action of another form, such as `UPDATE SET *` or `INSERT *`, whose columns
-    /// would be the target's by name, has these values and its columns refused. None where it
-    /// names a target that is not a column.
+    /// the target; no column at all for a `DO NOTHING`. An action of another form, such as `UPDATE SET *`,
+    /// `INSERT *` or DuckDB's bare `UPDATE`, whose columns would be the target's by name or by place, has
+    /// these values and its columns refused. None where it names a target that is not a column.
     pub fn action(action: &Expression, nulls: &[Expression]) -> Option<(Vec<Expression>, Columns)> {
-        // polyglot gives an action as a tuple of its keyword and its lists, a `DELETE` as its
-        // keyword alone.
-        let Expression::Tuple(action) = action else { return Some((nulls.to_vec(), Columns::Listed(Vec::new()))) };
-        let read = match action.expressions.as_slice() {
-            [Expression::Var(keyword), Expression::Tuple(set)] if keyword.this.eq_ignore_ascii_case("update") => {
+        // polyglot gives an action as a tuple of its keyword and its lists, or as its keyword alone.
+        let parts = if let Expression::Tuple(action) = action { &action.expressions[..] } else { from_ref(action) };
+        let Some(Expression::Var(keyword)) = parts.first() else { return None };
+        let read = match (&*keyword.this.to_uppercase(), &parts[1..]) {
+            ("DELETE", []) => (nulls.to_vec(), Columns::Listed(Vec::new())),
+            ("DO NOTHING", []) => (Vec::new(), Columns::Named(Ok(Some(Vec::new())))),
+            ("UPDATE", [Expression::Tuple(set)]) => {
                 let (named, values) = Reading::set(&set.expressions)?;
                 (values, Columns::Listed(named))
             }
-            [_, Expression::Tuple(named), Expression::Tuple(values)] => {
+            ("INSERT", [Expression::Tuple(named), Expression::Tuple(values)]) => {
                 let named = named.expressions.iter().map(assigned).collect::<Option<Vec<_>>>()?;
                 (values.expressions.clone(), Columns::Listed(named.into_iter().cloned().collect()))
             }
-            [_, Expression::Tuple(values)] => (values.expressions.clone(), Columns::Listed(Vec::new())),
+            ("INSERT", [Expression::Tuple(values)]) => (values.expressions.clone(), Columns::Listed(Vec::new())),
             _ => {
                 let detail = "a MERGE action of a form that the tool does not read".to_string();
                 (nulls.to_vec(), Columns::Named(Err(Unread::of(UnreadReason::NotAQuery, detail))))
@@ -232,8 +289,8 @@ impl<'a> Reading<'a> {
             Some(_) => return None,
             None => None,
         };
-        let pieces = vec![(query.clone(), Columns::Named(Ok(None)))];
-        queries.then_some(Reading { table, mode: Mode::Replace, own: false, pieces })
+        let pieces = vec![(query.clone(), Columns::Named(Ok(None)), false)];
+        queries.then_some(Reading { table, mode: Mode::Replace, pieces })
     }
 }
 
@@ -244,6 +301,26 @@ fn assigned(expression: &Expression) -> Option<&Identifier> {
         Expression::Identifier(identifier) => Some(identifier),
         Expression::Column(column) => Some(&column.name),
         _ => None,
+    }
+}
+
+/// The join with `source` by the columns `using`, whose rows a statement pairs with those of its target.
+fn paired(source: Expression, using: Vec<Identifier>) -> Join {
+    Join {
+        this: source,
+        on: None,
+        using,
+        kind: JoinKind::Inner,
+        use_inner_keyword: false,
+        use_outer_keyword: false,
+        deferred_condition: false,
+        join_hint: None,
+        match_condition: None,
+        pivots: Vec::new(),
+        comments: Vec::new(),
+        nesting_group: 0,
+        directed: false,
+        nearest: None,
     }
 }
 
@@ -262,15 +339,50 @@ fn synthetic(
     Expression::Select(Box::new(select))
 }
 
-/// `query` under `with`, the `WITH` that its statement writes before it, unless it has
-/// its own.
+/// `query` under `with`, the `WITH` that its statement writes before it, whose CTEs its own come after.
 fn with(mut query: Expression, with: Option<With>) -> Expression {
-    match &mut query {
-        Expression::Select(select) => select.with = select.with.take().or(with),
-        Expression::Union(set) => set.with = set.with.take().or(with),
-        Expression::Intersect(set) => set.with = set.with.take().or(with),
-        Expression::Except(set) => set.with = set.with.take().or(with),
-        _ => {}
-    }
+    let own = match &mut query {
+        Expression::Select(select) => &mut select.with,
+        Expression::Union(set) => &mut set.with,
+        Expression::Intersect(set) => &mut set.with,
+        Expression::Except(set) => &mut set.with,
+        Expression::Subquery(held) => {
+            held.this = self::with(std::mem::replace(&mut held.this, Expression::Null(Null)), with);
+            return query;
+        }
+        _ => return query,
+    };
+    *own = match (with, own.take()) {
+        (Some(mut with), Some(own)) => {
+            with.recursive |= own.recursive;
+            with.search = with.search.or(own.search);
+            with.ctes.extend(own.ctes);
+            Some(with)
+        }
+        (with, own) => own.or(with),
+    };
     query
+}
+
+/// `query` as the source `excluded` of a synthetic `SELECT`, whose first columns `list` names: the rows that an
+/// `INSERT` proposes.
+fn proposed(query: Expression, list: Vec<Identifier>) -> Expression {
+    let (column_aliases, alias) = (list, Some(Identifier::new("excluded")));
+    Expression::Subquery(Box::new(Subquery {
+        this: query,
+        alias,
+        column_aliases,
+        alias_explicit_as: true,
+        alias_keyword: None,
+        order_by: None,
+        limit: None,
+        offset: None,
+        distribute_by: None,
+        sort_by: None,
+        cluster_by: None,
+        lateral: false,
+        modifiers_inside: false,
+        trailing_comments: Vec::new(),
+        inferred_type: None,
+    }))
 }

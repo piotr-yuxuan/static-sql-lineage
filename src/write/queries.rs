@@ -356,7 +356,7 @@ impl<'r, 't> Nesting<'r, 't> {
         joining: &mut Joining<'t>,
     ) {
         for (at, join) in joins.iter().enumerate() {
-            self.join(index, join, clause.unwrap_or(ClauseHead { words: "JOIN", join: Some(at) }), joining);
+            self.join(index, join, clause.unwrap_or(ClauseHead { words: "JOIN", at: Some(at), holds: false }), joining);
         }
         for view in views {
             let named = view.column_aliases.iter().map(|name| self.sql.name(name)).collect();
@@ -433,7 +433,8 @@ impl<'r, 't> Nesting<'r, 't> {
         let since = joining.since;
         joining.since = (self.found.sources.len(), joining.from.shown.len());
         self.source(index, &joined.left, clause, joining);
-        self.joins(index, (&joined.joins, &joined.lateral_views), Some(clause), joining);
+        let clause = Some(ClauseHead { holds: true, ..clause });
+        self.joins(index, (&joined.joins, &joined.lateral_views), clause, joining);
         joining.since = since;
     }
 
