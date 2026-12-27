@@ -204,7 +204,7 @@ impl Followed<'_> {
     /// [`Followed::described`] tells.
     pub fn ended(&self, start: &Start) -> Option<&'static str> {
         let known = match start {
-            Start::Column(end) if self.upstream => self.gathered.whole(end)? && self.graph.skipped.total() == 0,
+            Start::Column(end) if self.upstream => self.gathered.sure(end)?,
             Start::Relation { .. } if self.upstream => return None,
             Start::Step { .. } if self.sure() => {
                 return Some(
@@ -383,7 +383,7 @@ impl Followed<'_> {
     pub fn idle(&self, ends: &[End]) -> Vec<Line> {
         let named: HashSet<&End> = self.walk.mentions.iter().map(|(end, _)| *end).collect();
         let (named, unnamed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| named.contains(end));
-        let heads = match self.walk.hiding.is_empty() {
+        let heads = match self.sure() {
             true => ["named, but reach no column:", "reach no column, and no write names them:"],
             false => ["named, but no column found that they reach:", "no use found of:"],
         };
@@ -395,10 +395,10 @@ impl Followed<'_> {
     /// The lines of the ends that [`Followed::unfed`] gives: those that no column gives its value, as of
     /// a constant or a count, then those for which a gap or a refusal may hide one.
     pub fn unsourced(&self, ends: Vec<End>) -> Vec<Line> {
-        let met = self.unfed(&ends).into_iter().filter_map(|end| Some((self.gathered.whole(end)?, end)));
-        let (whole, hidden): (Vec<_>, Vec<_>) = met.partition(|(whole, _)| *whole);
+        let met = self.unfed(&ends).into_iter().filter_map(|end| Some((self.gathered.sure(end)?, end)));
+        let (sure, hidden): (Vec<_>, Vec<_>) = met.partition(|(sure, _)| *sure);
         let heads = ["from no column, as a constant or a count:", "no column found that gives a value to:"];
-        let lines = heads.into_iter().zip([whole, hidden]).filter(|(_, ends)| !ends.is_empty());
+        let lines = heads.into_iter().zip([sure, hidden]).filter(|(_, ends)| !ends.is_empty());
         let lines =
             lines.map(|(head, ends)| self.listed(Line::from(head.to_string()), ends.into_iter().map(|(_, end)| end)));
         lines.collect()

@@ -1178,13 +1178,24 @@ fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
 #[test]
 fn a_constant_is_not_sure_beside_a_statement_that_may_fill_it() {
     let hidden = "but what is told below may hide one";
-    // What is not read, and what is refused.
-    for beside in ["exec('update t set a = x from s')", "insert into t (a) select from where"] {
+    // What is not read, what is refused, and what is skipped.
+    for beside in ["exec('update t set a = x from s')", "insert into t (a) select from where", "call fill()"] {
         let sql = format!("create table s (a int);\ncreate view t as select 1 as a;\n{beside};\n");
         let path = &scratch("told-unread.sql", &sql);
         let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
         assert!(told(&["trace", "t"]).contains(&"no column found that gives a value to: t: a".to_string()), "{beside}");
         assert_eq!(told(&["trace", "t.a"])[1], format!("no column found that gives it its value, {hidden}"));
+        // Nor is it sure that nothing uses a column, or fills or reads a relation.
+        let uses = [
+            format!("no write found that reads it, {hidden}"),
+            format!("no column found that its value reaches, {hidden}"),
+            "no use found of: a".to_string(),
+        ];
+        assert_eq!(told(&["uses", "t"])[1..4], uses, "{beside}");
+        assert!(told(&["unused"])[0].starts_with("no write uses what follows, but what is told at the end may"));
+        let [filled, either] = ["fills s", "fills or reads s"]
+            .map(|does| format!("no write found that {does}, but what is told below may"));
+        assert_eq!([&told(&["graph", "--before", "s"])[0], &told(&["graph", "--after", "s"])[0]], [&filled, &either]);
     }
 }
 

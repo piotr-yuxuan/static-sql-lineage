@@ -39,9 +39,9 @@ impl Printed for Idle<'_> {
     /// what [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
         let Unused { relations, unnamed, named, untold } = &self.unused;
-        let (gathered, graph) = (self.whole.gathered, self.whole.graph);
+        let graph = self.whole.graph;
         let unnamed_read = graph.writes.iter().any(|scripted| scripted.write.unnamed);
-        let head = match gathered.unread() || unnamed_read || graph.skipped.total() > 0 || !untold.is_empty() {
+        let head = match graph.unread() > 0 || unnamed_read || !untold.is_empty() {
             true => "no write uses what follows, but what is told at the end may, or a dashboard",
             false => "no statement of these files uses what follows, but a dashboard or another query may",
         };

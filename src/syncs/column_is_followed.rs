@@ -18,12 +18,13 @@ use crate::shared::text::{briefly, listing, meant, spelled, unrepeated};
 use crate::syncs::write_is_answered::Answered;
 use crate::write::{Finding, Graph, Mode, Scripted, Write};
 
-/// Writes of scripts in migration order, each with its answer; what the scripts' reading and their
-/// order find; and the catalog, as the scripts' declarations give it, then as these writes leave it.
+/// Writes of scripts in migration order, each with its answer; the graph of all of these scripts' writes, with what
+/// their reading and their order find; and the catalog, as the scripts' declarations give it, then as these writes
+/// leave it.
 pub struct Gathered<'w> {
     writes: Vec<&'w Write>,
     pub answers: Vec<Answered>,
-    findings: &'w [Finding],
+    graph: &'w Graph,
     declared: Catalog,
     catalog: Catalog,
 }
@@ -83,7 +84,7 @@ impl<'w> Gathered<'w> {
         let declared = catalog.clone();
         let mut answers = Answered::all(&writes, &mut catalog, dialect, full);
         needed.iter().zip(&mut answers).for_each(|(&at, answer)| answer.place_in(&graph.writes[at].position));
-        Gathered { writes, answers, findings: &graph.findings, declared, catalog }
+        Gathered { writes, answers, graph, declared, catalog }
     }
 
     /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the gaps
@@ -100,7 +101,7 @@ impl<'w> Gathered<'w> {
                 lineage.hide(Hides::Write(at, None), Hiding::Refusal(write, refusal));
             }
         }
-        for (hides, finding) in Hiding::of_findings(self.findings) {
+        for (hides, finding) in Hiding::of_findings(&self.graph.findings) {
             lineage.hide(hides, finding);
         }
         lineage
@@ -221,10 +222,10 @@ impl<'w> Gathered<'w> {
         unrepeated(known.chain(outputs))
     }
 
-    /// Whether nothing hides an edge to the column `end`: the answers to the writes that fill it have no
-    /// refusal, and no gap of the whole write nor of that column, and no finding bears on its relation;
-    /// none where no write is known to fill it.
-    pub fn whole(&self, end: &End) -> Option<bool> {
+    /// Whether nothing may hide an edge to the column `end`: the answers to the writes that fill it have no
+    /// refusal, and no gap of the whole write nor of that column, no finding bears on its relation, and every statement
+    /// is read; none where no write is known to fill it.
+    pub fn sure(&self, end: &End) -> Option<bool> {
         let answers = self.filling(&end.relation).map(|(_, answered)| &answered.answer);
         let fills = |answer: &&Answer| answer.columns.as_ref().is_none_or(|columns| columns.contains(&end.column));
         let mut answers = answers.filter(fills).peekable();
@@ -234,15 +235,11 @@ impl<'w> Gathered<'w> {
         Some(!hidden && !self.doubted(&end.relation))
     }
 
-    /// Whether a finding of the scripts may hide any edge, as a statement that is not read does.
-    pub fn unread(&self) -> bool {
-        Hiding::of_findings(self.findings).any(|(hides, _)| matches!(hides, Hides::Every))
-    }
-
-    /// Whether a finding of the scripts may hide an edge to a column of `relation`.
+    /// Whether a statement of the scripts, which is not read, or a finding of them, may hide an edge to a column of
+    /// `relation`.
     pub fn doubted(&self, relation: &RelationName) -> bool {
         let of = |hides| matches!(hides, Hides::Relation(of) if of == relation);
-        self.unread() || Hiding::of_findings(self.findings).any(|(hides, _)| of(hides))
+        self.graph.unread() > 0 || Hiding::of_findings(&self.graph.findings).any(|(hides, _)| of(hides))
     }
 
     /// The writes that fill `relation`, each with its answer.

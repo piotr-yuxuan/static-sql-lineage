@@ -40,6 +40,19 @@ impl Ordered<'_> {
         lines.chain([Line::from(asked.to_string())]).collect()
     }
 
+    /// The line that stands for the writes where the graph is cut to a relation and none is left: that none fills it,
+    /// nor reads it, or that none is found where a statement that is not read may.
+    pub fn emptied(&self) -> Option<Line> {
+        let (relation, upstream) = self.cut.filter(|_| self.graph.writes.is_empty())?;
+        let relation = self.names.short(relation);
+        Some(Line::from(match (self.graph.unread() > 0, upstream) {
+            (false, true) => format!("no write fills {relation}"),
+            (false, false) => format!("no write fills {relation}, and none reads it"),
+            (true, true) => format!("no write found that fills {relation}, but what is told below may"),
+            (true, false) => format!("no write found that fills or reads {relation}, but what is told below may"),
+        }))
+    }
+
     /// The parts that tell what the scripts' reading and their order find, and the statements skipped.
     pub fn found(&self) -> [Part; 2] {
         let findings = self.graph.findings.iter().map(|finding| Line::of_finding(finding, self.names)).collect();
@@ -52,12 +65,8 @@ impl Printed for Ordered<'_> {
     /// their layers; then the parts that [`Ordered::found`] gives.
     fn parts(&self) -> Vec<Part> {
         let lines = self.graph.writes.iter().map(|scripted| self.line(&scripted.write));
-        let none = self.cut.filter(|_| self.graph.writes.is_empty()).map(|(relation, upstream)| {
-            let reads = if upstream { "" } else { ", and none reads it" };
-            Line::from(format!("no write fills {}{reads}", self.names.short(relation)))
-        });
         let alike = self.cut.and_then(|(relation, _)| self.names.alike(relation));
-        let writes = Part { lines: lines.chain(none).chain(alike).collect(), noun: "writes" };
+        let writes = Part { lines: lines.chain(self.emptied()).chain(alike).collect(), noun: "writes" };
         let whole = self.all || writes.size() <= LIMIT;
         let writes = if whole { writes } else { Part { lines: self.layers(), noun: "layers" } };
         std::iter::once(writes).chain(self.found()).collect()
