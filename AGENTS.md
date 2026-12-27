@@ -39,8 +39,8 @@ first, and waits for the owner.
   kind's folder. A new one gets its line in `README.md` and in `docs/book/_quarto.yml`.
 - A test runs each command that a `console` block of a page shows, and holds each drawing to
   the tool, but for one that opens with `%% Drawn by hand`, which follows the text beside it:
-  a change of the one redraws the other. No test reads an `sh` or a `text` block: run what
-  one says before you write it.
+  a change of the one redraws the other. No test runs an `sh` or a `text` block, and only dbt's recipe is compared, with `--help`:
+  run what one says before you write it.
 - The diagrams in `docs/diagrams/` are derived from the entries and from
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.

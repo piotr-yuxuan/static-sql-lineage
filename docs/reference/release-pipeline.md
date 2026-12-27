@@ -71,6 +71,6 @@ limited to the crate `static-sql-lineage`. Without it, the release is made and t
 
 Book runs `nix develop .#book -c make book`, then publishes `target/book/_book/` on GitHub Pages, one run at a time.
 It does not wait for CI/CD: a page that fails a check is published all the same, until the push that mends it.
-`make book` refuses a link that leads nowhere, and a page that is not listed. `docs/book/_quarto.yml` lists its
-pages: `README.md` is its index, each folder of `docs/` a part, and [the decisions](../decisions.md) an appendix. A
-link to a file that is no page leads to GitHub.
+`make book` refuses a link to a file or a heading that does not exist, and a page that is not listed. It does not
+try the addresses of the web. `docs/book/_quarto.yml` lists its pages: `README.md` is its index, each folder of
+`docs/` a part, and [the decisions](../decisions.md) an appendix. A link to a file that is no page leads to GitHub.

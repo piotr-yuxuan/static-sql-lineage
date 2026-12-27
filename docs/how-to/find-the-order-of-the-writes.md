@@ -49,8 +49,9 @@ examples/tpch/reports.sql:13:1 top_customers <- customer_revenue
 skipped: 0
 ```
 
-Views follow by themselves. Run again, in this order, the writes that fill tables; an `INSERT` adds its rows once
-more, so that the old ones have to be deleted first.
+A view follows by itself, unless it is materialized: refresh that one if your database does not. Run again, in this
+order, the writes that fill tables; an `INSERT` adds its rows once more, so that the old ones have to be deleted
+first.
 
 ## Get what one relation needs
 

@@ -53,7 +53,8 @@ further on, 49 more edges (--depth), which bring in stg_line, stg_order, custome
 skipped: 0
 ```
 
-If you want to go further, say how far: `--depth 2` takes one more edge.
+If you want to go further, say how far: `--depth 2` takes one more edge. As long as a line `further on` ends the
+answer, the sources lie behind it: raise `--depth`.
 
 ## Trace a column of a CTE
 

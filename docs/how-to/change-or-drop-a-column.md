@@ -80,7 +80,7 @@ examples/tpch/marts.sql:27:1 supplier_margin <- partsupp, stg_line, stg_supplier
 skipped: 0
 ```
 
-- **A view** gives its new rows by itself, once its text is mended.
+- **A view** gives its new rows by itself, once its text is mended. A materialized one may have to be refreshed.
 - **A table that a write fills** keeps its old rows until that write runs again. If the write is an `INSERT`, delete
   the rows that it will bring again first: `revenue_by_day` is such a one here.
 

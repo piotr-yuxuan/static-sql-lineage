@@ -61,5 +61,5 @@ again.
   ```
 
 - **If a page is missing from the book**, list it in `docs/book/_quarto.yml`. `make book` fails until then, as it
-  does for a link that leads nowhere.
+  does for a link to a file or a heading that does not exist.
 - **To publish it again without a change**, run the workflow **Book** by hand, on `main`.

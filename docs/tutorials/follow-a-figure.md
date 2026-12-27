@@ -7,8 +7,8 @@ before you unfold the answer: the next step rests on it.
 ```mermaid
 %% Drawn by hand
 flowchart LR
-a["1. What do these<br/>files hold?<br/><b>graph</b>"] --> b["2. Where does this<br/>figure come from?<br/><b>trace</b>"] --> c["3. What does each<br/>column give?<br/><b>copy, derive, rows</b>"]
-c --> d["4. What breaks<br/>without it?<br/><b>uses</b>"] --> e["5. What can the<br/>tool not see?<br/><b>lineage, unused</b>"] --> f["6. On your own"]
+a["1. Files<br/><b>graph</b>"] --> b["2. Back<br/><b>trace</b>"] --> c["3. Kinds<br/>of edge"]
+c --> d["4. Forward<br/><b>uses</b>"] --> e["5. Missing<br/><b>lineage</b>"] --> f["6. Alone"]
 ```
 
 ## Before we start
@@ -262,8 +262,8 @@ Now we can help the managers, who find the average order too low. `trace` led us
 of `Sales`. The table `OrderLine` has one row for each line of an order: somebody who buys a pen, a book and a lamp
 at once makes one order of three lines.
 
-**Question 6.** Suppose that this is the only order of the North, and that it is worth 30. Read `load.sql` and
-`vRegionOrders` once more. How many orders does the report count, and what average does it give?
+**Question 6.** Suppose that this is the only order of the North, that it is shipped, and that it is worth 30. Read
+`load.sql` and `vRegionOrders` once more. How many orders does the report count, and what average does it give?
 
 <details><summary>Answer</summary>
 
@@ -330,7 +330,7 @@ We turn round. Somebody wants to drop the column `Quantity` of `OrderLine`.
 <details><summary>Answer</summary>
 
 `Sales` fails at once, since its query names `Quantity`. Then `vRegionRevenue` has no `Amount` to sum, and
-`vRegionReport` no `Revenue`. `vRegionOrders` only counts orders, and is safe.
+`vRegionReport` no `Revenue`. `vRegionOrders` counts the rows of `Sales` and reads no `Amount`: it is safe.
 
 </details>
 
@@ -587,8 +587,8 @@ skipped: 0
 ```
 
 Six of them are views, which give the right rows by themselves as soon as `orders` is mended. The seventh, in
-`loads.sql`, is an `INSERT` into the table `revenue_by_day`. Its rows of last night are still wrong, and to run it
-again adds the right ones beside them. The wrong ones have to be deleted first.
+`loads.sql`, is an `INSERT` into the table `revenue_by_day`. It names no day, so that to run it again adds the rows
+of every day once more. The table has to be emptied first.
 
 </details>
 
@@ -599,7 +599,7 @@ again adds the right ones beside them. The wrong ones have to be deleted first.
 | whether we can rely on the answers | `lineage` | the lines after the counts: `gap`, `refused`, `not_read`, `skipped` |
 | where a column comes from | `trace` | the numbered lines, back to the relations that none of them fills |
 | what breaks without a column | `uses` | the two lines that begin with `fail`; then `rows of`, for what changes without failing |
-| what depends on a relation, and in which order | `graph --after` | the writes, from top to bottom; a view follows by itself, a load has to run again |
+| what depends on a relation, and in which order | `graph --after` | the writes, from top to bottom; a plain view follows by itself, a load has to run again |
 | what nothing uses here | `unused` | the lists, beside what people read outside the files |
 
 If a question stopped you, go back to its step: each stands on its own. If none did, you can now [prepare your own
