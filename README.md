@@ -235,59 +235,6 @@ what it reads. Each write comes after those it depends on, whatever the files' o
 `skipped` counts the statements that it does not read, such as stored procedures. A
 write that does not parse has a line `refused:`, with its place and why.
 
-<details><summary>As a drawing, with <code>--mermaid</code></summary>
-
-```console
-$ static-sql-lineage graph --mermaid --dialect duckdb examples/tpch
-```
-
-```mermaid
-flowchart LR
-n1["lineitem"]
-n2["stg_line"]
-n3["orders"]
-n4["stg_order"]
-n5["order_revenue"]
-n6["customer"]
-n7["stg_customer"]
-n8["nation"]
-n9["region"]
-n10["revenue_by_day"]
-n11["customer_revenue"]
-n12["nation_revenue"]
-n13["region_report"]
-n14["top_customers"]
-n15["stg_supplier"]
-n16["supplier"]
-n17["partsupp"]
-n18["supplier_margin"]
-n19["nation_party"]
-n1 -->|"examples/tpch/staging.sql:3:1"| n2
-n3 -->|"examples/tpch/staging.sql:16:1"| n4
-n2 -->|"examples/tpch/marts.sql:3:1"| n5
-n4 -->|"examples/tpch/marts.sql:3:1"| n5
-n6 -->|"examples/tpch/staging.sql:25:1"| n7
-n8 -->|"examples/tpch/staging.sql:25:1"| n7
-n9 -->|"examples/tpch/staging.sql:25:1"| n7
-n7 -->|"examples/tpch/loads.sql:3:1"| n10
-n2 -->|"examples/tpch/loads.sql:3:1"| n10
-n4 -->|"examples/tpch/loads.sql:3:1"| n10
-n5 -->|"examples/tpch/marts.sql:15:1"| n11
-n7 -->|"examples/tpch/marts.sql:15:1"| n11
-n11 -->|"examples/tpch/reports.sql:3:1"| n12
-n12 -->|"examples/tpch/reports.sql:8:1"| n13
-n11 -->|"examples/tpch/reports.sql:13:1"| n14
-n8 -->|"examples/tpch/staging.sql:36:1"| n15
-n16 -->|"examples/tpch/staging.sql:36:1"| n15
-n17 -->|"examples/tpch/marts.sql:27:1"| n18
-n2 -->|"examples/tpch/marts.sql:27:1"| n18
-n15 -->|"examples/tpch/marts.sql:27:1"| n18
-n7 -->|"examples/tpch/marts.sql:37:1"| n19
-n15 -->|"examples/tpch/marts.sql:37:1"| n19
-m1>"skipped: 0"]
-```
-</details>
-
 ### What does it miss?
 
 ```console

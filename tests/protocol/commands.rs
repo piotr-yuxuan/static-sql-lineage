@@ -1664,7 +1664,7 @@ fn readme_shows_what_the_binary_prints() {
 
 #[test]
 fn drawings_as_the_protocol_gives() {
-    // D6: each drawing of *The commands' formats* after the command that prints it.
+    // D6: each drawing of *Drawings* after the command that prints it.
     let protocol = read("docs/protocol.md");
     let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
     for (command, _, drawn) in &drawings {
