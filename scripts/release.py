@@ -1,27 +1,29 @@
 # SPDX-License-Identifier: EUPL-1.2
-"""Release the commit that CI has checked, in the workflow CD; ported from dbt-lsp-plus.
+"""Make a release, in the two jobs of the workflow CI/CD that may write.
 
-A release is two writes, in this order, and a run makes only those that are missing, so
-that a second run finishes a run cut short:
+    prepare   before the tests and the builds: the version commit, made on GitHub but on no
+              branch, so that what is tested and built is what is released.  To the commit
+              checked out, it adds the next version, in Cargo.toml's [package] and in the
+              package's own entry in Cargo.lock, every other byte kept.  GitHub signs it.
+    publish   once they have all passed, in a checkout of the version commit: main moved to
+              it, then the release X.Y.Z, with its tag on it and the archives given.  It
+              makes only what is missing, so that the job can run again; and nothing where
+              main has moved without it, as the run of the newer push releases.
 
-    commit   the version commit on main, made through GitHub's API so that GitHub signs
-             it: the version of Cargo.toml's [package] and of the package's own entry
-             in Cargo.lock, every other byte kept
-    release  the release X.Y.Z with its tag, on that commit
+The version and the notes are pure functions; the rest reads git and calls gh.  It needs
+Python 3.11 or later, git and gh, and runs at the root of a checkout with every tag.
+docs/release-pipeline.md describes it.
 
-The version and the notes are pure functions, and so is the choice of the writes; the rest
-reads git and calls `gh api`.  It needs Python 3.11 or later, git and gh, and runs at the
-root of a checkout with every tag.  docs/release-pipeline.md describes it.
+The environment: GH_TOKEN, for gh; GITHUB_REPOSITORY, GITHUB_SERVER_URL and GITHUB_OUTPUT,
+from the runner.  `prepare` writes the output `commit`, and `publish` the output `version`
+where there is a release.
 
-The environment: GH_TOKEN, for gh; GITHUB_REPOSITORY, GITHUB_SERVER_URL and
-GITHUB_EVENT_NAME, from the runner; RELEASE_COMMIT and RELEASE_BUMP, from the workflow.
-
-Status 0: released, or nothing to do, which it says.  Status 2, with one line on standard
-error: an input is malformed, or git or GitHub refused a call, did not answer in time, or
-answered something else.  No write follows the failure.
+Status 0: done, or nothing to do, which it says.  Status 2, with one line on standard error:
+an input is malformed, or git or GitHub refused a call, did not answer in time, or answered
+something else.  No write follows the failure.
 """
 
-import base64
+import argparse
 import importlib.util
 import json
 import os
@@ -29,7 +31,6 @@ import re
 import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 BRANCH = "main"
@@ -38,8 +39,6 @@ MANIFEST, LOCK = "Cargo.toml", "Cargo.lock"
 VERSION_FILES = (MANIFEST, LOCK)
 NUMBERS = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 VERSION = re.compile(NUMBERS)
-# The whole message of a version commit.
-VERSION_MESSAGE = re.compile(rf"Version ({NUMBERS})\n\n\[skip ci\]")
 # Where each file writes the version, its group 2: the `version` key of Cargo.toml's
 # [package] table, and the entry of Cargo.lock that has no `source`, the package's own.  A
 # line of a multi-line string in [package] that starts with `version = "` would be taken for
@@ -55,29 +54,11 @@ VERSION_LINES = {
 }
 # The parts of a version, in the order of its numbers.
 BUMPS = ("major", "minor", "patch")
-COMMIT = re.compile(r"[0-9a-f]{40}")
-MANUAL = "workflow_dispatch"
-# What the environment must hold, and the shape of each value.
-SETTINGS = {
-    "GITHUB_REPOSITORY": re.compile(r"[\w.-]+/[\w.-]+", re.ASCII),
-    "GITHUB_SERVER_URL": re.compile(r"https://[\w.-]+", re.ASCII),
-    "GITHUB_EVENT_NAME": re.compile(rf"workflow_run|{MANUAL}"),
-    "RELEASE_COMMIT": COMMIT,
-    "RELEASE_BUMP": re.compile("|".join(BUMPS)),
-}
+# What names a commit or a tree in git.
+HASH = re.compile(r"[0-9a-f]{40}")
 # Seconds that one call of git or gh may last. The job's `timeout-minutes` bounds the run.
 COMMAND_TIMEOUT_SECONDS = 120
 CHANGES = {"A": "Added", "D": "Removed"}
-VERSION_COMMIT = """
-mutation ($input: CreateCommitOnBranchInput!) {
-  createCommitOnBranch(input: $input) { commit { oid } }
-}
-"""
-RELEASE_OF_TAG = """
-query ($owner: String!, $name: String!, $tag: String!) {
-  repository(owner: $owner, name: $name) { release(tagName: $tag) { tagName } }
-}
-"""
 # scripts/commands.py, found by this script's path, whether CD runs it or its tests load it.
 _SPEC = importlib.util.spec_from_file_location("commands", Path(__file__).with_name("commands.py"))
 commands = importlib.util.module_from_spec(_SPEC)
@@ -86,38 +67,6 @@ _SPEC.loader.exec_module(commands)
 
 class ReleaseError(commands.ScriptError):
     """An input that cannot be trusted as written."""
-
-
-@dataclass(frozen=True)
-class Commit:
-    """A commit, as far as a version commit is told by it."""
-
-    hash: str
-    parents: tuple[str, ...]
-    message: str
-    changed: frozenset[str]  # the paths that differ from its first parent
-
-
-@dataclass(frozen=True)
-class Found:
-    """What a run finds before it writes anything."""
-
-    commit: Commit  # the commit that this run is about
-    head: Commit  # main on origin
-    pending: Commit | None  # a version commit that an earlier run may have left without its release
-    released: bool  # whether GitHub holds the release of `pending`
-    texts: Mapping[str, bytes]  # each of VERSION_FILES at `commit`, by path
-    tags: Mapping[str, str]  # the commit of each tag of origin, by name
-
-
-@dataclass(frozen=True)
-class Decision:
-    """The writes that are missing: none when `version` is None, and `note` says why."""
-
-    version: str | None = None
-    base: str | None = None  # the commit that the notes describe and the version commit is on
-    made: str | None = None  # the version commit, when an earlier run made it
-    note: str = ""
 
 
 def version_line(path: str, text: bytes) -> re.Match[bytes]:
@@ -183,221 +132,112 @@ def with_version(path: str, text: bytes, version: str) -> bytes:
     return text[:start] + version.encode() + text[end:]
 
 
-def written_version(commit: Commit) -> str | None:
-    """The version that `commit` writes, or None when it is no version commit."""
-    message = VERSION_MESSAGE.fullmatch(commit.message)
-    if message is None or len(commit.parents) != 1 or commit.changed != frozenset(VERSION_FILES):
-        return None
-    return message[1]
-
-
-def decide(found: Found, bump: str) -> Decision:
-    """The writes that are missing."""
-    moved = found.head.hash != found.commit.hash
-    made = found.pending
-    if made is None and moved:
-        note = (
-            f"{BRANCH} has moved past {found.commit.hash} and its next commit is no version"
-            " commit: the run of the newer push releases"
-        )
-        return Decision(note=note)
-    if made is not None:
-        version = written_version(made)
-        if not found.released:
-            if found.tags.get(version, made.hash) != made.hash:
-                message = f"the tag {version} is on another commit than the version commit"
-                raise ReleaseError(message)
-            return Decision(version=version, base=made.parents[0], made=made.hash)
-        if moved:
-            return Decision(note=f"{version} is released already")
-    return Decision(
-        version=next_version(current_version(found.texts), found.tags, bump),
-        base=found.commit.hash,
-    )
-
-
 def run(*command: str, stdin: bytes = b"") -> bytes:
     """What a command prints; any failure stops the release."""
     return commands.output(command, COMMAND_TIMEOUT_SECONDS, stdin)
 
 
-def api(method: str, path: str, body: object = None) -> object:
-    """Send one request to GitHub with `gh api` and return its parsed reply."""
-    arguments, sent = ["gh", "api", "--method", method, path], b""
-    if body is not None:
-        arguments, sent = [*arguments, "--input", "-"], json.dumps(body).encode()
-    reply = run(*arguments, stdin=sent)
-    try:
-        return json.loads(reply)
-    except ValueError as error:
-        message = f"{method} {path}: the reply is not JSON"
-        raise ReleaseError(message) from error
+def commits(*names: str) -> list[str]:
+    """The hash of each commit or tree that git names so."""
+    return run("git", "rev-parse", *names).decode().split()
 
 
-def dig(reply: object, *keys: str) -> object:
-    """Follow keys into a parsed reply."""
-    found = reply
-    for key in keys:
-        if not isinstance(found, dict) or key not in found:
-            message = f"unexpected reply: no {'.'.join(keys)} in {reply!r}"
-            raise ReleaseError(message)
-        found = found[key]
-    return found
-
-
-def has_release(repository: str, version: str) -> bool:
-    """Whether GitHub holds the release of `version`."""
-    owner, name = repository.split("/")
-    variables = {"owner": owner, "name": name, "tag": version}
-    reply = api("POST", "graphql", {"query": RELEASE_OF_TAG, "variables": variables})
-    release = dig(reply, "data", "repository", "release")
-    if release is not None and release != {"tagName": version}:
-        message = f"unexpected reply: the release of {version} is {release!r}"
+def make(repository: str, kind: str, body: object) -> str:
+    """The hash of the object that GitHub makes of `body`, `kind` being `trees` or `commits`."""
+    path = ("gh", "api", "--method", "POST", f"repos/{repository}/git/{kind}")
+    reply = run(*path, "--input", "-", "--jq", ".sha", stdin=json.dumps(body).encode())
+    made = reply.decode().strip()
+    if not HASH.fullmatch(made):
+        message = f"unexpected reply: the new object of {kind} is {made!r}"
         raise ReleaseError(message)
-    return release is not None
+    return made
 
 
-def confirm_ci(repository: str, head: Commit) -> None:
-    """Stop unless CI succeeded on main's head, or on its parent if that is a version commit."""
-    checked = head.parents[0] if written_version(head) else head.hash
-    reply = api(
-        "GET",
-        f"repos/{repository}/actions/workflows/ci.yml/runs"
-        f"?head_sha={checked}&event=push&branch={BRANCH}&status=success",
-    )
-    runs = dig(reply, "workflow_runs")
-    if not isinstance(runs, list):
-        message = f"unexpected reply: the runs of CI are not a list but {runs!r}"
+def write_output(name: str, value: str) -> None:
+    """Give the workflow the output `name` of this step."""
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as outputs:
+        outputs.write(f"{name}={value}\n")
+
+
+def prepare(repository: str, bump: str) -> str:
+    """Make the version commit on the commit checked out, and say so."""
+    texts = {path: Path(path).read_bytes() for path in VERSION_FILES}
+    tags = run("git", "tag", "--list").decode().split()
+    version = next_version(current_version(texts), tags, bump)
+    # An earlier attempt of this run moved main, and `publish` would take its commit for a newer push.
+    held = {path: run("git", "show", f"refs/remotes/origin/{BRANCH}:{path}") for path in VERSION_FILES}
+    if current_version(held) == version:
+        message = f"{BRANCH} holds {version} already: run again only the failed jobs of its run"
         raise ReleaseError(message)
-    if not any(
-        isinstance(found, dict)
-        and found.get("head_sha") == checked
-        and found.get("conclusion") == "success"
-        for found in runs
-    ):
-        message = f"CI has not succeeded on {checked}"
-        raise ReleaseError(message)
+    base, tree = commits("HEAD", "HEAD^{tree}")
+    files = [
+        {
+            "path": path,
+            "mode": "100644",
+            "type": "blob",
+            "content": with_version(path, text, version).decode(),
+        }
+        for path, text in texts.items()
+    ]
+    # With no author given, GitHub signs the commit as its own bot's.
+    message = f"Version {version}\n\n[skip ci]"
+    tree = make(repository, "trees", {"base_tree": tree, "tree": files})
+    commit = make(repository, "commits", {"message": message, "tree": tree, "parents": [base]})
+    write_output("commit", commit)
+    return f"prepared {version} as {commit}"
 
 
-def read_commit(name: str) -> Commit:
-    """What git says of one commit, as far as a version commit is told by it."""
-    commit, *parents = run("git", "rev-list", "-n", "1", "--parents", name).decode().split()
-    changed = run("git", "diff-tree", "-r", "-z", "--name-only", "--no-commit-id", "--root", commit)
-    return Commit(
-        hash=commit,
-        parents=tuple(parents),
-        message=run("git", "log", "-n", "1", "--format=%B", commit).decode().rstrip("\n"),
-        changed=frozenset(changed.decode().split("\0")) - {""},
-    )
-
-
-def read(repository: str, name: str) -> Found:
-    """What origin and GitHub hold, once fetched, around the commit `name`."""
-    run(
-        "git",
-        "fetch",
-        "--quiet",
-        "--tags",
-        "origin",
-        f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}",
-    )
-    head = read_commit(f"refs/remotes/origin/{BRANCH}")
-    commit = read_commit(name)
-    tags = {}
-    listed = run(
-        "git", "for-each-ref", "--format=%(refname:lstrip=2) %(objectname) %(*objectname)", "refs/tags"
-    )
-    for line in listed.decode().splitlines():
-        # An annotated tag has two objects, and its commit is the second.
-        tag, *objects = line.split()
-        tags[tag] = objects[-1]
-    # A version commit left without its release is the commit itself, or what comes next on main.
-    candidate = commit
-    if head.hash != commit.hash:
-        following = (
-            run("git", "rev-list", "--first-parent", "--reverse", f"{commit.hash}..{head.hash}")
-            .decode()
-            .split()
-        )
-        candidate = read_commit(following[0]) if following else None
-        if candidate is not None and candidate.parents != (commit.hash,):
-            candidate = None
-    version = written_version(candidate) if candidate is not None else None
-    return Found(
-        commit=commit,
-        head=head,
-        pending=candidate if version is not None else None,
-        released=version is not None and has_release(repository, version),
-        texts={path: run("git", "show", f"{commit.hash}:{path}") for path in VERSION_FILES},
-        tags=tags,
-    )
-
-
-def main() -> int:
-    """Run one release: 0 when released or when there is nothing to do, 2 otherwise."""
-    try:
-        malformed = [
-            name for name, shape in SETTINGS.items() if not shape.fullmatch(os.environ.get(name, ""))
-        ]
-        if malformed:
-            message = f"missing or malformed in the environment: {', '.join(malformed)}"
-            raise ReleaseError(message)
-        repository, server, event, commit, bump = (os.environ[name] for name in SETTINGS)
-        found = read(repository, commit)
-        if event == MANUAL:
-            confirm_ci(repository, found.head)
-        decision = decide(found, bump)
-        if decision.version is None:
-            print(f"release: {decision.note}")
-            return 0
-        # Everything that may fail to read is read before the first write.
-        version, base, target = decision.version, decision.base, decision.made
+def publish(repository: str, server: str, archives: Sequence[str]) -> str:
+    """Move main to the version commit checked out and release it, and say so."""
+    version = current_version({path: Path(path).read_bytes() for path in VERSION_FILES})
+    commit, base = commits("HEAD", "HEAD^")
+    remote = f"refs/remotes/origin/{BRANCH}"
+    run("git", "fetch", "--quiet", "--tags", "origin", f"+refs/heads/{BRANCH}:{remote}")
+    (head,) = commits(remote)
+    if head == base:
+        # GitHub refuses it if main has moved since it was read, as it is then no fast-forward.
+        reference = f"repos/{repository}/git/refs/heads/{BRANCH}"
+        run("gh", "api", "--method", "PATCH", reference, "--raw-field", f"sha={commit}")
+    elif run("git", "merge-base", commit, head).decode().strip() != commit:
+        return f"{BRANCH} has moved past {base}: the run of the newer push releases"
+    tags = run("git", "tag", "--list").decode().split()
+    if version not in tags:
         numbers = tuple(map(int, version.split(".")))
-        earlier = [
-            parsed
-            for tag in found.tags
-            if (match := VERSION.fullmatch(tag))
-            and (parsed := tuple(map(int, match.groups()))) < numbers
-        ]
+        released = [tuple(map(int, tag.split("."))) for tag in tags if VERSION.fullmatch(tag)]
         changes, compare = [], None
-        if earlier:
+        if earlier := [found for found in released if found < numbers]:
             previous = ".".join(map(str, max(earlier)))
             difference = ("diff", "--name-status", "--no-renames", "-z", previous, base)
             fields = run("git", *difference).decode().split("\0")[:-1]
             changes = list(zip(fields[::2], fields[1::2], strict=True))
             compare = f"{server}/{repository}/compare/{previous}...{version}"
-        notes = release_notes(changes, compare)
-        if target is None:
-            additions = [
-                {
-                    "path": path,
-                    "contents": base64.b64encode(
-                        with_version(path, run("git", "show", f"{base}:{path}"), version)
-                    ).decode(),
-                }
-                for path in VERSION_FILES
-            ]
-            change = {
-                "branch": {"repositoryNameWithOwner": repository, "branchName": BRANCH},
-                # GitHub refuses the commit on a branch that has moved since this run's read.
-                "expectedHeadOid": base,
-                "message": {"headline": f"Version {version}", "body": "[skip ci]"},
-                "fileChanges": {"additions": additions},
-            }
-            made = api("POST", "graphql", {"query": VERSION_COMMIT, "variables": {"input": change}})
-            target = dig(made, "data", "createCommitOnBranch", "commit", "oid")
-            if not (isinstance(target, str) and COMMIT.fullmatch(target)):
-                message = f"unexpected reply: the version commit is {target!r}"
-                raise ReleaseError(message)
-        api(
-            "POST",
-            f"repos/{repository}/releases",
-            {"tag_name": version, "target_commitish": target, "name": version, "body": notes},
-        )
+        notes = release_notes(changes, compare).encode()
+        named = ("--repo", repository, "--target", commit, "--title", version)
+        run("gh", "release", "create", version, *archives, *named, "--notes-file", "-", stdin=notes)
+    elif commits(f"refs/tags/{version}^{{commit}}") != [commit]:
+        message = f"the tag {version} is on another commit than the version commit"
+        raise ReleaseError(message)
+    write_output("version", version)
+    return f"released {version} on {commit}"
+
+
+def main() -> int:
+    """Run one of the two steps: 0 when done or when there is nothing to do, 2 otherwise."""
+    parser = argparse.ArgumentParser(prog="release", allow_abbrev=False)
+    steps = parser.add_subparsers(dest="step", required=True)
+    steps.add_parser("prepare").add_argument("bump", choices=BUMPS)
+    steps.add_parser("publish").add_argument("archives", nargs="+")
+    given = parser.parse_args()
+    repository, server = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SERVER_URL"]
+    try:
+        if given.step == "prepare":
+            said = prepare(repository, given.bump)
+        else:
+            said = publish(repository, server, given.archives)
     except (commands.ScriptError, subprocess.TimeoutExpired, OSError, UnicodeError) as error:
         print(f"release: {error}", file=sys.stderr)
         return 2
-    print(f"release: released {version} on {target}")
+    print(f"release: {said}")
     return 0
 
 

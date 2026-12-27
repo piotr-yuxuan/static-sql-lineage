@@ -11,7 +11,7 @@ It is for whoever must change SQL that already runs, such as a dbt project, thro
 that it compiles to, or a SQL Server estate to port to Snowflake. People and agents read its
 short text; `--mermaid` draws an answer, and `--json` gives it to a program.
 
-[![CI](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci.yml)
+[![CI/CD](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/piotr-yuxuan/static-sql-lineage/actions/workflows/ci-cd.yml)
 [![Latest release](https://img.shields.io/github/v/release/piotr-yuxuan/static-sql-lineage?sort=semver)](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
 [![License](https://img.shields.io/github/license/piotr-yuxuan/static-sql-lineage)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/LICENSE)
 [![Minimum Rust](https://img.shields.io/badge/rust-1.99%2B-informational)](https://github.com/piotr-yuxuan/static-sql-lineage/blob/main/Cargo.toml)
@@ -88,16 +88,35 @@ three words of their own:
 
 ## Install
 
-With Rust 1.99 or later and a C linker:
+On macOS with Apple silicon, and on Linux and Windows with x86-64,
+[`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall#installation) downloads the
+binary, and needs no Rust. On macOS, `brew install cargo-binstall` installs it.
 
 ```sh
-cargo install --locked --git https://github.com/piotr-yuxuan/static-sql-lineage
+cargo-binstall static-sql-lineage
+```
+
+The binary goes to `~/.cargo/bin`, which must be on your `PATH`.
+
+Elsewhere, and on a Linux whose glibc is too old for the binary, with Rust 1.99 or later and a C
+linker:
+
+```sh
+cargo install --locked static-sql-lineage
 ```
 
 `static-sql-lineage --help` says how to read an answer, and `static-sql-lineage help trace`
 gives one command in full, with examples.
 
-<details><summary>From a clone, with Nix, or when macOS says <code>library not found for -liconv</code></summary>
+<details><summary>Without <code>cargo-binstall</code>, from a clone, with Nix, or when macOS says <code>library not found for -liconv</code></summary>
+
+- **Without `cargo-binstall`**: [the latest release](https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest)
+  has an archive for each system, which holds the binary. On macOS, download it in a terminal, as
+  the system blocks an unsigned program that a browser downloaded:
+
+  ```sh
+  curl -fsSL https://github.com/piotr-yuxuan/static-sql-lineage/releases/latest/download/static-sql-lineage-aarch64-apple-darwin.tar.gz | tar -xz
+  ```
 
 - **From a clone**: `cargo install --locked --path .`
 - **With Nix**: `nix develop`, in the clone, gives Rust.
