@@ -289,7 +289,7 @@ impl Write {
         sql.dialect.relation_spelled(&name, sql.defaults).ok()
     }
 
-    /// Whether `sql`, a statement that does not parse, whose words are `words`, replaces `target`, for which a
+    /// Whether `sql`, a statement that is refused, whose words are `words`, replaces `target`, for which a
     /// request gives it: a query, or a replace write whose name, where it reads, is that of `target`.
     pub fn replaces_by_words(sql: &Sql, words: &Words, target: &RelationName) -> bool {
         match Write::mode_by_words(words) {

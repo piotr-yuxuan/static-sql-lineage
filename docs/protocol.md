@@ -196,8 +196,8 @@ order. A request's `catalog` lists a relation's columns once; in scripts, each `
   output columns are not all known, the lists count in their place; without a list, the relation is unknown. Where
   two of those that count differ, by a name or by the order of the names, it is unknown too, and its gap's `detail`
   says so. A relation and its columns are spelled as in the last that counts.
-- A contribute statement, refused or not, and a statement refused as `not_a_query` or `other_target`, change nothing.
-  Of a statement that does not parse, the first words say which it is.
+- A contribute statement, refused or not, a statement that is no write, and one that fills another relation than its
+  `target`, change nothing. Of a statement that is refused, the first words say which it is.
 - Writes are answered in the order that *`graph`* gives. A replace write that reads its own target finds there the
   columns of the lists alone. In a cycle, the write given first is answered first, and what it reads of the others is
   unknown but for the lists.

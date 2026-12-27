@@ -16,7 +16,7 @@ use crate::shared::name::{Name, RelationName};
 use crate::shared::parallel::in_parallel;
 use crate::shared::text::repeated;
 use crate::syncs::write_is_answered::{Answered, Given};
-use crate::write::{Unread, UnreadReason, Write};
+use crate::write::Write;
 
 /// The number of the request's and the response's format.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,16 +70,14 @@ pub struct Asked {
 
 impl Asked {
     /// This write as it is read before it is answered, whose target is `target`, under
-    /// `defaults`, its rank left to the request. One that does not parse hides the columns of its
+    /// `defaults`, its rank left to the request. One that is refused hides the columns of its
     /// target where it replaces it, as [`Write::replaces_by_words`] says.
     pub fn read(&self, target: &RelationName, dialect: &dyn Grammar, defaults: &[Name]) -> Given {
         let sql = Sql::of(&self.sql, dialect, defaults, None);
         let read =
             Write::parsed(&self.sql, dialect).and_then(|tree| Write::of(self.id.clone(), &tree, &sql, Some(target)));
-        let replaces = || Write::replaces_by_words(&sql, &Words::read(&self.sql, dialect), target);
-        let hides = |unread: &Unread| unread.reason == UnreadReason::Unparsed && replaces();
-        let hides = read.as_ref().is_err_and(hides);
         let read = read.map(|write| Write { sql: self.sql.clone(), ..write });
+        let hides = read.is_err() && Write::replaces_by_words(&sql, &Words::read(&self.sql, dialect), target);
         Given { id: self.id.clone(), target: target.clone(), read, hides }
     }
 }

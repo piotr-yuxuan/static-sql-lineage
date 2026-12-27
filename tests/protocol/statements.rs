@@ -216,6 +216,18 @@ cases! {
         let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
         assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["T.b -> w.b copy"], "{sql}");
     };
+    // The Catalog entry: a write that is refused cannot tell the columns of its target, whatever another says of it;
+    // a script answers alike.
+    a_write_of_a_form_that_is_not_read_makes_its_target_unknown: {
+        let writes = [
+            ("t", "create or refresh streaming table t as select a from s"),
+            ("T", "create view t as select b from s"),
+            ("w", "select b from t"),
+        ];
+        let answers = outlines(&request_in("databricks", &[("s", &["a", "b"])], &writes));
+        assert_eq!(answers[0], ["refused not_a_query"]);
+        assert_eq!(answers[2], ["gap unknown_relation t -"]);
+    };
     // Nor does it say anything of the relation that it names.
     a_statement_for_another_target_says_nothing_of_the_one_it_names: {
         let named = [("t", "create view v as select a from s"), ("v", "select b from s"), ("w", "select * from v")];
