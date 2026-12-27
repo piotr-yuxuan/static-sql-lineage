@@ -300,18 +300,21 @@ impl<'a> Reading<'a> {
     }
 
     /// The reading with a piece more where `statement`, parsed from `sql`, gives rows back: what it names there, over
-    /// the sources of its first piece, or over the target of an `INSERT`. As no column of the target comes from it,
-    /// it is read as the key of an order.
+    /// the sources of its first piece, or over the target of an `INSERT`, after the CTEs of the statement. As no
+    /// column of the target comes from it, it is read as the key of an order.
     pub fn returning(mut self, statement: &Expression, sql: &Sql) -> Reading<'a> {
         let given = Reading::returned(statement).0.into_iter();
         let expressions: Vec<_> = given.filter(|given| !matches!(given, Expression::Star(_))).cloned().collect();
         let Some(target) = self.table.filter(|_| !expressions.is_empty()) else { return self };
-        let insert = if let Expression::Insert(insert) = statement { Some(insert) } else { None };
-        let first = self.pieces.first().filter(|_| insert.is_none()).and_then(|(tree, ..)| tree.as_select());
-        let mut select = first.cloned().unwrap_or_default();
+        let (mut select, alias) = match (statement, self.pieces.first()) {
+            (Expression::Insert(insert), _) => {
+                (Select { with: insert.with.clone(), ..Select::default() }, Some(insert.alias.clone()))
+            }
+            (_, Some((Expression::Select(select), ..))) => (Select::clone(select), None),
+            _ => Default::default(),
+        };
         let named = sql.dialect.returned().iter().map(|name| Some(Identifier::new(*name)));
-        let named = named.chain(insert.map(|insert| insert.alias.clone()));
-        let sources = named.map(|alias| Expression::Table(Box::new(TableRef { alias, ..target.clone() })));
+        let sources = named.chain(alias).map(|alias| Expression::Table(Box::new(TableRef { alias, ..target.clone() })));
         select.from.get_or_insert_with(|| From { expressions: Vec::new() }).expressions.extend(sources);
         (select.expressions, select.where_clause) = (Vec::new(), None);
         let key = Ordered::asc(Expression::Tuple(Box::new(Tuple { expressions })));

@@ -184,14 +184,18 @@ impl Write {
     /// statement names, which must be `given` where a request gives one, or, for a query, `given`.
     /// Refused when the statement is not a write that the tool reads, or names another target.
     pub fn of(id: String, tree: &Expression, sql: &Sql, given: Option<&RelationName>) -> Result<Write, Unread> {
-        let read = Write::read(tree, sql, 0)?.returning(tree, sql);
+        let read = Write::read(tree, sql, 0)?;
+        let count = read.pieces.len();
+        let read = read.returning(tree, sql);
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
         let mut unnamed = false;
-        let related = read.pieces.iter().map(|(query, ..)| {
+        let related = read.pieces.iter().enumerate().map(|(at, (query, ..))| {
             let queries = Nesting::queries(query, sql);
             unnamed |= queries.unnamed;
-            let mut relations: Vec<RelationName> = queries.relations().cloned().collect();
+            // What a statement gives back is of the rows that it writes: it does not read its target for that.
+            let read = queries.relations().filter(|relation| at < count || **relation != target);
+            let mut relations: Vec<RelationName> = read.cloned().collect();
             relations.sort_by_key(ToString::to_string);
             relations
         });

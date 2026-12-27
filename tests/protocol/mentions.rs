@@ -85,6 +85,23 @@ fn what_a_statement_gives_back_gives_no_edge_and_no_gap() {
     }
 }
 
+#[test]
+fn what_an_insert_gives_back_is_no_reading_of_its_target() {
+    let sql = "create view v as select k from t;
+insert into t (k) select k from s returning k;
+with c as (select a as z from s) insert into t (k) select k from s returning (select max(x) from u where x in (select z from c));
+";
+    let path = &scratch("given-back.sql", sql);
+    let place = |line: usize| format!("{path}:{line}:1");
+    let expected = [
+        format!("{} t <- s", place(2)),
+        format!("{} t <- s, u", place(3)),
+        format!("{} v <- t", place(1)),
+        "skipped: 0".into(),
+    ];
+    assert_eq!(lines(&["graph", "--dialect", "postgresql", path]), expected);
+}
+
 /// Eight statements over one table, two of which mention `placed_at` and give no edge from it.
 const SHOP: &str = "create table orders (id int, amount int, placed_at date, junk int, source int);
 create view stg_orders as with o as (select id, amount, placed_at from orders) select id, amount from o;
