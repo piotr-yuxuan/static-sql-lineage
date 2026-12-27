@@ -418,15 +418,28 @@ impl<'t> Queries<'t> {
         held.filter(|node| sql.names(node)).collect()
     }
 
-    /// The columns of the sources of the query at `index` that the names in `nodes`, parsed from `sql`, name.
+    /// The columns of the sources of the query at `index` that the names in `nodes`, parsed from `sql`, name, with
+    /// those that the names in the queries that these hold mean there.
     pub fn columns_named(&self, index: usize, nodes: &[&Expression], sql: &Sql) -> Vec<Seen> {
-        let stand = Stand { query: index, ..Stand::default() };
-        let named = nodes.iter().flat_map(|node| self.names_in(node, sql));
-        let seen = named.filter_map(|name| match self.named(&stand, &sql.path(name)?) {
+        let named = self.standing(index, nodes).into_iter().flat_map(|(query, node)| {
+            self.names_in(node, sql).into_iter().map(move |name| (Stand { query, ..Stand::default() }, name))
+        });
+        let seen = named.filter_map(|(stand, name)| match self.named(&stand, &sql.path(name)?) {
             Named::Column(seen, _) => Some(seen),
             _ => None,
         });
         seen.collect()
+    }
+
+    /// Each of `nodes`, which stand in the query at `index`, then what each query that they hold is made of; with
+    /// the index of the query in which it stands.
+    pub fn standing<'n>(&self, index: usize, nodes: &[&'n Expression]) -> Vec<(usize, &'n Expression)>
+    where
+        't: 'n,
+    {
+        let held = nodes.iter().flat_map(|node| node.dfs()).filter_map(|node| self.at(node));
+        let held = held.flat_map(|query| self.all[query].node.children().into_iter().map(move |node| (query, node)));
+        nodes.iter().map(|node| (index, *node)).chain(held).collect()
     }
 
     /// The offset of the first name, a column, a relation or an alias, that `query`, one of its own, or its

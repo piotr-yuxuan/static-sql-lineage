@@ -451,6 +451,9 @@ cases! {
         rule("tsql", S, "select k, [1] from s pivot (sum(a) for b in ([1])) as p", "s.k -> k copy; s.a, s.b -> [1] derive; s.k -> [1] rows");
         rule("snowflake databricks duckdb", S, "select p.x1 from s pivot (sum(a) for b in ('x' as x1)) as p", "s.a, s.b -> x1 derive; s.k -> x1 rows");
     };
+    a_pivot_does_not_group_by_what_a_subquery_names: {
+        rule("databricks", S, "select k from s pivot (sum((select max(x) from u where u.z = a)) for b in (1 as one, 2 as two))", "s.k -> k copy");
+    };
     duckdb_an_alias_of_an_aggregate_names_the_columns: rule("duckdb", S, "select p_total as m from s pivot (sum(a) as total for b in ('p')) as d",
         "s.a, s.b -> m derive; s.k -> m rows");
     a_pivot_over_a_list: rule("tsql", S, "select p.[1] from (select k, a, b from s) as d (k, a, b) pivot (sum(a) for b in ([1])) as p",
