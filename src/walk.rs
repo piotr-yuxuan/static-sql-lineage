@@ -120,10 +120,7 @@ impl Followed<'_> {
     /// writes fail without it; and that no edge bears a value, where none does.
     pub fn opened(&self, start: &Start, sorted: &Sorted) -> Vec<Line> {
         let ended = self.ended(start).filter(|_| sorted.values.is_empty()).map(|none| Line::from(none.to_string()));
-        let alike = match start {
-            Start::Column(End { relation, .. }) | Start::Relation { relation } => self.names.alike(relation),
-            Start::Step { .. } => None,
-        };
+        let alike = start.relation().and_then(|relation| self.names.told_apart(relation));
         let opening = std::iter::once(self.opening(start)).chain(alike);
         opening.chain(self.breaking(start)).chain(ended).collect()
     }
@@ -558,7 +555,8 @@ impl Printed for Followed<'_> {
         edges.into_iter().chain(described).chain(self.hidden()).collect()
     }
 
-    /// The column, relation or step that the walk is from, `null` for the whole lineage; its edges,
+    /// The column, relation or step that the walk is from, `null` for the whole lineage, with the other relations that
+    /// may be its own; its edges,
     /// its gaps, its refusals, its findings, each kind under its name; its cycles; from a step, its
     /// write's edges of unknown paths; from a relation, the writes that fill it, with their answers;
     /// up to a depth, what it leaves out; and the fields of [`Skipped::told_in`].
@@ -579,6 +577,9 @@ impl Printed for Followed<'_> {
         });
         if let Some(start) = self.from.filter(|_| !self.upstream) {
             self.needed_in(&mut value, start);
+        }
+        if let Some(relation) = self.from.and_then(Start::relation) {
+            value["told_apart"] = json!(self.names.alike(relation));
         }
         match self.from {
             Some(Start::Step { .. }) => value["paths_unknown"] = json!(unknown),

@@ -311,6 +311,14 @@ pub enum Start<'w> {
 }
 
 impl<'w> Start<'w> {
+    /// The relation that it is, or whose column it is; none for a step.
+    pub fn relation(&self) -> Option<&RelationName> {
+        match self {
+            Start::Column(End { relation, .. }) | Start::Relation { relation } => Some(relation),
+            Start::Step { .. } => None,
+        }
+    }
+
     /// The start that `argument` names under `dialect`, relations as `names` reads them under
     /// `defaults`: `<write>/<step>.<column>`, the write by its id, or by its target where it alone
     /// fills it; a write's id, for its target; else `<relation>.<column>` or `<relation>`. Why not: none

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! How the graph of the writes of scripts prints, in migration order.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::format::{Drawing, LIMIT, Line, PLAIN, Part, Printed};
 use crate::names::Names;
@@ -53,6 +53,13 @@ impl Ordered<'_> {
         }))
     }
 
+    /// The lines beside the writes where the graph is cut to a relation: what [`Ordered::emptied`] gives, and the other
+    /// relations that may be this one.
+    pub fn beside(&self) -> Vec<Line> {
+        let apart = self.cut.and_then(|(relation, _)| self.names.told_apart(relation));
+        self.emptied().into_iter().chain(apart).collect()
+    }
+
     /// The parts that tell what the scripts' reading and their order find, and the statements skipped.
     pub fn found(&self) -> [Part; 2] {
         let findings = self.graph.findings.iter().map(|finding| Line::of_finding(finding, self.names)).collect();
@@ -65,16 +72,20 @@ impl Printed for Ordered<'_> {
     /// their layers; then the parts that [`Ordered::found`] gives.
     fn parts(&self) -> Vec<Part> {
         let lines = self.graph.writes.iter().map(|scripted| self.line(&scripted.write));
-        let alike = self.cut.and_then(|(relation, _)| self.names.alike(relation));
-        let writes = Part { lines: lines.chain(self.emptied()).chain(alike).collect(), noun: "writes" };
+        let writes = Part { lines: lines.chain(self.beside()).collect(), noun: "writes" };
         let whole = self.all || writes.size() <= LIMIT;
         let writes = if whole { writes } else { Part { lines: self.layers(), noun: "layers" } };
         std::iter::once(writes).chain(self.found()).collect()
     }
 
-    /// The fields of the graph, with those of [`Skipped::told_in`].
+    /// The fields of the graph; where it is cut to a relation, the others that may be this one; and the fields of
+    /// [`Skipped::told_in`].
     fn json(&self) -> Value {
-        self.graph.skipped.told_in(serde_json::to_value(self.graph).expect("a graph serializes"))
+        let mut value = serde_json::to_value(self.graph).expect("a graph serializes");
+        if let Some((relation, _)) = self.cut {
+            value["told_apart"] = json!(self.names.alike(relation));
+        }
+        self.graph.skipped.told_in(value)
     }
 
     /// The graph drawn: each write that reads relations a plain arrow from each of them to its target,
@@ -89,6 +100,7 @@ impl Printed for Ordered<'_> {
                 drawing.note(self.line(write).text(usize::MAX));
             }
         }
+        drawing.notes(&[Part { lines: self.beside(), noun: "lines" }]);
         drawing.notes(&self.found());
         drawing
     }

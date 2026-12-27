@@ -1353,6 +1353,20 @@ fn all_tells_every_edge_and_every_gap() {
 }
 
 #[test]
+fn json_and_a_drawing_tell_the_names_told_apart() {
+    // `public.s` has one part more than `s`: the text says that the two may be one, so do the others.
+    let sql = "create view s as select 1 as k;\ncreate view w as select k from public.s;\n";
+    let path = &scratch("told-apart-json.sql", sql);
+    for asked in [["uses", "s.k"], ["trace", "s"], ["graph", "--after=s"]] {
+        let printed = |format| stdout(&[asked[0], asked[1], format, "--dialect", "postgresql", path]);
+        let json: Value = serde_json::from_str(&printed("--json")).expect("JSON");
+        assert_eq!(json["told_apart"], json!(["public.s"]), "{asked:?}");
+        let told = "told apart, though s may be the same relation: public.s";
+        assert!(printed("--mermaid").contains(told), "{asked:?}");
+    }
+}
+
+#[test]
 fn a_relation_is_named_by_its_last_parts() {
     // Two tables `o`: each keeps its schema, and `o` alone may be either. A step's write may be named
     // by its target.

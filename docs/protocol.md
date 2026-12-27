@@ -318,7 +318,8 @@ With `--json`, the keys of each object in the order of their names:
 ```
 
 The findings of the reading come first, in reading order, then the cycles, in migration order, then the relations
-replaced twice. `place` is a file's path alone where it does not decode; `detail` is text for a person, which this
+replaced twice. With `--after` or `--before`, `told_apart` gives the relations that the scripts name with fewer or more
+parts than the one given. `place` is a file's path alone where it does not decode; `detail` is text for a person, which this
 contract does not fix. A relation that a write reads is spelled as the last of its replace writes spells it, else as
 the last of its declarations, else as the write names it.
 
@@ -419,7 +420,8 @@ With `--json`:
 }
 ```
 
-`column` is the start: a `relation` and a `column`, a `relation`, or a `write`, a `step` and a `column`. For `uses`,
+`column` is the start: a `relation` and a `column`, a `relation`, or a `write`, a `step` and a `column`. `told_apart`
+gives the relations that the scripts name with fewer or more parts than the start's, but for a step. For `uses`,
 `mentions` gives the start's column, or each of a whole relation, and each that its value reaches, with the ids of the
 `writes` that mention it, where some do, however far; from a whole relation, `needed_by` gives the ids of those that
 read it or contribute to it. From a step, `paths_unknown` lists its write with the number of its edges

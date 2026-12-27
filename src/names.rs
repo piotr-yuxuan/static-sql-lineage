@@ -61,14 +61,19 @@ impl<'n> Names<'n> {
         format!("{}.{}", self.short(&end.relation), self.plain(&end.column))
     }
 
-    /// The line that tells the other relations that may be `relation`, those of which one's parts end with the other's,
-    /// as `public.s` and `s`; none where there are none.
-    pub fn alike(&self, relation: &RelationName) -> Option<Line> {
+    /// The other relations that may be `relation`, those of which one's parts end with the other's, as `public.s` and
+    /// `s`, in the order of their short names.
+    pub fn alike(&self, relation: &RelationName) -> Vec<&'n RelationName> {
         let ends = |one: &RelationName, other: &RelationName| one.parts().ends_with(other.parts());
-        let others = self.relations.iter().filter(|other| **other != relation);
-        let others = others.filter(|other| ends(other, relation) || ends(relation, other));
-        let mut others: Vec<String> = others.map(|other| self.short(other)).collect();
-        others.sort();
+        let others = self.relations.iter().copied().filter(|other| *other != relation);
+        let mut others: Vec<_> = others.filter(|other| ends(other, relation) || ends(relation, other)).collect();
+        others.sort_by_cached_key(|other| self.short(other));
+        others
+    }
+
+    /// The line that tells these relations, those that [`Names::alike`] gives; none where there are none.
+    pub fn told_apart(&self, relation: &RelationName) -> Option<Line> {
+        let others: Vec<String> = self.alike(relation).into_iter().map(|other| self.short(other)).collect();
         let head = format!("told apart, though {} may be the same relation:", self.short(relation));
         (!others.is_empty()).then(|| Line::from(head).with(" ", others))
     }
