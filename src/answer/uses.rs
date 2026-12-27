@@ -9,7 +9,7 @@ use polyglot_sql::is_aggregate;
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::answer::{Deciding, Gap, GapReason, Kind, Reached};
-use crate::engine::query::{Body, Heading, Named, Origins, Queries, Seen, Source, Stand, Value};
+use crate::engine::query::{Body, Heading, Named, Origins, Queries, Seen, Stand, Value};
 use crate::engine::sql::{Chosen, Sql};
 use crate::engine::workaround;
 use crate::shared::end::End;
@@ -93,8 +93,9 @@ pub struct Uses<'q, 't> {
 }
 
 impl<'q, 't> Uses<'q, 't> {
-    /// What `queries`, those of a tree parsed from `sql`, read.
-    pub fn of(queries: &'q Queries<'t>, sql: &'q Sql<'t>) -> Uses<'q, 't> {
+    /// What `queries`, those of a tree parsed from `sql`, read; and what they mention, every output column of the
+    /// first among it where a statement takes these `by_place`.
+    pub fn of(queries: &'q Queries<'t>, sql: &'q Sql<'t>, by_place: bool) -> Uses<'q, 't> {
         let mut uses = Uses {
             queries,
             sql,
@@ -118,7 +119,7 @@ impl<'q, 't> Uses<'q, 't> {
             uses.unread(at);
         }
         uses.heed();
-        uses.listed_by_place();
+        uses.listed_by_place(by_place);
         uses.paired_by_place();
         uses
     }
@@ -172,10 +173,8 @@ impl<'q, 't> Uses<'q, 't> {
 
     /// What the keys of the orders of the query at `at`, and of the parentheses around it, read with `kind`.
     pub fn ordering(&mut self, at: usize, kind: Kind) -> Vec<Use> {
-        let (stand, mut uses) = (self.stand(at), Vec::new());
-        let keys = self.queries.tails(at).into_iter().flat_map(|tail| tail.keys);
-        keys.for_each(|key| self.key(&stand, key, true, kind, &mut uses));
-        uses
+        let tails = self.queries.tails(at).into_iter();
+        tails.flat_map(|tail| self.tail(at, tail.order, &tail.keys, kind).uses).collect()
     }
 
     /// Adds to `uses` what `value`, that of a column of the query of `stand`, or of one that a `*` lists there,
@@ -314,8 +313,7 @@ impl<'q, 't> Uses<'q, 't> {
             return false;
         }
         let mut seen = self.queries.around(stand).flat_map(|around| self.queries.seen_at(around));
-        let told = |source: &Source| matches!(source.columns.all, Err(Some(_))) || self.queries.gives_rows(source);
-        !seen.any(|(_, source)| source.columns.lacks_names() && !told(source))
+        !seen.any(|(_, source)| source.columns.lacks_names() && !self.queries.accounted_for(source))
     }
 
     /// Adds to `uses` what `chosen`, the columns that a value at `stand` chooses, reads with `kind`; and what is

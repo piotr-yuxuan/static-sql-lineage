@@ -177,11 +177,8 @@ impl Answered {
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
         let sql = Sql::of(&write.sql, dialect, &write.defaults, Some(catalog));
-        let mut queries = Nesting::queries(&piece.tree, &sql);
-        if write.takes_by_position(piece) {
-            queries.all[0].taken = usize::MAX;
-        }
-        let uses = Uses::of(&queries, &sql);
+        let queries = Nesting::queries(&piece.tree, &sql);
+        let uses = Uses::of(&queries, &sql, write.takes_by_position(piece));
         let (steps, indices) = location.map(|_| Step::of_queries(&queries, &sql)).unzip();
         let steps = steps.unwrap_or_default();
         let known = (write.mode == Mode::Contribute).then(|| catalog.get(&write.target)).flatten();

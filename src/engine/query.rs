@@ -642,6 +642,12 @@ impl<'t> Queries<'t> {
         (parts.len() == 1).then_some(Named::Unresolved(detail))
     }
 
+    /// Whether a gap says already why columns of `source` are unknown: that nobody describes the relation, or that the
+    /// function is not followed.
+    pub fn accounted_for(&self, source: &Source) -> bool {
+        matches!(source.columns.all, Err(Some(_))) || self.gives_rows(source)
+    }
+
     /// Whether `source` is a function that gives rows, whose columns are all computed from what it reads.
     pub fn gives_rows(&self, source: &Source) -> bool {
         matches!(source.what, Origins::Query(query) if matches!(self.all[query].body, Body::Function(..)))
@@ -753,6 +759,12 @@ impl From<'_> {
 }
 
 impl Source {
+    /// The source that the query of `queries` at `step` is, which `parts` name.
+    pub fn of(parts: Vec<Name>, queries: &Queries, step: usize) -> Source {
+        let columns = queries.all[step].names();
+        Source { parts, what: Origins::Query(step), columns, taken: 0, hidden: false }
+    }
+
     /// The columns of this source, the one at `at`, as it shows them.
     pub fn shown(&self, at: usize) -> impl Iterator<Item = Shown> {
         let columns = self.columns.known.iter().enumerate();

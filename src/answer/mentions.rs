@@ -85,12 +85,13 @@ impl<'t> Uses<'_, 't> {
         }
     }
 
-    /// Keeps, among what the text names, each column that a list of names, or the target, takes by its place:
-    /// without it, those after it would move.
-    pub fn listed_by_place(&mut self) {
+    /// Keeps, among what the text names, each column that a list of names takes by its place, or, for the first query,
+    /// the statement, where it takes them `by_place`: without it, those after it would move.
+    pub fn listed_by_place(&mut self, by_place: bool) {
         let queries = self.queries;
         for (at, query) in queries.all.iter().enumerate() {
-            self.named.extend(self.every(at).take(query.taken));
+            let taken = if by_place && at == 0 { usize::MAX } else { query.taken };
+            self.named.extend(self.every(at).take(taken));
         }
         for (at, source) in queries.sources.iter().enumerate() {
             let (taken, mut uses) = (source.taken.min(source.columns.known.len()), Vec::new());

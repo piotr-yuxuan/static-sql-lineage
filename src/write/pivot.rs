@@ -3,7 +3,7 @@
 
 use polyglot_sql::expressions::{Expression, Identifier, Pivot};
 
-use crate::engine::query::{Body, Heading, Origins, Output, Shown, Source, Value};
+use crate::engine::query::{Body, Heading, Output, Shown, Source, Value};
 use crate::engine::workaround;
 use crate::shared::name::Name;
 use crate::write::queries::{Joining, Nesting};
@@ -27,7 +27,7 @@ impl<'t> Nesting<'_, 't> {
             _ => None,
         };
         let parts = alias.and_then(|alias| self.sql.name(alias)).into_iter().collect();
-        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), taken: 0, hidden: false }
+        Source::of(parts, &self.found, step)
     }
 
     /// Reads the query at `index`, which `node`, a pivot or an unpivot, is, over the `FROM` that `joining`

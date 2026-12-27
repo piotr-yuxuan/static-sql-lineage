@@ -501,9 +501,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let Some((node, held)) = self.derived(node, held, lateral) else { return self.called(index, node, clause) };
         let step = self.query(node, held);
-        let query = &self.found.all[step];
-        let (parts, columns) = (query.name.iter().cloned().collect(), query.names());
-        Source { parts, what: Origins::Query(step), columns, taken: 0, hidden: false }
+        Source::of(self.found.all[step].name.iter().cloned().collect(), &self.found, step)
     }
 
     /// Where a source of the query at `query` stands that may read the names of those before it.
@@ -616,14 +614,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let named = self.sql.name_alone(table);
         let cte = self.ctes.iter().rev().find(|(name, _)| Some(name) == named.as_ref());
         if let Some((name, step)) = cte {
-            let columns = self.found.all[*step].names();
-            return Some(Source {
-                parts: vec![name.clone()],
-                what: Origins::Query(*step),
-                columns,
-                taken: 0,
-                hidden: false,
-            });
+            return Some(Source::of(vec![name.clone()], &self.found, *step));
         }
         Some(self.known(self.sql.relation(table)?))
     }
@@ -711,7 +702,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let known = outputs.map(|name| Output::of(name, Value::Computed(reads.clone()))).collect();
         self.found.all[step].body = Body::Function(name, reads);
         self.found.all[step].columns = Heading::of(known, Err(None));
-        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), taken: 0, hidden: false }
+        Source::of(parts, &self.found, step)
     }
 
     /// The name of the function that `call`, the query at `step`, calls, `at` the offset of its alias, and
@@ -935,8 +926,7 @@ impl<'t> Joining<'t> {
         if let Some(seen) = found.meant(named) {
             return (seen, None);
         }
-        let untold = |source: &Source| matches!(source.columns.all, Err(Some(_))) || found.gives_rows(source);
-        let unknown = self.from.sources[sources].iter().any(|at| untold(&found.sources[*at]));
+        let unknown = self.from.sources[sources].iter().any(|at| found.accounted_for(&found.sources[*at]));
         let missing = format!("the key {name} is no column of a side of its join");
         (Seen::Unknown, (shows || !unknown).then_some(missing))
     }
