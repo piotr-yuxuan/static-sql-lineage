@@ -112,6 +112,9 @@ impl<'t> Uses<'_, 't> {
                 keys.uses.push(self.missed(Kind::Rows, missed));
             }
         }
+        if !joined.join.using.is_empty() {
+            self.named.extend(keys.uses.iter().map(|used| used.read));
+        }
         vec![on, own, keys]
     }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What each column of a query reads, and with which kind.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use polyglot_sql::expressions::{Expression, NamedWindow, Over, Star, WindowFrameBound, WindowFunction};
@@ -92,6 +92,8 @@ pub struct Uses<'q, 't> {
     pub gaps: Vec<Missed>,
     pub unknown: Vec<&'static str>,
     pub refused: Option<String>,
+    /// What the names in the text mean: columns of queries and of relations.
+    pub named: HashSet<Used>,
     /// The index of each of the ends.
     known: HashMap<End, usize>,
     /// The parameters of the functions around the expression that is read, as `x` in `x -> x + 1`.
@@ -102,12 +104,13 @@ impl<'q, 't> Uses<'q, 't> {
     /// What `queries`, those of a tree parsed from `sql`, read.
     pub fn of(queries: &'q Queries<'t>, sql: &'q Sql<'t>) -> Uses<'q, 't> {
         let (columns, rows, ends, gaps, unknown) = Default::default();
-        let (refused, known, parameters) = Default::default();
-        let mut uses = Uses { queries, sql, columns, rows, ends, gaps, unknown, refused, known, parameters };
+        let (refused, named, known, parameters) = Default::default();
+        let mut uses = Uses { queries, sql, columns, rows, ends, gaps, unknown, refused, named, known, parameters };
         for at in 0..queries.all.len() {
             uses.values(at);
             let rows = uses.deciding(at);
             uses.rows.push(rows);
+            uses.unread(at);
         }
         uses
     }
@@ -413,7 +416,7 @@ impl<'q, 't> Uses<'q, 't> {
 
     /// Adds to `uses` what `parts`, those of a name at `stand`, read with `kind`; nothing for the number of a
     /// sequence, unless a source has its name.
-    fn parts(&mut self, stand: &Stand, parts: &[Name], kind: Kind, uses: &mut Vec<Use>) {
+    pub fn parts(&mut self, stand: &Stand, parts: &[Name], kind: Kind, uses: &mut Vec<Use>) {
         let counted = parts.len() > 1 && self.sql.dialect.is_of_sequence(&parts[parts.len() - 1].to_string());
         if self.parameters.contains(&parts[0]) || counted && self.queries.qualified(stand, parts).is_none() {
             return;
@@ -426,7 +429,11 @@ impl<'q, 't> Uses<'q, 't> {
     fn meant(&mut self, named: Named, parts: &[impl Display], kind: Kind, uses: &mut Vec<Use>) {
         let within = |path: bool| if path { kind.max(Kind::Derive) } else { kind };
         match named {
-            Named::Column(seen, path) => self.seen(&seen, within(path), uses),
+            Named::Column(seen, path) => {
+                let before = uses.len();
+                self.seen(&seen, within(path), uses);
+                self.named.extend(uses[before..].iter().map(|used| used.read));
+            }
             Named::Alias(query, column, path) => self.output(query, column, within(path), uses),
             Named::Untold(source) => self.untold(source, parts, kind, uses),
             Named::Unresolved(detail) => {

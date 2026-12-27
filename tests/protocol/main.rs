@@ -13,6 +13,7 @@ mod claims;
 mod commands;
 mod edges;
 mod logging;
+mod mentions;
 mod requests;
 mod rules;
 mod scenarios;

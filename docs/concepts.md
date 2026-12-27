@@ -325,6 +325,12 @@ tests, which are its home (`decisions.md`, R7).
 
 - home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `ClauseAt`, `Gap`, `GapReason`, `Refusal`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Reached`, `Question`.
 - operations:
+  - `Uses::unread`: the names of a query from which no edge comes, read for what they mean.
+  - `Uses::keys_apart`: the keys of the windows that a query defines, and the names of a pivot's `GROUP BY`.
+  - `Uses::stars`: each `*` of a select list.
+  - `Uses::but`: the columns that a `*` leaves out, renames or replaces.
+  - `Uses::mentions`: the columns of relations that the text of a write names.
+  - `Uses::parts`: what the parts of a name read.
   - `Edge::ordered`: a write's edges in protocol 1's order, one per pair of ends.
   - `Answer::of`: the answer to one query against the catalog, or why its write is refused.
   - `Question::unread`: the gaps of the relations that are unknown, and of the forms that nothing reads.
@@ -520,7 +526,7 @@ In [`src/syncs/`](../src/syncs/), a file for each tie: a script is read, a write
 answered, a column is followed. Each calls what the concepts decide, and hands what one
 gives to the next.
 
-- home: `Given`, `Gathered`, `Hiding`, `Start`, `Answered`, `Listed`.
+- home: `Given`, `Gathered`, `Hiding`, `Start`, `Answered`, `Listed`, `Fields`.
 - operations:
   - `Answered::given`: the answers to the writes of a request, in its order, the refusal of each that is not read among them.
   - `Answered::all`: the answers to writes given together, in migration order, each against the catalog that the lists and the writes before it make.

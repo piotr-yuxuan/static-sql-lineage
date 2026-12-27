@@ -146,6 +146,8 @@ response to the request above:
         {"keyword": "WHERE", "place": "1:69", "end": "1:90",
          "reads": [{"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"}]}
       ],
+      "mentions": [{"relation": "DB.RAW.ORDERS", "column": "AMOUNT_CENTS"},
+                   {"relation": "DB.RAW.ORDERS", "column": "ID"}],
       "gaps": [],
       "refusal": null
     },
@@ -166,6 +168,7 @@ response to the request above:
         {"keyword": "ON", "place": "1:63", "end": "1:88",
          "reads": [{"relation": "STG_ORDERS", "column": "order_id"}]}
       ],
+      "mentions": [{"relation": "STG_ORDERS", "column": "order_id"}],
       "gaps": [
         {"reason": "unknown_relation", "relation": "payments", "column": null,
          "detail": "unknown to the catalog"}
@@ -231,6 +234,10 @@ response to the request above:
   by the `FROM` or the join that holds them, the second branch of `INTERSECT`, `EXCEPT` or
   `MINUS` by that word's clause. A clause whose uses give no edge, as a condition on the
   target's own row, is not listed. `[]` for a refused answer.
+- `mentions`: the columns that the write's text names, of the relations that it reads and of its target, each a
+  `relation` and a `column` as an edge's `parent`, ordered by relation then column: once one is dropped, the write
+  fails, whether an edge comes from it or not, as in `order by a`. A `*` names none, but a name that finds its
+  column through the `*` of a step names the column that this `*` takes. `[]` for a refused answer.
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`,
   `unknown_relation`, `unresolved_reference`, `ambiguous_relation`,
   `unattributed_use` or `analysis_failed`; the `relation` it concerns, or the table

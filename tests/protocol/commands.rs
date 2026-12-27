@@ -1514,6 +1514,7 @@ fn commands_give_json_on_request() {
         "steps": [],
         "edges": [],
         "clauses": [],
+        "mentions": [],
         "gaps": [{"reason": "unknown_relation", "relation": "dbo.Missing", "column": null, "detail": "unknown to the catalog"}],
         "refusal": null,
     });

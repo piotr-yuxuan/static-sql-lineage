@@ -2,10 +2,9 @@
 //! A write is answered: what is read of it, its queries, its steps and its places, is given to
 //! Answer, with what the catalog knows; and the answer comes back with the places of what it names.
 
-use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
-use crate::answer::{Answer, ClauseAt, Question, Refusal, Uses};
+use crate::answer::{Answer, ClauseAt, Edge, Gap, Question, Refusal, Uses};
 use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
@@ -45,6 +44,20 @@ pub struct Listed<'a> {
     pub place: Option<Place>,
     pub end: Option<Place>,
     pub reads: &'a [End],
+}
+
+/// An answer as protocol 1 tells it.
+#[derive(Serialize)]
+pub struct Fields<'a> {
+    write: &'a str,
+    columns: &'a Option<Vec<Name>>,
+    expressions: &'a Option<Vec<(Place, Place)>>,
+    steps: &'a [Step],
+    edges: &'a [Edge],
+    clauses: Vec<Listed<'a>>,
+    mentions: &'a [End],
+    gaps: &'a [Gap],
+    refusal: &'a Option<Refusal>,
 }
 
 impl From<Unread> for Refusal {
@@ -257,15 +270,9 @@ impl Answered {
 impl Serialize for Answered {
     /// The answer in the order in which protocol 1 lists its fields.
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut told = serializer.serialize_struct("Answered", 8)?;
-        told.serialize_field("write", &self.write)?;
-        told.serialize_field("columns", &self.answer.columns)?;
-        told.serialize_field("expressions", &self.expressions)?;
-        told.serialize_field("steps", &self.steps)?;
-        told.serialize_field("edges", &self.answer.edges)?;
-        told.serialize_field("clauses", &self.listed().collect::<Vec<_>>())?;
-        told.serialize_field("gaps", &self.answer.gaps)?;
-        told.serialize_field("refusal", &self.answer.refusal)?;
-        told.end()
+        let Answered { write, steps, expressions, answer, .. } = self;
+        let Answer { columns, edges, mentions, gaps, refusal, .. } = answer;
+        let clauses = self.listed().collect();
+        Fields { write, columns, expressions, steps, edges, clauses, mentions, gaps, refusal }.serialize(serializer)
     }
 }

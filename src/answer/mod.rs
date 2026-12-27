@@ -13,6 +13,7 @@ use crate::shared::name::{Name, RelationName};
 
 mod deciding;
 mod edge;
+mod mentions;
 mod uses;
 mod ways;
 
@@ -31,6 +32,8 @@ pub struct Answer {
     pub edges: Vec<Edge>,
     /// The clauses that hold a use from which an edge comes, in their order in the write.
     pub clauses: Vec<ClauseReads>,
+    /// The columns of relations that the text of the write names, in their order.
+    pub mentions: Vec<End>,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
 }
@@ -180,12 +183,12 @@ impl Answer {
         }
         let ways = Ways { uses: asked.uses, steps: asked.steps };
         let rows = ways.reached(&[Use::rows(0)], false);
-        let mut gaps = asked.unread(catalog);
+        let (mut gaps, mentions) = (asked.unread(catalog), asked.uses.mentions());
         let outputs = match asked.outputs.clone()? {
             Ok(outputs) => outputs,
             Err(relation) => {
                 gaps.extend(asked.starred(relation, &rows));
-                return Ok(Answer::default().ended(gaps));
+                return Ok(Answer { mentions, ..Answer::default() }.ended(gaps));
             }
         };
         let (mut edges, mut read) = (Vec::new(), HashSet::new());
@@ -200,8 +203,8 @@ impl Answer {
             }
         }
         let clauses = asked.clauses(&ways, &read);
-        Ok(Answer { columns: Some(outputs), traced: true, edges: Edge::ordered(edges), clauses, ..Answer::default() }
-            .ended(gaps))
+        let (columns, edges) = (Some(outputs), Edge::ordered(edges));
+        Ok(Answer { columns, traced: true, edges, clauses, mentions, ..Answer::default() }.ended(gaps))
     }
 
     /// The answer to a write that is refused: nothing of it is traced.
@@ -255,6 +258,7 @@ impl Answer {
         let mut gaps: Vec<Gap> = Gap::unknown([found], catalog).chain(lacked).collect();
         let traced = answers.iter().all(|(answer, _)| answer.traced);
         let (ends, mut edges, mut clauses) = (End::of_columns(target, &columns), Vec::new(), Vec::new());
+        let mut mentions = End::of_columns(target, named);
         for (mut answer, steps) in answers {
             for hop in answer.edges.iter_mut().flat_map(|edge| edge.paths.iter_mut().flatten().flatten()) {
                 hop.step = steps[hop.step];
@@ -262,9 +266,10 @@ impl Answer {
             edges.extend(answer.edges.into_iter().map(|edge| (ends.iter().position(|end| *end == edge.child), edge)));
             gaps.extend(answer.gaps);
             clauses.extend(answer.clauses);
+            mentions.extend(answer.mentions);
         }
         let columns = catalog.get(target).map(|_| columns);
-        Answer { columns, traced, edges: Edge::ordered(edges), clauses, ..Answer::default() }.ended(gaps)
+        Answer { columns, traced, edges: Edge::ordered(edges), clauses, mentions, ..Answer::default() }.ended(gaps)
     }
 
     /// The edges whose paths have a hop at `column` of one of `steps`, by their indices.
@@ -278,13 +283,15 @@ impl Answer {
         self.edges.iter().filter(|edge| edge.paths.is_none()).count()
     }
 
-    /// This answer with `gaps`, in their order, each once; and its clauses in their order, each once, with what
-    /// it reads that one of its edges comes from, ordered as edges' parents are, a clause that reads nothing so
-    /// left out.
+    /// This answer with `gaps`, in their order, each once, and so its mentions; and its clauses in their order,
+    /// each once, with what it reads that one of its edges comes from, ordered as edges' parents are, a clause
+    /// that reads nothing so left out.
     fn ended(mut self, mut gaps: Vec<Gap>) -> Answer {
         gaps.sort_by_cached_key(Gap::key);
         gaps.dedup_by_key(|gap| gap.key());
         self.gaps = gaps;
+        self.mentions.sort_by_cached_key(End::key);
+        self.mentions.dedup();
         self.clauses.sort_by(|one, other| one.clause.cmp(&other.clause));
         let parents: HashSet<&End> = self.edges.iter().map(|edge| &edge.parent).collect();
         let alike = self.clauses.chunk_by(|one, other| one.clause == other.clause).map(|alike| {

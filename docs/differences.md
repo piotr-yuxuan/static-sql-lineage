@@ -81,6 +81,8 @@ Told by a gap or a refusal; a later version may read them:
 
 ## Defects of a definition
 
+- The Answer entry does not say that an answer tells the columns that a write mentions, nor the Lineage entry that
+  `uses` tells the writes that mention one: both are proposed.
 - The Answer entry gives a gap for two relations whose names differ only in case, `ambiguous_relation`:
   nothing gives it any more, since the names are compared by the dialect's rules alone.
 - A pivot's `FOR` column is a `derive`, where `definition.md` of the proof of concept says `rows`: the

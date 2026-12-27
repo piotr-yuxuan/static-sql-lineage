@@ -28,6 +28,7 @@ pub use graph::Graph;
 pub use location::Location;
 pub use place::Place;
 pub use queries::Nesting;
+use reading::Columns;
 pub use reading::Reading;
 pub use script::{Finding, Position, Script, Scripted, Skipped};
 
@@ -111,11 +112,13 @@ pub struct Write {
 }
 
 /// One query that a write is read into: its tree in the statement; the target's columns onto which its
-/// output columns map by position, or none where it names them; whether it reads the target's own row,
+/// output columns map by position, or none where it names them; whether the statement names these columns of the
+/// target, rather than takes them all; whether it reads the target's own row,
 /// whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads its
 /// statement into.
 pub struct Piece {
     pub columns: Option<Vec<Name>>,
+    pub named: bool,
     pub own: bool,
     pub tree: Expression,
     pub index: usize,
@@ -123,9 +126,10 @@ pub struct Piece {
 
 impl Piece {
     /// The target's columns, `known`, onto which `pieces`, a contribute write's, map, in its
-    /// order; or, for an unknown target, those that the pieces name.
+    /// order; or, without `known`, those that the statement names.
     pub fn target_columns(pieces: &[Piece], known: Option<&[Name]>) -> Vec<Name> {
-        let mapped = pieces.iter().flat_map(|piece| piece.columns.iter().flatten());
+        let mapped = pieces.iter().filter(|piece| piece.named || known.is_some());
+        let mapped = mapped.flat_map(|piece| piece.columns.iter().flatten());
         match known {
             Some(known) => {
                 known.iter().filter(|column| mapped.clone().any(|other| other == *column)).cloned().collect()
@@ -215,11 +219,12 @@ impl Write {
         let found = reading.target(Some(&self.target), &sql)?;
         let mut pieces = Vec::new();
         for (index, (tree, named, own)) in reading.pieces.into_iter().enumerate() {
+            let listed = matches!(&named, Columns::Listed(columns) if !columns.is_empty());
             let columns = named.of_target(known, &sql)?;
             if reading.mode == Mode::Contribute && columns.is_none() {
                 continue;
             }
-            pieces.push(Piece { index, columns, own, tree });
+            pieces.push(Piece { index, columns, named: listed, own, tree });
         }
         Ok((found, pieces))
     }
