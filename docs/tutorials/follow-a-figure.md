@@ -7,8 +7,8 @@ before you unfold the answer: the next step rests on it.
 ```mermaid
 %% Drawn by hand
 flowchart LR
-a["1. Meet<br/>the files"] --> b["2. Follow<br/>a figure back"] --> c["3. Tell three<br/>kinds of edge"]
-c --> d["4. Ask what<br/>breaks"] --> e["5. See what<br/>is missing"] --> f["6. Try it<br/>on your own"]
+a["1. What do these<br/>files hold?<br/><b>graph</b>"] --> b["2. Where does this<br/>figure come from?<br/><b>trace</b>"] --> c["3. What does each<br/>column give?<br/><b>copy, derive, rows</b>"]
+c --> d["4. What breaks<br/>without it?<br/><b>uses</b>"] --> e["5. What can the<br/>tool not see?<br/><b>lineage, unused</b>"] --> f["6. On your own"]
 ```
 
 ## Before we start
@@ -49,10 +49,12 @@ WHERE Status = 'shipped'
 
 <details><summary>Answer</summary>
 
-It fills `Sales`, and it reads `OrderLine`. A statement that fills a table or a view from a query is what we call a
-**write**, and a table or a view is a **relation**.
+It fills `Sales`, and it reads `OrderLine`.
 
 </details>
+
+Two words will serve us from here on. A statement that fills a table or a view from a query is a **write**. A table
+or a view, whichever it is, is a **relation**. So this write fills the relation `Sales`.
 
 There are more statements in the other files. Rather than open them all, we ask the tool which writes they hold:
 
@@ -92,7 +94,8 @@ m1>"skipped: 0"]
 
 In the drawing the arrows go with the data, from what is read to what is filled.
 
-**Question 2.** A colleague changes the view `vRegionRevenue`. Which writes have to run again, and in which order?
+**Question 2.** A colleague changes what the view `vRegionRevenue` gives. Which writes does this change reach, and
+in which order?
 
 <details><summary>Answer</summary>
 
@@ -161,67 +164,54 @@ behind these rows alone, 4 more edges (--all)
 skipped: 0
 ```
 
-We read it one step at a time:
+We read it from the top:
 
-1. The first line names the column, and the write that fills it.
-2. The lines that begin with `1` are one step back: `AverageOrder` is computed from `Orders` and from `Revenue`.
-3. The lines that begin with `2` are two steps back, in `Sales`.
-4. The line that begins with `3` reaches `OrderLine`, and there are our three columns.
+- **The first line** names the column, and the write that fills it.
+- **`1 vRegionReport <- vRegionOrders: derive AverageOrder from Orders`**: one step back, `AverageOrder` is computed
+  from the column `Orders` of `vRegionOrders`. The next line says the same of `Revenue`.
+- **The lines that begin with `2`** are two steps back, in `Sales`.
+- **The line that begins with `3`** reaches `OrderLine`, and there are our three columns. No write fills
+  `OrderLine`, so the way ends there.
+- **`rows of Sales by OrderLine: Status`**: the column `Status` of `OrderLine` gives no value, but it decides which
+  rows `Sales` has. Each line that begins with `rows of` is read in this way.
+- **`behind these rows alone, 4 more edges (--all)`**: the tool went on behind such columns, and spares us what it
+  found there. Add `--all` to see it.
+- **`skipped: 0`**: no statement was left out.
 
-No write fills `OrderLine`, so the way ends there. Look at the whole of it, drawn:
-
-```console
-$ static-sql-lineage trace --dialect tsql --mermaid vRegionReport.AverageOrder examples/legacy-estate
-```
+Here is the way of the values alone. Put your finger on `AverageOrder`, and follow the arrows backward:
 
 ```mermaid
+%% Drawn by hand
 flowchart LR
-subgraph c1["dbo.vRegionOrders"]
-n1["Orders"]
-n3["Region"]
+subgraph line["OrderLine"]
+quantity["Quantity"]
+price["UnitPrice"]
+id["OrderId"]
 end
-subgraph c2["dbo.vRegionReport"]
-n2["AverageOrder"]
+subgraph sales["Sales"]
+amount["Amount"]
+sid["OrderId"]
 end
-subgraph c3["dbo.vRegionRevenue"]
-n4["Region"]
-n5["Revenue"]
+subgraph revenue["vRegionRevenue"]
+rev["Revenue"]
 end
-subgraph c4["dbo.Sales"]
-n6["OrderId"]
-n7["Region"]
-n8["Amount"]
+subgraph orders["vRegionOrders"]
+ord["Orders"]
 end
-subgraph c5["dbo.OrderLine"]
-n9["OrderId"]
-n10["Status"]
-n11["Region"]
-n12["Quantity"]
-n13["UnitPrice"]
+subgraph report["vRegionReport"]
+average["AverageOrder"]
 end
-n1 -->|"derive"| n2
-n3 -.->|"rows"| n2
-n4 -.->|"rows"| n2
-n5 -->|"derive"| n2
-n6 -->|"derive"| n1
-n7 -.->|"rows"| n1
-n7 ==>|"copy"| n3
-n7 ==>|"copy"| n4
-n8 -->|"derive"| n5
-n7 -.->|"rows"| n5
-n9 ==>|"copy"| n6
-n10 -.->|"rows"| n6
-n11 ==>|"copy"| n7
-n10 -.->|"rows"| n7
-n12 -->|"derive"| n8
-n10 -.->|"rows"| n8
-n13 -->|"derive"| n8
-m1>"vRegionReport.AverageOrder, filled by examples/legacy-estate/report.sql:1:1"]
-m2>"skipped: 0"]
+quantity -->|derive| amount
+price -->|derive| amount
+id ==>|copy| sid
+amount -->|derive| rev
+sid -->|derive| ord
+rev -->|derive| average
+ord -->|derive| average
 ```
 
-Put your finger on `AverageOrder`, and follow the arrows backward. There are three sorts of arrow, and they are
-what we learn next.
+The tool draws it too, with the columns that decide rows: add `--mermaid` to the command. There are three sorts of
+arrow in such a drawing, and they are what we learn next.
 
 ## 3. Tell three kinds of edge
 
@@ -268,30 +258,57 @@ cast, an operator and a `CASE`. A column that is only renamed stays a `copy`.
 
 </details>
 
-**Question 6.** Now we can help the managers, who find the average order too low. `trace` led us to `Orders`. Read
-`load.sql` and `vRegionOrders` once more. What does `Orders` count?
+Now we can help the managers, who find the average order too low. `trace` led us to `Orders`, which counts the rows
+of `Sales`. The table `OrderLine` has one row for each line of an order: somebody who buys a pen, a book and a lamp
+at once makes one order of three lines.
+
+**Question 6.** Suppose that this is the only order of the North, and that it is worth 30. Read `load.sql` and
+`vRegionOrders` once more. How many orders does the report count, and what average does it give?
 
 <details><summary>Answer</summary>
 
-It counts the rows of `Sales`, and `load.sql` puts one row there for each line of an order, not for each order. An
-order of three lines therefore counts three times, the revenue is divided by too much, and the average comes out too
-low. `COUNT(DISTINCT OrderId)` would count orders.
+It counts three, and gives an average of 10, where 30 is right:
 
-The tool did not tell us this: it does not judge the SQL. It told us which three statements to read, out of all
-those of the folder.
+```mermaid
+%% Drawn by hand
+flowchart LR
+subgraph line["OrderLine"]
+a["order 7, pen, 5"]
+b["order 7, book, 10"]
+c["order 7, lamp, 15"]
+end
+subgraph sales["Sales"]
+d["order 7, North, 5"]
+e["order 7, North, 10"]
+f["order 7, North, 15"]
+end
+a --> d
+b --> e
+c --> f
+d --> g["COUNT(OrderId) = 3<br/>SUM(Amount) = 30"]
+e --> g
+f --> g
+g --> h["30 / 3 = 10"]
+```
+
+`load.sql` puts one row in `Sales` for each line, and `COUNT(OrderId)` counts rows. `COUNT(DISTINCT OrderId)` would
+count orders.
+
+The tool did not tell us this: it does not judge the SQL. It told us where each part of the figure comes from, and
+the reading was ours.
 
 </details>
 
-**Question 7.** This one is harder. In `vRegionRevenue`, `Region` is selected, and it is also in the `GROUP BY`.
-What does it give to the column `Region` of the view, and what to the column `Revenue`?
+**Question 7.** In `vRegionRevenue`, `Region` is selected, and it is also in the `GROUP BY`. What does it give to
+the column `Region` of the view, and what to the column `Revenue`?
 
 <details><summary>Answer</summary>
 
 To `Region`, its value: a **copy**. To `Revenue`, no value, but it decides which amounts are summed together:
-**rows**. One column can thus reach two others in two ways.
+**rows**. One column can thus reach two others in two ways. The tool says both, one step back:
 
 ```console
-$ static-sql-lineage trace --dialect tsql vRegionRevenue --depth 1 examples/legacy-estate
+$ static-sql-lineage trace --dialect tsql vRegionRevenue examples/legacy-estate
 vRegionRevenue, filled by examples/legacy-estate/views.sql:1:1
 1 vRegionRevenue <- Sales: copy Region; derive Revenue from Amount
 rows of vRegionRevenue by Sales: Region
@@ -300,6 +317,9 @@ skipped: 0
 ```
 
 </details>
+
+When we ask about a whole relation, as here, the answer stops one step away, and `further on` counts what lies
+behind. `--depth 2` would go one step further.
 
 ## 4. Ask what breaks
 
@@ -327,7 +347,10 @@ fail without a column that its value reaches (2): vRegionRevenue, vRegionReport
 skipped: 0
 ```
 
-The second and the third line are our answer. The numbered lines tell how the value goes on, one step at a time:
+- **`fail without it (1)`**: this write names `Quantity`, and fails as soon as the column is gone.
+- **`fail without a column that its value reaches (2)`**: these two do not name `Quantity`. They name a column that
+  is computed from it, and they fail once that one is gone too.
+- **The numbered lines** tell how the value goes on, one step at a time. They are easier to follow in a drawing:
 
 ```console
 $ static-sql-lineage uses --dialect tsql --mermaid OrderLine.Quantity examples/legacy-estate
@@ -370,6 +393,9 @@ behind these rows alone, 15 more edges (--all), which bring in vRegionOrders, vR
 skipped: 0
 ```
 
+The value of `Status` goes nowhere: that is the third line. The last lines say that it decides the rows of `Sales`,
+and that fifteen edges lead on from there.
+
 **Question 9.** The third line says that its value reaches no column. Can `Status` be dropped, then? And what would
 become of the average order, were somebody to take the `WHERE` away as well?
 
@@ -385,8 +411,22 @@ us: **`fail` tells what stops, and `rows` tells what changes in silence.**
 
 ## 5. See what is missing
 
-An answer is only as good as the files that it comes from. We leave out `tables.sql`, which says which columns
-`OrderLine` and `Sales` have, and ask for everything that the tool can tell:
+An answer is only as good as the files that it comes from. `lineage` tells all that the tool found in them, and then
+what it could not:
+
+```console
+$ static-sql-lineage lineage --dialect tsql examples/legacy-estate
+Sales <- OrderLine: 2 copy, 2 derive, 3 rows
+vRegionRevenue <- Sales: 1 copy, 1 derive, 1 rows
+vRegionOrders <- Sales: 1 copy, 1 derive, 1 rows
+vRegionReport <- vRegionOrders: 1 derive, 3 rows; vRegionRevenue: 2 copy, 1 derive, 2 rows
+skipped: 0
+```
+
+Each line gives a relation, those that it is filled from, and the number of edges of each kind: `3 rows` is three
+edges of the kind `rows`, not three rows of data. After these lines there is only `skipped: 0`. Nothing is missing.
+
+Now we leave out `tables.sql`, which says which columns `OrderLine` and `Sales` have:
 
 ```console
 $ static-sql-lineage lineage --dialect tsql examples/legacy-estate/load.sql examples/legacy-estate/views.sql examples/legacy-estate/report.sql
@@ -395,13 +435,18 @@ gap: unknown_relation OrderLine in Sales; Sales in Sales, vRegionRevenue, vRegio
 skipped: 0
 ```
 
-Most of the lineage is gone. The line `gap` says why: `Sales` reads `OrderLine`, whose columns no file gives. A
-**gap** is a place where an edge may be missing.
+Three of the four lines are gone, and a line `gap` stands there. A **gap** is a place where an edge may be missing.
+This one has two parts:
+
+- **`OrderLine in Sales`**: the write that fills `Sales` reads `OrderLine`, and no file says which columns
+  `OrderLine` has;
+- **`Sales in Sales, vRegionRevenue, vRegionOrders`**: nor does any file say which columns `Sales` has, and these
+  three writes need to know it.
 
 ```mermaid
 %% Drawn by hand
 flowchart LR
-line["OrderLine<br/>which columns?"] -. "?" .-> sales["Sales<br/>which columns?"] -. "?" .-> views["vRegionRevenue<br/>vRegionOrders"] ==> report["vRegionReport"]
+line["OrderLine<br/>columns unknown"] -. "gap" .-> sales["Sales<br/>columns unknown"] -. "gap" .-> views["vRegionRevenue<br/>vRegionOrders"] -->|"9 edges known"| report["vRegionReport"]
 ```
 
 **Question 10.** With these three files, `trace` says of `Revenue` that no column is found that gives it a value.
@@ -428,19 +473,7 @@ SQL](../reference/differences.md#in-silence) that the tool is known to pass over
 
 </details>
 
-We give the whole folder again, and the gap is closed:
-
-```console
-$ static-sql-lineage lineage --dialect tsql examples/legacy-estate
-Sales <- OrderLine: 2 copy, 2 derive, 3 rows
-vRegionRevenue <- Sales: 1 copy, 1 derive, 1 rows
-vRegionOrders <- Sales: 1 copy, 1 derive, 1 rows
-vRegionReport <- vRegionOrders: 1 derive, 3 rows; vRegionRevenue: 2 copy, 1 derive, 2 rows
-skipped: 0
-```
-
-This is the command to begin with in any new folder. Each line counts the edges between two relations, and the lines
-after them, if there are any, say what may be missing.
+So `lineage` is the command to begin with in any new folder, before you rely on the others.
 
 **Question 11.** One command is left, `unused`, which lists what nothing in the files uses. It names one relation.
 Which one do you expect, and may we delete it?
@@ -460,7 +493,8 @@ skipped: 0
 ```
 
 We may not delete it. The managers read it every month, and no file says so. The first line reminds us of it: the
-tool knows the files alone.
+tool knows the files alone. The two lists of columns are empty here: every column of the other relations leads to
+the report.
 
 </details>
 
@@ -533,11 +567,12 @@ skipped: 0
 
 </details>
 
-**Question 15.** Last night's `orders` were wrong and have been mended. What runs again, and in which order?
+**Question 15.** Last night's `orders` were wrong, and have been mended. Which writes depend on them, and in which
+order? One of them needs care: open `loads.sql`, and say why.
 
 <details><summary>Answer</summary>
 
-Seven writes of the twelve, in this order:
+Seven writes of the twelve:
 
 ```console
 $ static-sql-lineage graph --dialect duckdb --after orders examples/tpch
@@ -551,6 +586,10 @@ examples/tpch/reports.sql:13:1 top_customers <- customer_revenue
 skipped: 0
 ```
 
+Six of them are views, which give the right rows by themselves as soon as `orders` is mended. The seventh, in
+`loads.sql`, is an `INSERT` into the table `revenue_by_day`. Its rows of last night are still wrong, and to run it
+again adds the right ones beside them. The wrong ones have to be deleted first.
+
 </details>
 
 ## What we have learned
@@ -560,7 +599,7 @@ skipped: 0
 | whether we can rely on the answers | `lineage` | the lines after the counts: `gap`, `refused`, `not_read`, `skipped` |
 | where a column comes from | `trace` | the numbered lines, up to the highest number |
 | what breaks without a column | `uses` | the two lines that begin with `fail`; then `rows of`, for what changes without failing |
-| what runs again, and in which order | `graph --after` | the writes, from top to bottom |
+| what depends on a relation, and in which order | `graph --after` | the writes, from top to bottom; a view follows by itself, a load has to run again |
 | what nothing uses here | `unused` | the lists, beside what people read outside the files |
 
 If a question stopped you, go back to its step: each stands on its own. If none did, you can now [prepare your own

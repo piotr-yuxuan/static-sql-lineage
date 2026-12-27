@@ -1,7 +1,8 @@
 # Ask about a dbt project
 
 dbt compiles each model to a query, which does not say which table it fills. The manifest of the project does. Two
-commands of [jq](https://jqlang.org) make scripts of it, about which you can ask anything.
+commands of [jq](https://jqlang.org) make scripts of it, about which you can ask anything. You need dbt, jq and
+[static-sql-lineage](../../README.md#install).
 
 ```mermaid
 %% Drawn by hand
@@ -36,10 +37,10 @@ tool --> answer(["Your answer"])
 
    On Databricks, write a backtick in the second command wherever it writes `"` around the name of a column.
 
-3. **See what is missing**, in the dialect of your warehouse:
+3. **See what is missing**, in the dialect of your warehouse, which is Snowflake here:
 
    ```sh
-   static-sql-lineage lineage --dialect postgresql models.sql columns.sql
+   static-sql-lineage lineage --dialect snowflake models.sql columns.sql
    ```
 
    If it prints a gap or a refusal, see [Settle what is missing](settle-what-is-missing.md).
@@ -47,7 +48,7 @@ tool --> answer(["Your answer"])
 4. **Ask**:
 
    ```sh
-   static-sql-lineage uses --dialect postgresql stg_orders.amount models.sql columns.sql
+   static-sql-lineage uses --dialect snowflake stg_orders.amount models.sql columns.sql
    ```
 
 Every type in `columns.sql` is `int`, since only the names count.
@@ -55,7 +56,8 @@ Every type in `columns.sql` is `int`, since only the names count.
 ## If you cannot run `dbt docs generate`
 
 Leave `columns.sql` out. Each model that reads a source, a seed or itself then has a gap, `unknown_relation`, in the
-place of the edges from it. Those between the models that name their columns stay.
+place of the edges from it. The edges from one model to the next stay, wherever the first one names its columns
+rather than selecting `*`.
 
 ## If a column goes through an ephemeral model
 
@@ -63,7 +65,7 @@ dbt copies an ephemeral model into each model that reads it, as a CTE named `__d
 step:
 
 ```sh
-static-sql-lineage trace --dialect postgresql 'orders/__dbt__cte__payments.amount' models.sql columns.sql
+static-sql-lineage trace --dialect snowflake 'orders/__dbt__cte__payments.amount' models.sql columns.sql
 ```
 
 ## If a figure crosses several projects
@@ -72,7 +74,7 @@ Make the two scripts in each project, then give them all. A source of one projec
 same relation name in both, and joins them:
 
 ```sh
-static-sql-lineage uses --dialect postgresql raw.orders.amount_cents core/models.sql core/columns.sql \
+static-sql-lineage uses --dialect snowflake raw.orders.amount_cents core/models.sql core/columns.sql \
   mart/models.sql mart/columns.sql
 ```
 

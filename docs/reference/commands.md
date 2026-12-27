@@ -326,7 +326,7 @@ their first edge, and the writes in the order of `graph`.
 
 | Line | What it says | Given by |
 |---|---|---|
-| `gap: <reason> <relation> in <write> (<column>, ...)` | an edge may be missing there, for one of [these reasons](protocol.md#gaps). One line for each reason, or for each relation with `--all` | all but `graph` |
+| `gap: <reason> <relation> in <write> (<column>, ...)` | an edge may be missing there, for one of [these reasons](protocol.md#gaps); in parentheses, the output columns that it concerns. One line for each reason, or for each relation with `--all` | all but `graph` |
 | `refused: <id> <reason>: <detail>` | [a write is not traced](protocol.md#refusals) | all but `graph` |
 | `refused: <place> <detail>` | a statement that should be a write or a declaration, and that is not read | every command |
 | `not_read: <place> <detail>` | dynamic SQL, what `OUTPUT ... INTO` fills, or a file that does not decode | every command |

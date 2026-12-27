@@ -30,6 +30,8 @@ failed -->|"crates.io holds<br/>this version already"| nothing(["Nothing is miss
   and `publish` makes what is missing. Once `main` has moved, a run of all the jobs again fails at once.
 - **If the code is at fault**, push what mends it. A version that was not released is passed over.
 - **If crates.io refuses a crate that it holds already**, `publish` fails with nothing missing.
+- **If the release is there and the crate is not**, look at the secret `CARGO_REGISTRY_TOKEN`: it is missing, or
+  crates.io refuses it. Renew it, then run the failed job again.
 
 ## Before the next push to `main`
 
@@ -58,5 +60,6 @@ again.
   nix develop .#book -c make book
   ```
 
-- **If a page is missing from the book**, list it in `docs/book/_quarto.yml`. `make book` fails until then.
+- **If a page is missing from the book**, list it in `docs/book/_quarto.yml`. `make book` fails until then, as it
+  does for a link that leads nowhere.
 - **To publish it again without a change**, run the workflow **Book** by hand, on `main`.

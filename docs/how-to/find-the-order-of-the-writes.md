@@ -34,7 +34,7 @@ It needs no list of columns: a dump without its tables will do.
 If the project is large, the text gives layers in the place of writes. The writes of one layer do not depend on each
 other, and can run or be migrated side by side. `--all` lists every write.
 
-## Get what to run again after a change
+## Get what a change reaches
 
 ```console
 $ static-sql-lineage graph --dialect duckdb --after orders examples/tpch
@@ -47,6 +47,9 @@ examples/tpch/reports.sql:8:1 region_report <- nation_revenue
 examples/tpch/reports.sql:13:1 top_customers <- customer_revenue
 skipped: 0
 ```
+
+Views follow by themselves. Run again, in this order, the writes that fill tables; an `INSERT` adds its rows once
+more, so that the old ones have to be deleted first.
 
 ## Get what one relation needs
 

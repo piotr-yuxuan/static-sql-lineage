@@ -79,14 +79,13 @@ fn transcript(text: &str) -> Option<(&str, &str)> {
     Some((first.strip_prefix("$ static-sql-lineage ")?, printed))
 }
 
-/// The command of a `console` block that holds it alone, after `$ static-sql-lineage `, with
-/// the language and the text of the `mermaid` or `dot` block right after it, from `after`, the
-/// text after the `console` block's first line; none for any other block.
-fn drawing(after: &str) -> Option<(&str, &str, &str)> {
-    let (command, rest) = after.split_once("\n```\n\n```")?;
+/// The command of a `console` block that holds it alone, after `$ static-sql-lineage `, with the
+/// text of the `mermaid` block right after it, from `after`, the text after the `console` block's
+/// first line; none for any other block.
+fn drawing(after: &str) -> Option<(&str, &str)> {
+    let (command, rest) = after.split_once("\n```\n\n```mermaid\n")?;
     let command = command.strip_prefix("$ static-sql-lineage ").filter(|command| !command.contains('\n'))?;
-    let (language, drawn) = rest.split_once('\n')?;
-    ["mermaid", "dot"].contains(&language).then_some((command, language, drawn.split_once("```")?.0))
+    Some((command, rest.split_once("```")?.0))
 }
 
 /// The path of `name` in the tests' scratch directory, written with `sql`, as an answer gives it.
@@ -1889,38 +1888,33 @@ fn all_leaves_json_and_a_drawing_as_they_are() {
     }
 }
 
-#[test]
-fn documents_show_what_the_binary_prints() {
-    // Claim: catalog.Story
-    // In the README and in each page of `docs/`, a `console` block whose first line runs the
-    // binary holds on its other lines what that command prints from the repository's root or,
-    // after a command alone, a drawing follows that holds it. No other line shows a command that
-    // was not run, every command is shown, and a drawing that is not the binary's says so.
+/// Each page of the documents, the README's first, with its text.
+fn documents() -> Vec<(String, String)> {
     let mut pages = vec!["README.md".to_string()];
     for folder in ["docs/tutorials", "docs/how-to", "docs/reference", "docs/explanation"] {
         let entries = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder));
         let names = entries.expect("a folder of pages").map(|entry| entry.expect("a page").file_name());
         pages.extend(names.map(|name| format!("{folder}/{}", name.display())));
     }
+    pages.into_iter().map(|page| (page.clone(), read(&page))).collect()
+}
+
+#[test]
+fn documents_show_what_the_binary_prints() {
+    // Claim: catalog.Story
+    // A `console` block whose first line runs the binary holds on its other lines what that command
+    // prints from the repository's root; one that holds the command alone is the next test's. No other
+    // line shows a command, and every command is shown.
     let mut shown = HashSet::new();
-    for page in &pages {
-        let text = read(page);
-        let (mut run, mut drawn) = (0, 0);
-        for block in text.split("```console\n").skip(1) {
-            if let Some((command, _, printed)) = drawing(block) {
-                assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), printed, "{page}: {command}");
-                drawn += 1;
-            } else if let Some((command, printed)) = transcript(block.split("```").next().expect("a block")) {
-                let arguments: Vec<&str> = command.split_whitespace().collect();
-                assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{page}: {command}");
-                shown.extend(arguments.first().map(ToString::to_string));
-                run += 1;
-            }
+    for (page, text) in &documents() {
+        let blocks = text.split("```console\n").skip(1).map(|block| block.split("```").next().expect("a block"));
+        let transcripts: Vec<_> = blocks.filter_map(transcript).collect();
+        assert_eq!(transcripts.len(), text.matches("$ static-sql-lineage").count(), "{page}: a command not run");
+        for (command, printed) in transcripts.into_iter().filter(|(_, printed)| !printed.is_empty()) {
+            let arguments: Vec<&str> = command.split_whitespace().collect();
+            assert_eq!(lines(&arguments), printed.lines().collect::<Vec<_>>(), "{page}: {command}");
+            shown.extend(arguments.first().map(ToString::to_string));
         }
-        let by_hand = text.matches("```mermaid\n%% Drawn by hand").count();
-        let drawings = text.matches("```mermaid\n").count();
-        assert_eq!(drawn + by_hand, drawings, "{page}: a drawing that neither a command prints nor a hand signs");
-        assert_eq!(run + drawn, text.matches("$ static-sql-lineage").count(), "{page}: a command that was not run");
     }
     for verb in ["graph", "trace", "uses", "unused", "lineage"] {
         assert!(shown.contains(verb), "no page shows {verb}");
@@ -1928,14 +1922,20 @@ fn documents_show_what_the_binary_prints() {
 }
 
 #[test]
-fn drawings_as_the_reference_gives() {
-    // D6: each drawing of *Drawings* after the command that prints it.
-    let protocol = read("docs/reference/commands.md");
-    let drawings: Vec<_> = protocol.split("```console\n").skip(1).filter_map(drawing).collect();
-    for (command, _, drawn) in &drawings {
-        assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{command}");
+fn documents_draw_what_the_binary_draws() {
+    // A command alone in its `console` block is followed by the drawing that it prints, and every other
+    // drawing says that it was drawn by hand.
+    for (page, text) in &documents() {
+        let blocks: Vec<&str> = text.split("```console\n").skip(1).collect();
+        let alone = blocks.iter().filter_map(|block| transcript(block)).filter(|(_, rest)| rest.starts_with("```"));
+        let drawings: Vec<_> = blocks.iter().filter_map(|block| drawing(block)).collect();
+        assert_eq!(alone.count(), drawings.len(), "{page}: a command without what it prints");
+        for (command, drawn) in &drawings {
+            assert_eq!(stdout(&command.split_whitespace().collect::<Vec<_>>()), *drawn, "{page}: {command}");
+        }
+        let by_hand = text.matches("```mermaid\n%% Drawn by hand").count();
+        assert_eq!(drawings.len() + by_hand, text.matches("```mermaid\n").count(), "{page}: a drawing of no origin");
     }
-    assert_eq!(drawings.iter().map(|(_, language, _)| *language).collect::<Vec<_>>(), ["mermaid", "mermaid"]);
 }
 
 #[test]

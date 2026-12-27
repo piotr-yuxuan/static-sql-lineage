@@ -35,10 +35,12 @@ first, and waits for the owner.
   `src/engine/workaround.rs`, the code's general rule, as the gap that any unknown
   gives, a patch on the fork, or nowhere yet; it is active once it passes, and a version
   that passes it removes its workaround or patch, a mismatch going to the plan's notes.
-- A page of `docs/` is of one kind, by [Diátaxis](https://diataxis.fr/), and stands in that kind's folder. A new one
-  gets its line in `README.md` and in `docs/book/_quarto.yml`. A test runs each command that a `console` block shows,
-  and holds each drawing to the tool, but for one that opens with `%% Drawn by hand`. Such a drawing follows the text
-  that it stands beside: a change of the one redraws the other.
+- A page of `docs/` is of one kind, by [Diátaxis](https://diataxis.fr/), and stands in that
+  kind's folder. A new one gets its line in `README.md` and in `docs/book/_quarto.yml`.
+- A test runs each command that a `console` block of a page shows, and holds each drawing to
+  the tool, but for one that opens with `%% Drawn by hand`, which follows the text beside it:
+  a change of the one redraws the other. No test reads an `sh` or a `text` block: run what
+  one says before you write it.
 - The diagrams in `docs/diagrams/` are derived from the entries and from
   `docs/decisions.md`, drawn with the skill `diagram-design:diagram-design`; a plan
   that changes what one shows redraws it.

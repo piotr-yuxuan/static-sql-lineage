@@ -39,7 +39,7 @@ commands refuse.
 |---|---|---|
 | `gap: unknown_relation x in y` | `y` reads `x`, whose columns nothing gives | add the file that defines `x`, or [a `CREATE TABLE` for it](prepare-your-sql.md#give-the-columns-of-the-base-tables) |
 | `gap: wildcard x in y` | `y` takes the `*` of such an `x` | the same |
-| `gap: unresolved_reference in y` | a name in `y` is that of no known column, or may be that of several | read `y`, and write the relation before the name; or mend the list that lacks the column |
+| `gap: unresolved_reference in y (c)` | behind the column `c` of `y`, or in a filter of `y`, a name is that of no known column, or may be that of several | [find the name](#find-the-name-that-is-not-resolved); if several relations have it, write the relation before it; if none has, add it to the `CREATE TABLE` that should give it or, for a dbt project, [make `columns.sql` again](ask-about-a-dbt-project.md) |
 | `gap: unattributed_use in y` | a filter, a join or a function in `y` is not followed | read `y` yourself |
 | `gap: analysis_failed in y` | `y` holds a form that the tool does not read | read `y` yourself |
 | `refused:` | a write, or a `CREATE TABLE`, is not read, and why | read it yourself |
@@ -48,6 +48,16 @@ commands refuse.
 | `queries without a target: 2` | these queries do not say which relation they fill | [name what each one fills](prepare-your-sql.md#name-what-each-query-fills) |
 | `replaced_twice: x by y, z` | two writes define `x` | leave out the one that no longer holds |
 | `told apart, though public.s may be the same relation: s` | the files name one relation with more parts here and fewer there, and what reads or fills the other name is not in the answer | [complete the short names](prepare-your-sql.md#complete-the-short-names) |
+
+## Find the name that is not resolved
+
+The text names the write and the column of it that the gap bears on. The JSON of a `trace` of the write gives the
+name itself, in `detail`:
+
+```sh
+static-sql-lineage trace --dialect snowflake --json stg_orders sql/ \
+  | jq -r '.writes[].answer.gaps[] | "\(.reason) \(.column): \(.detail)"'
+```
 
 ## Look for what no line says
 

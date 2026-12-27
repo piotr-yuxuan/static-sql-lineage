@@ -83,11 +83,14 @@ bench-corpora:
 # The documentation as a Quarto book, target/book/_book/index.html, in the shell that has
 # Quarto: `nix develop .#book -c make book`.  README.md is its index, without its title, which
 # is the book's.  Each page is written there under `.qmd`, the ending in which Quarto draws
-# Mermaid, and one that docs/book/_quarto.yml does not list is refused.
+# Mermaid.  Quarto says nothing of a link that leads nowhere, so lychee refuses it first, and
+# a page that docs/book/_quarto.yml does not list is refused too.
 AS_QMD := sed 's/^```mermaid$$/```{mermaid}/'
+PAGES := docs/decisions.md docs/tutorials/*.md docs/how-to/*.md docs/reference/*.md docs/explanation/*.md
 book:
+	@lychee --offline --include-fragments --no-progress README.md AGENTS.md $(PAGES)
 	@mkdir -p target/book/docs && tail -n +2 README.md | $(AS_QMD) > target/book/index.qmd
-	@for page in docs/decisions.md docs/tutorials/*.md docs/how-to/*.md docs/reference/*.md docs/explanation/*.md; do \
+	@for page in $(PAGES); do \
 		grep -q -- "- $$page$$" docs/book/_quarto.yml || { echo "$$page: not listed in docs/book/_quarto.yml"; exit 1; }; \
 		mkdir -p "target/book/$${page%/*}" && $(AS_QMD) "$$page" > "target/book/$${page%.md}.qmd"; \
 	done

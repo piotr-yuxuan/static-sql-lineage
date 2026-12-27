@@ -27,10 +27,10 @@
         inputsFrom = [ (shell pkgs) ];
         packages = [ pkgs.duckdb ];
       };
-      # For `make book`: Quarto, without the R and the Python that it runs in documents, for no
-      # page here has any.
+      # For `make book`: lychee, for the links, and Quarto, without the R and the Python that it
+      # runs in documents, for no page here has any.
       book = pkgs: pkgs.mkShellNoCC {
-        packages = [ pkgs.gnumake (pkgs.quarto.override { rWrapper = null; python3 = null; }) ];
+        packages = [ pkgs.gnumake pkgs.lychee (pkgs.quarto.override { rWrapper = null; python3 = null; }) ];
       };
     in
     {

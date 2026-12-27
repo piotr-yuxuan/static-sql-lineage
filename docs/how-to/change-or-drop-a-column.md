@@ -14,7 +14,7 @@ uses --> rows["<b>rows of ... by</b><br/>nothing fails:<br/>compare the figures"
 fail --> change["Make the change"]
 further --> change
 rows --> change
-change --> after["graph --after relation:<br/>run these again"]
+change --> after["graph --after relation:<br/>bring these up to date"]
 ```
 
 ## See what the answer may leave out
@@ -60,7 +60,12 @@ skipped: 0
    or a filter taken away, changes them and nothing fails. If a line `behind these rows alone` follows, `--all`
    prints what it counts.
 
-## Run again what depends on it
+## Ask who reads them outside your files
+
+The tool knows your files alone. For each relation that the answer names, ask whether a dashboard, an export or a
+person reads the column that goes.
+
+## Bring up to date what depends on it
 
 ```console
 $ static-sql-lineage graph --dialect duckdb --after lineitem examples/tpch
@@ -74,6 +79,10 @@ examples/tpch/reports.sql:13:1 top_customers <- customer_revenue
 examples/tpch/marts.sql:27:1 supplier_margin <- partsupp, stg_line, stg_supplier
 skipped: 0
 ```
+
+- **A view** gives its new rows by itself, once its text is mended.
+- **A table that a write fills** keeps its old rows until that write runs again. If the write is an `INSERT`, delete
+  the rows that it will bring again first: `revenue_by_day` is such a one here.
 
 ## If you drop a whole table or view
 
@@ -89,7 +98,8 @@ over a view that counts its rows.
 
 ## If the column is made inside a query
 
-Name the CTE or the derived table after the relation:
+Name the CTE or the derived table after the relation. Here a query of yours fills `customer_revenue` from a CTE
+named `paid`:
 
 ```sh
 static-sql-lineage uses --dialect duckdb customer_revenue/paid.amount sql/
