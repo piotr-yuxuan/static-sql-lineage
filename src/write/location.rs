@@ -9,7 +9,7 @@ use polyglot_sql::expressions::Expression;
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::grammar::Grammar;
-use crate::engine::steps::{ClauseHead, ClauseUse, StepPath};
+use crate::engine::steps::{Ancestry, ClauseHead, QueryClause};
 use crate::engine::words::{COMPARED, LEFT_OUT, QUERIES, SETS, Words};
 use crate::write::{Place, Step};
 
@@ -211,11 +211,11 @@ impl Location {
     /// clause of its step, as [`Location::opening`] finds it; in a subquery, the clause whose text holds the
     /// outermost subquery's first clause, the innermost; else that of its step that [`Location::by_head`]
     /// finds.
-    pub fn clause(&self, used: &ClauseUse, steps: &[Step], piece: usize) -> Option<usize> {
-        let opening = self.opening(&used.path, steps)?;
+    pub fn clause(&self, used: &QueryClause, steps: &[Step], piece: usize) -> Option<usize> {
+        let opening = self.opening(&used.ancestry, steps)?;
         // What an `INSERT` changes stands in clauses that no query of its own opens.
-        let changed = piece > 0 && used.path == StepPath::default() && used.head.words != "WHEN";
-        let within = || match used.path.subquery() {
+        let changed = piece > 0 && used.ancestry == Ancestry::default() && used.head.words != "WHEN";
+        let within = || match used.ancestry.subquery() {
             Some(subquery) => self.holding(self.opening(&subquery, steps)?).next_back(),
             None => self.by_head(opening, used.head).filter(|_| !changed),
         };
@@ -228,10 +228,10 @@ impl Location {
         (0..self.clauses.len()).filter(|&at| self.clauses[at].holds(clause.place.offset))
     }
 
-    /// The first clause of the step at `path` of a query whose steps are `steps`: the first at or after its
+    /// The first clause of the step of `ancestry` of a query whose steps are `steps`: the first at or after its
     /// place; of the outermost query, as [`Location::outermost`] finds it; none for a step without a place.
-    pub fn opening(&self, path: &StepPath, steps: &[Step]) -> Option<&Clause> {
-        match steps.iter().find(|step| step.path == *path) {
+    pub fn opening(&self, ancestry: &Ancestry, steps: &[Step]) -> Option<&Clause> {
+        match steps.iter().find(|step| step.ancestry == *ancestry) {
             Some(step) => step.place.and_then(|at| self.clauses.iter().find(|clause| clause.place >= at)),
             None => self.outermost(),
         }

@@ -57,7 +57,7 @@ impl<'t> Nesting<'_, 't> {
         self.apart(&mut known);
         let count = known.len();
         let columns = self.relisted(Heading::of(known, all), own, Output::renamed);
-        let columns = columns.named(self.sql.dialect.pivots() || own.len() >= count);
+        let columns = columns.named(self.sql.dialect.tells_pivot_order() || own.len() >= count);
         self.found.all[index].columns = self.relisted(columns, list, Output::renamed);
     }
 
@@ -71,7 +71,7 @@ impl<'t> Nesting<'_, 't> {
 
     /// Keeps `body` as that of the query at `index`, a pivot or an unpivot, by the clause that it stands in or,
     /// for DuckDB's statement, which stands in none, by its own word, `word`.
-    pub fn decided(&mut self, index: usize, word: &'static str, body: Body<'t>) {
+    pub fn keep_body(&mut self, index: usize, word: &'static str, body: Body<'t>) {
         let query = &mut self.found.all[index];
         query.body = body;
         if query.clause.words.is_empty() {
@@ -112,7 +112,7 @@ impl<'t> Nesting<'_, 't> {
             let read = aggregate.into_iter().chain(of.iter().copied()).collect();
             columns.push(Output::of(values.as_ref().and_then(name), Value::Computed(read)));
         }
-        self.decided(index, "PIVOT", Body::Pivot(grouping.into_iter().map(|shown| shown.seen).collect(), Vec::new()));
+        self.keep_body(index, "PIVOT", Body::Pivot(grouping.into_iter().map(|shown| shown.seen).collect(), Vec::new()));
         columns
     }
 
@@ -171,7 +171,7 @@ impl<'t> Nesting<'_, 't> {
         columns.push(Output::of(named, Value::Each(Vec::new())));
         let given = |at: usize| Value::Each(cells.iter().filter_map(|cell| cell.get(at).copied()).collect());
         columns.extend(values.into_iter().enumerate().map(|(at, name)| Output::of(name, given(at))));
-        self.decided(index, "UNPIVOT", Body::Pivot(Vec::new(), if nulls { Vec::new() } else { listed }));
+        self.keep_body(index, "UNPIVOT", Body::Pivot(Vec::new(), if nulls { Vec::new() } else { listed }));
         columns
     }
 

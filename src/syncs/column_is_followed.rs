@@ -102,7 +102,7 @@ impl<'w> Gathered<'w> {
             let refused = write.mode == Mode::Contribute && answer.refusal.is_some();
             let reads = write.reads.iter().chain(refused.then_some(&write.target)).collect();
             let replaces = write.mode == Mode::Replace;
-            Filling { id: &write.id, target: &write.target, replaces, reads, unnamed: write.unnamed }
+            Filling { id: &write.id, target: &write.target, replaces, reads, may_read_any: write.may_read_any }
         })
     }
 
@@ -141,7 +141,7 @@ impl<'w> Gathered<'w> {
     /// What says that the columns of `relation` are unknown, with the ids of the writes that leave
     /// them so, or that no script gives them; nothing where they are known.
     pub fn untold(&self, relation: &RelationName) -> String {
-        if self.declared.named(relation).is_none() && self.filling(relation).next().is_none() {
+        if self.declared.named_by_any(relation).is_none() && self.filling(relation).next().is_none() {
             return format!("; the columns of {relation} are unknown: no script declares it or fills it");
         }
         let untold = self.filling(relation).filter(|(_, told)| told.answer.columns.is_none());
@@ -151,14 +151,14 @@ impl<'w> Gathered<'w> {
 
     /// Whether a declaration or an answer's output names the column `end`.
     pub fn knows(&self, end: &End) -> bool {
-        let declared = self.declared.named(&end.relation).into_iter().flat_map(|(_, known)| known);
+        let declared = self.declared.named_by_any(&end.relation).into_iter().flat_map(|(_, known)| known);
         declared.chain(self.columns(&end.relation)).any(|column| *column == end.column)
     }
 
     /// The columns of `relation` as the catalog knows them, then those of the answers to the writes that fill it,
     /// where it cannot tell them all, each once.
     pub fn columns<'a>(&'a self, relation: &'a RelationName) -> impl Iterator<Item = &'a Name> {
-        let known = self.catalog.named(relation).into_iter().flat_map(|(_, known)| known);
+        let known = self.catalog.named_by_any(relation).into_iter().flat_map(|(_, known)| known);
         let outputs = self.filling(relation).flat_map(|(_, answered)| answered.answer.columns.iter().flatten());
         unrepeated(known.chain(outputs))
     }

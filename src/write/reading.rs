@@ -429,7 +429,7 @@ impl<'a> Reading<'a> {
             (_, Some((Expression::Select(select), ..))) => (Select::clone(select), None),
             _ => Default::default(),
         };
-        let named = sql.dialect.returned().iter().map(|name| Some(Identifier::new(*name)));
+        let named = sql.dialect.returned_aliases().iter().map(|name| Some(Identifier::new(*name)));
         let sources = named.chain(alias).map(|alias| Expression::Table(Box::new(TableRef { alias, ..target.clone() })));
         select.from.get_or_insert_with(|| From { expressions: Vec::new() }).expressions.extend(sources);
         (select.expressions, select.where_clause) = (Vec::new(), None);

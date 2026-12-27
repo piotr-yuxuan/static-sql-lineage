@@ -80,8 +80,8 @@ pub struct Uses<'q, 't> {
     pub gaps: Vec<Missed>,
     pub unknown: Vec<&'static str>,
     pub refused: Option<String>,
-    /// What the names in the text mean: columns of queries and of relations.
-    pub named: HashSet<Used>,
+    /// What the text mentions: the columns of queries and of relations that it names, or takes by their places.
+    pub mentioned: HashSet<Used>,
     /// The queries whose order something reads, not read yet.
     pub heeded: Vec<usize>,
     /// The queries of which an `EXISTS` reads whether they have a row, however many are alike.
@@ -106,7 +106,7 @@ impl<'q, 't> Uses<'q, 't> {
             gaps: Vec::new(),
             unknown: Vec::new(),
             refused: None,
-            named: HashSet::new(),
+            mentioned: HashSet::new(),
             heeded: Vec::new(),
             existing: HashSet::new(),
             known: HashMap::new(),
@@ -116,7 +116,7 @@ impl<'q, 't> Uses<'q, 't> {
             uses.values(at);
             let rows = uses.deciding(at);
             uses.rows.push(rows);
-            uses.unread(at);
+            uses.read_edgeless(at);
         }
         uses.heed();
         uses.listed_by_place(by_place);
@@ -201,7 +201,7 @@ impl<'q, 't> Uses<'q, 't> {
         }
         let unknown = |branch: &usize| {
             let columns = &queries.all[*branch].columns;
-            !matches!(columns.all, Err(Some(_))) && !columns.ordered()
+            !matches!(columns.all, Err(Some(_))) && !columns.all_placed()
         };
         if branches.iter().zip(columns).any(|(branch, column)| column.is_none() && unknown(branch)) {
             uses.push(self.missed(Kind::Copy, Missed::starred(None)));
@@ -244,7 +244,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// Adds to `uses` what the query at `query`, a value or what one is compared with, reads with `kind`: its rows, and
     /// its columns, none of which it can lose, since what is around it counts them.
     pub fn whole(&mut self, query: usize, kind: Kind, uses: &mut Vec<Use>) {
-        self.named.extend(self.every(query));
+        self.mentioned.extend(self.every(query));
         uses.extend(self.all_columns(query, kind));
         uses.push(Use::rows(query));
     }
@@ -472,10 +472,10 @@ impl<'q, 't> Uses<'q, 't> {
             Named::Column(seen, path) => {
                 let before = uses.len();
                 self.seen(&seen, within(path), uses);
-                self.named.extend(uses[before..].iter().map(|used| used.read));
+                self.mentioned.extend(uses[before..].iter().map(|used| used.read));
             }
             Named::Alias(query, column, path) => {
-                self.named.insert(Used::Column(query, column));
+                self.mentioned.insert(Used::Column(query, column));
                 self.output(query, column, within(path), uses);
             }
             Named::Untold(source) => self.untold(source, parts, kind, uses),

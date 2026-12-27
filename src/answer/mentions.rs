@@ -15,11 +15,11 @@ impl<'t> Uses<'_, 't> {
     /// Reads, for what they name alone, the names in the query at `at` from which no edge comes: the keys of an
     /// order after which every row is kept; those that [`Uses::keys_apart`] gives; and the columns that a `*`
     /// leaves out, renames or replaces. What is unknown of these, or refused, is not told.
-    pub fn unread(&mut self, at: usize) {
+    pub fn read_edgeless(&mut self, at: usize) {
         let (gaps, unknown, refused) = (self.gaps.len(), self.unknown.len(), self.refused.clone());
         let (stand, mut uses) = (self.stand(at), self.ordering(at, Kind::Rows));
         self.keys_apart(at).into_iter().for_each(|key| self.read(&stand, key, Kind::Rows, &mut uses));
-        self.stars(at).into_iter().for_each(|star| self.but(&stand, star));
+        self.stars(at).into_iter().for_each(|star| self.read_star_changes(&stand, star));
         self.gaps.truncate(gaps);
         self.unknown.truncate(unknown);
         self.refused = refused;
@@ -50,7 +50,7 @@ impl<'t> Uses<'_, 't> {
 
     /// Reads, for what they name alone, the columns that `star`, in the select list at `stand`, leaves out,
     /// renames or replaces.
-    pub fn but(&mut self, stand: &Stand, star: &'t Star) {
+    pub fn read_star_changes(&mut self, stand: &Stand, star: &'t Star) {
         let from = star.table.iter().flat_map(|table| workaround::qualified(table, self.sql)).collect::<Vec<_>>();
         let renamed = star.rename.iter().flatten().map(|(name, _)| name);
         let others = renamed.chain(star.replace.iter().flatten().map(|item| &item.alias));
@@ -91,12 +91,12 @@ impl<'t> Uses<'_, 't> {
         let queries = self.queries;
         for (at, query) in queries.all.iter().enumerate() {
             let taken = if by_place && at == 0 { usize::MAX } else { query.taken };
-            self.named.extend(self.every(at).take(taken));
+            self.mentioned.extend(self.every(at).take(taken));
         }
         for (at, source) in queries.sources.iter().enumerate() {
             let (taken, mut uses) = (source.taken.min(source.columns.known.len()), Vec::new());
             (0..taken).for_each(|column| self.seen(&Seen::Column(at, column), Kind::Rows, &mut uses));
-            self.named.extend(uses.into_iter().map(|used| used.read));
+            self.mentioned.extend(uses.into_iter().map(|used| used.read));
         }
     }
 
@@ -108,7 +108,7 @@ impl<'t> Uses<'_, 't> {
             let Body::Set { by_name: false, branches, .. } = query.body else { continue };
             let origins = branches.map(|branch| Vec::from_iter(self.every(branch).map(|at| self.origin(at, &mut met))));
             if origins[0] != origins[1] {
-                self.named.extend(branches.map(|branch| self.every(branch)).into_iter().flatten());
+                self.mentioned.extend(branches.map(|branch| self.every(branch)).into_iter().flatten());
             }
         }
     }
@@ -116,7 +116,7 @@ impl<'t> Uses<'_, 't> {
     /// The columns of relations that the text names, each once: those that a name means, or that are taken by their
     /// places, and those that a `*` of a step takes, where such a column is the one that it gives.
     pub fn mentions(&self) -> Vec<End> {
-        let (mut pending, mut met) = (Vec::from_iter(self.named.iter().copied()), HashSet::new());
+        let (mut pending, mut met) = (Vec::from_iter(self.mentioned.iter().copied()), HashSet::new());
         while let Some(read) = pending.pop() {
             if met.insert(read) {
                 pending.extend(self.passed(read).iter().map(|used| used.read));

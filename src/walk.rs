@@ -332,13 +332,13 @@ impl Followed<'_> {
         let lines = if self.upstream {
             relation.into_iter().flat_map(|relation| self.steps(relation)).chain(self.unsourced(ends)).collect()
         } else {
-            self.idle(&ends)
+            self.edgeless(&ends)
         };
         Part { lines, noun: "lines" }
     }
 
     /// The lines of `ends`, columns that no edge leaves: those that a write mentions, then the others.
-    pub fn idle(&self, ends: &[End]) -> Vec<Line> {
+    pub fn edgeless(&self, ends: &[End]) -> Vec<Line> {
         let named: HashSet<&End> = self.walk.mentions.iter().map(|(_, end, _)| *end).collect();
         let (named, unnamed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| named.contains(end));
         let heads = match self.sure() {

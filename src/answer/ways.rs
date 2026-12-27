@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::answer::{ClauseAt, ClauseReads, Deciding, Hop, Kind, Paths, Use, Used, Uses};
-use crate::engine::steps::ClauseUse;
+use crate::engine::steps::QueryClause;
 use crate::shared::search::Search;
 use crate::shared::text::unrepeated;
 
@@ -33,40 +33,40 @@ pub struct Standing {
     valued: bool,
 }
 
-/// What a way comes to once, as [`Places::stop`] gives it.
+/// What a way comes to once, as [`Standings::stop`] gives it.
 pub type Stop = (usize, Option<usize>, bool);
 
-/// The places that the ways from the first of them go through; where they go next from each, with the kind of what
-/// is read: an end, by its index, or another place, by its own; the places from which they go to each, with where
+/// The standings that the ways from the first of them go through; where they go next from each, with the kind of what
+/// is read: an end, by its index, or another standing, by its own; the standings from which they go to each, with where
 /// it stands among what is next there; and those to which one may come back, through a CTE that reads itself. A way
-/// is the places that it goes through, by their indices, each with the kind of what it reads next.
-pub struct Places {
+/// is the standings that it goes through, by their indices, each with the kind of what it reads next.
+pub struct Standings {
     all: Vec<Standing>,
     next: Vec<Vec<(Kind, Result<usize, usize>)>>,
     before: HashMap<Result<usize, usize>, Vec<(usize, usize)>>,
     looped: HashSet<usize>,
 }
 
-/// The places from which a way leads to an end, each with where what leads there stands among what is next, in order.
+/// The standings from which a way leads to an end, each with where what leads there stands among what is next, in order.
 pub type Leading = HashMap<usize, Vec<usize>>;
 
-impl Places {
-    /// The query of the place at `at`, its column, none for its rows, and whether it is their order: a way comes to
+impl Standings {
+    /// The query of the standing at `at`, its column, none for its rows, and whether it is their order: a way comes to
     /// each once.
     pub fn stop(&self, at: usize) -> Stop {
         let Standing { query, column, ordered, .. } = self.all[at];
         (query, column, ordered.is_some())
     }
 
-    /// The places from which a way leads to `end` through none of the stops of `left`.
+    /// The standings from which a way leads to `end` through none of the stops of `left`.
     pub fn leading(&self, end: usize, left: &HashSet<Stop>) -> Leading {
         let (mut pending, mut leading) = (vec![Ok(end)], Leading::new());
         while let Some(read) = pending.pop() {
             let before = self.before.get(&read).into_iter().flatten();
-            for (place, at) in before.filter(|(place, _)| !left.contains(&self.stop(*place))) {
-                let next = leading.entry(*place).or_default();
+            for (standing, at) in before.filter(|(standing, _)| !left.contains(&self.stop(*standing))) {
+                let next = leading.entry(*standing).or_default();
                 if next.is_empty() {
-                    pending.push(Err(*place));
+                    pending.push(Err(*standing));
                 }
                 next.push(*at);
             }
@@ -74,34 +74,34 @@ impl Places {
         leading
     }
 
-    /// The places from which a way leads to `end` through neither `place` nor those that `way` left, where `place`
+    /// The standings from which a way leads to `end` through neither `standing` nor those that `way` left, where `standing`
     /// is in a loop and several ways go on from it, so that none is followed in vain; none elsewhere.
-    pub fn ahead(&self, place: usize, end: usize, way: &[(usize, Kind)]) -> Option<Leading> {
-        let after = self.next[place].iter().filter(|(_, next)| next.is_err()).count();
-        (after > 1 && self.looped.contains(&place)).then(|| {
-            let left = way.iter().map(|(left, _)| *left).chain([place]).map(|left| self.stop(left)).collect();
+    pub fn ahead(&self, standing: usize, end: usize, way: &[(usize, Kind)]) -> Option<Leading> {
+        let after = self.next[standing].iter().filter(|(_, next)| next.is_err()).count();
+        (after > 1 && self.looped.contains(&standing)).then(|| {
+            let left = way.iter().map(|(left, _)| *left).chain([standing]).map(|left| self.stop(left)).collect();
             self.leading(end, &left)
         })
     }
 
-    /// Adds to `ways` the ways to `end` from `place`, `way` before it, until there are more than are listed;
-    /// `leading` says from which places one leads there. None comes back to a stop that it left.
+    /// Adds to `ways` the ways to `end` from `standing`, `way` before it, until there are more than are listed;
+    /// `leading` says from which standings one leads there. None comes back to a stop that it left.
     pub fn list(
         &self,
-        place: usize,
+        standing: usize,
         end: usize,
         leading: &Leading,
         way: &mut Vec<(usize, Kind)>,
         ways: &mut Vec<Vec<(usize, Kind)>>,
     ) {
-        let again = self.ahead(place, end, way);
+        let again = self.ahead(standing, end, way);
         let after = again.as_ref().unwrap_or(leading);
-        for at in leading.get(&place).into_iter().flatten() {
+        for at in leading.get(&standing).into_iter().flatten() {
             if ways.len() > LISTED {
                 return;
             }
-            let (kind, next) = self.next[place][*at];
-            way.push((place, kind));
+            let (kind, next) = self.next[standing][*at];
+            way.push((standing, kind));
             match next {
                 Ok(_) => ways.push(way.clone()),
                 Err(next)
@@ -145,7 +145,7 @@ impl Ways<'_, '_, '_> {
     /// their index among those of the write, as `clause` gives it, if it does, each with the ends that it reads:
     /// those of a query that it holds are read by the clauses of this query, which stand in it. None where nobody
     /// asks for paths.
-    pub fn clauses(&self, read: &HashSet<Used>, clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Vec<ClauseReads> {
+    pub fn clauses(&self, read: &HashSet<Used>, clause: &dyn Fn(&QueryClause) -> Option<usize>) -> Vec<ClauseReads> {
         let read = read.iter().filter(|_| self.steps.is_some());
         let deciding = read.flat_map(|read| self.uses.decided(*read));
         deciding.filter_map(|deciding| self.clause(deciding, clause)).collect()
@@ -153,7 +153,7 @@ impl Ways<'_, '_, '_> {
 
     /// The clause that `deciding` is, as [`Ways::clauses`] gives it; none for what decides rows and stands in no
     /// clause.
-    pub fn clause(&self, deciding: &Deciding, clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Option<ClauseReads> {
+    pub fn clause(&self, deciding: &Deciding, clause: &dyn Fn(&QueryClause) -> Option<usize>) -> Option<ClauseReads> {
         let held = deciding.clause.as_ref()?;
         let clause = clause(held).map_or_else(|| ClauseAt::Unplaced(held.clone()), ClauseAt::Placed);
         let ends = self.reached(&deciding.uses, true).into_keys().filter_map(|read| match read {
@@ -168,20 +168,20 @@ impl Ways<'_, '_, '_> {
     /// too many ways.
     pub fn paths(&self, column: usize) -> HashMap<usize, Paths> {
         let Some(steps) = self.steps else { return HashMap::new() };
-        let places = self.places(Standing { query: 0, column: Some(column), ordered: None, valued: false });
-        let ends = unrepeated(places.next.iter().flatten().filter_map(|(_, next)| next.ok()));
+        let standings = self.standings(Standing { query: 0, column: Some(column), ordered: None, valued: false });
+        let ends = unrepeated(standings.next.iter().flatten().filter_map(|(_, next)| next.ok()));
         let paths = ends.map(|end| {
             let mut ways = Vec::new();
-            places.list(0, end, &places.leading(end, &HashSet::new()), &mut Vec::new(), &mut ways);
-            let paths = ways.iter().map(|way| self.path(way, &places, steps));
+            standings.list(0, end, &standings.leading(end, &HashSet::new()), &mut Vec::new(), &mut ways);
+            let paths = ways.iter().map(|way| self.path(way, &standings, steps));
             // A way that crosses no step has no path.
             (end, (ways.len() <= LISTED).then(|| paths.filter(|path| !path.is_empty()).collect()))
         });
         paths.collect()
     }
 
-    /// The places that the ways from `start` go through.
-    pub fn places(&self, start: Standing) -> Places {
+    /// The standings that the ways from `start` go through.
+    pub fn standings(&self, start: Standing) -> Standings {
         let (mut all, mut next, mut indices) = (vec![start], Vec::new(), HashMap::from([(start, 0)]));
         while let Some(standing) = all.get(next.len()) {
             let after = self.next(*standing).into_iter().map(|(kind, read)| {
@@ -198,18 +198,18 @@ impl Ways<'_, '_, '_> {
         let after = |next: &Vec<(Kind, Result<usize, usize>)>| next.iter().filter_map(|(_, next)| next.err()).collect();
         let looped = Search::cycles(&next.iter().map(after).collect::<Vec<_>>()).into_iter().flatten().collect();
         let mut before: HashMap<Result<usize, usize>, Vec<(usize, usize)>> = HashMap::new();
-        for (place, next) in next.iter().enumerate() {
-            next.iter().enumerate().for_each(|(at, (_, read))| before.entry(*read).or_default().push((place, at)));
+        for (standing, next) in next.iter().enumerate() {
+            next.iter().enumerate().for_each(|(at, (_, read))| before.entry(*read).or_default().push((standing, at)));
         }
-        Places { all, next, before, looped }
+        Standings { all, next, before, looped }
     }
 
-    /// The path of `way`, which goes through some of `places`: a hop for each that is in a step, the last first,
+    /// The path of `way`, which goes through some of `standings`: a hop for each that is in a step, the last first,
     /// with the kinds of those after it that are in none.
-    pub fn path(&self, way: &[(usize, Kind)], places: &Places, steps: &[Option<usize>]) -> Vec<Hop> {
+    pub fn path(&self, way: &[(usize, Kind)], standings: &Standings, steps: &[Option<usize>]) -> Vec<Hop> {
         let mut path: Vec<Hop> = Vec::new();
         for (left, kind) in way {
-            let left = places.all[*left];
+            let left = standings.all[*left];
             if let Some(step) = steps[left.query] {
                 let column = left.column.and_then(|column| self.uses.named(left.query, column));
                 path.push(Hop { step, column, kind: *kind });
@@ -222,7 +222,7 @@ impl Ways<'_, '_, '_> {
     }
 
     /// Where the ways from `standing` go next, each once, with the kind of what is read: an end, by its
-    /// index, or another place. The rows of a source go with the column that is read of it, where one
+    /// index, or another standing. The rows of a source go with the column that is read of it, where one
     /// is: a clause reads the values alone of the columns of the sources, as an order does, whose keys are read
     /// with the kind of what reads it.
     fn next(&self, standing: Standing) -> Vec<(Kind, Result<usize, Standing>)> {

@@ -117,8 +117,8 @@ pub trait Grammar: Sync {
     /// Whether a script holds batches, and statements that need no `;` between them.
     fn batches(&self) -> bool;
 
-    /// Whether the columns of a pivot and of an unpivot are told.
-    fn pivots(&self) -> bool;
+    /// Whether the product's documentation says in which order the columns of a pivot and of an unpivot come.
+    fn tells_pivot_order(&self) -> bool;
 
     /// Whether a pivot or an unpivot after a join reads the whole join.
     fn pivots_joins(&self) -> bool;
@@ -134,7 +134,7 @@ pub trait Grammar: Sync {
     fn writes_through_queries(&self) -> bool;
 
     /// The names by which what a statement gives back calls the rows of its target, besides that of the target.
-    fn returned(&self) -> &'static [&'static str];
+    fn returned_aliases(&self) -> &'static [&'static str];
 
     /// `MINUS`, where the product gives it as `EXCEPT`, else none.
     fn minus(&self) -> Option<&'static str>;

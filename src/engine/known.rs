@@ -10,5 +10,5 @@ pub trait Known: Sync {
 
     /// The relation as the last statement that counts for it spells it, and the columns that
     /// these statements name, whether they agree or not.
-    fn named(&self, relation: &RelationName) -> Option<(&RelationName, &[Name])>;
+    fn named_by_any(&self, relation: &RelationName) -> Option<(&RelationName, &[Name])>;
 }

@@ -31,7 +31,7 @@ pub struct Filling<'w> {
     pub target: &'w RelationName,
     pub replaces: bool,
     pub reads: Vec<&'w RelationName>,
-    pub unnamed: bool,
+    pub may_read_any: bool,
 }
 
 /// An edge of a lineage: its ends; its kind, the first of those of the writes that give it; and the
@@ -148,7 +148,7 @@ impl<'l> Way<'l> {
     /// Whether `write`, the one at `at`, is met: it fills a relation on the way, or, downstream,
     /// may read one, or it is the write of the step that the walk is from.
     pub fn meets(&self, at: usize, write: &Filling) -> bool {
-        let read = || write.unnamed || write.reads.iter().any(|relation| self.relations.contains(relation));
+        let read = || write.may_read_any || write.reads.iter().any(|relation| self.relations.contains(relation));
         self.step == Some(at) || if self.upstream { self.relations.contains(write.target) } else { read() }
     }
 
@@ -204,7 +204,7 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
             Hides::Write(at, _) => Some(&self.writes[*at]),
             Hides::Relation(_) | Hides::Every => None,
         });
-        let any = hiding.clone().any(|write| write.unnamed);
+        let any = hiding.clone().any(|write| write.may_read_any);
         let doubted: HashSet<&RelationName> = hiding.flat_map(|write| write.reads.iter().copied()).collect();
         let others = |write: &Filling<'w>| {
             let target = write.target;

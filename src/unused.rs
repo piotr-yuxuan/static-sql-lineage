@@ -40,8 +40,8 @@ impl Printed for Idle<'_> {
     fn parts(&self) -> Vec<Part> {
         let Unused { relations, unmentioned, mentioned, untold } = &self.unused;
         let graph = self.whole.graph;
-        let unnamed_read = graph.writes.iter().any(|scripted| scripted.write.unnamed);
-        let head = match graph.unread() > 0 || unnamed_read || !untold.is_empty() {
+        let may_read_any = graph.writes.iter().any(|scripted| scripted.write.may_read_any);
+        let head = match graph.unread() > 0 || may_read_any || !untold.is_empty() {
             true => "no write uses what follows, but what is told at the end may, or a dashboard",
             false => "no statement of these files uses what follows, but a dashboard or another query may",
         };

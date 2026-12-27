@@ -13,7 +13,7 @@ use polyglot_sql::expressions::{
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::sql::Sql;
-use crate::engine::steps::{ClauseHead, StepKind, StepPath};
+use crate::engine::steps::{Ancestry, ClauseHead, StepKind};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 
@@ -25,7 +25,7 @@ pub struct Queries<'t> {
     pub all: Vec<Queried<'t>>,
     pub sources: Vec<Source>,
     pub unknown: Vec<&'static str>,
-    pub unnamed: bool,
+    pub may_read_any: bool,
     /// Whether a name that a merged key and other columns have means this key.
     pub prefers_merged: bool,
     /// The index of the query that a node is, by the address of the node: that of the query itself,
@@ -36,7 +36,7 @@ pub struct Queries<'t> {
 /// A query of a tree, or what stands in a `FROM` as one: a pivot, a function, a list of `VALUES`, a
 /// join in parentheses. The kind of the step that it is, none for the outermost one, for a set
 /// operation that is a branch of another, and for what is no step; the name of its step, a CTE's or a
-/// derived table's; its path, that of the query around it for what is no step; the clause of that query
+/// derived table's; its ancestry, that of the query around it for what is no step; the clause of that query
 /// that holds it; where it stands there, if it may read its names beside its own, as a subquery or a
 /// lateral derived table does; its node, without the parentheses around it, and these, the outermost
 /// first; the identifier that names it; what it is made of; what its `FROM` shows; its columns; the names that
@@ -45,11 +45,11 @@ pub struct Queries<'t> {
 pub struct Queried<'t> {
     pub kind: Option<StepKind>,
     pub name: Option<Name>,
-    pub path: StepPath,
+    pub ancestry: Ancestry,
     pub clause: ClauseHead,
     pub within: Option<Stand>,
     pub node: &'t Expression,
-    pub around: Vec<&'t Subquery>,
+    pub parentheses: Vec<&'t Subquery>,
     pub named: Option<&'t Identifier>,
     pub body: Body<'t>,
     pub from: From<'t>,
@@ -423,7 +423,7 @@ impl<'t> Queries<'t> {
             Expression::Select(select) => Tail::of_select(select),
             node => Operation::of(node).map(|operation| operation.tail).unwrap_or_default(),
         };
-        std::iter::once(own).chain(query.around.iter().rev().map(|around| Tail::around(around))).collect()
+        std::iter::once(own).chain(query.parentheses.iter().rev().map(|around| Tail::around(around))).collect()
     }
 
     /// Whether only the condition of its join sees `seen`.
@@ -590,7 +590,7 @@ impl<'t> Queries<'t> {
         };
         match place.checked_sub(1).filter(|column| *column < read.columns.placed) {
             Some(column) => Named::Column(Seen::Column(at, column), false),
-            None if !read.columns.ordered() => Named::Untold(at),
+            None if !read.columns.all_placed() => Named::Untold(at),
             None => Named::Unresolved(format!("no source has a column ${place}")),
         }
     }
@@ -745,7 +745,7 @@ impl From<'_> {
         let sources = self.sources.iter().map(|at| &found.sources[*at]).filter(|source| !source.hidden);
         let all = sources.clone().map(|source| source.columns.all.clone()).find(Result::is_err).unwrap_or(Ok(()));
         let known: Vec<Shown> = shown.cloned().collect();
-        let placed = if sources.map(|source| &source.columns).all(Heading::ordered) { known.len() } else { 0 };
+        let placed = if sources.map(|source| &source.columns).all(Heading::all_placed) { known.len() } else { 0 };
         Heading { known, placed, all }
     }
 
@@ -825,24 +825,24 @@ impl<T> Heading<T> {
     where
         T: Borrow<Option<N>>,
     {
-        self.all.is_err() || !self.ordered() && self.known.iter().any(|name| name.borrow().is_none())
+        self.all.is_err() || !self.all_placed() && self.known.iter().any(|name| name.borrow().is_none())
     }
 
     /// Whether they are all known, each at its place.
-    pub fn ordered(&self) -> bool {
+    pub fn all_placed(&self) -> bool {
         self.all.is_ok() && self.placed == self.known.len()
     }
 
     /// These columns, then those of `next`, whose places are known where all of these are.
     pub fn then(mut self, next: Heading<T>) -> Heading<T> {
-        self.placed += if self.ordered() { next.placed } else { 0 };
+        self.placed += if self.all_placed() { next.placed } else { 0 };
         self.known.extend(next.known);
         Heading { all: self.all.and(next.all), ..self }
     }
 
     /// Those of them that stand at their place, the others unknown.
     pub fn in_place(mut self) -> Heading<T> {
-        self.all = if self.ordered() { Ok(()) } else { self.all.and(Err(None)) };
+        self.all = if self.all_placed() { Ok(()) } else { self.all.and(Err(None)) };
         self.known.truncate(self.placed);
         self
     }
@@ -854,7 +854,7 @@ impl<T> Heading<(Seen, bool, T)> {
     /// and else at no known place.
     pub fn moved(mut self, in_place: bool) -> Heading<T> {
         if self.known.iter().any(|(_, moved, _)| *moved) {
-            self.placed = if self.ordered() && in_place { self.placed } else { 0 };
+            self.placed = if self.all_placed() && in_place { self.placed } else { 0 };
             self.known.sort_by_key(|(side, ..)| side.place());
         }
         self.kept(|(.., column)| Some(column))
@@ -971,7 +971,7 @@ impl<'t> Queried<'t> {
     /// The names of its output columns as a set operation pairs them with those of `other`, if it is read: by name, or
     /// by place, as many as those of `other`; others where an item that stands for several columns does not say theirs.
     pub fn names_beside(&self, other: Option<&Queried>, by_name: bool) -> Heading<Option<Name>> {
-        let known = other.map(|other| &other.columns).filter(|columns| columns.ordered());
+        let known = other.map(|other| &other.columns).filter(|columns| columns.all_placed());
         let said = if self.names().lacks_names() { Err(None) } else { Ok(()) };
         let names = if by_name { self.names() } else { self.names_in_place(known.map(|columns| columns.known.len())) };
         Heading { all: names.all.clone().and(said), ..names }

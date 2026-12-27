@@ -11,7 +11,7 @@ use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
 use crate::engine::query::Queried;
 use crate::engine::sql::Sql;
-use crate::engine::steps::{StepKind, StepPath};
+use crate::engine::steps::{Ancestry, StepKind};
 use crate::engine::words::{QUERIES, Words, covered};
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -102,7 +102,7 @@ pub struct Write {
     pub mode: Mode,
     pub reads: Vec<RelationName>,
     #[serde(skip)]
-    pub unnamed: bool,
+    pub may_read_any: bool,
     #[serde(skip)]
     pub sql: String,
     #[serde(skip)]
@@ -113,12 +113,12 @@ pub struct Write {
 
 /// One query that a write is read into: its tree in the statement; the target's columns onto which its
 /// output columns map by position, or none where it names them, or where nobody knows those of a contribute write's
-/// target; whether the statement names these columns of the target, rather than takes them all; whether it reads the
-/// target's own row, whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads
+/// target; whether a contribute statement lists these columns of the target, rather than takes them all; whether it
+/// reads the target's own row, whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads
 /// its statement into.
 pub struct Piece {
     pub columns: Option<Vec<Name>>,
-    pub named: bool,
+    pub listed: bool,
     pub own: bool,
     pub tree: Expression,
     pub index: usize,
@@ -128,7 +128,7 @@ impl Piece {
     /// The target's columns, `known`, onto which `pieces`, a contribute write's, map, in its
     /// order; or, without `known`, those that the statement names, or that an `INSERT` fills by their places.
     pub fn target_columns(pieces: &[Piece], known: Option<&[Name]>) -> Vec<Name> {
-        let mapped = pieces.iter().filter(|piece| piece.named || !piece.own || known.is_some());
+        let mapped = pieces.iter().filter(|piece| piece.listed || !piece.own || known.is_some());
         let mapped = mapped.flat_map(|piece| piece.columns.iter().flatten());
         match known {
             Some(known) => {
@@ -142,8 +142,7 @@ impl Piece {
 /// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
 /// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
 /// the write spells it; its place in the write's SQL, none where its own scope writes no
-/// name, but a derived table of `VALUES` with an alias, placed at its `VALUES`; its path from the
-/// outermost query; and the names of its columns, none where a `*` leaves them unknown. A step that
+/// name, but a derived table of `VALUES` with an alias, placed at its `VALUES`; its ancestry; and the names of its columns, none where a `*` leaves them unknown. A step that
 /// several pieces hold is equal in each.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Step {
@@ -151,7 +150,7 @@ pub struct Step {
     pub name: Option<Name>,
     pub place: Option<Place>,
     #[serde(skip)]
-    pub path: StepPath,
+    pub ancestry: Ancestry,
     #[serde(skip)]
     pub columns: Vec<Option<Name>>,
 }
@@ -160,7 +159,7 @@ impl Step {
     /// `steps`, those of one or more pieces of a write, in the order of their places, those
     /// without one last; each step that several pieces hold, as a `MERGE`'s source, once.
     pub fn merged(mut steps: Vec<Step>) -> Vec<Step> {
-        steps.sort_by_cached_key(|step| (step.place.is_none(), step.place, step.path.clone()));
+        steps.sort_by_cached_key(|step| (step.place.is_none(), step.place, step.ancestry.clone()));
         let mut merged: Vec<Step> = Vec::new();
         for step in steps {
             if !merged.iter().rev().take_while(|known| known.place == step.place).any(|known| known.is(&step)) {
@@ -171,9 +170,9 @@ impl Step {
     }
 
     /// Whether `other`, of the same write, is this step: at the same place, wherever each piece holds it; or,
-    /// without a place, by the same path.
+    /// without a place, of the same ancestry.
     pub fn is(&self, other: &Step) -> bool {
-        let alike = self.place.is_some() || self.path == other.path;
+        let alike = self.place.is_some() || self.ancestry == other.ancestry;
         alike && (self.kind, &self.name, self.place) == (other.kind, &other.name, other.place)
     }
 }
@@ -189,10 +188,10 @@ impl Write {
         let read = read.returning(tree, sql);
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
-        let mut unnamed = false;
+        let mut may_read_any = false;
         let related = read.pieces.iter().enumerate().map(|(at, (query, ..))| {
             let queries = Nesting::queries(query, sql);
-            unnamed |= queries.unnamed;
+            may_read_any |= queries.may_read_any;
             // What a statement gives back is of the rows that it writes: it does not read its target for that.
             let read = queries.relations().filter(|relation| at < count || **relation != target);
             let mut relations: Vec<RelationName> = read.cloned().collect();
@@ -202,12 +201,12 @@ impl Write {
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();
         let (text, defaults) = (sql.text.to_string(), sql.defaults.to_vec());
-        Ok(Write { id, target, mode: read.mode, reads, unnamed, sql: text, defaults, rank: 0 })
+        Ok(Write { id, target, mode: read.mode, reads, may_read_any, sql: text, defaults, rank: 0 })
     }
 
     /// Whether it reads `relation`, or something that nobody can name.
     pub fn may_read(&self, relation: &RelationName) -> bool {
-        self.unnamed || self.reads.contains(relation)
+        self.may_read_any || self.reads.contains(relation)
     }
 
     /// The tree of `sql`, a request's statement, whose places are those of `sql`; refused when it does not
@@ -231,7 +230,7 @@ impl Write {
         for (index, (tree, named, own)) in reading.pieces.into_iter().enumerate() {
             let listed = matches!(&named, Columns::Listed(columns) if !columns.is_empty());
             let columns = named.of_target(known, &sql)?;
-            pieces.push(Piece { index, columns, named: listed, own, tree });
+            pieces.push(Piece { index, columns, listed, own, tree });
         }
         Ok((found, pieces))
     }

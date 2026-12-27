@@ -77,7 +77,7 @@ impl Answered {
             .iter_mut()
             .enumerate()
             .for_each(|(rank, given)| given.read.iter_mut().for_each(|write| write.rank = rank));
-        catalog.untold(given.iter().filter(|given| given.hides).map(|given| given.target.clone()));
+        catalog.record_refused(given.iter().filter(|given| given.hides).map(|given| given.target.clone()));
         let writes: Vec<&Write> = given.iter().flat_map(|given| &given.read).collect();
         let mut answered = Answered::all(&writes, &mut catalog, dialect, true).into_iter();
         let answers = given.into_iter().map(|given| match given.read {

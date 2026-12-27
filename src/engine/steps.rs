@@ -13,21 +13,21 @@ pub enum StepKind {
     Branch,
 }
 
-/// The way from the outermost query to a step: what each step on it is to the query before, and its index
-/// among the queries of the tree; none for the outermost query itself.
+/// The steps that hold a query one in another, from the outermost one to this query: what each is to the query
+/// around it, and its index among the queries of the tree; none for the outermost query itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct StepPath(Vec<(StepKind, usize)>);
+pub struct Ancestry(Vec<(StepKind, usize)>);
 
-impl StepPath {
-    /// The path of the step of `kind` at `index` in the query at this path.
-    pub fn child(&self, kind: StepKind, index: usize) -> StepPath {
-        StepPath(self.0.iter().copied().chain([(kind, index)]).collect())
+impl Ancestry {
+    /// The ancestry of the step of `kind` at `index` in the query of this one.
+    pub fn child(&self, kind: StepKind, index: usize) -> Ancestry {
+        Ancestry(self.0.iter().copied().chain([(kind, index)]).collect())
     }
 
-    /// The path of the outermost subquery that the path is of or goes through, if any.
-    pub fn subquery(&self) -> Option<StepPath> {
+    /// The ancestry of the outermost subquery of this one, if any.
+    pub fn subquery(&self) -> Option<Ancestry> {
         let at = self.0.iter().position(|(kind, _)| *kind == StepKind::Subquery)?;
-        Some(StepPath(self.0[..=at].to_vec()))
+        Some(Ancestry(self.0[..=at].to_vec()))
     }
 }
 
@@ -65,9 +65,9 @@ impl ClauseHead {
     }
 }
 
-/// A clause of a query: the path of this query, and what the clause is.
+/// A clause of a query: the ancestry of this query, and what the clause is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ClauseUse {
-    pub path: StepPath,
+pub struct QueryClause {
+    pub ancestry: Ancestry,
     pub head: ClauseHead,
 }

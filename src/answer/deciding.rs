@@ -6,11 +6,11 @@ use polyglot_sql::is_aggregate;
 
 use crate::answer::{GapReason, Kind, Missed, Use, Used, Uses};
 use crate::engine::query::{Body, Condition, Seen, Stand, Value};
-use crate::engine::steps::{ClauseHead, ClauseUse};
+use crate::engine::steps::{ClauseHead, QueryClause};
 
 /// What decides the rows of a query: a clause; or its sources, whose rows it reads, no clause.
 pub struct Deciding {
-    pub clause: Option<ClauseUse>,
+    pub clause: Option<QueryClause>,
     pub uses: Vec<Use>,
 }
 
@@ -49,7 +49,7 @@ impl<'t> Uses<'_, 't> {
         while let Body::Set { branches, .. } = &self.queries.all[first].body {
             first = branches[0];
         }
-        let clause = ClauseUse { path: self.queries.all[first].path.clone(), head: word.into() };
+        let clause = QueryClause { ancestry: self.queries.all[first].ancestry.clone(), head: word.into() };
         let uses = compared.into_iter().flat_map(|branch| self.all_columns(branch, Kind::Rows)).collect();
         Deciding { clause: Some(clause), uses }
     }
@@ -107,8 +107,8 @@ impl<'t> Uses<'_, 't> {
     ) -> Deciding {
         let mut uses = Vec::new();
         nodes.into_iter().for_each(|node| self.read(stand, node, Kind::Rows, &mut uses));
-        let path = self.queries.all[stand.query].path.clone();
-        Deciding { clause: Some(ClauseUse { path, head: head.into() }), uses }
+        let ancestry = self.queries.all[stand.query].ancestry.clone();
+        Deciding { clause: Some(QueryClause { ancestry, head: head.into() }), uses }
     }
 
     /// Where a clause of the query at `at` stands, which reads its aliases where the dialect lets it.
@@ -146,7 +146,7 @@ impl<'t> Uses<'_, 't> {
             }
         }
         if !joined.join.using.is_empty() {
-            self.named.extend(keys.uses.iter().map(|used| used.read));
+            self.mentioned.extend(keys.uses.iter().map(|used| used.read));
         }
         vec![on, own, keys]
     }
@@ -309,7 +309,7 @@ impl<'t> Uses<'_, 't> {
         let columns = match self.placed(stand.query, key, first) {
             Some(column) => {
                 let first = if matches!(key, Expression::Literal(_)) { 0 } else { column };
-                self.named.extend((first..=column).map(|column| Used::Column(stand.query, column)));
+                self.mentioned.extend((first..=column).map(|column| Used::Column(stand.query, column)));
                 column..column + 1
             }
             None if self.unplaced(stand.query, key) => {
@@ -339,7 +339,7 @@ impl<'t> Uses<'_, 't> {
     /// of these that nobody can tell, since others are unknown.
     pub fn unplaced(&self, query: usize, key: &Expression) -> bool {
         let number = matches!(key, Expression::Literal(literal) if matches!(**literal, Literal::Number(_)));
-        number && !self.queries.all[query].columns.ordered() && self.placed(query, key, true).is_none()
+        number && !self.queries.all[query].columns.all_placed() && self.placed(query, key, true).is_none()
     }
 
     /// What decides which rows of the query at `at` are kept, where its end, or that of parentheses around

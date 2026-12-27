@@ -8,7 +8,7 @@ use crate::write::{Finding, Graph, Script};
 /// The graph of `scripts`, as [`Graph::of`] gives it, and the catalog that their declarations give,
 /// each declared in reading order by [`Catalog::declare`], its finding among its script's at its
 /// place: a relation declared again, or one refused by the catalog's rule; and the targets of
-/// replace writes that do not parse recorded by [`Catalog::untold`].
+/// replace writes that do not parse recorded by [`Catalog::record_refused`].
 pub fn graph_and_catalog(mut scripts: Vec<Script>) -> (Graph, Catalog) {
     let mut catalog = Catalog::default();
     for script in &mut scripts {
@@ -23,7 +23,7 @@ pub fn graph_and_catalog(mut scripts: Vec<Script>) -> (Graph, Catalog) {
                 found += 1;
             }
         }
-        catalog.untold(std::mem::take(&mut script.untold));
+        catalog.record_refused(std::mem::take(&mut script.untold));
     }
     (Graph::of(scripts), catalog)
 }

@@ -393,7 +393,7 @@ impl Command {
         for Scripted { write, .. } in &mut graph.writes {
             for read in &mut write.reads {
                 let defined = defined.get(read).filter(|_| write.mode == Mode::Contribute || *read != write.target);
-                if let Some(known) = defined.or(catalog.named(read).map(|(known, _)| known)) {
+                if let Some(known) = defined.or(catalog.named_by_any(read).map(|(known, _)| known)) {
                     *read = known.clone();
                 }
             }

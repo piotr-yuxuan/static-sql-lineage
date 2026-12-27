@@ -486,9 +486,9 @@ impl Grammar for Dialect {
         self.rules().batches
     }
 
-    /// Whether the columns of a pivot and of an unpivot are told: Snowflake's, whose documentation
-    /// says how it names and orders them.
-    fn pivots(&self) -> bool {
+    /// Whether the product's documentation says in which order the columns of a pivot and of an unpivot come:
+    /// Snowflake's does, and how it names them.
+    fn tells_pivot_order(&self) -> bool {
         self.rules().pivots
     }
 
@@ -519,7 +519,7 @@ impl Grammar for Dialect {
 
     /// The names by which what a statement gives back calls the rows of its target: those of T-SQL's `OUTPUT`,
     /// which takes the target's own name for none of them.
-    fn returned(&self) -> &'static [&'static str] {
+    fn returned_aliases(&self) -> &'static [&'static str] {
         if *self == Dialect::Tsql { &["inserted", "deleted"] } else { &[] }
     }
 

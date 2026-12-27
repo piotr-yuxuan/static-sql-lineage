@@ -17,7 +17,7 @@ use crate::engine::query::{
     Unmatched, Value,
 };
 use crate::engine::sql::{Chosen, Sql};
-use crate::engine::steps::{ClauseHead, StepKind, StepPath};
+use crate::engine::steps::{Ancestry, ClauseHead, StepKind};
 use crate::engine::words::Words;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
@@ -91,7 +91,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let around = |node: &&'t Expression| if let Expression::Subquery(held) = node { Some(&**held) } else { None };
         let core = nodes[nodes.len() - 1];
         let index = self.hold(core, &held);
-        self.found.all[index].around = nodes.iter().filter_map(around).collect();
+        self.found.all[index].parentheses = nodes.iter().filter_map(around).collect();
         nodes.iter().for_each(|node| self.found.stands(node, index));
         let scope = self.ctes.len();
         if self.recursive(&held) {
@@ -118,20 +118,20 @@ impl<'r, 't> Nesting<'r, 't> {
         let index = self.found.all.len();
         let paired = held.kind == Some(StepKind::Branch) && Operation::of(core).is_some();
         let above = held.parent.map(|parent| &self.found.all[parent]);
-        let path = match (above, held.kind) {
-            (Some(above), Some(kind)) => above.path.child(kind, index),
-            (Some(above), None) => above.path.clone(),
-            (None, _) => StepPath::default(),
+        let ancestry = match (above, held.kind) {
+            (Some(above), Some(kind)) => above.ancestry.child(kind, index),
+            (Some(above), None) => above.ancestry.clone(),
+            (None, _) => Ancestry::default(),
         };
         let within = held.within.clone().or_else(|| above?.within.clone());
         self.found.all.push(Queried {
             kind: if paired { None } else { held.kind },
             name: held.name.and_then(|name| workaround::unplaced_name(name, self.sql)),
-            path,
+            ancestry,
             clause: held.clause,
             within,
             node: core,
-            around: Vec::new(),
+            parentheses: Vec::new(),
             named: held.name,
             body: Body::Unread,
             from: From::default(),
@@ -161,7 +161,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// it names, which it reads all the same.
     pub fn unread(&mut self, index: usize, core: &'t Expression) {
         self.found.unknown.push(core.variant_name());
-        self.found.unnamed = true;
+        self.found.may_read_any = true;
         let mut joining = Joining::default();
         let within = core.dfs().filter(|node| !std::ptr::eq(*node, core));
         let tables = within.filter(|node| matches!(node, Expression::Table(_)));
@@ -470,7 +470,7 @@ impl<'r, 't> Nesting<'r, 't> {
             Expression::JoinedTable(joined) if joined.alias.is_none() => {
                 return self.joined(index, joined, clause, joining);
             }
-            _ => self.held(index, node, clause, joining.lateral),
+            _ => self.source_of_query(index, node, clause, joining.lateral),
         };
         self.add(source, joining);
     }
@@ -484,7 +484,7 @@ impl<'r, 't> Nesting<'r, 't> {
 
     /// The source that `node` is, in the clause `clause` of the query at `index`, which is no name of a
     /// relation: a query, or what is read as one; else a function that gives rows.
-    pub fn held(&mut self, index: usize, node: &'t Expression, clause: ClauseHead, lateral: bool) -> Source {
+    pub fn source_of_query(&mut self, index: usize, node: &'t Expression, clause: ClauseHead, lateral: bool) -> Source {
         let lateral = lateral || self.sql.dialect.lateral_unmarked();
         if let Some((value, names)) = workaround::walked(node, self.sql.dialect) {
             let mut names = names.into_iter().map(|name| self.sql.dialect.name_said(name));
@@ -597,7 +597,7 @@ impl<'r, 't> Nesting<'r, 't> {
         };
         let Some(mut source) = source else {
             self.found.unknown.push("table");
-            self.found.unnamed = true;
+            self.found.may_read_any = true;
             return self.function(index, node, Default::default(), clause);
         };
         source.parts = alias.unwrap_or(source.parts);
@@ -742,7 +742,7 @@ impl<'r, 't> Nesting<'r, 't> {
             let mut given = self.given(from, (at, item));
             let all = self.starring(item).is_some_and(|star| star.table.is_none());
             self.doubt(&mut given.known, if all { &from.sources } else { &[] }, &chosen);
-            if !given.ordered() {
+            if !given.all_placed() {
                 chosen = chosen.then(self.chosen_names(from, item)).then(self.unsaid(&from.sources, usize::MAX));
             }
             listed = listed.then(given);
@@ -844,7 +844,7 @@ impl<'r, 't> Nesting<'r, 't> {
         list: &[Identifier],
         rename: impl Fn(&mut T, Option<Name>),
     ) -> Heading<T> {
-        if !list.is_empty() && !columns.ordered() {
+        if !list.is_empty() && !columns.all_placed() {
             columns.known.iter_mut().skip(columns.placed).for_each(|column| rename(column, None));
             columns.all = columns.all.and(Err(None));
         }
@@ -967,7 +967,7 @@ impl Step {
         let step = |query: &Queried| {
             let place = Step::opens(query, queries, &words).map(|at| Place::at(&starts, at));
             let columns = query.names().known;
-            Some(Step { kind: query.kind?, name: query.name.clone(), place, path: query.path.clone(), columns })
+            Some(Step { kind: query.kind?, name: query.name.clone(), place, ancestry: query.ancestry.clone(), columns })
         };
         let found: Vec<Option<Step>> = queries.all.iter().map(step).collect();
         let steps = Step::merged(found.iter().flatten().cloned().collect());

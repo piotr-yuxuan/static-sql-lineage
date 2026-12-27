@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::engine::known::Known;
 use crate::engine::query::Queries;
-use crate::engine::steps::ClauseUse;
+use crate::engine::steps::QueryClause;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName};
 
@@ -43,7 +43,7 @@ pub struct Answer {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ClauseAt {
     Placed(usize),
-    Unplaced(ClauseUse),
+    Unplaced(QueryClause),
 }
 
 /// A clause that an answer lists; and the columns of relations that it reads, each the parent of one of its
@@ -68,7 +68,7 @@ pub struct Question<'q, 't> {
     pub target: &'q RelationName,
     pub known: Option<&'q [Name]>,
     pub own: Option<&'q RelationName>,
-    pub clause: &'q dyn Fn(&ClauseUse) -> Option<usize>,
+    pub clause: &'q dyn Fn(&QueryClause) -> Option<usize>,
 }
 
 /// A place where an edge may be missing, and why.
@@ -102,7 +102,7 @@ impl Gap {
         catalog: &dyn Known,
     ) -> impl Iterator<Item = Gap> {
         relations.into_iter().filter(|relation| catalog.get(relation).is_none()).map(|relation| {
-            let detail = match catalog.named(relation) {
+            let detail = match catalog.named_by_any(relation) {
                 Some(_) => "the statements that give its columns differ",
                 None => "unknown to the catalog",
             };
@@ -231,7 +231,9 @@ impl Answer {
         catalog: &dyn Known,
     ) -> Option<&'a RelationName> {
         match (&self.columns, &self.refusal, mapped, reads) {
-            (None, None, false, [relation]) => Some(relation).filter(|relation| catalog.named(relation).is_none()),
+            (None, None, false, [relation]) => {
+                Some(relation).filter(|relation| catalog.named_by_any(relation).is_none())
+            }
             _ => None,
         }
     }
