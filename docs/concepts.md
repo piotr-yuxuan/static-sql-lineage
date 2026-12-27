@@ -179,8 +179,8 @@ paths, a gap and a refusal are. The whole catalogue of clauses and their kinds, 
 reach of a clause inside a scalar subquery, is carried over from the proof of concept as
 tests, which are its home (`decisions.md`, R7).
 
-- home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `ClauseAt`, `Gap`, `GapReason`, `Refusal`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Places`, `Reached`, `Question`.
-- operations: `Uses::every`, `Uses::listed_by_place`, `Uses::origin`, `Uses::paired_by_place`, `Uses::unread`, `Uses::whole`, `Uses::keys_apart`, `Uses::stars`, `Uses::but`, `Uses::mentions`, `Uses::parts`, `Edge::ordered`, `Answer::of`, `Question::unread`, `Question::starred`, `Question::edges`, `Question::clauses`, `Question::own`, `Kind::of_sides`, `Uses::of`, `Uses::met`, `Uses::values`, `Uses::branches`, `Uses::given`, `Uses::read`, `Uses::computed`, `Uses::within`, `Uses::worded`, `Uses::bound`, `Uses::window`, `Uses::window_keys`, `Uses::keys_of`, `Uses::ordering`, `Uses::orders`, `Uses::untold`, `Uses::deciding`, `Uses::clauses`, `Uses::joined`, `Uses::arguments`, `Uses::filtering`, `Uses::sources`, `Uses::grouped`, `Uses::listed`, `Uses::aggregates`, `Uses::placed`, `Uses::unplaced`, `Missed::starred`, `Ways::reached`, `Ways::paths`, `Ways::places`, `Places::stop`, `Places::leading`, `Places::ahead`, `Places::list`, `Ways::path`, `Ways::clauses`, `Ways::clause`, `Answer::refused`, `Answer::starred`, `Answer::by_list`, `Answer::through`, `Answer::unrouted`, `Answer::merged`.
+- home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `ClauseAt`, `Gap`, `GapReason`, `Refusal`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Stop`, `Places`, `Reached`, `Question`.
+- operations: `Uses::every`, `Uses::listed_by_place`, `Uses::origin`, `Uses::paired_by_place`, `Uses::unread`, `Uses::whole`, `Uses::keys_apart`, `Uses::stars`, `Uses::but`, `Uses::mentions`, `Uses::parts`, `Edge::ordered`, `Answer::of`, `Question::unread`, `Question::starred`, `Question::edges`, `Question::clauses`, `Question::own`, `Kind::of_sides`, `Uses::of`, `Uses::met`, `Uses::values`, `Uses::branches`, `Uses::given`, `Uses::read`, `Uses::computed`, `Uses::within`, `Uses::worded`, `Uses::bound`, `Uses::window`, `Uses::window_keys`, `Uses::keys_of`, `Uses::ordering`, `Uses::orders`, `Uses::coming`, `Uses::heed`, `Uses::tail`, `Uses::decided`, `Use::after`, `Uses::untold`, `Uses::deciding`, `Uses::clauses`, `Uses::joined`, `Uses::arguments`, `Uses::filtering`, `Uses::sources`, `Uses::grouped`, `Uses::listed`, `Uses::aggregates`, `Uses::placed`, `Uses::unplaced`, `Missed::starred`, `Ways::reached`, `Ways::by_rows`, `Ways::paths`, `Ways::places`, `Places::stop`, `Places::leading`, `Places::ahead`, `Places::list`, `Ways::path`, `Ways::clauses`, `Ways::clause`, `Answer::refused`, `Answer::starred`, `Answer::by_list`, `Answer::through`, `Answer::unrouted`, `Answer::merged`.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
   `s.id -> t.order_id`, `copy`; no gap.
 - accept `edge.coalesce-is-derive`: query `select coalesce(a, 0) as a from s`: the
@@ -274,11 +274,11 @@ tests, which are its home (`decisions.md`, R7).
   `select f.v from f(1) as f`: an `unattributed_use` gap for `f` and an
   `unresolved_reference` gap for `v`; no edge, and no `unknown_relation` gap.
 - accept `answer.order-read-in-part`: each of these is the `copy` edges of what it selects and
-  an `unattributed_use` gap, since the order of `x` may decide which rows are kept, or how
-  they are numbered: `select k from d limit 3`, `select k from d union all select k from u
-  limit 3`, `(select k from d) limit 3`, `select distinct on (k) k from d` and `select k,
-  row_number() over () as n from d`, where `d` is `(select k from s order by x) d`; the two
-  last in `duckdb`.
+  `s.x -> t.k`, `rows`, since the order of `x` may decide which rows are kept: `select k from d
+  limit 3`, `select k from d union all select k from u limit 3`, `(select k from d) limit 3` and,
+  in `duckdb`, `select distinct on (k) k from d`, where `d` is `(select k from s order by x) d`;
+  and `select k, row_number() over () as n from d`, in `duckdb`, has `s.x -> t.n`, `derive`, since
+  that order numbers the rows. No gap.
 - accept `answer.order-read-whole`: for the same `d`, `select k from d`, and `select k,
   row_number() over w as n from d window w as (order by k)`: no gap, and no edge from `s.x`.
 - accept `edge.own-row`: catalog `t` with `a`; write `update t set a = a + 1`: the edge

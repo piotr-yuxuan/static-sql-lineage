@@ -34,7 +34,7 @@ impl StepPath {
 /// What a clause of a query is: its words; for one of a join, the index of this join in its query, and for a
 /// `WHEN`, its own in its `MERGE`; and whether it is that of a join that holds others in its parentheses, whose
 /// conditions stand in it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClauseHead {
     pub words: &'static str,
     pub at: Option<usize>,
@@ -66,7 +66,7 @@ impl ClauseHead {
 }
 
 /// A clause of a query: the path of this query, and what the clause is.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClauseUse {
     pub path: StepPath,
     pub head: ClauseHead,

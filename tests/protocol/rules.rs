@@ -539,23 +539,32 @@ cases! {
         rule(USING, S, "select k from (select k from s order by a) d", "s.k -> k copy");
         rule("duckdb postgresql snowflake", S, "select a from s where a in (select x from u order by z) limit 3", "s.a -> a copy; u.x -> a rows");
     };
-    an_order_that_a_limited_query_may_heed_is_a_gap: {
+    an_order_that_a_limited_query_heeds_decides_its_rows: {
         for sql in [
             "select a from (select a, b from s order by b) as d limit 3",
             "with c as (select a from s order by b), d as (select a from c) select a from d limit 3",
             "(select a from (select a from s order by b) as d) limit 3",
             "((select a from (select a from s order by b) as d)) limit 3",
         ] {
-            rule("duckdb postgresql", S, sql, "s.a -> a copy; gap unattributed_use - -");
+            rule("duckdb postgresql", S, sql, "s.a -> a copy; s.b -> a rows");
         }
         rule("duckdb postgresql", S, "with c as (select a from s order by b) select a from c union all select x from u limit 3",
-            "s.a, u.x -> a copy; gap unattributed_use - -");
+            "s.a, u.x -> a copy; s.b -> a rows");
         rule("duckdb postgresql", S, "select distinct on (k) k, a from (select k, a from s order by b) d",
-            "s.k -> k copy; s.a -> a copy; s.k -> a rows; gap unattributed_use - -");
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows; s.b -> k, a rows");
+        // An order between them leaves that of the first where its own keys are equal; one after the limit decides nothing.
+        rule("duckdb postgresql", S, "select a from (select a from (select a, b, k from s order by b) c order by k) d limit 3",
+            "s.a -> a copy; s.b, s.k -> a rows");
+        rule("duckdb postgresql", S, "(select a from (select a, k from s order by b) d limit 3) order by k", "s.a -> a copy; s.b -> a rows");
+        // What an order reads is unknown only where something heeds it.
+        rule("duckdb", S, "select a from (select a from s order by nope) d limit 3", "s.a -> a copy; gap unresolved_reference - a");
+        rule("duckdb", S, "select a from (select a from s order by nope) d", "s.a -> a copy");
     };
-    a_number_of_rows_as_they_come_is_a_gap: {
+    a_number_of_rows_as_they_come_reads_their_order: {
         rule("duckdb snowflake", S, "with c as (select a from s order by b) select a from c qualify row_number() over (partition by a) = 1",
-            "s.a -> a copy; gap unattributed_use - -");
+            "s.a -> a copy; s.b -> a rows");
+        rule("duckdb snowflake", S, "with c as (select a from s order by b) select a, row_number() over (partition by a) as n from c",
+            "s.a -> a copy; s.a, s.b -> n derive");
         rule("duckdb snowflake", S, "with c as (select a, b from s order by b) select a from c qualify row_number() over w = 1 window v as (order by a), w as (v)",
             "s.a -> a copy");
     };

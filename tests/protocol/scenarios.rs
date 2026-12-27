@@ -217,15 +217,16 @@ cases! {
     answer_function_not_followed: traces_in("postgresql", &[], "select f.v from f(1) as f",
         &["gap unattributed_use f -", "gap unresolved_reference - v"]);
     answer_order_read_in_part: {
-        let told = ["s.k -> t.k copy", "gap unattributed_use - -"];
+        let told = ["s.k -> t.k copy", "s.x -> t.k rows"];
         each(&[
             ("snowflake", "select k from (select k from s order by x) d limit 3"),
             ("snowflake", "(select k from (select k from s order by x) d) limit 3"),
             ("duckdb", "select distinct on (k) k from (select k from s order by x) d"),
-            ("duckdb", "select k, row_number() over () as n from (select k from s order by x) d"),
         ], &told);
+        traces_in("duckdb", ALL, "select k, row_number() over () as n from (select k from s order by x) d",
+            &["s.k -> t.k copy", "s.x -> t.n derive"]);
         traces(ALL, "select k from (select k from s order by x) d union all select k from u limit 3",
-            &[told[0], "u.k -> t.k copy", told[1]]);
+            &["s.k -> t.k copy", "s.x -> t.k rows", "u.k -> t.k copy"]);
     };
     answer_order_read_whole: {
         traces(ALL, "select k from (select k from s order by x) d", &["s.k -> t.k copy"]);

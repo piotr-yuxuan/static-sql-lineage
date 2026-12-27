@@ -38,12 +38,12 @@ pub struct Answer {
     pub refusal: Option<Refusal>,
 }
 
-/// A clause that an answer lists: by its index among those of its write, or, where these lack it, by its
-/// index among those of the walk, with its words.
+/// A clause that an answer lists: by its index among those of its write, or, where these lack it, as the walk
+/// knows it.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ClauseAt {
     Placed(usize),
-    Unplaced([usize; 2], &'static str),
+    Unplaced(ClauseUse),
 }
 
 /// A clause that an answer lists; and the columns of relations that it reads, each the parent of one of its
@@ -160,8 +160,8 @@ impl Question<'_, '_> {
         ends.map(edge).collect()
     }
 
-    /// The clauses that decide the rows of the queries of `read`, what the output columns reach by `ways`, each
-    /// with what it reads; but for the target's own row.
+    /// The clauses that decide the rows of the queries of `read`, what the rows of the output columns reach by
+    /// `ways`, each with what it reads; but for the target's own row.
     pub fn clauses(&self, ways: &Ways, read: &HashSet<Used>) -> Vec<ClauseReads> {
         let mut clauses = ways.clauses(read, self.clause);
         clauses.iter_mut().for_each(|listed| listed.reads.retain(|end| !self.own(end)));
@@ -199,7 +199,7 @@ impl Answer {
             gaps.extend(unknown.into_iter().map(|missed| missed.gap(Some(&child.column))));
             // A column that the target lacks has a gap, and no edge for a clause to give.
             if asked.known.is_none_or(|known| known.contains(&child.column)) {
-                read.extend(values.into_keys().chain(rows.keys().copied()));
+                read.extend([&values, &rows].into_iter().flat_map(Ways::by_rows));
             }
         }
         let clauses = asked.clauses(&ways, &read);

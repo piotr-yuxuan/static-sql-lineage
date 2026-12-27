@@ -84,7 +84,6 @@ Told by a gap or a refusal; a later version may read them:
 
 - A pivot after a join, in Snowflake or Redshift, is an `analysis_failed` gap: neither documentation
   says what it reads there.
-- The order of a step that a limit or a `ROW_NUMBER` outside it may read is an `unattributed_use` gap.
 - An edge whose parent reaches its child by more than 1,000 ways has no paths, `null`.
 - Validating SQL is out of scope: a statement that its product refuses and the parser reads is
   answered, as `* ILIKE` of a pattern that matches nothing, which selects no column.

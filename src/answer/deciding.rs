@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! What decides the rows of a query.
 
-use std::collections::HashSet;
-
 use polyglot_sql::expressions::{Expression, GroupBy, Literal, Select, Where};
 use polyglot_sql::is_aggregate;
 
@@ -21,8 +19,8 @@ pub struct Deciding {
 const GROUPING: [&str; 3] = ["ROLLUP", "CUBE", "GROUPING SETS"];
 
 impl<'t> Uses<'_, 't> {
-    /// What decides the rows of the query at `at`: each of its clauses that does; the rows of what it
-    /// reads; and what is unknown, where it keeps some rows of a step that another order may decide.
+    /// What decides the rows of the query at `at`: each of its clauses that does; and the rows of what it
+    /// reads, with their order where it keeps some of them alone.
     pub fn deciding(&mut self, at: usize) -> Vec<Deciding> {
         let query = &self.queries.all[at];
         let mut deciding: Vec<Deciding> = query.from.joins.iter().flat_map(|join| self.joined(at, join)).collect();
@@ -53,16 +51,48 @@ impl<'t> Uses<'_, 't> {
         Deciding { clause: Some(clause), uses: self.all_columns(branch, Kind::Rows).collect() }
     }
 
-    /// The rows of what the query at `at` reads, which are its own; and what is unknown, where it keeps some
-    /// of them alone, and a step gives them in an order that nothing else reads.
+    /// The rows of what the query at `at` reads, which are its own; and the order in which they come, where it
+    /// keeps some of them alone.
     pub fn sources(&mut self, at: usize) -> Deciding {
-        let inputs = self.queries.inputs(at);
-        let mut uses: Vec<Use> = inputs.iter().map(|query| Use::rows(*query)).collect();
-        let limited = self.queries.tails(at).iter().any(|tail| tail.limited);
-        if limited && inputs.into_iter().any(|query| self.ordered(query)) {
-            uses.push(self.order_missed(Kind::Rows));
+        let mut uses: Vec<Use> = self.queries.inputs(at).into_iter().map(Use::rows).collect();
+        if self.queries.tails(at).iter().any(|tail| tail.limited) {
+            uses.extend(self.coming(at, Kind::Rows));
         }
         Deciding { clause: None, uses }
+    }
+
+    /// The order, read with `kind`, in which the rows of what the query at `at` reads come to it.
+    pub fn coming(&mut self, at: usize, kind: Kind) -> Vec<Use> {
+        let inputs = self.queries.inputs(at);
+        self.heeded.extend(&inputs);
+        inputs.into_iter().map(|query| Use { kind, read: Used::Order(query) }).collect()
+    }
+
+    /// Reads the orders that something heeds: for each such query, the keys of its own, with the kind of what they
+    /// are, and the order in which the rows that it reads come, which may decide between those that its own leaves
+    /// equal.
+    pub fn heed(&mut self) {
+        self.orders.resize_with(self.queries.all.len(), Vec::new);
+        while let Some(at) = self.heeded.pop() {
+            if self.orders[at].is_empty() {
+                let mut orders: Vec<Deciding> = self
+                    .queries
+                    .tails(at)
+                    .into_iter()
+                    .map(|tail| self.tail(at, tail.order, &tail.keys, Kind::Copy))
+                    .collect();
+                orders.push(Deciding { clause: None, uses: self.coming(at, Kind::Copy) });
+                self.orders[at] = orders;
+            }
+        }
+    }
+
+    /// The clause `words` that orders the rows of the query at `at` by `keys`, each read with `kind`.
+    pub fn tail(&mut self, at: usize, words: &'static str, keys: &[&'t Expression], kind: Kind) -> Deciding {
+        let stand = self.stand(at);
+        let mut ordered = self.clause(&stand, words, []);
+        keys.iter().for_each(|key| self.key(&stand, key, true, kind, &mut ordered.uses));
+        ordered
     }
 
     /// The clause `head` of the query at `at`, which reads `nodes`, that stand at `stand`.
@@ -310,56 +340,17 @@ impl<'t> Uses<'_, 't> {
     }
 
     /// What decides which rows of the query at `at` are kept, where its end, or that of parentheses around
-    /// it, keeps some alone: the order in which they come there, the last one written before; what counts
-    /// them; and what is unknown, where that order takes the place of another, which may decide between
-    /// equal rows.
+    /// it, keeps some alone: the order in which they come there, those written before it among them, since they
+    /// may decide between equal rows; and what counts them.
     fn kept(&mut self, at: usize) -> Vec<Deciding> {
-        let (mut order, mut keys, mut found) = ("", Vec::new(), Vec::new());
-        let (mut unread, mut replaced) = (false, false);
-        let stand = self.stand(at);
-        for tail in self.queries.tails(at) {
-            if !tail.keys.is_empty() {
-                (order, keys, replaced, unread) = (tail.order, tail.keys, replaced || unread, true);
-            }
-            if tail.limited {
-                if replaced {
-                    found.push(Deciding { clause: None, uses: vec![self.order_missed(Kind::Rows)] });
-                }
-                (replaced, unread) = (false, false);
-                let mut ordered = self.clause(&stand, order, []);
-                keys.iter().for_each(|key| self.key(&stand, key, true, Kind::Rows, &mut ordered.uses));
-                found.push(ordered);
-                found.extend(tail.counts.into_iter().map(|(word, count)| self.clause(&stand, word, [count])));
-            }
+        let (stand, tails) = (self.stand(at), self.queries.tails(at));
+        let last = tails.iter().rposition(|tail| tail.limited).map_or(0, |last| last + 1);
+        let mut found = Vec::new();
+        for tail in tails.into_iter().take(last) {
+            found.push(self.tail(at, tail.order, &tail.keys, Kind::Rows));
+            found.extend(tail.counts.into_iter().map(|(word, count)| self.clause(&stand, word, [count])));
         }
         found
-    }
-
-    /// Whether the rows of the query at `at` come in an order that no limit of its own reads: that of an
-    /// end after which none keeps some alone, or that in which the rows of a step come to it, through
-    /// queries that keep them all.
-    pub fn ordered(&self, at: usize) -> bool {
-        let (mut pending, mut seen) = (vec![at], HashSet::new());
-        while let Some(query) = pending.pop() {
-            if !seen.insert(query) {
-                continue;
-            }
-            let tails = self.queries.tails(query);
-            let after = tails.iter().rposition(|tail| tail.limited).map_or(0, |last| last + 1);
-            if tails[after..].iter().any(|tail| !tail.keys.is_empty()) {
-                return true;
-            }
-            if after == 0 {
-                pending.extend(self.queries.inputs(query));
-            }
-        }
-        false
-    }
-
-    /// The use with `kind` of an order that may decide which rows a query keeps, or how it numbers them.
-    pub fn order_missed(&mut self, kind: Kind) -> Use {
-        let detail = "the order of a step may decide which of its rows are kept".to_string();
-        self.missed(kind, Missed { whole: true, ..Missed::of(GapReason::UnattributedUse, detail) })
     }
 }
 

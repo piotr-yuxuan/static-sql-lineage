@@ -141,9 +141,8 @@ cases! {
         traces(catalog, "select a from s where a in (select x from u order by b limit 3)",
             &["s.a -> t.a copy", "u.b -> t.a rows", "u.x -> t.a rows"]);
     };
-    // Under the limit of another step that reads its rows its reach cannot be placed, and that is
-    // told: unknown is not none.
-    order_by_under_the_limit_of_another_step_is_a_gap: for sql in [
+    // The limit of another query that reads its rows keeps the first of them in that order.
+    order_by_under_the_limit_of_another_step_decides_rows: for sql in [
         "with c as (select a from s order by b), d as (select a from c limit 3) select a from d",
         "with c as (select a from s order by b), d as (select a from c) select a from d limit 3",
         "select d.a from (select a from s order by b) as d limit 3",
@@ -169,12 +168,12 @@ cases! {
         "with c as (select a from s order by b) select a from c qualify row_number() over w = 1 window v as (w), w as (v)",
         "with c as (select a from s order by b), d as (select a, row_number() over (order by (select null)) as n from c) select a from d where n = 1",
     ] {
-        traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "gap unattributed_use - -"]);
+        traces(&[("s", &["a", "b"])], sql, &["s.a -> t.a copy", "s.b -> t.a rows"]);
     };
     // A subquery reads its own rows: as an order, it leaves these as they come.
-    order_by_under_an_order_by_a_subquery_is_a_gap: traces(&[("s", &["a", "b"]), ("u", &["x"])],
+    order_by_under_an_order_by_a_subquery_decides_rows: traces(&[("s", &["a", "b"]), ("u", &["x"])],
         "with c as (select a from s order by b) select a from c qualify row_number() over (order by (select max(x) from u)) = 1",
-        &["s.a -> t.a copy", "u.x -> t.a rows", "gap unattributed_use - -"]);
+        &["s.a -> t.a copy", "s.b -> t.a rows", "u.x -> t.a rows"]);
     // A limit on the parentheses of a query is its own.
     order_by_under_the_limit_of_its_parentheses_decides_rows: for tail in ["limit 3", "offset 3", "limit 3 offset 1"] {
         let limited = format!("(select a from s order by b) {tail}");
@@ -572,6 +571,26 @@ fn twin_ctes_of_two_scopes_are_two_steps() {
     let answer = answer_in("snowflake", &[("s", &["id"])], &format!("create view t as {sql}"));
     let hop = |step| json!({"step": step, "column": "id", "kind": "copy"});
     assert_eq!(answer["edges"][0]["paths"], json!([[hop(0), hop(1)], [hop(2), hop(3)]]));
+}
+
+#[test]
+fn an_order_that_another_query_heeds_is_a_hop_through_the_rows_of_its_step() {
+    let answered = |sql: &str| answer_in("duckdb", &[("s", &["a", "b"])], &format!("create view t as {sql}"));
+    let through = |answer: &serde_json::Value, kind: &str| {
+        let edge =
+            all_of(&answer["edges"]).find(|edge| edge["parent"]["column"] == "b").expect("the edge of the order");
+        assert_eq!(edge["kind"], kind, "{edge}");
+        assert_eq!(edge["paths"], json!([[{"step": 0, "column": null, "kind": kind}]]));
+    };
+    let limited = answered("select a from (select a from s order by b) d limit 3");
+    through(&limited, "rows");
+    let clauses: Vec<_> =
+        all_of(&limited["clauses"]).map(|clause| json!([clause["keyword"], clause["reads"]])).collect();
+    assert_eq!(clauses, [json!(["ORDER BY", [{"relation": "s", "column": "b"}]])]);
+    // The order gives the number its value there, and decides no rows.
+    let numbered = answered("select a, row_number() over () as n from (select a from s order by b) d");
+    through(&numbered, "derive");
+    assert_eq!(numbered["clauses"], json!([]));
 }
 
 #[test]

@@ -24,13 +24,14 @@ pub struct Use {
 }
 
 /// What a column or a clause of a query reads: a column of a query, by their indices; the rows of a
-/// query; a column of a relation, by its index among [`Uses::ends`]; or what is unknown, by its index
-/// among [`Uses::gaps`], which is read as the others are, so that a gap reaches each column that an
-/// edge would have reached.
+/// query; the order in which these come; a column of a relation, by its index among [`Uses::ends`]; or
+/// what is unknown, by its index among [`Uses::gaps`], which is read as the others are, so that a gap
+/// reaches each column that an edge would have reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Used {
     Column(usize, usize),
     Rows(usize),
+    Order(usize),
     End(usize),
     Gap(usize),
 }
@@ -39,6 +40,11 @@ impl Use {
     /// The rows of the query at `query`, read as what decides the rows of another.
     pub fn rows(query: usize) -> Use {
         Use { kind: Kind::Rows, read: Used::Rows(query) }
+    }
+
+    /// This use, by what is itself read with `kind`: with the last of the two kinds.
+    pub fn after(&self, kind: Kind) -> Use {
+        Use { kind: kind.max(self.kind), read: self.read }
     }
 }
 
@@ -81,7 +87,8 @@ const FOLLOWED: [&str; 16] = [
 
 /// What each query of a tree reads: for each query, what each of its output columns reads by its value;
 /// and what decides its rows. The rows of a query are read by each of its columns, and the columns of
-/// its sources with their rows, which is said once, by its rows. With the columns of relations, and
+/// its sources with their rows, which is said once, by its rows. For each query whose rows another
+/// keeps in part, or numbers, as they come: what orders them. With the columns of relations, and
 /// what is unknown, that these read; the forms that their reading does not know; and why the write is
 /// refused, if it is.
 pub struct Uses<'q, 't> {
@@ -89,12 +96,15 @@ pub struct Uses<'q, 't> {
     pub sql: &'q Sql<'t>,
     pub columns: Vec<Vec<Vec<Use>>>,
     pub rows: Vec<Vec<Deciding>>,
+    pub orders: Vec<Vec<Deciding>>,
     pub ends: Vec<End>,
     pub gaps: Vec<Missed>,
     pub unknown: Vec<&'static str>,
     pub refused: Option<String>,
     /// What the names in the text mean: columns of queries and of relations.
     pub named: HashSet<Used>,
+    /// The queries whose order something reads, not read yet.
+    pub heeded: Vec<usize>,
     /// The index of each of the ends.
     known: HashMap<End, usize>,
     /// The parameters of the functions around the expression that is read, as `x` in `x -> x + 1`.
@@ -104,18 +114,40 @@ pub struct Uses<'q, 't> {
 impl<'q, 't> Uses<'q, 't> {
     /// What `queries`, those of a tree parsed from `sql`, read.
     pub fn of(queries: &'q Queries<'t>, sql: &'q Sql<'t>) -> Uses<'q, 't> {
-        let (columns, rows, ends, gaps, unknown) = Default::default();
-        let (refused, named, known, parameters) = Default::default();
-        let mut uses = Uses { queries, sql, columns, rows, ends, gaps, unknown, refused, named, known, parameters };
+        let mut uses = Uses {
+            queries,
+            sql,
+            columns: Vec::new(),
+            rows: Vec::new(),
+            orders: Vec::new(),
+            ends: Vec::new(),
+            gaps: Vec::new(),
+            unknown: Vec::new(),
+            refused: None,
+            named: HashSet::new(),
+            heeded: Vec::new(),
+            known: HashMap::new(),
+            parameters: Vec::new(),
+        };
         for at in 0..queries.all.len() {
             uses.values(at);
             let rows = uses.deciding(at);
             uses.rows.push(rows);
             uses.unread(at);
         }
+        uses.heed();
         uses.listed_by_place();
         uses.paired_by_place();
         uses
+    }
+
+    /// What decides the rows, or their order, that `read` is; nothing for any other.
+    pub fn decided(&self, read: Used) -> &[Deciding] {
+        match read {
+            Used::Rows(query) => &self.rows[query],
+            Used::Order(query) => &self.orders[query],
+            Used::Column(..) | Used::End(_) | Used::Gap(_) => &[],
+        }
     }
 
     /// The name of the column at `column` of the query at `query`, if it has one.
@@ -133,7 +165,7 @@ impl<'q, 't> Uses<'q, 't> {
             match read {
                 Used::End(end) => ends.push((*end, kind)),
                 Used::Gap(gap) => unknown.push(&self.gaps[*gap]),
-                Used::Column(..) | Used::Rows(_) => {}
+                Used::Column(..) | Used::Rows(_) | Used::Order(_) => {}
             }
         }
         (ends, unknown)
@@ -363,8 +395,8 @@ impl<'q, 't> Uses<'q, 't> {
     }
 
     /// Adds to `uses` what `node`, the call at `stand` of a function over a window, `window`, reads with
-    /// `kind`: what it holds and the windows that it names; and what is unknown, where it numbers the rows of
-    /// a step in the order in which they come.
+    /// `kind`: what it holds and the windows that it names; and, where it numbers the rows as they come, the
+    /// order in which they do.
     pub fn window(
         &mut self,
         stand: &Stand,
@@ -375,8 +407,8 @@ impl<'q, 't> Uses<'q, 't> {
         let own = node.children().into_iter();
         own.chain(self.window_keys(stand, &window.over)).for_each(|child| self.read(stand, child, kind, uses));
         let unordered = matches!(window.this, Expression::RowNumber(_)) && !self.orders(stand, &window.over);
-        if unordered && self.queries.inputs(stand.query).into_iter().any(|query| self.ordered(query)) {
-            uses.push(self.order_missed(kind));
+        if unordered {
+            uses.extend(self.coming(stand.query, kind));
         }
     }
 

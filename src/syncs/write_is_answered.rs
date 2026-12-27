@@ -122,7 +122,7 @@ impl Answered {
                 let clause = &location.as_ref()?.clauses[*at];
                 Some((clause.keyword.clone(), Some([clause.place, clause.end])))
             }
-            ClauseAt::Unplaced(_, keyword) => Some((keyword.to_string(), None)),
+            ClauseAt::Unplaced(used) => Some((used.head.words.to_string(), None)),
         });
         Answered { clauses: clauses.collect(), ..answered }
     }

@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::answer::{ClauseAt, ClauseReads, Hop, Kind, Paths, Use, Used, Uses};
+use crate::answer::{ClauseAt, ClauseReads, Deciding, Hop, Kind, Paths, Use, Used, Uses};
 use crate::engine::steps::ClauseUse;
 use crate::shared::search::Search;
 use crate::shared::text::unrepeated;
@@ -22,14 +22,19 @@ pub struct Ways<'u, 'q, 't> {
 /// What an output column reaches: each with the kinds of the ways to it.
 pub type Reached = HashMap<Used, HashSet<Kind>>;
 
-/// Where a way stands in a query: at one of its columns, or, without one, at its rows; and whether only
-/// what gives that column its value is read there, its rows being read by another way.
+/// Where a way stands in a query: at one of its columns, or, without one, at its rows, or at the order in which
+/// they come, with the kind with which it is read; and whether only what gives that column its value is read
+/// there, its rows being read by another way.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Standing {
     query: usize,
     column: Option<usize>,
+    ordered: Option<Kind>,
     valued: bool,
 }
+
+/// What a way comes to once, as [`Places::stop`] gives it.
+pub type Stop = (usize, Option<usize>, bool);
 
 /// The places that the ways from the first of them go through; where they go next from each, with the kind of what
 /// is read: an end, by its index, or another place, by its own; the places from which they go to each; and those
@@ -43,13 +48,15 @@ pub struct Places {
 }
 
 impl Places {
-    /// The query of the place at `at` and its column, none for its rows: a way comes to each once.
-    pub fn stop(&self, at: usize) -> (usize, Option<usize>) {
-        (self.all[at].query, self.all[at].column)
+    /// The query of the place at `at`, its column, none for its rows, and whether it is their order: a way comes to
+    /// each once.
+    pub fn stop(&self, at: usize) -> Stop {
+        let Standing { query, column, ordered, .. } = self.all[at];
+        (query, column, ordered.is_some())
     }
 
     /// The places from which a way leads to `end` through none of the stops of `left`.
-    pub fn leading(&self, end: usize, left: &HashSet<(usize, Option<usize>)>) -> HashSet<usize> {
+    pub fn leading(&self, end: usize, left: &HashSet<Stop>) -> HashSet<usize> {
         let (mut pending, mut leading) = (vec![Ok(end)], HashSet::new());
         while let Some(read) = pending.pop() {
             let before =
@@ -101,6 +108,11 @@ impl Places {
 }
 
 impl Ways<'_, '_, '_> {
+    /// What of `reached` some way comes to as what decides rows.
+    pub fn by_rows(reached: &Reached) -> impl Iterator<Item = Used> {
+        reached.iter().filter(|(_, kinds)| kinds.contains(&Kind::Rows)).map(|(read, _)| *read)
+    }
+
     /// All that `uses` reach, through columns and rows of queries, these among them; with the kinds of
     /// the ways to each, the last in the order of the kinds along each way. Where they are `valued`, no way
     /// goes through rows.
@@ -110,37 +122,31 @@ impl Ways<'_, '_, '_> {
             if !reached.entry(read).or_default().insert(kind) {
                 continue;
             }
-            let after = |next: &Use| Use { kind: kind.max(next.kind), read: next.read };
-            match read {
-                Used::Column(query, column) => {
-                    pending.extend(self.uses.columns[query].get(column).into_iter().flatten().map(after));
-                }
-                Used::Rows(query) if !valued => {
-                    pending.extend(self.uses.rows[query].iter().flat_map(|deciding| &deciding.uses).map(after));
-                }
-                Used::Rows(_) | Used::End(_) | Used::Gap(_) => {}
+            let after = |next: &Use| next.after(kind);
+            if let Used::Column(query, column) = read {
+                pending.extend(self.uses.columns[query].get(column).into_iter().flatten().map(after));
+            } else if !valued || matches!(read, Used::Order(_)) {
+                pending.extend(self.uses.decided(read).iter().flat_map(|deciding| &deciding.uses).map(after));
             }
         }
         reached
     }
 
-    /// The clauses that decide the rows of the queries of `read`, what the output columns reach, by their
-    /// index among those of the write, as `clause` gives it, if it does, each with the ends that it reads: those
-    /// of a query that it holds are read by the clauses of this query, which stand in it. None where nobody asks
-    /// for paths.
+    /// The clauses that decide the rows of the queries of `read`, what the output columns reach, or their order, by
+    /// their index among those of the write, as `clause` gives it, if it does, each with the ends that it reads:
+    /// those of a query that it holds are read by the clauses of this query, which stand in it. None where nobody
+    /// asks for paths.
     pub fn clauses(&self, read: &HashSet<Used>, clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Vec<ClauseReads> {
-        let rows = |used: &Used| if let Used::Rows(query) = used { Some(*query) } else { None };
-        let queries = read.iter().filter(|_| self.steps.is_some()).filter_map(rows);
-        let held = queries.flat_map(|query| (0..self.uses.rows[query].len()).map(move |at| [query, at]));
-        held.filter_map(|at| self.clause(at, clause)).collect()
+        let read = read.iter().filter(|_| self.steps.is_some());
+        let deciding = read.flat_map(|read| self.uses.decided(*read));
+        deciding.filter_map(|deciding| self.clause(deciding, clause)).collect()
     }
 
-    /// The clause at `at`, by the index of its query and by its own there, as [`Ways::clauses`] gives it; none
-    /// for what decides rows and stands in no clause.
-    pub fn clause(&self, at: [usize; 2], clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Option<ClauseReads> {
-        let deciding = &self.uses.rows[at[0]][at[1]];
+    /// The clause that `deciding` is, as [`Ways::clauses`] gives it; none for what decides rows and stands in no
+    /// clause.
+    pub fn clause(&self, deciding: &Deciding, clause: &dyn Fn(&ClauseUse) -> Option<usize>) -> Option<ClauseReads> {
         let held = deciding.clause.as_ref()?;
-        let clause = clause(held).map_or(ClauseAt::Unplaced(at, held.head.words), ClauseAt::Placed);
+        let clause = clause(held).map_or_else(|| ClauseAt::Unplaced(held.clone()), ClauseAt::Placed);
         let ends = self.reached(&deciding.uses, true).into_keys().filter_map(|read| match read {
             Used::End(end) => Some(self.uses.ends[end].clone()),
             _ => None,
@@ -153,7 +159,7 @@ impl Ways<'_, '_, '_> {
     /// too many ways.
     pub fn paths(&self, column: usize) -> HashMap<usize, Paths> {
         let Some(steps) = self.steps else { return HashMap::new() };
-        let places = self.places(Standing { query: 0, column: Some(column), valued: false });
+        let places = self.places(Standing { query: 0, column: Some(column), ordered: None, valued: false });
         let ends = unrepeated(places.next.iter().flatten().filter_map(|(_, next)| next.ok()));
         let paths = ends.map(|end| {
             let mut ways = Vec::new();
@@ -208,9 +214,16 @@ impl Ways<'_, '_, '_> {
 
     /// Where the ways from `standing` go next, each once, with the kind of what is read: an end, by its
     /// index, or another place. The rows of a source go with the column that is read of it, where one
-    /// is: a clause reads the values alone of the columns of the sources.
+    /// is: a clause reads the values alone of the columns of the sources, as an order does, whose keys are read
+    /// with the kind of what reads it.
     fn next(&self, standing: Standing) -> Vec<(Kind, Result<usize, Standing>)> {
         let mut found = Vec::new();
+        if let Some(kind) = standing.ordered {
+            for deciding in self.uses.decided(Used::Order(standing.query)) {
+                let uses: Vec<Use> = deciding.uses.iter().map(|used| used.after(kind)).collect();
+                self.go(&uses, true, &uses, &mut found);
+            }
+        }
         let valued = standing.column.and_then(|column| self.uses.columns[standing.query].get(column));
         let valued = valued.map_or(&[][..], Vec::as_slice);
         self.go(valued, standing.valued, valued, &mut found);
@@ -231,14 +244,17 @@ impl Ways<'_, '_, '_> {
     /// Adds to `found` where `uses` go, but for the rows of a query of which `beside`, read with them,
     /// read a column; to their values alone where they are `valued`, unless they read the rows too.
     fn go(&self, uses: &[Use], valued: bool, beside: &[Use], found: &mut Vec<(Kind, Result<usize, Standing>)>) {
-        let read = |query| beside.iter().any(|other| other.read.query() == Some(query));
+        let read: HashSet<usize> = beside.iter().filter_map(|other| other.read.query()).collect();
         for used in uses {
             let next = match used.read {
                 Used::End(end) => Ok(end),
-                Used::Rows(query) if !read(query) => Err(Standing { query, column: None, valued: false }),
+                Used::Rows(query) if !read.contains(&query) => {
+                    Err(Standing { query, column: None, ordered: None, valued: false })
+                }
+                Used::Order(query) => Err(Standing { query, column: None, ordered: Some(used.kind), valued: true }),
                 Used::Column(query, column) => {
                     let valued = valued && !uses.contains(&Use::rows(query));
-                    Err(Standing { query, column: Some(column), valued })
+                    Err(Standing { query, column: Some(column), ordered: None, valued })
                 }
                 Used::Rows(_) | Used::Gap(_) => continue,
             };
