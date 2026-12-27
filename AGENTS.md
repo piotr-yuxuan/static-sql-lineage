@@ -89,72 +89,40 @@ a line of *Kept apart*.
 ## Layout
 
 ```
-LICENSE              the EUPL 1.2
-README.md            what the tool tells a user, and its examples, which a test runs
-examples/            synthetic scripts that the README reads: tpch, of DuckDB over TPC-H's
-                     tables, and legacy-estate, of SQL Server
-docs/decisions.md    what the tool is for: users, rulings, promises, scope, open questions
-docs/concepts.md     a guide to the concepts: the types and functions of each, scenarios with their
-                     verdicts, and what is kept apart; the entry in a concept's folder alone defines it
+README.md            what the tool tells a user; a test runs its examples, on examples/
+docs/decisions.md    what the tool is for: users, rulings, scope, open questions
+docs/concepts.md     a guide to the concepts: homes, functions for reuse, scenarios, what is kept apart
 docs/differences.md  where the code differs from a definition, each difference classed
-docs/diagrams/       drawings of the concepts and of the use cases
 docs/protocol.md     how a caller runs the binary, and what it answers
-docs/release-pipeline.md
-                     CI and CD: what each runs, and what a release writes and decides
-docs/performance.md  how the binary's time and memory are measured, and the limit on them
+docs/performance.md, docs/release-pipeline.md
+                     how time and memory are measured; what CI and a release do
+docs/diagrams/       drawings of the concepts and of the use cases
 docs/work/           plans and their notes, not tracked
-src/                 a folder for each concept, which the next section lists; what ties them
-                     together; and, beside main.rs, how a caller speaks to the tool
 src/dialect/         the dialects: how each reads a name, and what completes one
 src/catalog/         what is known of each relation's columns
-src/write/           statements read as writes: reading.rs, how each kind of statement is
-                     read; queries.rs and pivot.rs, the queries of its tree, their steps and
-                     their columns; location.rs and place.rs, where its clauses lie; script.rs,
-                     files read as scripts; graph.rs, the migration order
-src/answer/          what is said of one write: uses.rs, what each of its queries reads;
-                     deciding.rs, what decides their rows; ways.rs, the ways through them, with
-                     the paths of its edges; edge.rs, its edges
+src/write/           statements read as writes: reading.rs, each kind of statement; queries.rs and
+                     pivot.rs, the queries of its tree, their steps and columns; location.rs and
+                     place.rs, where its clauses lie; script.rs, files read as scripts; graph.rs, the order
+src/answer/          what is said of one write: uses.rs, what each of its queries reads; deciding.rs, what
+                     decides their rows; mentions.rs, the columns that it names; ways.rs, the ways through
+                     its queries; edge.rs, its edges
 src/lineage/         the edges of several writes joined, and the walk over them
-src/syncs/           what ties the concepts together, a file for each tie: a script is read, a
-                     write is answered, a column is followed
+src/syncs/           what ties the concepts together, a file for each tie
 src/shared/          names, ends, texts and lists, which decide nothing that a concept decides
-src/command.rs       the command line; format.rs beside it, the formats, the cut of a text and
-                     the drawings; walk.rs, how a walk prints; order.rs, how `graph` does; names.rs,
-                     the short names of relations
+src/engine/          polyglot-sql: every text that its parser is given, the words of a text of SQL, and
+                     what a query of its tree is made of; workaround.rs, every workaround (R26)
+src/command.rs       the command line; beside it format.rs, the formats and the cut of a text; walk.rs,
+                     order.rs and unused.rs, how the commands print; names.rs, the short names
 src/request.rs       protocol 1: a request read and answered
-src/engine/          polyglot-sql: every text that its parser is given, whose trees the other
-                     folders read too; the words of a text of SQL; and what a query of a tree
-                     is made of and what a name in it means
-src/engine/workaround.rs
-                     every workaround of the faults of polyglot-sql's parser (R26), a function each,
-                     naming its faults, their issues if any and their rows of
-                     tests/engine.rs; no other module holds one
-tests/concepts.rs    the concept check
-tests/engine.rs      the engine's suite: one row per fault of polyglot-sql that bears on
-                     the answers, filed or not, calling the engine, never the binary
-tests/protocol/      the binary run as a caller runs it: help and the uses it
-                     refuses, requests, scenarios, claims (of the concepts' entries),
-                     answers, edges, stars, catalogue (of clauses), cases (Snowflake's),
-                     agreement (with dbt's lineage),
-                     statements (replace and contribute), commands (graph on scripts,
-                     and the README's examples), logging (-v); rows,
-                     the macro of rows, which tests/concepts.rs and tests/engine.rs load
-                     too
-tests/scripts/       synthetic scripts as SQL Server's tools and the other dialects write
-                     them, kept byte for byte by `.gitattributes`: CRLF, UTF-16; and in
-                     expected/, what commands print from them, written from the protocol
-tests/agreement/     the fixture and the probes, synthetic: a request, dbt's edges, and
-                     the explanations of each difference
-tests/tools/         the tests of scripts/release.py and scripts/bench.py; tests/bin/fake-gh
-                     stands in for gh
-scripts/commands.py  what a command prints, or why it failed, for the scripts beside it
-scripts/release.py   CD's release: the version commit, the release and its notes
-scripts/bench.py     the benchmarks: synthetic estates, the corpora, and their figures
-.github/workflows/   CI, `make check` on every push; CD, a release after each green push
-                     to main; bench.yml, the benchmarks, weekly and by hand
+tests/concepts.rs    the concept check; tests/engine.rs, the engine's suite
+tests/protocol/      the binary run as a caller runs it, a file for each part of what it answers; rows.rs,
+                     the macro of rows
+tests/scripts/       synthetic scripts, kept byte for byte: CRLF, UTF-16; expected/, what commands print
+tests/agreement/     dbt's own edges on a synthetic fixture, with the explanation of each difference
+tests/tools/         the tests of scripts/; tests/bin/fake-gh stands in for gh
+scripts/             release.py, a release; bench.py, the benchmarks; commands.py, which both use
 ```
 
-<!-- four-loops:page: written by `four-loops page` from the CONCEPT.md files; edit those, not this -->
 ## The words of this project
 
 Each concept of this project is one idea, with one folder. Its entry, the `CONCEPT.md` of that folder, says

@@ -378,9 +378,10 @@ why. Only the owner adds a line, through a plan.
   and a refused statement by its place; two facts, one word.
 - The `cycle:` lines of `Followed::hidden` and `Line::of_finding`: columns that reach each
   other, and writes that depend on each other.
-- `CUTS` in `src/write/script.rs`, `WRITES` in `src/write/mod.rs`, and `CLAUSES` in
-  `src/write/location.rs`: where a T-SQL window may end, whether a refused statement was a
-  write, and where a clause starts.
+- `CUTS` in `src/write/script.rs`, `WRITES` in `src/write/mod.rs`, `CLAUSES` in
+  `src/write/location.rs`, and `HELD` in `src/engine/workaround.rs`: where a T-SQL window may
+  end, whether a refused statement was a write, where a clause starts, and whether a
+  parenthesized branch of a set operation means the same without its parentheses.
 - The column lists of `Write::read` and of a declaration in `Script::declared`: one field
   of the engine, two facts, a write's renamed outputs and a relation's columns.
 - `tests/concepts.rs`'s `repository` and `Command::files`'s walk of a directory: a test's
