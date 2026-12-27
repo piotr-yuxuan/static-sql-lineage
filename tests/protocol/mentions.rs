@@ -76,18 +76,39 @@ fn uses_tells_which_statements_fail_without_a_column() {
     assert_eq!(placed[..4], expected);
     assert_eq!(told("orders.junk")[1..3], ["fail without it (1): starred", "its value reaches no column"]);
     // A `*` takes it, and still runs without it.
-    assert_eq!(told("orders.source")[1..3], ["no statement names it", "1 orders -> starred: copy source"]);
+    assert_eq!(told("orders.source")[1..3], ["no write names it", "1 orders -> starred: copy source"]);
     let whole = told("orders");
     assert!(whole.contains(&"named, but reach no column: junk".to_string()), "{whole:?}");
     // JSON gives the writes by their ids, for each column that the value reaches.
     let json = printed_json(&["uses", "--json", "--dialect", "duckdb", "orders.placed_at", path]);
     let ids = |lines: &[usize]| lines.iter().map(|line| format!("{path}:{line}:1")).collect::<Vec<_>>();
     let mention = |relation: &str, lines: &[usize]| json!({"column": end(relation, "placed_at"), "writes": ids(lines)});
-    let expected = [mention("orders", &[2, 3, 4, 5]), mention("dated", &[7]), mention("starred", &[8])];
-    assert_eq!(json["mentions"], json!(expected));
-    // Up to a depth, only the statements that far.
+    let mentions = [mention("orders", &[2, 3, 4, 5]), mention("dated", &[7]), mention("starred", &[8])];
+    assert_eq!(json["mentions"], json!(mentions));
+    // A depth bounds the edges alone: a statement further on fails all the same.
     let near = lines(&["uses", "--depth", "1", "--dialect", "duckdb", "orders.placed_at", path]);
-    assert!(!near.iter().any(|line| line.starts_with("fail without a column")), "{near:?}");
+    assert_eq!(near[..3], expected[..3]);
+}
+
+#[test]
+fn uses_tells_which_statements_fail_without_a_relation() {
+    // `counted` names no column of `orders`, and the insert only fills `kept`: each fails without the relation.
+    let sql = "create table orders (id int, amount int);\ncreate table kept (id int);\n\
+               create view counted as select count(*) as n from orders;\n\
+               create view paid as select id, amount as total from orders;\n\
+               insert into kept select id from paid order by total;\n";
+    let path = &scratch("shop-relation.sql", sql);
+    let told = |start: &str| lines(&["uses", "--dialect", "duckdb", start, path]);
+    let expected = [
+        "orders, which no write fills",
+        "fail without it (2): counted, paid",
+        "fail without a column that its value reaches (1): kept",
+    ];
+    assert_eq!(told("orders")[..3], expected);
+    assert_eq!(told("kept")[1], "fail without it (1): kept");
+    assert_eq!(told("counted")[1], "no write reads it");
+    let json = printed_json(&["uses", "--json", "--dialect", "duckdb", "orders", path]);
+    assert_eq!(json["needed_by"], json!([format!("{path}:3:1"), format!("{path}:4:1")]));
 }
 
 #[test]

@@ -125,6 +125,13 @@ impl<'w> Gathered<'w> {
         read
     }
 
+    /// The writes, by their ids, that read `relation` or contribute to it, and so fail once it is dropped.
+    pub fn needing(&self, relation: &RelationName) -> Vec<&str> {
+        let fills = |write: &Write| write.mode == Mode::Contribute && write.target == *relation;
+        let writes = self.writes.iter().filter(|write| write.reads.contains(relation) || fills(write));
+        writes.map(|write| &*write.id).collect()
+    }
+
     /// What nothing in the scripts uses, by `lineage`, that of these writes.
     pub fn unused(&self, lineage: &Lineage<Kind, Hiding>) -> Unused<'_> {
         let read = self.read();

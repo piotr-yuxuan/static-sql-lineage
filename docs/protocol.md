@@ -354,9 +354,9 @@ relation is on the way when the walk follows a column of it, the first one inclu
 The text, in this order:
 
 - where the walk starts, with the writes that fill its relation, or `which no write fills`;
-- for `uses`, `fail without it (<n>):` with the writes that mention the column, then `fail without a column that its
-  value reaches (<n>):` with the others that mention one that edges of `copy` or `derive` lead to; or a line that says
-  that none does;
+- for `uses`, `fail without it (<n>):` with the writes that mention the column, or that read or fill in part the whole
+  relation, then `fail without a column that its value reaches (<n>):` with the others that mention one that edges of
+  `copy` or `derive` lead to, however far, a depth or not; or a line that says that none does;
 - a line that says so where no edge of `copy` or `derive` leads on from a column, or that none is found where
   something below may hide one;
 - a line for each pair of relations that edges of `copy` or `derive` join, the nearest first: how many of these edges
@@ -408,7 +408,8 @@ With `--json`:
 
 `column` is the start: a `relation` and a `column`, a `relation`, or a `write`, a `step` and a `column`. For `uses`,
 `mentions` gives the start's column, or each of a whole relation, and each that its value reaches, with the ids of the
-`writes` that mention it, where some do. From a step, `paths_unknown` lists its write with the number of its edges
+`writes` that mention it, where some do, however far; from a whole relation, `needed_by` gives the ids of those that
+read it or contribute to it. From a step, `paths_unknown` lists its write with the number of its edges
 whose paths are unknown, `[{"write": "views.sql:3:1", "count": 2}]`, or nothing. From a relation, `writes` lists
 those that fill it, each with its `id`, its `target`, its `mode` and its `answer`, every place of it in the file. Up
 to a depth, `further` gives what the walk leaves out: the number of its `edges`, of the things that may be `hiding`

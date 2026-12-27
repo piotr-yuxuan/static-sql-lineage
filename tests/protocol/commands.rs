@@ -1018,11 +1018,11 @@ fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
     // Downstream, the columns that no edge leaves; an insert contributes; a table that nothing reads.
     let uses = told(&["uses", "raw.o"]);
     assert_eq!(uses[0], format!("raw.o, filled by {path}:4:1 (contribute)"));
-    assert_eq!(uses[3..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
-    assert!(told(&["uses", "v"]).contains(&"reach no column, and no statement names them: one".to_string()));
-    let unnamed = "reach no column, and no statement names them: id";
-    let unused = ["old.o, which no write fills", "its value reaches no column", unnamed];
-    assert_eq!(told(&["uses", "old.o"])[..3], unused);
+    assert_eq!(uses[5..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
+    assert!(told(&["uses", "v"]).contains(&"reach no column, and no write names them: one".to_string()));
+    let unnamed = "reach no column, and no write names them: id";
+    let unused = ["old.o, which no write fills", "no write reads it", "its value reaches no column", unnamed];
+    assert_eq!(told(&["uses", "old.o"])[..4], unused);
     // A gap may hide where a column comes from.
     let gap = &scratch("told-gap.sql", "create view g as select a, x.b, 1 as c from x join y on true;\n");
     let told = lines(&["trace", "g", "--dialect", "duckdb", gap]);
@@ -1068,7 +1068,7 @@ fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
         [format!("no column found that gives it its value, {hidden}"), gap.into()]
     );
     let uses = [
-        format!("no statement found that names it, {hidden}"),
+        format!("no write found that names it, {hidden}"),
         format!("no column found that its value reaches, {hidden}"),
         gap.into(),
     ];
@@ -1155,7 +1155,7 @@ fn a_gap_past_the_depth_is_counted() {
                create view v2 as select a from v1, u;\n";
     let path = &scratch("told-further.sql", sql);
     let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
-    let near = ["t, which no write fills", "1 t -> v1: copy a"];
+    let near = ["t, which no write fills", "fail without it (1): v1", "1 t -> v1: copy a"];
     let counted = "further on, 1 more gaps, refusals or findings (--depth)";
     assert_eq!(told(&["uses", "t"]), [&near[..], &[counted, "skipped: 0"]].concat());
     let whole = [&near[..], &["gap: unresolved_reference in v2 (a)", "skipped: 0"]].concat();

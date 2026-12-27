@@ -79,11 +79,13 @@ impl<'l> Sorted<'l> {
     }
 
     /// Each column that the first edges of `walk` leave, or that edges which bear values join to one,
-    /// with the fewest such edges between the two.
+    /// with the fewest such edges between the two; past its depth too, so that it calls no column one that
+    /// only rows lead to where a longer way bears its value.
     pub fn away(walk: &'l Walk<'l, Kind, Hiding<'l>>, upstream: bool) -> HashMap<&'l End, usize> {
-        let first = walk.edges.iter().filter(|(_, depth)| *depth == 1).map(|(edge, _)| (edge.ends(upstream).0, 0));
+        let edges = walk.edges.iter().chain(&walk.further.edges);
+        let first = edges.clone().filter(|(_, depth)| *depth == 1).map(|(edge, _)| (edge.ends(upstream).0, 0));
         let mut next: VecDeque<(&End, usize)> = first.collect();
-        let bearing = walk.edges.iter().map(|(edge, _)| *edge).filter(|edge| edge.kind != Kind::Rows);
+        let bearing = edges.map(|(edge, _)| *edge).filter(|edge| edge.kind != Kind::Rows);
         let bearing = grouped(bearing, |edge| edge.ends(upstream).0);
         let bearing: HashMap<&End, Vec<&Met>> = bearing.into_iter().collect();
         let mut away = HashMap::new();
@@ -132,30 +134,52 @@ impl Followed<'_> {
         mentions.filter(|(own, end, _)| *own || away.contains_key(end)).collect()
     }
 
-    /// The writes that mention the column that the walk is from, `start`, and so fail once it is dropped; then
-    /// the others that mention a column that its value reaches; each as a text calls it.
+    /// Adds to `value`, the JSON of a walk downstream from `start`, the writes that mention each column that it
+    /// meets by its value and, from a relation, those that need it.
+    pub fn needed_in(&self, value: &mut Value, start: &Start) {
+        let mentions = self.mentioned(start).into_iter();
+        value["mentions"] = mentions.map(|(_, column, writes)| json!({"column": column, "writes": writes})).collect();
+        if let Start::Relation { relation } = start {
+            value["needed_by"] = json!(self.gathered.needing(relation));
+        }
+    }
+
+    /// The writes that fail once what the walk is from, `start`, is dropped: those that mention the column, or that
+    /// need the relation, as [`Gathered::needing`] gives them; then the others that mention a column that its value reaches; each as a text calls it.
     pub fn failing(&self, start: &Start) -> [Vec<String>; 2] {
         let alone = Graph::alone(&self.graph.writes);
         let (own, others): (Vec<_>, Vec<_>) = self.mentioned(start).into_iter().partition(|(own, ..)| *own);
         let [own, others] = [own, others].map(|mentions| mentions.into_iter().flat_map(|(_, _, writes)| writes));
-        let own: Vec<&&str> = own.collect();
-        let others: Vec<&&str> = unrepeated(others).filter(|write| !own.contains(write)).collect();
+        let needing = match start {
+            Start::Relation { relation } => self.gathered.needing(relation),
+            _ => Vec::new(),
+        };
+        let own: Vec<&str> = unrepeated(needing.into_iter().chain(own.copied())).collect();
+        let others: Vec<&str> = unrepeated(others.copied()).filter(|write| !own.contains(write)).collect();
         [own, others].map(|writes| writes.into_iter().map(|id| self.called(id, &alone)).collect())
     }
 
-    /// The lines of these writes, or that none mentions the column that the walk is from; none upstream, nor for
-    /// a relation, whose columns [`Followed::described`] tells.
+    /// What a walk downstream from `start` says where no write fails without it: whether there is none, or one may
+    /// be hidden; nothing of a step, which fails with its write.
+    pub fn unneeded(&self, start: &Start) -> Option<Line> {
+        let verb = match start {
+            Start::Column(_) => "names",
+            Start::Relation { .. } => "reads",
+            Start::Step { .. } => return None,
+        };
+        Some(Line::from(match self.walk.hiding.is_empty() {
+            true => format!("no write {verb} it"),
+            false => format!("no write found that {verb} it, but what is told below may hide one"),
+        }))
+    }
+
+    /// The lines of these writes, or what [`Followed::unneeded`] says of none; nothing upstream.
     pub fn breaking(&self, start: &Start) -> Vec<Line> {
-        if self.upstream || matches!(start, Start::Relation { .. }) {
+        if self.upstream {
             return Vec::new();
         }
         let failing = self.failing(start);
-        let none = match self.walk.hiding.is_empty() {
-            true => "no statement names it",
-            false => "no statement found that names it, but what is told below may hide one",
-        };
-        let none = matches!(start, Start::Column(_)).then(|| Line::from(none.to_string()));
-        let none = none.filter(|_| failing[0].is_empty());
+        let none = self.unneeded(start).filter(|_| failing[0].is_empty());
         let heads = ["fail without it", "fail without a column that its value reaches"].into_iter();
         let lines = heads.zip(failing).filter(|(_, writes)| !writes.is_empty());
         let lines = lines.map(|(head, writes)| Line::from(format!("{head} ({}):", writes.len())).with(" ", writes));
@@ -188,8 +212,8 @@ impl Followed<'_> {
     /// one, and the relations that only these edges join; none where it leaves out nothing.
     pub fn further(&self) -> Option<Line> {
         let Further { edges, hiding, relations } = &self.walk.further;
-        let left = [(edges, "edges"), (hiding, "gaps, refusals or findings")].into_iter();
-        let left = left.filter(|(count, _)| **count > 0).map(|(count, noun)| format!("{count} more {noun}"));
+        let left = [(edges.len(), "edges"), (*hiding, "gaps, refusals or findings")].into_iter();
+        let left = left.filter(|(count, _)| *count > 0).map(|(count, noun)| format!("{count} more {noun}"));
         let left = left.collect::<Vec<_>>().join(" and ");
         let relations = relations.iter().map(|relation| self.names.short(relation));
         let line = || Line::from(format!("further on, {left} (--depth)")).with(", which bring in ", relations).aside();
@@ -342,7 +366,7 @@ impl Followed<'_> {
         let named: HashSet<&End> = self.walk.mentions.iter().map(|(end, _)| *end).collect();
         let (named, unnamed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| named.contains(end));
         let heads = match self.walk.hiding.is_empty() {
-            true => ["named, but reach no column:", "reach no column, and no statement names them:"],
+            true => ["named, but reach no column:", "reach no column, and no write names them:"],
             false => ["named, but no column found that they reach:", "no use found of:"],
         };
         let lines = heads.into_iter().zip([named, unnamed]).filter(|(_, ends)| !ends.is_empty());
@@ -536,9 +560,7 @@ impl Printed for Followed<'_> {
             "cycles": self.walk.cycles,
         });
         if let Some(start) = self.from.filter(|_| !self.upstream) {
-            let mentions = self.mentioned(start).into_iter();
-            value["mentions"] =
-                mentions.map(|(_, column, writes)| json!({"column": column, "writes": writes})).collect();
+            self.needed_in(&mut value, start);
         }
         match self.from {
             Some(Start::Step { .. }) => value["paths_unknown"] = json!(unknown),
@@ -552,7 +574,7 @@ impl Printed for Followed<'_> {
         }
         if self.depth.is_some() {
             let Further { edges, hiding, relations } = &self.walk.further;
-            value["further"] = json!({"edges": edges, "hiding": hiding, "relations": relations});
+            value["further"] = json!({"edges": edges.len(), "hiding": hiding, "relations": relations});
         }
         self.graph.skipped.told_in(value)
     }
