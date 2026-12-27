@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 
-use polyglot_sql::expressions::{Expression, NamedWindow, Over, WindowFrameBound, WindowFunction};
+use polyglot_sql::expressions::{Expression, NamedWindow, Over, Star, WindowFrameBound, WindowFunction};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::answer::{Deciding, Gap, GapReason, Kind, Reached};
-use crate::engine::query::{Body, Named, Origins, Queries, Seen, Stand, Value};
+use crate::engine::query::{Body, Heading, Named, Origins, Queries, Seen, Stand, Value};
 use crate::engine::sql::Sql;
 use crate::engine::workaround;
 use crate::shared::end::End;
@@ -137,19 +137,24 @@ impl<'q, 't> Uses<'q, 't> {
         let queries = self.queries;
         self.columns.push(Vec::new());
         for column in &queries.all[at].columns.known {
-            let stand = Stand { query: at, sees: None, items: 0 };
             let mut uses = Vec::new();
-            match &column.value {
-                Value::Item(item, node) => {
-                    let items = if self.sql.dialect.reads_aliases() { *item } else { 0 };
-                    self.read(&Stand { items, ..stand }, node, Kind::Copy, &mut uses);
-                }
-                Value::Listed(seen) => self.seen(seen, Kind::Copy, &mut uses),
-                Value::Branches(columns) => self.branches(at, columns, &mut uses),
-                Value::Each(nodes) => self.given(&stand, nodes, Kind::Copy, &mut uses),
-                Value::Computed(nodes) => self.given(&stand, nodes, Kind::Derive, &mut uses),
-            }
+            self.valued(&Stand { query: at, sees: None, items: 0 }, &column.value, Kind::Copy, &mut uses);
             self.columns[at].push(uses);
+        }
+    }
+
+    /// Adds to `uses` what `value`, that of a column of the query of `stand`, or of one that a `*` lists there,
+    /// reads, where it is taken with `kind`.
+    pub fn valued(&mut self, stand: &Stand, value: &Value<'t>, kind: Kind, uses: &mut Vec<Use>) {
+        match value {
+            Value::Item(item, node) => {
+                let items = if self.sql.dialect.reads_aliases() { *item } else { 0 };
+                self.read(&Stand { items, ..stand.clone() }, node, kind, uses);
+            }
+            Value::Listed(seen, part) => self.seen(seen, if *part { kind.max(Kind::Derive) } else { kind }, uses),
+            Value::Branches(columns) => self.branches(stand.query, columns, uses),
+            Value::Each(nodes) => self.given(stand, nodes, kind, uses),
+            Value::Computed(nodes) => self.given(stand, nodes, kind.max(Kind::Derive), uses),
         }
     }
 
@@ -208,10 +213,7 @@ impl<'q, 't> Uses<'q, 't> {
     pub fn computed(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) {
         match node {
             Expression::Exists(exists) => self.exists(&exists.this, uses),
-            Expression::Star(star) => {
-                let table = star.table.as_ref().and_then(|table| self.sql.name(table));
-                self.star(stand, table, kind, uses);
-            }
+            Expression::Star(star) => self.star(stand, star, kind, uses),
             Expression::WindowFunction(window) => self.window(stand, (node, window), kind, uses),
             Expression::Command(_) | Expression::Raw(_) => self.unknown.push(node.variant_name()),
             _ if self.worded(stand, node, kind, uses) || self.bound(stand, node, kind, uses) => {}
@@ -251,7 +253,8 @@ impl<'q, 't> Uses<'q, 't> {
             // DuckDB's `[x + 1 for x in a if x > 0]`, whose iterator alone reads no parameter.
             Expression::Comprehension(list) => {
                 list.iterator.iter().for_each(|from| self.read(stand, from, kind, uses));
-                let named = self.queries.names_in(&list.expression).into_iter().chain(list.position.as_deref());
+                let named =
+                    self.queries.names_in(&list.expression, self.sql).into_iter().chain(list.position.as_deref());
                 self.parameters.extend(named.filter_map(|named| self.sql.path(named)).flatten());
                 std::iter::once(&*list.this).chain(list.condition.as_deref()).collect()
             }
@@ -299,21 +302,18 @@ impl<'q, 't> Uses<'q, 't> {
         }
     }
 
-    /// Adds to `uses` what a `*` that is an argument at `stand` reads with `kind`: every column of the
-    /// source that `table` names, or of all; and what is unknown, where the columns of one are.
-    fn star(&mut self, stand: &Stand, table: Option<Name>, kind: Kind, uses: &mut Vec<Use>) {
+    /// Adds to `uses` what `star`, a `*` that is an argument at `stand`, reads with `kind`: every column that it
+    /// lists; and what is unknown, where it does not list them all.
+    fn star(&mut self, stand: &Stand, star: &'t Star, kind: Kind, uses: &mut Vec<Use>) {
         let queries = self.queries;
-        let sources = queries.read_by(stand.query);
-        let named = sources.filter(|(_, source)| table.is_none() || source.parts.last() == table.as_ref());
-        let sources: Vec<_> = named.collect();
-        for (at, source) in &sources {
-            let columns = 0..source.columns.known.len();
-            columns.for_each(|column| self.seen(&Seen::Column(*at, column), kind, uses));
-        }
-        if sources.is_empty() || sources.iter().any(|(_, source)| source.columns.all.is_err()) {
+        let Heading { known, all } = queries.starred(&queries.all[stand.query].from, (0, star), self.sql);
+        if all.is_err() || known.is_empty() {
             let detail = "a function reads every column of a source whose columns are unknown".to_string();
             let missed = Missed { whole: true, ..Missed::of(GapReason::UnattributedUse, detail) };
             uses.push(self.missed(kind, missed));
+        }
+        for column in known {
+            self.valued(stand, &column.value, kind, uses);
         }
     }
 
@@ -322,7 +322,7 @@ impl<'q, 't> Uses<'q, 't> {
     fn name(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) {
         if let Some((source, place)) = self.sql.place(node) {
             let source = source.and_then(|source| self.sql.name(source));
-            let named = self.queries.at_place(stand.query, source.as_ref(), place);
+            let named = self.queries.at_place(stand, source.as_ref(), place);
             return self.meant(named, &[format!("${place}")], kind, uses);
         }
         let Some(parts) = self.sql.path(node) else {
@@ -453,7 +453,7 @@ impl<'q, 't> Uses<'q, 't> {
     pub fn orders(&self, stand: &Stand, over: &Over) -> bool {
         let named = self.windows(stand, over);
         let mut keys = std::iter::once(over).chain(named).flat_map(|over| &over.order_by);
-        keys.any(|key| !self.queries.names_in(&key.this).is_empty())
+        keys.any(|key| !self.queries.names_in(&key.this, self.sql).is_empty())
     }
 }
 
@@ -470,8 +470,8 @@ impl Missed {
     }
 }
 
-/// Whether the columns of the function `name` are all computed from its arguments.
+/// Whether the columns of the function `name` are all computed from its arguments: one of a schema is the
+/// user's own, whatever its last part.
 pub fn followed(name: &str) -> bool {
-    let last = name.rsplit('.').next().unwrap_or(name).trim();
-    FOLLOWED.contains(&&*last.to_lowercase())
+    FOLLOWED.contains(&&*name.trim().to_lowercase())
 }

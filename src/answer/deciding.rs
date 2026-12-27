@@ -182,11 +182,13 @@ impl<'t> Uses<'_, 't> {
             self.clause(&stand, "WHERE", where_clause.iter().map(|held| &held.this)),
             self.clause(&stand, "HAVING", having.iter().map(|held| &held.this)),
             self.clause(&stand, "QUALIFY", qualify.iter().map(|held| &held.this)),
-            self.clause(&stand, "DISTINCT ON", distinct_on.iter().flatten()),
             self.clause(&stand, "CONNECT BY", connect.iter().flat_map(|held| held.start.iter().chain([&held.connect]))),
         ];
+        let mut kept = self.clause(&stand, "DISTINCT ON", []);
+        distinct_on.iter().flatten().for_each(|key| self.key(&stand, key, true, &mut kept.uses));
+        found.push(kept);
         if *distinct && distinct_on.is_none() {
-            found.push(self.listed(at, |_| true));
+            found.push(self.listed(at, (0..self.columns[at].len()).collect()));
         }
         if let Some(group) = group_by {
             found.extend(self.grouped(at, group));
@@ -194,11 +196,10 @@ impl<'t> Uses<'_, 't> {
         found
     }
 
-    /// The list of the output columns of the query at `at`, as a clause that reads those that `reads` says.
-    pub fn listed(&mut self, at: usize, reads: impl Fn(usize) -> bool) -> Deciding {
+    /// The list of the output columns of the query at `at`, as a clause that reads those of `columns`.
+    pub fn listed(&mut self, at: usize, columns: Vec<usize>) -> Deciding {
         let mut listed = self.clause(&self.stand(at, false), "SELECT", []);
-        let columns = (0..self.columns[at].len()).filter(|column| reads(*column));
-        columns.for_each(|column| self.output(at, column, Kind::Rows, &mut listed.uses));
+        columns.into_iter().for_each(|column| self.output(at, column, Kind::Rows, &mut listed.uses));
         listed
     }
 
@@ -207,7 +208,9 @@ impl<'t> Uses<'_, 't> {
     pub fn grouped(&mut self, at: usize, group: &'t GroupBy) -> Vec<Deciding> {
         let stand = self.stand(at, self.sql.dialect.groups_by_aliases());
         let mut grouped = self.clause(&stand, "GROUP BY", []);
-        let mut keys: Vec<&Expression> = group.expressions.iter().collect();
+        // An `ALL` stands alone.
+        let all = group.all == Some(true) || group.expressions.iter().any(is_all);
+        let mut keys: Vec<&Expression> = if all { Vec::new() } else { group.expressions.iter().collect() };
         while let Some(key) = keys.pop() {
             match key {
                 Expression::Tuple(list) => keys.extend(&list.expressions),
@@ -216,9 +219,9 @@ impl<'t> Uses<'_, 't> {
             }
         }
         let mut found = vec![grouped];
-        if group.all == Some(true) || group.expressions.iter().any(is_all) {
-            let aggregates: Vec<bool> = (0..self.columns[at].len()).map(|column| self.aggregates(at, column)).collect();
-            found.push(self.listed(at, |column| !aggregates[column]));
+        if all {
+            let columns = (0..self.columns[at].len()).filter(|column| !self.aggregates(at, *column));
+            found.push(self.listed(at, columns.collect()));
         }
         found
     }
@@ -254,7 +257,7 @@ impl<'t> Uses<'_, 't> {
         columns.for_each(|column| self.output(stand.query, column, Kind::Rows, uses));
     }
 
-    /// The output column of the query at `query` that `key`, one of its `GROUP BY` or of its `ORDER BY`, says
+    /// The output column of the query at `query` that `key`, one of its `GROUP BY`, `ORDER BY` or `DISTINCT ON`, says
     /// by its number or, where the name of one comes `first`, by its name, if no other has it.
     pub fn placed(&self, query: usize, key: &Expression, first: bool) -> Option<usize> {
         if let Expression::Literal(literal) = key {

@@ -6,7 +6,7 @@ use std::cell::LazyCell;
 use std::ops::Range;
 
 use polyglot_sql::expressions::{Expression, Identifier, Join, JoinKind, JoinedTable, LateralView, Literal, Sample};
-use polyglot_sql::expressions::{Select, Star, TableRef, Values, With};
+use polyglot_sql::expressions::{Select, TableRef, Values, With};
 use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::query::{
@@ -102,7 +102,7 @@ impl<'r, 't> Nesting<'r, 't> {
                 self.found.all[set].columns = self.branches(index, None, (false, list));
             }
         }
-        nodes.into_iter().for_each(|node| self.subqueries(index, node));
+        self.inner(index, nodes);
         self.ctes.truncate(scope);
         index
     }
@@ -198,7 +198,7 @@ impl<'r, 't> Nesting<'r, 't> {
         }
         let Heading { known, all } = joining.from.starred(&self.found);
         self.found.all[index].from = joining.from;
-        let known = known.into_iter().map(|(name, seen)| Output { name, value: Value::Listed(seen) });
+        let known = known.into_iter().map(|(name, seen)| Output { name, value: Value::Listed(seen, false) });
         Heading { known: known.collect(), all }
     }
 
@@ -265,20 +265,47 @@ impl<'r, 't> Nesting<'r, 't> {
         self.relisted(columns, list, |column, name| column.name = name)
     }
 
-    /// Reads the queries of the expressions that `node`, the query at `index` or a part of it, holds, but
-    /// those that are read, as a step of its `WITH` or of its `FROM`.
-    pub fn subqueries(&mut self, index: usize, node: &'t Expression) {
-        for child in node.children() {
-            if self.found.at(child).is_some() {
+    /// Reads the queries that the expressions of the one at `index` hold, `nodes` being its node and the
+    /// parentheses around it: first those of the conditions of its joins, then of the items of its select list,
+    /// each of which reads the aliases before it, where the dialect lets it.
+    pub fn inner(&mut self, index: usize, nodes: Vec<&'t Expression>) {
+        let joins = self.found.all[index].from.joins.iter().map(|joined| (joined.sees.clone(), joined.join));
+        self.conditions(index, joins.collect());
+        let reads = self.sql.dialect.reads_aliases();
+        let stand = |items: usize| Stand { query: index, sees: None, items: if reads { items } else { 0 } };
+        for node in nodes {
+            if let Expression::Select(select) = node {
+                let items = select.expressions.iter().enumerate();
+                items.for_each(|(at, item)| self.subqueries(&stand(at), vec![item]));
+            }
+            if let Expression::TableSample(sampled) = node {
+                self.sampled(sampled.sample.as_deref());
+            }
+            self.subqueries(&stand(usize::MAX), node.children());
+        }
+    }
+
+    /// Reads the queries that the conditions of `joins`, those of the query at `index`, hold, each of which reads
+    /// the sources that its join sees.
+    pub fn conditions(&mut self, index: usize, joins: Vec<(Range<usize>, &'t Join)>) {
+        let items = if self.sql.dialect.reads_aliases() { usize::MAX } else { 0 };
+        for (sees, join) in joins {
+            self.subqueries(&Stand { query: index, sees: Some(sees), items }, join.on.iter().collect());
+        }
+    }
+
+    /// Reads the queries that `nodes`, which stand at `stand`, are or hold, but those that are read, as a step of
+    /// a `WITH` or of a `FROM`.
+    pub fn subqueries(&mut self, stand: &Stand, nodes: Vec<&'t Expression>) {
+        for node in nodes {
+            if self.found.at(node).is_some() {
                 continue;
             }
-            if matches!(child, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(child).is_some() {
-                let items = if self.sql.dialect.reads_aliases() { usize::MAX } else { 0 };
-                let within = Some(Stand { query: index, sees: None, items });
-                let (kind, parent) = (Some(StepKind::Subquery), Some(index));
-                self.query(child, Held { kind, parent, within, ..Held::default() });
+            if matches!(node, Expression::Select(_) | Expression::Subquery(_)) || Operation::of(node).is_some() {
+                let (kind, parent, within) = (Some(StepKind::Subquery), Some(stand.query), Some(stand.clone()));
+                self.query(node, Held { kind, parent, within, ..Held::default() });
             } else {
-                self.subqueries(index, child);
+                self.subqueries(stand, node.children());
             }
         }
     }
@@ -362,9 +389,7 @@ impl<'r, 't> Nesting<'r, 't> {
             let within = self.found.all[step].within.iter_mut();
             within.filter(|stand| stand.query == index).for_each(|stand| stand.query = to);
         }
-        for joined in &taken.from.joins {
-            joined.join.on.iter().for_each(|on| self.subqueries(to, on));
-        }
+        self.conditions(to, taken.from.joins.iter().map(|joined| (joined.sees.clone(), joined.join)).collect());
     }
 
     /// Reads `joined`, a join in parentheses in the clause `clause` of the query at `index`, into `joining`.
@@ -612,7 +637,7 @@ impl<'r, 't> Nesting<'r, 't> {
             self.unread(step, inner);
         }
         self.found.stands(call, step);
-        self.subqueries(step, call);
+        self.inner(step, vec![call]);
         (name, inner.children())
     }
 
@@ -623,13 +648,13 @@ impl<'r, 't> Nesting<'r, 't> {
             let item = if let Expression::Annotated(annotated) = item { &annotated.this } else { item };
             match item {
                 Expression::Star(star) => {
-                    let Heading { known, all } = self.starred(at, star, from);
+                    let Heading { known, all } = self.found.starred(from, (at, star), self.sql);
                     columns.known.extend(known);
                     columns.all = columns.all.and(all);
                 }
                 _ => {
                     let aliased = workaround::string_aliased(item, self.sql.dialect);
-                    let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
+                    let (name, item) = aliased.unwrap_or_else(|| (self.named(item), item));
                     columns.known.push(Output { name, value: Value::Item(at, item) });
                 }
             }
@@ -637,46 +662,12 @@ impl<'r, 't> Nesting<'r, 't> {
         columns
     }
 
-    /// The output columns that `star`, the item at `at` of a select list over `from`, stands for: all that
-    /// the sources show, or those of the one that it names, but for those that it leaves out.
-    fn starred(&self, at: usize, star: &'t Star, from: &From<'t>) -> Heading<Output<'t>> {
-        let shown = match &star.table {
-            None => from.starred(&self.found),
-            Some(table) => from.starred_of(self.sql.name(table), &self.found),
-        };
-        let known = shown.known.into_iter().filter(|(name, _)| self.stars(star, name));
-        Heading { known: known.map(|(name, seen)| self.restarred((at, star), name, seen)).collect(), all: shown.all }
-    }
-
-    /// The output column that `star`, the item at `at` of a select list, gives for `seen`, whose name is
-    /// `name`: its value the one that its `REPLACE` gives, if any, and its name that of its `RENAME`.
-    pub fn restarred(&self, (at, star): (usize, &'t Star), name: Option<Name>, seen: Seen) -> Output<'t> {
-        let is = |other: &Identifier| name.is_some() && name == self.sql.name(other);
-        let replaced = star.replace.iter().flatten().find(|alias| is(&alias.alias));
-        let renamed = star.rename.iter().flatten().find(|(from, _)| is(from)).map(|(_, to)| self.sql.name(to));
-        let value = replaced.map_or(Value::Listed(seen), |alias| Value::Item(at, &alias.this));
-        Output { name: renamed.unwrap_or(name), value }
-    }
-
-    /// Whether `star` lists the column `name`, by its `EXCEPT` and its `ILIKE`.
-    pub fn stars(&self, star: &Star, name: &Option<Name>) -> bool {
-        let liked = star.ilike.as_ref().is_none_or(|like| name.as_ref().is_some_and(|name| name.ilike(like)));
-        let mut left_out = star.except.iter().flatten().map(|other| self.sql.name(other));
-        liked && !left_out.any(|other| other.is_some() && other == *name)
-    }
-
-    /// The name that `item`, of a select list over `from`, gives its column: its alias, or that of the
-    /// column that it is, its relation named by several parts or not; none for any other.
-    fn named(&self, item: &Expression, from: &From) -> Option<Name> {
+    /// The name that `item`, of a select list, gives its column: its alias, or the last part of the name, or of
+    /// the path into a value, that it is; none for any other.
+    fn named(&self, item: &Expression) -> Option<Name> {
         match item {
             Expression::Alias(alias) => self.sql.name(&alias.alias),
-            Expression::Column(column) => self.sql.name(&column.name),
-            Expression::Dot(_) => {
-                let mut parts = self.sql.path(item)?;
-                let name = parts.pop();
-                let mut sources = from.sources.iter();
-                name.filter(|_| sources.any(|at| self.found.sources[*at].parts.ends_with(&parts)))
-            }
+            Expression::Column(_) | Expression::Dot(_) => self.sql.path(item)?.pop(),
             _ => None,
         }
     }
@@ -699,7 +690,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// The columns of the sources of the query at `index` that the names in `nodes` name.
     pub fn columns_named(&self, index: usize, nodes: &[&Expression]) -> Vec<Seen> {
         let stand = Stand { query: index, sees: None, items: 0 };
-        let named = nodes.iter().flat_map(|node| self.found.names_in(node));
+        let named = nodes.iter().flat_map(|node| self.found.names_in(node, self.sql));
         let seen = named.filter_map(|name| match self.found.named(&stand, &self.sql.path(name)?) {
             Named::Column(seen, _) => Some(seen),
             _ => None,
@@ -803,26 +794,6 @@ impl<'t> Joining<'t> {
             });
             shown.insert(at.min(shown.len()), Shown { name: spelled, seen });
         }
-    }
-}
-
-impl From<'_> {
-    /// The columns that a `*` over all the sources lists.
-    pub fn starred(&self, found: &Queries) -> Heading<(Option<Name>, Seen)> {
-        let shown = self.shown.iter().filter(|shown| !found.hides(&shown.seen));
-        let sources = self.sources.iter().map(|at| &found.sources[*at]).filter(|source| !source.hidden);
-        let all = sources.map(|source| source.columns.all.clone()).find(Result::is_err).unwrap_or(Ok(()));
-        Heading { known: shown.map(|shown| (shown.name.clone(), shown.seen.clone())).collect(), all }
-    }
-
-    /// The columns that a `*` over the source that `table` names lists, none known where none is.
-    pub fn starred_of(&self, table: Option<Name>, found: &Queries) -> Heading<(Option<Name>, Seen)> {
-        let is = |at: &&usize| table.is_some() && found.sources[**at].parts.last() == table.as_ref();
-        let Some(at) = self.sources.iter().find(is) else { return Heading::default() };
-        let columns = &found.sources[*at].columns;
-        let known = columns.known.iter().enumerate();
-        let known = known.map(|(column, name)| (name.clone(), Seen::Column(*at, column))).collect();
-        Heading { known, all: columns.all.clone() }
     }
 }
 

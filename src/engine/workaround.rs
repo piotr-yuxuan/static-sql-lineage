@@ -162,6 +162,24 @@ fn without_grants_and_tags(chars: &mut [char], words: &Words, dialect: &dyn Gram
     }
 }
 
+/// The parts of the name that `identifier`, parsed from `sql`, is, where polyglot-sql keeps those of a qualified
+/// one as one text, as `p.s` in `p.s.*` (row `qualified_star`) and `s.k` in `* EXCLUDE (s.k)` (row
+/// `qualified_name_that_a_star_leaves_out`); none for one that the parser made.
+pub fn qualified(identifier: &Identifier, sql: &Sql) -> Vec<Name> {
+    let written = identifier.span.and_then(|span| sql.chars.get(span.start..span.end));
+    let written: String = written.into_iter().flatten().collect();
+    let qualified = identifier.name.contains('.');
+    let named = qualified.then(|| sql.dialect.relation_spelled(&written, &[]).ok()).flatten();
+    named.map_or_else(|| sql.name(identifier).into_iter().collect(), |name| name.parts().to_vec())
+}
+
+/// `identifier`, quoted where `spelling`, that of its name in its text, is: polyglot-sql keeps no quotes of the
+/// name of a window (row `quoted_window_name`).
+pub fn quoted(identifier: &Identifier, spelling: &str) -> Identifier {
+    let quoted = identifier.quoted || spelling.starts_with(['"', '`', '[']);
+    Identifier { quoted, ..identifier.clone() }
+}
+
 /// The names that polyglot-sql keeps as a word, without their quotes nor their places: `node`'s, with the
 /// other expressions that it holds, where it is what `CONNECT_BY_ROOT` reads (row
 /// `name_after_connect_by_root`), the key of an aggregate that makes an object (row

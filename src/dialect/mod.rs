@@ -7,6 +7,7 @@ use polyglot_sql::optimizer::normalize_identifiers::NormalizationStrategy;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::engine::grammar::{Grammar, literal};
+use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 
 /// A dialect of this build: the grammar, and the rules for quoting and case, under
@@ -156,7 +157,7 @@ impl Grammar for Dialect {
         if *self == Dialect::Tsql && spelling.starts_with('\'') {
             return self.name_quoted(&identifier.name);
         }
-        let normalized = self.normalized(identifier);
+        let normalized = self.normalized(&workaround::quoted(identifier, &spelling));
         Some(Name::of(spelling, identifier.name.clone(), normalized))
     }
 

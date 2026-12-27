@@ -7,11 +7,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use polyglot_sql::expressions::{
-    ClusterBy, Expression, Identifier, Join, JoinKind, OrderBy, Select, SortBy, Subquery, With,
+    ClusterBy, Expression, Identifier, Join, JoinKind, OrderBy, Select, SortBy, Star, Subquery, With,
 };
 use polyglot_sql::traversal::ExpressionWalk;
 
+use crate::engine::sql::Sql;
 use crate::engine::steps::{ClauseHead, StepKind, StepPath};
+use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 
 /// The queries that a tree holds, the outermost one first; the sources that they read, all together,
@@ -181,8 +183,8 @@ pub struct Output<'t> {
 pub enum Value<'t> {
     /// An item of a select list, by its index there, or what a `*` puts in the place of a column.
     Item(usize, &'t Expression),
-    /// A column that a `*` lists, or that a pivot keeps.
-    Listed(Seen),
+    /// A column that a `*` lists, or that a pivot keeps; and whether only without a part of its value.
+    Listed(Seen, bool),
     /// The columns of the two branches of a set operation, by their indices, none where one has none.
     Branches([Option<usize>; 2]),
     /// One of several expressions for each row, as in a list of `VALUES`.
@@ -230,6 +232,74 @@ impl<'t> Queries<'t> {
         self.all[index].from.sources.iter().map(|at| (*at, &self.sources[*at]))
     }
 
+    /// The sources that a name written at `stand` may read, each with its index: those of its query, but the ones
+    /// that only the condition of their join sees, unless it stands there.
+    pub fn seen_at<'a>(&'a self, stand: &'a Stand) -> impl Iterator<Item = (usize, &'a Source)> {
+        let sees = |at: usize| stand.sees.as_ref().is_some_and(|sees| sees.contains(&at));
+        self.read_by(stand.query).filter(move |(at, source)| !source.hidden || sees(*at))
+    }
+
+    /// The one of `sources` that `parts` names, by its last parts, or that is alone, where it gives no part: none
+    /// where there is none, and why it is not known where there are several.
+    pub fn qualifying<'a>(
+        &self,
+        sources: impl Iterator<Item = (usize, &'a Source)>,
+        parts: &[Name],
+    ) -> Option<Result<(usize, &'a Source), String>> {
+        let mut named = sources.filter(|(_, source)| source.parts.ends_with(parts));
+        let first = named.next()?;
+        let several = || {
+            parts.last().map_or("nothing names one of several sources".to_string(), |name| {
+                format!("{name} may name several sources")
+            })
+        };
+        Some(if named.next().is_none() { Ok(first) } else { Err(several()) })
+    }
+
+    /// The output columns that `star`, the item at `at` of a select list over `from`, or an argument in one,
+    /// stands for, as `sql` writes it: all that the sources show, or those of the one that it names, but for those
+    /// that it leaves out.
+    pub fn starred(&self, from: &From<'t>, (at, star): (usize, &'t Star), sql: &Sql) -> Heading<Output<'t>> {
+        let Heading { known, all } = match &star.table {
+            None => from.starred(self),
+            Some(table) => from.starred_of(&workaround::qualified(table, sql), self),
+        };
+        let except = star.except.iter().flatten().map(|other| workaround::qualified(other, sql));
+        let except: Vec<Vec<Name>> = except.collect();
+        let columns = known.into_iter().filter_map(|(name, seen)| {
+            let part = self.stars(from, (star, &except), (&name, &seen))?;
+            Some(Output::restarred((at, star), name, Value::Listed(seen, part), sql))
+        });
+        Heading { known: columns.collect(), all }
+    }
+
+    /// Whether `star`, over `from`, lists the column `seen`, whose name is `name`, without a part of its value,
+    /// `except` being the names that it leaves out; none where it lists nothing of it.
+    pub fn stars(
+        &self,
+        from: &From,
+        (star, except): (&Star, &[Vec<Name>]),
+        (name, seen): (&Option<Name>, &Seen),
+    ) -> Option<bool> {
+        let liked = star.ilike.as_ref().is_none_or(|like| name.as_ref().is_some_and(|name| name.ilike(like)));
+        let said: Vec<bool> = except.iter().filter_map(|parts| self.excepts(from, parts, (name, seen))).collect();
+        (liked && !said.contains(&true)).then_some(!said.is_empty())
+    }
+
+    /// Whether `parts`, a name that a `*` over `from` leaves out, is the column `seen`, whose name is `name`, or
+    /// only a part of its value; none where it is neither.
+    pub fn excepts(&self, from: &From, parts: &[Name], (name, seen): (&Option<Name>, &Seen)) -> Option<bool> {
+        let (last, qualifier) = parts.split_last()?;
+        let is = |part: &Name| name.as_ref() == Some(part);
+        if qualifier.is_empty() {
+            return is(last).then_some(true);
+        }
+        match self.qualifying(from.sources.iter().map(|at| (*at, &self.sources[*at])), qualifier) {
+            Some(Ok((at, _))) => (is(last) && seen.among(&(at..at + 1)).is_some()).then_some(true),
+            _ => is(&parts[0]).then_some(false),
+        }
+    }
+
     /// `query`, then the one that it holds in parentheses, or of which it takes a sample, and so on to the one
     /// that holds none so.
     pub fn parenthesized(query: &Expression) -> impl Iterator<Item = &Expression> {
@@ -269,13 +339,14 @@ impl<'t> Queries<'t> {
         matches!(seen, Seen::Column(source, _) if self.sources[*source].hidden)
     }
 
-    /// The names of columns, and the paths into their values, that `node` holds outside the queries in it.
-    pub fn names_in<'e>(&self, node: &'e Expression) -> Vec<&'e Expression> {
+    /// The names of columns, and the paths into their values, that `node`, parsed from `sql`, holds outside the
+    /// queries in it.
+    pub fn names_in<'e>(&self, node: &'e Expression, sql: &Sql) -> Vec<&'e Expression> {
         let (mut pending, mut names) = (vec![node], Vec::new());
         while let Some(node) = pending.pop() {
             match node {
                 _ if self.at(node).is_some() => {}
-                Expression::Column(_) | Expression::Dot(_) => names.push(node),
+                _ if sql.names(node) => names.push(node),
                 _ => pending.extend(node.children()),
             }
         }
@@ -342,7 +413,7 @@ impl<'t> Queries<'t> {
 
     /// Whether a source that a name written at `stand` may read has unknown columns.
     pub fn may_read_unknown(&self, stand: &Stand) -> bool {
-        let mut read = self.around(stand).flat_map(|around| self.read_by(around.query));
+        let mut read = self.around(stand).flat_map(|around| self.seen_at(around));
         read.any(|(at, source)| source.columns.all.is_err() && !self.holds(at, stand))
     }
 
@@ -357,15 +428,18 @@ impl<'t> Queries<'t> {
             return Some(Named::Alias(stand.query, at, parts.len() > 1));
         }
         let alias = || Some(Named::Alias(stand.query, self.alias(stand, &parts[0])?, parts.len() > 1));
-        let found = self.qualified(stand.query, parts).or_else(|| self.shown(stand, parts)).or_else(alias);
-        found.or_else(|| self.untold(stand.query, parts))
+        let found = self.qualified(stand, parts).or_else(|| self.shown(stand, parts)).or_else(alias);
+        found.or_else(|| self.untold(stand, parts))
     }
 
-    /// What `parts` is by its first ones, the most of them that name a source of the query at `query`: a
+    /// What `parts`, a name written at `stand`, is by its first ones, the most of them that name a source there: a
     /// column of this source, by the part after them; none where they name none.
-    pub fn qualified(&self, query: usize, parts: &[Name]) -> Option<Named> {
+    pub fn qualified(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
         (1..parts.len()).rev().find_map(|count| {
-            let (at, source) = self.read_by(query).find(|(_, source)| source.parts.ends_with(&parts[..count]))?;
+            let (at, source) = match self.qualifying(self.seen_at(stand), &parts[..count])? {
+                Ok(named) => named,
+                Err(several) => return Some(Named::Unresolved(several)),
+            };
             let column = source.columns.known.iter().position(|column| column.as_ref() == Some(&parts[count]));
             Some(match column {
                 Some(column) => Named::Column(Seen::Column(at, column), parts.len() > count + 1),
@@ -375,12 +449,11 @@ impl<'t> Queries<'t> {
         })
     }
 
-    /// The column at `place`, from 1, of the source that `source` names in the query at `query`, or of its one
-    /// source where it names none; a gap where there is none, or one of several.
-    pub fn at_place(&self, query: usize, source: Option<&Name>, place: usize) -> Named {
-        let mut read =
-            self.read_by(query).filter(|(_, read)| source.is_none_or(|name| read.parts.last() == Some(name)));
-        let (Some((at, read)), None) = (read.next(), read.next()) else {
+    /// The column at `place`, from 1, of the source that `source` names at `stand`, or of the one source there
+    /// where it names none; a gap where there is none, or one of several.
+    pub fn at_place(&self, stand: &Stand, source: Option<&Name>, place: usize) -> Named {
+        let Some(Ok((at, read))) = self.qualifying(self.seen_at(stand), source.map_or(&[], std::slice::from_ref))
+        else {
             return Named::Unresolved(format!("${place} may be a column of several sources, or of none"));
         };
         match place.checked_sub(1).filter(|column| *column < read.columns.known.len()) {
@@ -408,17 +481,17 @@ impl<'t> Queries<'t> {
         }
     }
 
-    /// What the first of `parts`, which no source of the query at `query` shows, may be: a column of the one
-    /// source that has unknown ones, where it stands alone or is a function, whose alias it may be too; what
+    /// What the first of `parts`, which no source shows at `stand`, may be: a column of the one source there
+    /// that has unknown ones, where it stands alone or is a function, whose alias it may be too; what
     /// nobody can tell, where another source stands beside it; none where all columns are known.
-    pub fn untold(&self, query: usize, parts: &[Name]) -> Option<Named> {
+    pub fn untold(&self, stand: &Stand, parts: &[Name]) -> Option<Named> {
         let named = |source: &Source| source.parts.last() == Some(&parts[0]);
-        if let Some((at, _)) = self.read_by(query).find(|(_, source)| self.gives_rows(source) && named(source)) {
+        if let Some((at, _)) = self.seen_at(stand).find(|(_, source)| self.gives_rows(source) && named(source)) {
             return Some(Named::Untold(at));
         }
-        let mut unknown = self.read_by(query).filter(|(_, source)| source.columns.all.is_err());
+        let mut unknown = self.seen_at(stand).filter(|(_, source)| source.columns.all.is_err());
         let (at, source) = unknown.next()?;
-        let alone = self.gives_rows(source) || self.all[query].from.sources.len() == 1;
+        let alone = self.gives_rows(source) || self.seen_at(stand).count() == 1;
         if alone && unknown.next().is_none() {
             return Some(Named::Untold(at));
         }
@@ -505,6 +578,26 @@ impl<'t> Tail<'t> {
     }
 }
 
+impl From<'_> {
+    /// The columns that a `*` over all the sources lists.
+    pub fn starred(&self, found: &Queries) -> Heading<(Option<Name>, Seen)> {
+        let shown = self.shown.iter().filter(|shown| !found.hides(&shown.seen));
+        let sources = self.sources.iter().map(|at| &found.sources[*at]).filter(|source| !source.hidden);
+        let all = sources.map(|source| source.columns.all.clone()).find(Result::is_err).unwrap_or(Ok(()));
+        Heading { known: shown.map(|shown| (shown.name.clone(), shown.seen.clone())).collect(), all }
+    }
+
+    /// The columns that a `*` over the source that `parts` names lists, none known where it names none, or one of
+    /// several.
+    pub fn starred_of(&self, parts: &[Name], found: &Queries) -> Heading<(Option<Name>, Seen)> {
+        let sources = self.sources.iter().map(|at| (*at, &found.sources[*at])).filter(|(_, source)| !source.hidden);
+        let Some(Ok((at, source))) = found.qualifying(sources, parts) else { return Heading::default() };
+        let known = source.columns.known.iter().enumerate();
+        let known = known.map(|(column, name)| (name.clone(), Seen::Column(at, column))).collect();
+        Heading { known, all: source.columns.all.clone() }
+    }
+}
+
 impl<T> Default for Heading<T> {
     /// None known, and others unknown.
     fn default() -> Heading<T> {
@@ -563,11 +656,21 @@ impl Heading<Option<Name>> {
 impl Shown {
     /// The output column of a query that lists this one.
     pub fn listed<'t>(&self) -> Output<'t> {
-        Output { name: self.name.clone(), value: Value::Listed(self.seen.clone()) }
+        Output { name: self.name.clone(), value: Value::Listed(self.seen.clone(), false) }
     }
 }
 
 impl<'t> Output<'t> {
+    /// The output column that `star`, the item at `at` of a select list that `sql` writes, gives for the column
+    /// `name`, whose value is `listed`: with the value that its `REPLACE` gives, if any, and the name of its
+    /// `RENAME`.
+    pub fn restarred((at, star): (usize, &'t Star), name: Option<Name>, listed: Value<'t>, sql: &Sql) -> Output<'t> {
+        let is = |other: &Identifier| name.is_some() && name == sql.name(other);
+        let replaced = star.replace.iter().flatten().find(|alias| is(&alias.alias));
+        let renamed = star.rename.iter().flatten().find(|(from, _)| is(from)).map(|(_, to)| sql.name(to));
+        Output { name: renamed.unwrap_or(name), value: replaced.map_or(listed, |alias| Value::Item(at, &alias.this)) }
+    }
+
     /// The columns of a set operation of branches whose columns `left` and `right` name, paired by name where
     /// it does so, those of the second one alone last, else by place; the first branch names them.
     pub fn paired(left: &[Option<Name>], right: &[Option<Name>], by_name: bool) -> Vec<Output<'t>> {

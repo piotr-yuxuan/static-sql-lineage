@@ -209,8 +209,8 @@ a step and a place are, and in which order writes are told.
   - `Nesting::function`: a source that is a function which gives rows, or a walk into a value.
   - `Nesting::reads`: the name of such a function, and what it reads.
   - `Nesting::moved`: what a query's `FROM` held before a pivot, given to the pivot.
-  - `Nesting::stars`: whether a `*` lists a column, by its `EXCEPT` and its `ILIKE`.
-  - `Nesting::restarred`: the output column that a `*` gives, by its `REPLACE` and its `RENAME`.
+  - `Nesting::inner`: the reading of the queries that the expressions of one hold.
+  - `Nesting::conditions`: the same, of those that the conditions of joins hold.
   - `Nesting::pivoted`: a pivot or an unpivot read, and its output columns.
   - `Nesting::pivoting`: what a pivot reads, as a source.
   - `Nesting::spread`: the output columns of a pivot.
@@ -607,6 +607,12 @@ In [`src/engine/`](../src/engine/): every call of polyglot-sql, and what reads i
   - `Sql::path`: the names of the parts of a column, of a path into a value, or of a word.
   - `Sql::parts`: the identifiers of the same, as the parser reads them.
   - `Sql::called`: the name of the function that a call calls, as its text writes it.
+  - `Queries::seen_at`: the sources that a name may read where it stands.
+  - `Queries::qualifying`: the source that a qualifier names, of the one part or of several.
+  - `Queries::starred`: the columns that a `*` lists, in a select list or in a call.
+  - `Queries::stars`: whether it lists a column, by its `EXCEPT` and its `ILIKE`.
+  - `Queries::excepts`: whether a name that it leaves out is a column, or a part of its value.
+  - `Output::restarred`: the output column that it gives, by its `REPLACE` and its `RENAME`.
   - `Queries::named`: what a name reads where it stands: a column, or what is unknown.
   - `Queries::qualified`: the same, of a name that a source's name qualifies.
   - `Queries::around`: where a name may be read, from where it is written outwards.

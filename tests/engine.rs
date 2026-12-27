@@ -286,6 +286,23 @@ cases! {
     postgresql_slice_between_columns: {
         assert!(printed("select a[b:c] from s.t", PostgreSQL).contains("start: 11,"));
     };
+    // Snowflake's *SELECT*: `[<object_name>|<alias>.]*`, a relation's name being of several parts: `p`
+    // stands at the offset 7, `s` at the offset 9. Not filed.
+    #[ignore = "src/engine/workaround.rs qualified"]
+    qualified_star: {
+        assert!(printed("select p.s.* from t", Snowflake).contains("end: 8,"));
+    };
+    // DuckDB takes a qualified name in `EXCLUDE (s.k)` (run): `s` and `k` are two names. Not filed.
+    #[ignore = "src/engine/workaround.rs qualified"]
+    qualified_name_that_a_star_leaves_out: {
+        assert!(!printed("select * exclude (s.k) from s", DuckDB).contains("\"s.k\""));
+    };
+    // A quoted name keeps its case (PostgreSQL's *Lexical Structure*), that of a window among them. Not
+    // filed.
+    #[ignore = "src/engine/workaround.rs quoted"]
+    quoted_window_name: {
+        assert!(printed("select sum(a) over \"W\" from t window \"W\" as (order by b)", PostgreSQL).contains("quoted: true"));
+    };
     // Redshift's FROM walks into a value with the name of its index, `o.items AS f AT i` (Redshift's
     // *Querying semi-structured data*): the path has two names, the second at the offset 23, as it has
     // without `AT i`. Not filed.

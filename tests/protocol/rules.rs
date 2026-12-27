@@ -487,4 +487,62 @@ cases! {
     postgresql_a_lock_decides_nothing: for lock in ["update", "share", "key share"] {
         rule("postgresql", S, &format!("select a from s for {lock}"), "s.a -> a copy");
     };
+    // Which source a name reads, and what a `*` or a key says, wherever they stand.
+    a_semi_join_shows_its_right_side_to_its_condition_alone: {
+        rule("databricks", S, "select u.x from s left semi join u on s.k = u.k", "refused invalid");
+        rule("databricks", S, "select u.* from s left semi join u on s.k = u.k", "gap wildcard - -");
+        rule("databricks", S, "select struct(*) as v from s left semi join u on s.k = u.k",
+            "s.k, s.a, s.b -> v derive; u.k -> v rows");
+        rule("databricks duckdb", S, "select y as v from w as d where exists (select 1 from s semi join u as d on s.k = d.k where s.a = d.y)",
+            "w.y -> v copy; s.a, s.k, u.k -> v rows");
+        rule("databricks duckdb", S, "select a from s semi join u on exists (select 1 from w where w.y = u.x and w.k = s.b)",
+            "s.a -> a copy; s.b, u.x, w.k, w.y -> a rows");
+    };
+    a_qualifier_of_several_parts_names_a_source_everywhere: {
+        rule("snowflake", "p.s(k, a)", "select p.s.k from p.s", "p.s.k -> k copy");
+        rule("snowflake", "p.s(k, a)", "select p.s.* from p.s", "p.s.k -> k copy; p.s.a -> a copy");
+        rule("snowflake", "\"P\".s(k, a)", "select hash(\"P\".s.*) as v from \"P\".s", "\"P\".s.k, \"P\".s.a -> v derive");
+    };
+    a_qualifier_of_two_sources_names_neither: {
+        rule("snowflake", "p.s(k, a) q.s(k, b)", "select s.b as v from p.s, q.s", "gap unresolved_reference - v");
+        rule("snowflake", "p.s(k, a) q.s(k, b)", "select s.* from p.s, q.s", "gap wildcard - -");
+        rule("snowflake", "p.s(k, a) q.s(k, b)", "select hash(s.*) as v from p.s, q.s", "gap unattributed_use - -");
+    };
+    a_star_in_a_call_leaves_out_what_it_says: {
+        rule("snowflake", S, "select object_construct(* exclude (a)) as v from s", "s.k, s.b -> v derive");
+        rule("snowflake", S, "select object_construct(* ilike 'a%') as v from s", "s.a -> v derive");
+        rule("databricks", S, "select struct(* except (b)) as v from s", "s.k, s.a -> v derive");
+        rule("snowflake", S, "select a from s where hash(* exclude (a)) > 0", "s.a -> a copy; s.k, s.b -> a rows");
+    };
+    a_star_leaves_out_a_column_by_its_qualified_name: {
+        rule("duckdb", S, "select * exclude (s.k) from s", "s.a -> a copy; s.b -> b copy");
+        rule("duckdb", S, "select * exclude (u.k) from s join u on s.k = u.k",
+            "s.k -> k copy; s.a -> a copy; s.b -> b copy; u.x -> x copy; u.z -> z copy; \
+             s.k -> a, b, x, z rows; u.k -> k, a, b, x, z rows");
+    };
+    // Databricks' *Star clause*: the field that `EXCEPT` names goes from its struct.
+    a_star_that_leaves_out_a_field_computes_its_column: rule("databricks", S, "select * except (a.f) from s",
+        "s.k -> k copy; s.a -> a derive; s.b -> b copy");
+    // PostgreSQL's *SELECT*: the keys of `DISTINCT ON` are read by the rules of `ORDER BY`.
+    a_key_of_distinct_on_is_a_place_or_a_name: {
+        rule("postgresql duckdb", S, "select distinct on (1) a as p, b from s", "s.a -> p copy; s.b -> b copy; s.a -> b rows");
+        rule("postgresql duckdb", S, "select distinct on (b) k as b, a from s", "s.k -> b copy; s.a -> a copy; s.k -> a rows");
+    };
+    a_sample_by_a_column_is_told_under_an_alias: rule("databricks", S,
+        "select d.a from (select k, a from s) tablesample (bucket 1 out of 4 on k) as d",
+        "s.a -> a copy; gap analysis_failed - -");
+    snowflake_a_place_orders_a_window: rule("snowflake", S,
+        "select row_number() over (order by $1) as n from (select k from s order by a) as d", "s.k -> n derive");
+    a_path_names_its_column_by_its_last_part: {
+        rule("duckdb databricks", S, "select s.a.f from s", "s.a -> f derive");
+        rule("duckdb databricks", S, "select a.f from s", "s.a -> f derive");
+    };
+    a_subquery_reads_the_aliases_before_its_item: rule("snowflake duckdb databricks redshift", S,
+        "select a as m, (select m) as y, (select n) as z, b as n from s",
+        "s.a -> m copy; s.a -> y copy; s.b -> n copy; gap unresolved_reference - z");
+    a_function_of_a_schema_is_not_the_products_own: rule("tsql", S, "select f.v from s cross apply dbo.flatten(s.a) as f",
+        "s.a -> v rows; gap unattributed_use dbo.flatten -; gap unresolved_reference - v");
+    a_window_is_named_by_the_rule_for_case: rule("postgresql", S,
+        "select sum(a) over \"W\" as n from s window w as (partition by k), \"W\" as (partition by b)",
+        "s.a, s.b -> n derive");
 }
