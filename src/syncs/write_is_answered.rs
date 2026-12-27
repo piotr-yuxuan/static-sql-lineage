@@ -161,7 +161,9 @@ impl Answered {
         let answers = answers.into_iter().map(|piece| (piece.answer, piece.steps.iter().map(at).collect())).collect();
         let known = catalog.get(&write.target).map(|(_, columns)| columns);
         let (columns, named) = (Piece::target_columns(pieces, known), Piece::target_columns(pieces, None));
+        let may_mention_any = known.is_none() && !Piece::names_all(pieces);
         let answer = Answer::merged(answers, (&write.target, found), columns, &named, catalog);
+        let answer = Answer { may_mention_any, ..answer };
         Answered { write: write.id.clone(), steps, expressions: None, answer, clauses: Vec::new() }
     }
 

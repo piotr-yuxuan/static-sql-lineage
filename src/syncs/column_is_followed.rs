@@ -95,13 +95,12 @@ impl<'w> Gathered<'w> {
         lineage
     }
 
-    /// These writes as a lineage takes them: the target of one that contributes to it is among what it reads where the
-    /// answer cannot say which columns of it the write fills, as of one that is refused, or whose target nobody
-    /// describes, since it may mention any.
+    /// These writes as a lineage takes them: the target of one that contributes to it is among what it reads where it
+    /// may mention any column of it.
     pub fn fillings(&self) -> impl Iterator<Item = Filling<'_>> {
         self.writes.iter().zip(&self.answers).map(|(write, Answered { answer, .. })| {
-            let untold = write.mode == Mode::Contribute && answer.columns.is_none();
-            let reads = write.reads.iter().chain(untold.then_some(&write.target)).collect();
+            let mentions_any = write.mode == Mode::Contribute && answer.may_mention_any;
+            let reads = write.reads.iter().chain(mentions_any.then_some(&write.target)).collect();
             let replaces = write.mode == Mode::Replace;
             Filling { id: &write.id, target: &write.target, replaces, reads, may_read_any: write.may_read_any }
         })

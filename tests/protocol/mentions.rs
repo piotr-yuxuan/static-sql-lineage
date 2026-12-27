@@ -324,16 +324,17 @@ fn a_statement_that_reads_what_nobody_can_name_is_told_of_every_relation() {
 
 #[test]
 fn a_write_that_adds_to_a_relation_that_nobody_describes_is_told() {
-    // The entry of Lineage: such a write may mention any column of it. The second `insert` has no list, and nobody
-    // knows which columns it fills.
+    // The entry of Lineage: such a write may mention any column of it, unless it names each one that it fills, and
+    // reads none, as the first `insert` does. Nobody knows which columns the second one fills, nor whether the `a` of
+    // the third write is one of `t`.
     let sql = "create table s (a int);\ncreate table z (x int);\ninsert into t (a) select a from s;\n\
-               insert into t select x from z;\ncreate view v as select a from t;\n";
+               insert into t select x from z;\nupdate t set b = 1 where a > 0;\n";
     let path = &scratch("adds-to-what-nobody-describes.sql", sql);
+    let id = |line: usize| json!(format!("{path}:{line}:1"));
     for start in ["t.a", "t"] {
         let json = printed_json(&["uses", "--json", "--dialect", "duckdb", start, path]);
-        let gap =
-            json!({"write": format!("{path}:4:1"), "reason": "unknown_relation", "relation": "t", "column": null});
-        assert!(all_of(&json["gaps"]).any(|told| *told == gap), "{start}: {json}");
+        let unknown = all_of(&json["gaps"]).filter(|gap| gap["reason"] == "unknown_relation");
+        assert_eq!(unknown.map(|gap| &gap["write"]).collect::<Vec<_>>(), [&id(4), &id(5)], "{start}: {json}");
     }
 }
 

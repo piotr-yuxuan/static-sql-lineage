@@ -137,6 +137,12 @@ impl Piece {
             None => mapped.cloned().collect(),
         }
     }
+
+    /// Whether the statement names each column that it mentions of its target, one that nobody describes: it lists those
+    /// that it fills, and reads nothing beside the target's row, where a name alone may be a column of it.
+    pub fn names_all(pieces: &[Piece]) -> bool {
+        pieces.iter().all(|piece| piece.listed && !piece.own)
+    }
 }
 
 /// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set operation, its kind as protocol 1

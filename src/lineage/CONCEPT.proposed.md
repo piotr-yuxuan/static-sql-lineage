@@ -22,9 +22,9 @@ column that nothing uses.
 
 - For each pair of columns that an edge of some write joins: its kind, and the writes that give it.
 - For each write: the relation that it fills, whether it replaces it, those that it reads or may read, and the columns
-  that it mentions. A write that reads what nobody can name may read any relation. One that fills its
-  relation without replacing it, and that is refused, or whose relation nobody describes, may read that one too, since
-  it may mention any column of it.
+  that it mentions. A write that reads what nobody can name may read any relation. One that is refused, and
+  fills its relation without replacing it, may read that one too, since its text may name columns of it. So may one
+  whose relation nobody describes, unless it names each column of it that it fills, and reads none.
 - Each thing that may hide an edge: a gap or a refusal, with its write; a statement that was not read.
 
 ## Actions

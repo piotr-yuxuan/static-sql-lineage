@@ -34,6 +34,9 @@ pub struct Answer {
     pub clauses: Vec<ClauseReads>,
     /// The columns of relations that the text of the write names, in their order.
     pub mentions: Vec<End>,
+    /// Whether the write may mention any other column of its target, since nobody can tell which: that of one that is
+    /// refused, or whose target nobody describes, unless it names them all.
+    pub may_mention_any: bool,
     pub gaps: Vec<Gap>,
     pub refusal: Option<Refusal>,
 }
@@ -217,7 +220,7 @@ impl Answer {
 
     /// The answer to a write that is refused: nothing of it is traced.
     pub fn refused(refusal: Refusal) -> Answer {
-        Answer { refusal: Some(refusal), ..Answer::default() }
+        Answer { refusal: Some(refusal), may_mention_any: true, ..Answer::default() }
     }
 
     /// The relation from which a `*` takes the output columns that this answer, to a query that
