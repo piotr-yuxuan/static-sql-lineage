@@ -252,6 +252,24 @@ cases! {
         let writes = [("t", sql), ("T", "create view t as select b from s"), ("w", "select b from t")];
         assert_eq!(outlines(&request(&[("s", &["b"])], &writes))[2], ["gap unknown_relation t -"], "{sql}");
     };
+    // The Catalog entry, *record*: a statement that fills another relation than the one that it was given for, and one
+    // that is neither a list nor a write, make nothing unknown, whether they parse or not.
+    a_broken_statement_that_replaces_another_relation_changes_nothing: {
+        let after = |dialect: &str, sql: &str| {
+            let writes = [("t", "select b from s"), ("t", sql), ("w", "select b from t")];
+            let writes = writes.iter().enumerate().map(|(at, (target, sql))| json!({"id": at.to_string(), "target": target, "sql": sql}));
+            let catalog = json!([{"relation": "s", "columns": ["b"]}]);
+            let asked = json!({"protocol": 1, "dialect": dialect, "catalog": catalog, "writes": writes.collect::<Vec<_>>()});
+            outlines(&asked).swap_remove(2)
+        };
+        for sql in ["create view u as select from where", "create view public.t as select from where", "grant ) x", "insert into t select from where"] {
+            assert_eq!(after("postgresql", sql), ["t.b -> w.b copy"], "{sql}");
+        }
+        // Where no name reads there, it may be that of the target.
+        for sql in ["create view identifier('t') as select from where", "create view as select from where", "create view T as select from where"] {
+            assert_eq!(after("snowflake", sql), ["gap unknown_relation t -"], "{sql}");
+        }
+    };
     insert_maps_its_list_by_position: {
         // Ordered by the target's columns, `k`, `a`, `b`, which are its answer's.
         answered(CATALOG, "insert into t (b, a, k) select x, y + 1, k from s where flag = 1", json!(["k", "a", "b"]), &[

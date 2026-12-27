@@ -261,17 +261,31 @@ impl Write {
     /// The target of `sql`, a statement that does not parse, whose words are `words`, where they
     /// make it a replace write: the name after its first `VIEW` or
     /// `TABLE` outside parentheses, past `IF NOT EXISTS`, or after a query's `INTO`; none where no
-    /// name reads there.
+    /// name reads there, or where a call says it, as that of `IDENTIFIER` on a text does.
     pub fn target_by_words(sql: &Sql, words: &Words) -> Option<RelationName> {
         (Write::mode_by_words(words) == Some(Mode::Replace)).then_some(())?;
         let opening: &[&str] = if QUERIES.contains(&words.word(0)) { &["INTO"] } else { &["VIEW", "TABLE"] };
         let opened = words.outside(opening)?;
         let past = 3 * usize::from(words.follow(opened + 1, &["IF", "NOT", "EXISTS"]));
-        let name = &words.tokens[opened + 1 + past..];
+        let start = opened + 1 + past;
+        let name = words
+            .tokens
+            .get(start..)
+            .filter(|_| words.word(start) != "AS" && !words.follow(start, &["IDENTIFIER", "("]))?;
         // A part, then a dot and a part, as often as there are.
         let dots = name.iter().skip(1).step_by(2).take_while(|token| token.token_type == TokenType::Dot).count();
         let name: String = sql.chars[covered(name.get(..=2 * dots)?)].iter().collect();
         sql.dialect.relation_spelled(&name, sql.defaults).ok()
+    }
+
+    /// Whether `sql`, a statement that does not parse, whose words are `words`, replaces `target`, for which a
+    /// request gives it: a query, or a replace write whose name, where it reads, is that of `target`.
+    pub fn replaces_by_words(sql: &Sql, words: &Words, target: &RelationName) -> bool {
+        match Write::mode_by_words(words) {
+            Some(Mode::Replace) => Write::target_by_words(sql, words).is_none_or(|named| named == *target),
+            Some(Mode::Contribute) => false,
+            None => words.word(0) == "(" || QUERIES.contains(&words.word(0)),
+        }
     }
 
     /// The names of the output columns of a query that gives them `names`, or `columns` onto which they map
