@@ -502,7 +502,8 @@ any of which may hide that it does.
 The text, by default, as *The commands' texts* says, in this order:
 
 - where the walk starts, with the ids of the writes that fill its relation, or `which no write
-  fills`; then, where no edge of `copy` or `derive` leads on from there, a line that says it;
+  fills`; then, where no edge of `copy` or `derive` leads on from there, a line that says so, or that
+  none is found where something below may hide one;
 - a line for each pair of relations that edges of `copy` or `derive` join, the nearest first:
   how many of these edges lie from the start, `<child> <- <parent>:` for `trace` or `<parent> ->
   <child>:` for `uses`, the columns copied, `<parent> as <child>` where the two differ, then
@@ -517,15 +518,18 @@ The text, by default, as *The commands' texts* says, in this order:
 - `further on, <n> more edges and <m> more gaps, refusals or findings (--depth), which bring in
   <relation>, ...`: the edges past the walk's depth, the gaps, refusals and findings that bear on
   them, and the relations that only they join; none of these where it is 0;
-- from a whole relation, for `trace`, `steps:` with the steps of each write that fills it, each
-  with its place, and `from no column:` with its columns that no edge of `copy` or `derive`
-  reaches, or `from no known column:` where a gap or a refusal may hide one; for `uses`, `no edge
-  leads on from:` with its columns that no edge leaves;
-- `gap: <reason> <relation> in <write> (<column>, ...), ...`, once for each reason and relation,
-  a write by its target where it alone fills it, by its id else; without `--all`, where several
-  writes have it, `(<n> columns)` in place of the names of more than one;
+- for `trace`, from a whole relation, `steps:` with the steps of each write that fills it, each with
+  its place; then `from no column, as a constant or a count:` with the columns that bear the value,
+  or are the relation's, that a write fills and that no edge of `copy` or `derive` reaches; and `no
+  column found that gives a value to:` with those of them for which a gap or a refusal may hide one;
+- for `uses`, from a whole relation, `reaches no column:` with its columns that no edge leaves, or
+  `no column found that these reach:` where something below may hide one;
+- `gap: <reason> <relation> in <write> (<column>, ...), ...; <relation> in <write>, ...`, once for
+  each reason, or, with `--all`, for each reason and relation, a write by its target where it alone
+  fills it, by its id else; without `--all`, where several writes have it, `(<n> columns)` in place of
+  the names of more than one;
 - `refused: <id> <reason>` for each refusal of the writes met, and, from a step whose write has
-  edges of unknown paths, `paths_unknown: <id> <n>`;
+  edges of unknown paths, `paths_unknown: <n> edges of <id> may go through this step too`;
 - the findings, as `graph` prints them; `cycle: <relation>.<column>, ...` for each cycle; and the
   statements skipped, on the lines that `graph` gives them.
 

@@ -57,16 +57,18 @@ pub struct Part {
     pub noun: &'static str,
 }
 
-/// A line of a text: what opens it, then its items, each with what separates it from what is before.
+/// A line of a text: what opens it, then its items, each with what separates it from what is before;
+/// and whether it only points to what an option tells, so that it is the first to be cut.
 pub struct Line {
     head: String,
     items: Vec<String>,
+    aside: bool,
 }
 
 impl From<String> for Line {
     /// The line that is `head` alone.
     fn from(head: String) -> Line {
-        Line { head, items: Vec::new() }
+        Line { head, items: Vec::new(), aside: false }
     }
 }
 
@@ -104,6 +106,17 @@ impl Line {
         self.with(&before, items)
     }
 
+    /// The line as one that only points to what an option tells.
+    pub fn aside(self) -> Line {
+        Line { aside: true, ..self }
+    }
+
+    /// The line's text in a text that does not hold whole, in `width` characters at most, and in
+    /// [`WIDTH`] where it is aside.
+    pub fn cut(&self, width: usize) -> String {
+        self.text(if self.aside { width.min(WIDTH) } else { width })
+    }
+
     /// The line's text, in `width` characters at most: whole where it holds; else its head and the items
     /// that do, one at least, with the number of the others; or, where these do not hold, cut anywhere.
     pub fn text(&self, width: usize) -> String {
@@ -126,18 +139,22 @@ impl Line {
 }
 
 impl Part {
-    /// The lines of `parts`, all whole without a `limit`; else in as many characters at most: the
-    /// parts that hold in an equal share of it are whole, and the others share the rest.
+    /// The lines of `parts`, all whole without a `limit`, or where they hold in as many characters; else
+    /// in as many at most: those aside are cut, then the parts that hold in an equal share of it are
+    /// whole, and the others share the rest.
     pub fn fitted(parts: &[Part], limit: Option<usize>) -> Vec<String> {
-        let whole = |part: &Part| part.lines.iter().map(|line| line.text(usize::MAX)).collect::<Vec<_>>();
-        let size = |lines: &Vec<String>| lines.iter().map(|line| line.chars().count() + 1).collect::<Vec<_>>();
-        let all: Vec<Vec<String>> = parts.iter().map(whole).collect();
-        let Some(limit) = limit else { return all.concat() };
-        let share = level(&all.iter().map(|lines| size(lines).iter().sum()).collect::<Vec<_>>(), limit);
-        let fitted = parts.iter().zip(all).map(|(part, lines)| {
-            let sizes = size(&lines);
-            if sizes.iter().sum::<usize>() <= share { lines } else { part.cut(&sizes, share) }
-        });
+        let whole: Vec<String> = parts.iter().flat_map(|part| &part.lines).map(|line| line.text(usize::MAX)).collect();
+        let Some(limit) = limit.filter(|limit| whole.iter().map(printed_size).sum::<usize>() > *limit) else {
+            return whole;
+        };
+        let all: Vec<Vec<String>> =
+            parts.iter().map(|part| part.lines.iter().map(|line| line.cut(usize::MAX)).collect()).collect();
+        let sizes: Vec<Vec<usize>> = all.iter().map(|lines| lines.iter().map(printed_size).collect()).collect();
+        let totals: Vec<usize> = sizes.iter().map(|sizes| sizes.iter().sum()).collect();
+        let share = level(&totals, limit);
+        let fitted = parts.iter().zip(all).zip(sizes.iter().zip(totals));
+        let fitted =
+            fitted.map(|((part, lines), (sizes, total))| if total <= share { lines } else { part.cut(sizes, share) });
         fitted.collect::<Vec<_>>().concat()
     }
 
@@ -148,8 +165,8 @@ impl Part {
         let width = level(sizes, room).max(WIDTH.min(room)).saturating_sub(1);
         let mut lines = Vec::new();
         for line in &self.lines {
-            let text = line.text(width);
-            let size = text.chars().count() + 1;
+            let text = line.cut(width);
+            let size = printed_size(&text);
             if size > room {
                 lines.push(format!("+{} more {} (--all)", self.lines.len() - lines.len(), self.noun));
                 break;
@@ -159,6 +176,11 @@ impl Part {
         }
         lines
     }
+}
+
+/// The characters that `line` takes in a text, with the end of the line.
+fn printed_size(line: impl AsRef<str>) -> usize {
+    line.as_ref().chars().count() + 1
 }
 
 /// The size to which each of `sizes` is cut, where it is greater, so that together they hold in

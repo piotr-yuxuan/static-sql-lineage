@@ -465,7 +465,7 @@ gives to the next.
   - `Gathered::unknown`: why a walk does not begin at a column that no script knows, with those like it.
   - `Gathered::columns`: the columns of a relation that a declaration or an answer names.
   - `Gathered::filling`: the writes that fill a relation, each with its answer.
-  - `Gathered::whole`: whether their answers leave nothing out.
+  - `Gathered::whole`: whether the answers to the writes that fill a column hide nothing of it.
   - `Start::read`: what an argument names: a step's column, a write's target, a relation's column or a whole relation.
   - `Start::step`: the column of a step that an argument names.
   - `Start::column`: the column of a relation that an argument names.
@@ -600,11 +600,14 @@ is written.
   - `Followed::further`: what a walk leaves out as it stops at a depth.
   - `Followed::every`: the text of the whole lineage, edge by edge.
   - `Followed::whole`: the text of the whole lineage, in numbers of edges.
-  - `Followed::described`: what else the walk of a whole relation tells.
+  - `Followed::described`: what a walk tells of the columns that no edge joins, and of a whole relation's steps.
+  - `Followed::unsourced`: the text of the columns that a write fills and that no column gives its value.
+  - `Followed::unfed`: these columns, and those of relations that no write fills.
   - `Followed::steps`: the steps of the writes that fill a relation, as text.
-  - `Followed::apart`: the columns of a relation that no edge of its walk joins.
+  - `Followed::apart`: the columns of a relation that no edge of its walk joins, as ends.
   - `Followed::hidden`: the text of what may hide an edge of a walk.
-  - `Followed::gaps`: the gaps among these, once for each reason and relation.
+  - `Followed::gaps`: the gaps among these, once for each reason, by relation.
+  - `Followed::gapping`: the same, before they are lines.
   - `Followed::called`: a write as a gap's line calls it, by its target where it alone fills it.
   - `Followed::gapped`: a write that has a gap, with the columns that it is of.
   - `Followed::unread`: what may hide an edge of a walk, as its JSON gives it.
@@ -636,6 +639,8 @@ is written.
   - `Drawing::note`: a note that holds one line of a command's text as it prints it.
   - `Drawing::printed`: a drawing in Mermaid, in the order and the numbering of `docs/protocol.md`.
   - `Drawing::escaped`: a label with each character that Mermaid reads written as its code, one character at a time.
+  - `Line::aside`: a line that only points to what an option tells, the first to be cut.
+  - `Line::cut`: a line in a text that does not hold whole.
   - `Command::spell`: each relation that a write reads, spelled as its last replace write spells it, else as its last declaration does, else as the write names it.
   - `Command::walked`: the walk that `trace` or `uses` prints, over the writes that it needs.
 

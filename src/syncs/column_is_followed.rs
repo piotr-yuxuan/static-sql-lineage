@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::answer::{Gap, Kind, Refusal};
+use crate::answer::{Answer, Gap, Kind, Refusal};
 use crate::catalog::Catalog;
 use crate::engine::grammar::Grammar;
 use crate::engine::known::Known;
@@ -146,12 +146,16 @@ impl<'w> Gathered<'w> {
         unrepeated(declared.chain(outputs))
     }
 
-    /// Whether the answers to the writes that fill `relation` leave nothing out, each with no gap and
-    /// no refusal; none where no write fills it.
-    pub fn whole(&self, relation: &RelationName) -> Option<bool> {
-        let mut answers = self.filling(relation).map(|(_, answered)| &answered.answer).peekable();
+    /// Whether the answers to the writes that fill the column `end` hide nothing of it, each with no
+    /// refusal, and no gap of the whole write nor of that column; none where no write is known to fill
+    /// it.
+    pub fn whole(&self, end: &End) -> Option<bool> {
+        let answers = self.filling(&end.relation).map(|(_, answered)| &answered.answer);
+        let fills = |answer: &&Answer| answer.columns.as_ref().is_none_or(|columns| columns.contains(&end.column));
+        let mut answers = answers.filter(fills).peekable();
         answers.peek()?;
-        Some(answers.all(|answer| answer.gaps.is_empty() && answer.refusal.is_none()))
+        let hides = |gap: &Gap| gap.column.as_ref().is_none_or(|column| *column == end.column);
+        Some(answers.all(|answer| !answer.gaps.iter().any(hides) && answer.refusal.is_none()))
     }
 
     /// The writes that fill `relation`, each with its answer.

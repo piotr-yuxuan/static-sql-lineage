@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
-use crate::answer::{Gap, Kind};
+use crate::answer::{Gap, GapReason, Kind};
 use crate::format::{Drawing, Line, Part, Printed};
 use crate::lineage::{Further, Joined, Walk};
 use crate::names::Names;
@@ -99,8 +99,13 @@ impl Followed<'_> {
         let sorted = Sorted::of(&self.walk, self.upstream);
         let mut opening = vec![self.opening(start)];
         if sorted.values.is_empty() {
-            let none = ["its value is known to reach nothing", "no value is known to reach it"];
-            opening.push(Line::from(none[usize::from(self.upstream)].to_string()));
+            let none = match (self.upstream, self.walk.hiding.is_empty()) {
+                (false, true) => "its value reaches no column",
+                (false, false) => "no column found that its value reaches, but what is told below may hide one",
+                (true, true) => "no column gives it its value, as of a constant or a count",
+                (true, false) => "no column found that gives it its value, but what is told below may hide one",
+            };
+            opening.push(Line::from(none.to_string()));
         }
         let mut left = if self.all { self.all_behind(&sorted) } else { self.behind(&sorted).into_iter().collect() };
         left.extend(self.further());
@@ -117,7 +122,7 @@ impl Followed<'_> {
         let left = left.filter(|(count, _)| **count > 0).map(|(count, noun)| format!("{count} more {noun}"));
         let left = left.collect::<Vec<_>>().join(" and ");
         let relations = relations.iter().map(|relation| self.names.short(relation));
-        let line = || Line::from(format!("further on, {left} (--depth)")).with(", which bring in ", relations);
+        let line = || Line::from(format!("further on, {left} (--depth)")).with(", which bring in ", relations).aside();
         (!left.is_empty()).then(line)
     }
 
@@ -212,7 +217,7 @@ impl Followed<'_> {
         let behind = unrepeated(sorted.behind.iter().flat_map(|(_, edge)| edge.relations()));
         let behind = behind.filter(|relation| !told.contains(relation)).map(|relation| self.names.short(relation));
         let head = format!("behind these rows alone, {} more edges (--all)", sorted.behind.len());
-        (!sorted.behind.is_empty()).then(|| Line::from(head).with(", which bring in ", behind))
+        (!sorted.behind.is_empty()).then(|| Line::from(head).with(", which bring in ", behind).aside())
     }
 
     /// The lines of these edges, as the others are told, but for the rows told with those.
@@ -248,21 +253,44 @@ impl Followed<'_> {
         Part { lines: grouped(edges, |edge| &edge.child.relation).into_iter().map(line).collect(), noun: "relations" }
     }
 
-    /// The part that tells the rest of a walk from the whole `relation`: upstream, the steps of the
-    /// writes that fill it, and its columns that no edge bearing a value reaches, which the gaps and
-    /// the refusals of these writes may hide; downstream, its columns that no edge leaves.
-    pub fn described(&self, relation: &RelationName) -> Part {
-        let head = match (self.upstream, self.gathered.whole(relation)) {
-            (false, _) => "no edge leads on from:",
-            (true, Some(true)) => "from no column:",
-            (true, Some(false)) => "from no known column:",
-            // Of a relation that no write fills, nothing says where its columns come from.
-            (true, None) => return Part { lines: Vec::new(), noun: "lines" },
+    /// The part that tells the rest of a walk, from the whole `relation` if any: upstream, the steps of
+    /// the writes that fill it, then the columns met that no edge bearing a value reaches; downstream,
+    /// its columns that no edge leaves.
+    pub fn described(&self, relation: Option<&RelationName>) -> Part {
+        let ends = relation.into_iter().flat_map(|relation| self.apart(relation)).collect::<Vec<_>>();
+        let lines = if self.upstream {
+            relation.into_iter().flat_map(|relation| self.steps(relation)).chain(self.unsourced(ends)).collect()
+        } else {
+            let known = self.walk.hiding.is_empty();
+            let head = if known { "reaches no column:" } else { "no column found that these reach:" };
+            let ends: Vec<_> = ends.iter().map(|end| self.names.plain(&end.column)).collect();
+            Vec::from_iter((!ends.is_empty()).then(|| Line::from(head.to_string()).with(" ", ends)))
         };
-        let mut lines = if self.upstream { self.steps(relation) } else { Vec::new() };
-        let apart = self.apart(relation);
-        lines.extend((!apart.is_empty()).then(|| Line::from(head.to_string()).with(" ", apart)));
         Part { lines, noun: "lines" }
+    }
+
+    /// The lines of the ends that [`Followed::unfed`] gives: those that no column gives its value, as of
+    /// a constant or a count, then those for which a gap or a refusal may hide one.
+    pub fn unsourced(&self, ends: Vec<End>) -> Vec<Line> {
+        let met = self.unfed(&ends).into_iter().filter_map(|end| Some((self.gathered.whole(end)?, end)));
+        let (whole, hidden): (Vec<_>, Vec<_>) = met.partition(|(whole, _)| *whole);
+        let heads = ["from no column, as a constant or a count:", "no column found that gives a value to:"];
+        let lines = heads.into_iter().zip([whole, hidden]).filter(|(_, ends)| !ends.is_empty());
+        let lines =
+            lines.map(|(head, ends)| self.listed(Line::from(head.to_string()), ends.into_iter().map(|(_, end)| end)));
+        lines.collect()
+    }
+
+    /// Of `ends`, then of the columns that bear the value upstream, before the walk's depth, those that no
+    /// edge bearing a value reaches.
+    pub fn unfed<'a>(&'a self, ends: &'a [End]) -> Vec<&'a End> {
+        let away = Sorted::away(&self.walk, self.upstream);
+        let bears = |edge: &Met| edge.kind != Kind::Rows && away.contains_key(edge.child);
+        let bearing: Vec<_> = self.walk.edges.iter().filter(|(edge, _)| bears(edge)).collect();
+        let fed: HashSet<&End> = bearing.iter().map(|(edge, _)| edge.child).collect();
+        let before = bearing.iter().filter(|(_, depth)| self.depth.is_none_or(|last| *depth < last));
+        let met = ends.iter().chain(before.map(|(edge, _)| edge.parent));
+        unrepeated(met.filter(|end| !fed.contains(end))).collect()
     }
 
     /// A line for each write that fills `relation` and has steps: these, each with its place.
@@ -275,20 +303,20 @@ impl Followed<'_> {
         let filling = self.gathered.filling(relation).filter(|(_, answered)| !answered.steps.is_empty());
         let lines = filling.map(|(write, answered)| {
             let of = if one { String::new() } else { format!(" of {}", write.id) };
-            Line::from(format!("steps{of}:")).with(" ", answered.steps.iter().map(step))
+            Line::from(format!("steps{of}:")).with(" ", answered.steps.iter().map(step)).aside()
         });
         lines.collect()
     }
 
     /// The columns of `relation`, which the walk is from, that no edge of it joins, or, upstream, none
     /// that bears a value.
-    pub fn apart(&self, relation: &RelationName) -> Vec<String> {
+    pub fn apart(&self, relation: &RelationName) -> Vec<End> {
         let edges = self.walk.edges.iter().map(|(edge, _)| *edge);
         let edges = edges.filter(|edge| !self.upstream || edge.kind != Kind::Rows);
         let ends = edges.map(|edge| edge.ends(self.upstream).0).filter(|end| end.relation == *relation);
         let joined: HashSet<&Name> = ends.map(|end| &end.column).collect();
         let apart = self.gathered.columns(relation).filter(|column| !joined.contains(column));
-        apart.map(|column| self.names.plain(column)).collect()
+        apart.map(|column| End { relation: relation.clone(), column: column.clone() }).collect()
     }
 
     /// The parts that tell what may hide an edge of the walk: its gaps, its refusals, its findings and
@@ -299,7 +327,10 @@ impl Followed<'_> {
             match hiding {
                 Hiding::Gap(..) => {}
                 Hiding::Refusal(id, refusal) => refusals.push(Line::from(format!("refused: {id} {}", refusal.reason))),
-                Hiding::PathsUnknown(id, count) => refusals.push(Line::from(format!("paths_unknown: {id} {count}"))),
+                Hiding::PathsUnknown(id, count) => {
+                    let unknown = format!("paths_unknown: {count} edges of {id} may go through this step too");
+                    refusals.push(Line::from(unknown));
+                }
                 Hiding::Finding(finding) => findings.push(Line::of_finding(finding, self.names)),
             }
         }
@@ -317,23 +348,34 @@ impl Followed<'_> {
         parts.into_iter().map(|(lines, noun)| Part { lines, noun }).collect()
     }
 
-    /// The gaps that may hide an edge of the walk, a line for those of one reason and relation, with
-    /// the writes that have them.
+    /// The gaps that may hide an edge of the walk, a line for those of one reason, by relation, as
+    /// [`Followed::gapping`] gives them; or, where the text tells all, a line for each relation.
     pub fn gaps(&self) -> Vec<Line> {
+        let lines = grouped(self.gapping(), |(reason, of, _)| (*reason, self.all.then(|| of.clone()))).into_iter();
+        let lines = lines.map(|((reason, _), gaps)| {
+            let head = Line::from(format!("gap: {}", spelled(&reason)));
+            gaps.into_iter().fold(head, |line, (_, of, writes)| line.under(&of, writes))
+        });
+        lines.collect()
+    }
+
+    /// These gaps, by their reason and what opens those of one relation, each with the writes that have
+    /// them.
+    pub fn gapping(&self) -> Vec<(GapReason, String, Vec<String>)> {
         let gaps = self.walk.hiding.iter().filter_map(|hiding| match hiding {
             Hiding::Gap(id, gap) => Some((*id, *gap)),
             _ => None,
         });
         let alone = Graph::alone(&self.graph.writes);
         let gaps = grouped(gaps, |(_, gap)| (gap.reason, gap.relation.as_deref())).into_iter();
-        let lines = gaps.map(|((reason, relation), gaps)| {
-            let of = relation.map(|relation| format!(" {}", self.names.shortened(relation))).unwrap_or_default();
+        let gaps = gaps.map(|((reason, relation), gaps)| {
+            let of = relation.map(|relation| format!("{} ", self.names.shortened(relation))).unwrap_or_default();
             let writes = grouped(gaps, |(id, _)| *id);
             let named = self.all || writes.len() == 1;
             let writes = writes.into_iter().map(|(id, gaps)| self.gapped(self.called(id, &alone), &gaps, named));
-            Line::from(format!("gap: {}{of} in", spelled(&reason))).with(" ", writes)
+            (reason, format!("{of}in"), writes.collect())
         });
-        lines.collect()
+        gaps.collect()
     }
 
     /// The write `id`, by its target where it is among those that `alone` fill theirs.
@@ -387,7 +429,7 @@ impl Followed<'_> {
 
 impl Printed for Followed<'_> {
     /// The parts of a walk: from a column, a step or a relation, its edges as [`Followed::followed`]
-    /// tells them, and of a relation what [`Followed::described`] does; the whole lineage as
+    /// tells them, then what [`Followed::described`] does; the whole lineage as
     /// [`Followed::every`] does with `--all`, else [`Followed::whole`]; then, for each, what
     /// [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
@@ -396,10 +438,10 @@ impl Printed for Followed<'_> {
             None if self.all => vec![self.every()],
             None => vec![self.whole()],
         };
-        let described = match self.from {
-            Some(Start::Relation { relation }) => Some(self.described(relation)),
-            _ => None,
-        };
+        let described = self.from.map(|start| match start {
+            Start::Relation { relation } => self.described(Some(relation)),
+            _ => self.described(None),
+        });
         edges.into_iter().chain(described).chain(self.hidden()).collect()
     }
 
