@@ -43,11 +43,17 @@ pub struct Places {
 }
 
 impl Places {
-    /// The places from which a way leads to `end` through none of those of `left`.
-    pub fn leading(&self, end: usize, left: &HashSet<usize>) -> HashSet<usize> {
+    /// The query of the place at `at` and its column, none for its rows: a way comes to each once.
+    pub fn stop(&self, at: usize) -> (usize, Option<usize>) {
+        (self.all[at].query, self.all[at].column)
+    }
+
+    /// The places from which a way leads to `end` through none of the stops of `left`.
+    pub fn leading(&self, end: usize, left: &HashSet<(usize, Option<usize>)>) -> HashSet<usize> {
         let (mut pending, mut leading) = (vec![Ok(end)], HashSet::new());
         while let Some(read) = pending.pop() {
-            let before = self.before.get(&read).into_iter().flatten().filter(|place| !left.contains(place));
+            let before =
+                self.before.get(&read).into_iter().flatten().filter(|place| !left.contains(&self.stop(**place)));
             pending.extend(before.filter(|place| leading.insert(**place)).map(|place| Err(*place)));
         }
         leading
@@ -58,13 +64,13 @@ impl Places {
     pub fn ahead(&self, place: usize, end: usize, way: &[(usize, Kind)]) -> Option<HashSet<usize>> {
         let after = self.next[place].iter().filter(|(_, next)| next.is_err()).count();
         (after > 1 && self.looped.contains(&place)).then(|| {
-            let left = way.iter().map(|(left, _)| *left).chain([place]).collect();
+            let left = way.iter().map(|(left, _)| *left).chain([place]).map(|left| self.stop(left)).collect();
             self.leading(end, &left)
         })
     }
 
     /// Adds to `ways` the ways to `end` from `place`, `way` before it, until there are more than are listed;
-    /// `leading` says from which places one leads there. None comes back to a place that it left.
+    /// `leading` says from which places one leads there. None comes back to a stop that it left.
     pub fn list(
         &self,
         place: usize,
@@ -82,7 +88,9 @@ impl Places {
             way.push((place, *kind));
             match next {
                 Ok(read) if *read == end => ways.push(way.clone()),
-                Err(next) if leading.contains(next) && way.iter().all(|(left, _)| left != next) => {
+                Err(next)
+                    if leading.contains(next) && way.iter().all(|(left, _)| self.stop(*left) != self.stop(*next)) =>
+                {
                     self.list(*next, end, leading, way, ways);
                 }
                 _ => {}

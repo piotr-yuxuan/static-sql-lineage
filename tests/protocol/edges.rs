@@ -506,6 +506,21 @@ fn a_route_through_a_loop_is_listed_from_each_of_its_columns() {
 }
 
 #[test]
+fn no_route_comes_back_to_a_column_that_it_left() {
+    // `x` also decides which rows of the second branch are kept: a way goes round from it to itself.
+    let sql =
+        "with recursive c (x, y) as (select a, b from s union all select y, x + 1 from c where x < 3) select x from c";
+    let answer = answer_in("duckdb", &[("s", &["a", "b"])], &format!("create view t as {sql}"));
+    let hop = |(step, column): (usize, &str)| json!({"step": step, "column": column, "kind": "copy"});
+    let expected = [vec![(1, "a"), (0, "x")], vec![(1, "b"), (0, "y"), (2, "y"), (0, "x")]];
+    let expected: Vec<serde_json::Value> =
+        expected.into_iter().map(|route| route.into_iter().map(hop).collect()).collect();
+    let found: Vec<serde_json::Value> =
+        all_of(&answer["edges"]).flat_map(|edge| all_of(&edge["paths"])).cloned().collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn aliases_that_each_read_the_last_one_twice_are_read_once() {
     // Forty aliases, each twice the one before: 2^40 ways to `a`, all of them the same. Who read each of them would
     // take all the memory of the machine, so the program is stopped where it is not done soon.
