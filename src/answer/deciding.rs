@@ -281,17 +281,15 @@ impl<'t> Uses<'_, 't> {
     }
 
     /// The output column of the query at `query` that `key`, one of its `GROUP BY`, `ORDER BY` or `DISTINCT ON`, says
-    /// by its number or, where the name of one comes `first`, by its name, if no other has it.
+    /// by its number or, where the name of one comes `first`, by its name: the last one that has it, as DuckDB
+    /// reads it.
     pub fn placed(&self, query: usize, key: &Expression, first: bool) -> Option<usize> {
         if let Expression::Literal(literal) = key {
             let Literal::Number(number) = &**literal else { return None };
             return number.parse::<usize>().ok()?.checked_sub(1);
         }
         let name = self.sql.path(key).filter(|parts| first && parts.len() == 1)?.pop()?;
-        let columns = self.queries.all[query].columns.known.iter().enumerate();
-        let mut named = columns.filter(|(_, column)| column.called() == Some(&name));
-        let (at, _) = named.next()?;
-        named.next().is_none().then_some(at)
+        self.queries.all[query].columns.known.iter().rposition(|column| column.called() == Some(&name))
     }
 
     /// What decides which rows of the query at `at` are kept, where its end, or that of parentheses around

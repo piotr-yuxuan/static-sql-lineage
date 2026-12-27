@@ -277,6 +277,11 @@ cases! {
         rule(ALL, S, "select null as b, upper(b) as c from s", "s.b -> c derive");
         rule(ALL, S, "select a as b, sum(k) over (partition by b) as n from s", "s.a -> b copy; s.k, s.b -> n derive");
     };
+    // DuckDB (run). PostgreSQL refuses such a name.
+    duckdb_an_alias_of_two_items_is_the_last_one: {
+        rule("duckdb", S, "select k from (select a as q, b as q, k from s order by q limit 1) d", "s.k -> k copy; s.b -> k rows");
+        rule("duckdb", S, "select c from (select a as q, b as q, q + 1 as c from s) d", "s.b -> c derive");
+    };
     an_alias_is_read_where_no_column_has_its_name: {
         rule("snowflake databricks redshift duckdb", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p, q derive");
         rule("postgresql tsql", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p derive; gap unresolved_reference - q");

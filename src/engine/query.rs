@@ -567,9 +567,9 @@ impl<'t> Queries<'t> {
         matches!(source.what, Origins::Query(query) if matches!(self.all[query].body, Body::Function(..)))
     }
 
-    /// The first output column that the alias `name` names, among those of the items that `stand` may read.
+    /// The last output column that the alias `name` names, as DuckDB reads it, among those of the items that `stand` may read.
     fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
-        self.all[stand.query].columns.known.iter().position(|column| {
+        self.all[stand.query].columns.known.iter().rposition(|column| {
             let aliased = matches!(column.value, Value::Item(item, Expression::Alias(_)) if item < stand.items);
             aliased && column.called() == Some(name)
         })
