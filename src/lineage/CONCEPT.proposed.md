@@ -20,8 +20,9 @@ What was not read is told with every walk, so that an empty one is not taken for
 ## State
 
 - For each pair of columns that an edge of some write joins: its kind, and the writes that give it.
-- For each write: the relation that it fills, whether it replaces it, those that it reads, and the columns that it
-  mentions.
+- For each write: the relation that it fills, whether it replaces it, those that it reads or may read, and the columns
+  that it mentions. A write that reads what nobody can name may read any relation. One that is refused, and fills its
+  relation without replacing it, may read that one too, since its text may name columns of it.
 - Each thing that may hide an edge: a gap or a refusal, with its write; a statement that was not read.
 
 ## Actions
@@ -38,9 +39,9 @@ What was not read is told with every walk, so that an empty one is not taken for
 - end (walk): no edge leads further, or the walk is as long as somebody asked. A relation is on the way when a column of
   it was met, the first one included. `uses` tells each write that mentions the column from which it began, or a column
   that this one's value reaches, by `copy` and `derive` edges alone. It tells the refusal and every gap of each write
-  that reads a relation on the way. `trace` tells the refusal of each write that fills one, and its gaps on the whole
-  write or on a column that was met. Both tell each relation on the way that more than one write replaces, and all that
-  was not read: statements that do not parse with their places, the others counted.
+  that reads, or may read, a relation on the way. `trace` tells the refusal of each write that fills one, and its gaps
+  on the whole write or on a column that was met. Both tell each relation on the way that more than one write replaces,
+  and all that was not read: statements that do not parse with their places, the others counted.
 - unused: each final relation is told. Of the other relations that writes fill, a column is told as unused where no way
   along the edges leads from it to a column of a final one; those that a write mentions are told apart from the rest.
   Where a write that has a gap or is refused may use the column, this is told instead. What was not read is told too.

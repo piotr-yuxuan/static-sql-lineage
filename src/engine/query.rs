@@ -17,12 +17,14 @@ use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 
 /// The queries that a tree holds, the outermost one first; the sources that they read, all together,
-/// which each names by their indices; and the forms of the tree that their reading does not know.
+/// which each names by their indices; the forms of the tree that their reading does not know; and whether one of
+/// these may read a relation that no source names.
 #[derive(Default)]
 pub struct Queries<'t> {
     pub all: Vec<Queried<'t>>,
     pub sources: Vec<Source>,
     pub unknown: Vec<&'static str>,
+    pub unnamed: bool,
     /// The index of the query that a node is, by the address of the node: that of the query itself,
     /// and of each pair of parentheses around it.
     at: HashMap<*const Expression, usize>,

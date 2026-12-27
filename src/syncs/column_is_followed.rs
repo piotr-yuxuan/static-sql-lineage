@@ -2,7 +2,7 @@
 //! A column is followed: the edges of the answers to the writes of scripts are given to Lineage,
 //! with what may hide one, and a walk begins where the caller says.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -89,8 +89,7 @@ impl<'w> Gathered<'w> {
     /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the gaps
     /// and the refusal of each answer, then the findings that [`Hiding::of_findings`] gives.
     pub fn lineage(&self) -> Lineage<'_, Kind, Hiding<'_>> {
-        let filling = |write: &&'w Write| Filling { id: &write.id, target: &write.target, reads: &write.reads };
-        let mut lineage = Lineage::of(self.writes.iter().map(filling).collect());
+        let mut lineage = Lineage::of(self.fillings().collect());
         for (at, Answered { write, answer, .. }) in self.answers.iter().enumerate() {
             answer.edges.iter().for_each(|edge| lineage.join(at, (&edge.parent, &edge.child), edge.kind));
             answer.mentions.iter().for_each(|column| lineage.mention(at, column));
@@ -107,22 +106,36 @@ impl<'w> Gathered<'w> {
         lineage
     }
 
-    /// The relations that a write reads, but for its own target, each with whether a gap or the refusal of one of
-    /// these writes, or of one that contributes to it, may hide the use of a column of it.
-    pub fn read(&self) -> HashMap<&RelationName, bool> {
-        let mut read = HashMap::new();
-        for (write, Answered { answer, .. }) in self.writes.iter().zip(&self.answers) {
-            let hides = answer.refusal.is_some() || !answer.gaps.is_empty();
-            let others = write.reads.iter().filter(|relation| **relation != write.target);
-            others.for_each(|relation| *read.entry(relation).or_default() |= hides);
-        }
-        for (write, Answered { answer, .. }) in self.writes.iter().zip(&self.answers) {
-            // An `UPDATE` names columns of its target, and so does the list of a refused `INSERT`.
+    /// These writes as a lineage takes them: the target of one that contributes to it and is refused is among what
+    /// it reads, since its list may name columns of it.
+    pub fn fillings(&self) -> impl Iterator<Item = Filling<'_>> {
+        self.writes.iter().zip(&self.answers).map(|(write, Answered { answer, .. })| {
             let refused = write.mode == Mode::Contribute && answer.refusal.is_some();
-            let gapped = write.reads.contains(&write.target) && !answer.gaps.is_empty();
-            read.get_mut(&write.target).into_iter().for_each(|hidden| *hidden |= refused || gapped);
+            let reads = write.reads.iter().chain(refused.then_some(&write.target)).collect();
+            Filling { id: &write.id, target: &write.target, reads, unnamed: write.unnamed }
+        })
+    }
+
+    /// The relations that a write with a gap or a refusal may read, and use without telling; and whether it may be
+    /// any relation.
+    pub fn doubting(&self) -> (HashSet<&RelationName>, bool) {
+        let answers = self.answers.iter().map(|Answered { answer, .. }| answer);
+        let hiding = self.fillings().zip(answers).filter(|(_, told)| told.refusal.is_some() || !told.gaps.is_empty());
+        let (mut relations, mut any) = (HashSet::new(), false);
+        for (write, _) in hiding {
+            any |= write.unnamed;
+            relations.extend(write.reads);
         }
-        read
+        (relations, any)
+    }
+
+    /// The relations that a write reads, but for its own target, each with whether a gap or a refusal may hide the
+    /// use of a column of it.
+    pub fn read(&self) -> HashMap<&RelationName, bool> {
+        let others = |write: &&'w Write| write.reads.iter().filter(|relation| **relation != write.target);
+        let (doubted, any) = self.doubting();
+        let read = self.writes.iter().flat_map(others);
+        read.map(|relation| (relation, any || doubted.contains(relation))).collect()
     }
 
     /// The writes, by their ids, that read `relation` or contribute to it, and so fail once it is dropped.

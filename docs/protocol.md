@@ -250,7 +250,7 @@ argument is read back alike. JSON, and the nodes of a drawing, give every name i
   `@statement` a national string that parses as one statement, is read as that statement, at its `EXEC`'s place.
 - What T-SQL's `OUTPUT ... INTO` puts into another relation is a finding, `not_read`; its statement is read.
 - A `CREATE TABLE` with a column list and no query is a declaration: its relation and its columns, computed ones
-  included, go to the catalog. One with no column, or a column twice, is a finding, `refused`; one that declares its
+  included, go to the catalog. What it needs, by a key or a computed column, is not told. One with no column, or a column twice, is a finding, `refused`; one that declares its
   relation again is a finding, `declared_twice`, and both count. In T-SQL, its storage clauses, which never bear on
   lineage and which the parser refuses, such as `SPARSE` or `FILESTREAM_ON`, are left out.
 - A statement that does not parse is a finding, `refused`, when its first words make it a write or a declaration, and
@@ -347,7 +347,9 @@ Where an edge may be missing, the walk says so, so that an empty one is never ta
 relation is on the way when the walk follows a column of it, the first one included.
 
 - A write that fills a relation on the way, for `trace`, or reads one, for `uses`, gives its refusal and its gaps:
-  every gap for `uses`, and for `trace` those on the whole write or on a column that the walk follows. The write of
+  every gap for `uses`, and for `trace` those on the whole write or on a column that the walk follows. For `uses`, so
+  does a write that reads what the tool cannot name, which may be any relation, and one that is refused and fills a
+  relation on the way without replacing it, since it may name its columns. The write of
   the step that a walk is from also gives the number of its edges whose paths are unknown.
 - A relation on the way that more than one write replaces is told with those writes, and the walk follows them all.
 - What was not read, wherever it stands: every refused statement, every finding `not_read`, and the count of the
@@ -425,7 +427,7 @@ What nothing in the scripts uses, among what their writes fill, each with its nu
 - of the other relations, the columns from which no edges lead, one after another, to a column of one of these: first
   those that no write mentions, then those that one does and that cannot be dropped before its text changes;
 - `columns of which what is told below may hide a use`, where there are some: those from which edges lead to a
-  relation that a write with a gap or a refusal reads or, by its refusal, contributes to.
+  relation that a write with a gap or a refusal may use, as `uses` tells it.
 
 It cannot know what reads them elsewhere, such as a dashboard, nor in what is skipped or not read, and its first line
 says so. The columns stand by

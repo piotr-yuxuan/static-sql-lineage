@@ -162,9 +162,9 @@ impl Graph {
     }
 
     /// The writes, by index, that a walk from `relation` comes from: those that fill it; and, not
-    /// `upstream`, those that read it and every write that reads what one of them fills, transitively.
+    /// `upstream`, those that may read it and every write that reads what one of them fills, transitively.
     pub fn around(&self, relation: &RelationName, upstream: bool) -> Vec<usize> {
-        let fills = |write: &Write| write.target == *relation || !upstream && write.reads.contains(relation);
+        let fills = |write: &Write| write.target == *relation || !upstream && write.may_read(relation);
         let around = (0..self.writes.len()).filter(|&at| fills(&self.writes[at].write));
         if upstream { around.collect() } else { Graph::transitive(&self.writes, around, false) }
     }

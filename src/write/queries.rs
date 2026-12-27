@@ -161,6 +161,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// it names, which it reads all the same.
     pub fn unread(&mut self, index: usize, core: &'t Expression) {
         self.found.unknown.push(core.variant_name());
+        self.found.unnamed = true;
         let mut joining = Joining::default();
         let within = core.dfs().filter(|node| !std::ptr::eq(*node, core));
         let tables = within.filter(|node| matches!(node, Expression::Table(_)));
@@ -563,6 +564,7 @@ impl<'r, 't> Nesting<'r, 't> {
         };
         let Some(mut source) = source else {
             self.found.unknown.push("table");
+            self.found.unnamed = true;
             return self.function(index, node, Default::default(), clause);
         };
         source.parts = alias.unwrap_or(source.parts);

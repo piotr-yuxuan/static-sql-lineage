@@ -21,11 +21,13 @@ pub struct Lineage<'w, K, H> {
     hiding: Vec<(Hides<'w>, H)>,
 }
 
-/// A write of a lineage: its id, the relation that it fills, and those that it reads.
+/// A write of a lineage: its id, the relation that it fills, and those that it reads, or whose columns it may name;
+/// and whether it reads what nobody can name, which may be any relation.
 pub struct Filling<'w> {
     pub id: &'w str,
     pub target: &'w RelationName,
-    pub reads: &'w [RelationName],
+    pub reads: Vec<&'w RelationName>,
+    pub unnamed: bool,
 }
 
 /// An edge of a lineage: its ends; its kind, the first of those of the writes that give it; and the
@@ -129,10 +131,10 @@ impl<'l> Way<'l> {
     }
 
     /// Whether `write`, the one at `at`, is met: it fills a relation on the way, or, downstream,
-    /// reads one, or it is the write of the step that the walk is from.
+    /// may read one, or it is the write of the step that the walk is from.
     pub fn meets(&self, at: usize, write: &Filling) -> bool {
-        let followed = if self.upstream { std::slice::from_ref(write.target) } else { write.reads };
-        followed.iter().any(|relation| self.relations.contains(relation)) || self.step == Some(at)
+        let read = || write.unnamed || write.reads.iter().any(|relation| self.relations.contains(relation));
+        self.step == Some(at) || if self.upstream { self.relations.contains(write.target) } else { read() }
     }
 
     /// Whether a thing that bears on the walks of `hides` may hide an edge of this one, which meets

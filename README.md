@@ -297,6 +297,9 @@ skipped: 0
 - It does not translate SQL from one dialect to another.
 - It does not read stored procedures or the bodies of functions yet, and counts them
   as skipped. Dynamic SQL is `not_read`, save SSMS's existence check.
+- It does not say what a table's own declaration needs, as a foreign key or a computed
+  column does, nor that an `INSERT` without a column list fails once its target loses a
+  column.
 - It does not read BigQuery or ClickHouse yet.
 
 ## Further reading

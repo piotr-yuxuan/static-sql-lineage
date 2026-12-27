@@ -57,8 +57,9 @@ Told by a gap or a refusal; a later version may read them:
 - `INSERT ALL`, `INSERT ... BY NAME`, `UPDATE SET *` and `INSERT *` of a `MERGE`, an `UPDATE` that sets
   a tuple of columns, a streaming table and other forms of `CREATE` are refused `not_a_query`; an
   `UPDATE` or a `DELETE` through a CTE, `other_target`. `graph` still orders a `MERGE` so refused.
-- A CTE that changes rows, `with d as (delete ... returning k)`, is an `analysis_failed` gap.
-- A relation with an empty part, as `db..s`, is an `analysis_failed` gap, and `graph` does not list it.
+- A CTE that changes rows, `with d as (delete ... returning k)`, and a relation with an empty part, as `db..s`, are an
+  `analysis_failed` gap, which every `uses` tells. `graph` does not list what they read.
+- What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
 - The columns that a product adds to each relation, as `rowid`, `ctid`, `level` or `_metadata`, and a
   whole row by the name of its relation, as `row_to_json(s)`, are an `unresolved_reference` gap.
 - A column in parentheses without an alias, `select (k) from s`, has no name: no documentation says it.

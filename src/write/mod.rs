@@ -101,6 +101,8 @@ pub struct Write {
     pub mode: Mode,
     pub reads: Vec<RelationName>,
     #[serde(skip)]
+    pub unnamed: bool,
+    #[serde(skip)]
     pub sql: String,
     #[serde(skip)]
     pub defaults: Vec<Name>,
@@ -184,15 +186,23 @@ impl Write {
         let read = Write::read(tree, sql, 0)?.returning(tree, sql);
         let found = read.target(given, sql)?;
         let target = given.cloned().unwrap_or(found);
+        let mut unnamed = false;
         let related = read.pieces.iter().map(|(query, ..)| {
-            let mut relations: Vec<RelationName> = Nesting::queries(query, sql).relations().cloned().collect();
+            let queries = Nesting::queries(query, sql);
+            unnamed |= queries.unnamed;
+            let mut relations: Vec<RelationName> = queries.relations().cloned().collect();
             relations.sort_by_key(ToString::to_string);
             relations
         });
         let related: Vec<RelationName> = related.flatten().collect();
         let reads = unrepeated(&related).cloned().collect();
         let (text, defaults) = (sql.text.to_string(), sql.defaults.to_vec());
-        Ok(Write { id, target, mode: read.mode, reads, sql: text, defaults, rank: 0 })
+        Ok(Write { id, target, mode: read.mode, reads, unnamed, sql: text, defaults, rank: 0 })
+    }
+
+    /// Whether it reads `relation`, or something that nobody can name.
+    pub fn may_read(&self, relation: &RelationName) -> bool {
+        self.unnamed || self.reads.contains(relation)
     }
 
     /// The tree of `sql`, a request's statement, whose places are those of `sql`; refused when it does not

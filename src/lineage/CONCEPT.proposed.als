@@ -3,6 +3,7 @@
 -- What the entry speaks of. Column and Write are identities: nothing depends on what they are.
 sig Relation {}
 sig Column { of: one Relation }
+-- What a write reads holds what it may read, so that a write which reads what nobody can name reads every relation.
 sig Write { reads: set Relation, fills: one Relation }
 abstract sig Kind {}
 one sig Copy, Derive, Rows extends Kind {}

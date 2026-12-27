@@ -189,6 +189,7 @@ fn what_a_gap_or_a_refusal_may_use_is_told_apart() {
                create view other as select one.k from one, missing where b > 1;\n";
     let path = &scratch("unused-gap.sql", sql);
     let told = lines(&["unused", "--dialect", "duckdb", path]);
+    assert_eq!(told[0], "no write uses what follows, but what is told at the end may, or a dashboard");
     let hidden = "columns of which what is told below may hide a use (1)".to_string();
     let at = told.iter().position(|line| *line == hidden).unwrap_or_else(|| panic!("{told:?}"));
     assert_eq!(told[at + 1], "  one: a");
@@ -196,7 +197,7 @@ fn what_a_gap_or_a_refusal_may_use_is_told_apart() {
     // A statement that is not read may read anything: the first line says so.
     let path = &scratch("unused-unread.sql", "create view v as select 1 as a;\nexec('select a from v');\n");
     let told = lines(&["unused", "--dialect", "duckdb", path]);
-    let head = "no write uses what follows, but what is told below as skipped or not read may, or a dashboard";
+    let head = "no write uses what follows, but what is told at the end may, or a dashboard";
     assert_eq!(told[0], head);
     // So may a statement that is no write.
     let path = &scratch("unused-skipped.sql", "create view v as select 1 as a;\nselect a from v;\n");
@@ -229,6 +230,48 @@ fn what_a_statement_that_is_refused_or_has_a_gap_may_use_is_told_apart() {
     }
     let anew = script("create table t (k int, a int)", "create table t as select nosuch.q as k, 1 as a from s");
     assert_eq!(anew, (column, none));
+}
+
+#[test]
+fn a_statement_that_reads_what_nobody_can_name_is_told_of_every_relation() {
+    // The tool reads neither T-SQL's name without a schema nor a `DELETE` in a CTE, which both read `queue`: its
+    // columns must not be told as ones that nothing uses.
+    for (dialect, last) in [
+        ("tsql", "create view v as select id, body from Sales..queue"),
+        (
+            "postgresql",
+            "with moved as (delete from queue returning id, body) insert into kept select id, body from moved",
+        ),
+    ] {
+        let sql = format!(
+            "create table src (id int, body int);\ncreate table queue (id int, body int);\n\
+             create table kept (id int, body int);\ninsert into queue (id, body) select id, body from src;\ncreate view w as select id from queue;\n{last};\n"
+        );
+        let path = &scratch(&format!("unnamed-{dialect}.sql"), &sql);
+        for start in ["queue.body", "queue"] {
+            let json = printed_json(&["uses", "--json", "--dialect", dialect, start, path]);
+            let gaps: Vec<_> = all_of(&json["gaps"]).filter(|gap| gap["reason"] == "analysis_failed").collect();
+            assert_eq!(gaps.len(), 1, "{dialect} {start}: {json}");
+        }
+        let json = printed_json(&["unused", "--json", "--dialect", dialect, path]);
+        assert_eq!([&json["unnamed"], &json["untold"]], [&json!([]), &json!([end("queue", "body")])], "{dialect}");
+        assert!(lines(&["unused", "--dialect", dialect, path])[0].contains("what is told at the end may"));
+        // It fills nothing on the way back from `queue`.
+        let json = printed_json(&["trace", "--json", "--dialect", dialect, "queue.body", path]);
+        assert_eq!(json["gaps"], json!([]), "{dialect}");
+    }
+}
+
+#[test]
+fn a_refused_insert_is_told_of_the_columns_of_its_target() {
+    // It names `u.b`, and fails without it, though nothing of a refused statement is traced.
+    let sql = "create table s (k int, a int);\ncreate table u (k int, b int);\n\
+               insert into u (k, b) select nosuch.s.k, 1 from s;\n";
+    let path = &scratch("uses-refused-insert.sql", sql);
+    let refused = |verb: &str, start: &str| {
+        all_of(&printed_json(&[verb, "--json", "--dialect", "duckdb", start, path])["refusals"]).count()
+    };
+    assert_eq!([refused("uses", "u.b"), refused("uses", "u"), refused("uses", "s.a"), refused("trace", "u.b")], [1; 4]);
 }
 
 #[test]
