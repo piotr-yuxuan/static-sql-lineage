@@ -3,6 +3,7 @@
 //! steps, and the names of its output columns.
 
 use std::cell::LazyCell;
+use std::collections::HashSet;
 use std::ops::Range;
 
 use polyglot_sql::expressions::{
@@ -522,11 +523,26 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// Adds `source` to `joining`, which shows its columns after the others.
-    pub fn add(&mut self, source: Source, joining: &mut Joining<'t>) {
+    pub fn add(&mut self, mut source: Source, joining: &mut Joining<'t>) {
         let at = self.found.sources.len();
+        self.numbered(&mut source.columns.known);
         joining.from.shown.extend(source.shown(at));
         joining.from.sources.push(at);
         self.found.sources.push(source);
+    }
+
+    /// Names each of `names`, those of the columns of a source, that is one of those before it, where the dialect tells
+    /// them apart by a number: the first that no other has, `k`, then `k_1`.
+    pub fn numbered(&self, names: &mut [Option<Name>]) {
+        let mut taken = HashSet::new();
+        for name in names.iter_mut().flatten().filter(|_| self.sql.dialect.numbers_names()) {
+            let (text, quoted) = (name.unquoted().map(str::to_string), name.unquoted().is_some());
+            let text = text.unwrap_or_else(|| name.to_string());
+            let numbers = (1..).map(|number| self.sql.dialect.name_kept(&format!("{text}_{number}"), quoted));
+            let mut others = std::iter::once(Some(name.clone())).chain(numbers).flatten();
+            *name = others.find(|other| !taken.contains(other)).expect("a number that no name has");
+            taken.insert(name.clone());
+        }
     }
 
     /// The source that `node`, the table `table` in the clause `clause` of the query at `index`, is, by its
@@ -557,6 +573,8 @@ impl<'r, 't> Nesting<'r, 't> {
             return self.function(index, node, Default::default(), clause);
         };
         source.parts = alias.unwrap_or(source.parts);
+        // The names that a CTE gives are told apart before the list names some of them.
+        self.numbered(&mut source.columns.known);
         source.columns = self.relisted(source.columns, list, |column, name| *column = name);
         source.taken = list.len();
         source

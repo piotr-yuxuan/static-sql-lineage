@@ -484,6 +484,12 @@ impl Grammar for Dialect {
         matches!(self, Dialect::Tsql | Dialect::Databricks | Dialect::Duckdb)
     }
 
+    /// DuckDB's, run: `select * from (select * from s join u on s.k = u.k) d` gives `k` and `k_1`. Elsewhere, a
+    /// reference to either is ambiguous.
+    fn numbers_names(&self) -> bool {
+        *self == Dialect::Duckdb
+    }
+
     /// T-SQL's `UPDATE`, `DELETE`, `INSERT` and `MERGE`, whose target may be a CTE or a derived table that stands for
     /// the one table whose columns it takes (*UPDATE*, on *common table expressions*).
     fn writes_through_queries(&self) -> bool {

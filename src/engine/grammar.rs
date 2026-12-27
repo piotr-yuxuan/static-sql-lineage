@@ -126,6 +126,9 @@ pub trait Grammar: Sync {
     /// Whether a pivot or an unpivot after a join reads the whole join.
     fn pivots_joins(&self) -> bool;
 
+    /// Whether the columns of a source that have one name are told apart by a number after it.
+    fn numbers_names(&self) -> bool;
+
     /// Whether a statement whose target has the name of one of its CTEs or derived tables writes through it.
     fn writes_through_queries(&self) -> bool;
 
