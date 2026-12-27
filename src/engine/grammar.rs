@@ -13,9 +13,6 @@ pub trait Grammar: Sync {
     /// The product as polyglot-sql names it.
     fn polyglot(&self) -> DialectType;
 
-    /// The form of the name of `identifier` under the product's rule for case, by which names are compared.
-    fn normalized(&self, identifier: &Identifier) -> String;
-
     /// The name that `text` spells, read alone as one identifier.
     fn name_spelled(&self, text: &str) -> Result<Name, String>;
 
@@ -27,10 +24,6 @@ pub trait Grammar: Sync {
 
     /// The name of `identifier`, parsed from `sql`; none for one that the parser made.
     fn name_of(&self, identifier: &Identifier, sql: &[char]) -> Option<Name>;
-
-    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
-    /// column, `aggregate` its aggregate; none where the product does not say it.
-    fn name_of_pivot_value(&self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name>;
 
     /// The name that a pivot gives the column of `values`, one of each of its lists parsed from `sql`, and
     /// of `aggregate`, its only one where it stands `alone`; none where the product does not say it.

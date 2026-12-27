@@ -55,6 +55,43 @@ impl Dialect {
         }
     }
 
+    /// The form of the name of `identifier` under the rule for case, by which names are compared.
+    pub fn normalized(&self, identifier: &Identifier) -> String {
+        match (self.rules().case, identifier.quoted) {
+            (Case::Lowered | Case::Raised, true) => identifier.name.clone(),
+            (Case::Raised, false) => identifier.name.to_uppercase(),
+            (Case::Lowered, false) | (Case::Ignored, _) => identifier.name.to_lowercase(),
+        }
+    }
+
+    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
+    /// column, `aggregate` its aggregate, as Snowflake names it: the value's alias, else a
+    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`; and in T-SQL as SQL Server
+    /// names it, by its identifier, as `[2020]`. None for an aggregate with an alias, which
+    /// Snowflake adds to each value's text inside its quotes in a case that it does not state,
+    /// for a string holding a single quote, whose name no document states, and for any other
+    /// value.
+    pub fn name_of_pivot_value(&self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name> {
+        if matches!(aggregate, Expression::Alias(_)) {
+            return None;
+        }
+        match value {
+            Expression::Column(column) if *self == Dialect::Tsql => self.name_of(&column.name, sql),
+            Expression::PivotAlias(alias) => {
+                let Expression::Column(column) = &alias.alias else { return None };
+                self.name_of(&column.name, sql)
+            }
+            Expression::Literal(literal) => {
+                let Literal::String(text) = literal.as_ref() else { return None };
+                if text.contains("'") {
+                    return None;
+                }
+                self.name_quoted(&format!("'{text}'"))
+            }
+            _ => None,
+        }
+    }
+
     /// What the names that a pivot gives take of the alias of `aggregate`, its only one where it is `alone`:
     /// DuckDB always adds it (run), Databricks beside another aggregate alone; none where nobody can tell the
     /// name, as of another aggregate without an alias, whose name is its own text, or of one with an alias in
@@ -139,15 +176,6 @@ impl Grammar for Dialect {
         self.rules().polyglot
     }
 
-    /// The rule by which the case of a name is normalized.
-    fn normalized(&self, identifier: &Identifier) -> String {
-        match (self.rules().case, identifier.quoted) {
-            (Case::Lowered | Case::Raised, true) => identifier.name.clone(),
-            (Case::Raised, false) => identifier.name.to_uppercase(),
-            (Case::Lowered, false) | (Case::Ignored, _) => identifier.name.to_lowercase(),
-        }
-    }
-
     /// The name that `text` spells, read alone as one identifier.
     fn name_spelled(&self, text: &str) -> Result<Name, String> {
         match self.relation_spelled(text, &[]).as_ref().map(RelationName::parts) {
@@ -171,36 +199,8 @@ impl Grammar for Dialect {
         Some(Name::of(spelling, identifier.name, normalized))
     }
 
-    /// The name that `value`, a value of a pivot's `IN` parsed from `sql`, gives the pivot's
-    /// column, `aggregate` its aggregate, as Snowflake names it: the value's alias, else a
-    /// string's text, its quotes included, as `"'Q1'"` for `'Q1'`; and in T-SQL as SQL Server
-    /// names it, by its identifier, as `[2020]`. None for an aggregate with an alias, which
-    /// Snowflake adds to each value's text inside its quotes in a case that it does not state,
-    /// for a string holding a single quote, whose name no document states, and for any other
-    /// value.
-    fn name_of_pivot_value(&self, value: &Expression, aggregate: &Expression, sql: &[char]) -> Option<Name> {
-        if matches!(aggregate, Expression::Alias(_)) {
-            return None;
-        }
-        match value {
-            Expression::Column(column) if *self == Dialect::Tsql => self.name_of(&column.name, sql),
-            Expression::PivotAlias(alias) => {
-                let Expression::Column(column) = &alias.alias else { return None };
-                self.name_of(&column.name, sql)
-            }
-            Expression::Literal(literal) => {
-                let Literal::String(text) = literal.as_ref() else { return None };
-                if text.contains("'") {
-                    return None;
-                }
-                self.name_quoted(&format!("'{text}'"))
-            }
-            _ => None,
-        }
-    }
-
     /// The name that a pivot gives the column of `values`, one of each of its lists, and of `aggregate`, its
-    /// only one where it is `alone`: as [`Grammar::name_of_pivot_value`] says in Snowflake and T-SQL;
+    /// only one where it is `alone`: as [`Dialect::name_of_pivot_value`] says in Snowflake and T-SQL;
     /// elsewhere the values' aliases or texts, joined by `_`, with what [`Dialect::alias_in_pivot`] says after.
     fn name_of_pivoted(
         &self,
