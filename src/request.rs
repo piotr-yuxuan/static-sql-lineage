@@ -76,7 +76,6 @@ impl Asked {
         let sql = Sql::of(&self.sql, dialect, defaults, None);
         let read =
             Write::parsed(&self.sql, dialect).and_then(|tree| Write::of(self.id.clone(), &tree, &sql, Some(target)));
-        let read = read.map(|write| Write { sql: self.sql.clone(), ..write });
         let hides = read.is_err() && Write::replaces_by_words(&sql, &Words::read(&self.sql, dialect), target);
         Given { id: self.id.clone(), target: target.clone(), read, hides }
     }
