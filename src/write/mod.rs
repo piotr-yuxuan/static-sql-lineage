@@ -34,7 +34,7 @@ pub use reading::Reading;
 pub use script::{Finding, Position, Script, Scripted, Skipped};
 
 /// What makes a statement a write, though it does not parse: the words that it needs outside
-/// parentheses, before its first `AS`, the first of them its own first word, and anywhere; and its
+/// parentheses, those of [`Words::head`], the first of them its own first word, and anywhere; and its
 /// mode, none for a query that no write holds. The first row that fits says so, since after a
 /// `WITH` an `INSERT` holds a `SELECT`, which may end in `FOR UPDATE`.
 const WRITES: [(&[TokenType], &[TokenType], Option<Mode>); 15] = [
@@ -261,11 +261,10 @@ impl Write {
     /// The mode of a statement that does not parse, whose words are `words`, by its words
     /// outside parentheses, as [`WRITES`] gives them; none where they make it no write.
     pub fn mode_by_words(words: &Words) -> Option<Mode> {
-        let words = words.kinds_outside();
-        let head = words.split(|word| *word == TokenType::As).next()?;
+        let (head, words) = (words.head(), words.kinds_outside());
         let needs = |needed: &[TokenType], among: &[TokenType]| needed.iter().all(|word| among.contains(word));
         let row = WRITES.iter().find(|(before, anywhere, _)| {
-            words.first() == before.first() && needs(before, head) && needs(anywhere, &words)
+            words.first() == before.first() && needs(before, &head) && needs(anywhere, &words)
         });
         row.and_then(|(.., mode)| *mode)
     }

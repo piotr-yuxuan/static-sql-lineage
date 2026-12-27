@@ -345,8 +345,7 @@ impl<'g> Script<'g> {
             Err(error) => position.stopped(error),
         };
         let words = Words::read(text, self.dialect);
-        let (kinds, write) = (words.kinds_outside(), Write::mode_by_words(&words).is_some());
-        let head = kinds.split(|kind| *kind == TokenType::As).next().unwrap_or_default();
+        let (head, write) = (words.head(), Write::mode_by_words(&words).is_some());
         if write || head.first() == Some(&TokenType::Create) && head.contains(&TokenType::Table) {
             self.refuse(text, self.id(&position), detail);
         } else {
@@ -399,7 +398,9 @@ impl<'g> Script<'g> {
                 self.findings.extend(Finding::put_out(&tree, id));
                 self.writes.push(Scripted { write, position });
             }
-            Err(unread) if Reading::fills(&tree) => self.refuse(text, id, unread.detail),
+            Err(unread) if Reading::fills(&tree, &Words::read(text, self.dialect)) => {
+                self.refuse(text, id, unread.detail);
+            }
             Err(_) => self.beside(&tree, text, position),
         }
     }

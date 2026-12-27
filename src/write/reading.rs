@@ -12,10 +12,11 @@ use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
 
 use crate::engine::query::Queries;
 use crate::engine::sql::Sql;
+use crate::engine::words::Words;
 use crate::engine::workaround;
 use crate::shared::name::{Name, RelationName};
 use crate::shared::text::repeated;
-use crate::write::{Mode, Unread, UnreadReason};
+use crate::write::{Mode, Unread, UnreadReason, Write};
 
 /// The columns of a piece as its statement names them: a replace write's column list,
 /// none where its query names them, or why the list is refused; or the identifiers of a
@@ -116,15 +117,17 @@ impl<'a> Reading<'a> {
         tables.into_iter().find(|table| known_as(table) == known_as(named))
     }
 
-    /// Whether `statement` is a write, whether the tool reads its form or not: one that fills a table or a view from a
-    /// query, or that changes or removes rows.
-    pub fn fills(statement: &Expression) -> bool {
+    /// Whether `statement`, whose words are `words`, is a write, whether the tool reads its form or not: one that
+    /// fills a table or a view from a query, or that changes or removes rows. Of a form that the parser leaves as it
+    /// is written, the words say so, as [`Write::mode_by_words`] reads them, and an `AS` before its query.
+    pub fn fills(statement: &Expression, words: &Words) -> bool {
         match statement {
             Expression::CreateView(_) | Expression::Update(_) | Expression::Delete(_) | Expression::Merge(_) => true,
             Expression::AlterView(view) => Reading::altered(&view.actions).is_some(),
             Expression::CreateTable(create) => create.as_select.is_some(),
             Expression::Insert(insert) => insert.query.is_some(),
-            _ => false,
+            Expression::Raw(_) => words.outside(&["AS"]).is_some() && Write::mode_by_words(words).is_some(),
+            query => query.as_select().is_some_and(|select| select.into.is_some()),
         }
     }
 

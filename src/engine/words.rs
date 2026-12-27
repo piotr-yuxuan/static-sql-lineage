@@ -109,6 +109,13 @@ impl Words {
         outside.map(|(token, _)| token.token_type).collect()
     }
 
+    /// The kinds of the first tokens, before any `AS` and any `(`: those that say what a statement creates or changes,
+    /// but for what the arguments of a function that returns a table come before.
+    pub fn head(&self) -> Vec<TokenType> {
+        let ended = |kind: &TokenType| matches!(kind, TokenType::As | TokenType::LParen);
+        self.tokens.iter().map(|token| token.token_type).take_while(|kind| !ended(kind)).collect()
+    }
+
     /// The token that closes the parenthesis at `open`; none where none does.
     pub fn closing(&self, open: usize) -> Option<usize> {
         (open + 1..self.tokens.len()).find(|&at| self.depths[at] == self.depths[open])

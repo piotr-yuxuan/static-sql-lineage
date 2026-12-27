@@ -259,7 +259,7 @@ relations of one spelling, as `dbo.Stage` after two `USE`, read alike there; the
   lineage and which the parser refuses, such as `SPARSE` or `FILESTREAM_ON`, are left out.
 - A statement that does not parse is a finding, `refused`, when its first words make it a write or a declaration, and
   has no place in the order; so is a write that parses, of a form that the tool does not read, such as an `UPDATE` that
-  sets a tuple of columns, or T-SQL's `UPDATE` of a CTE. Any other statement is skipped, and counted under its keyword: its first word past any
+  sets a tuple of columns, a `CREATE STREAMING TABLE ... AS`, or T-SQL's `UPDATE` of a CTE. Any other statement is skipped, and counted under its keyword: its first word past any
   `(`, in upper case; after `CREATE`, `ALTER` or `DROP`, also what is created: `CREATE PROCEDURE` for `CREATE OR
   ALTER PROCEDURE`, `CREATE INDEX` for `CREATE UNIQUE NONCLUSTERED INDEX`. It is counted under `-` where it begins
   with a quoted name.

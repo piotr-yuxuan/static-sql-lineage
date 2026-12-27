@@ -462,6 +462,46 @@ fn a_write_of_a_form_that_is_not_read_is_refused_with_its_place() {
 }
 
 #[test]
+fn a_form_that_the_parser_leaves_as_written_is_refused_where_it_fills_a_table() {
+    // The protocol's *How scripts are read*: a write of a form that the tool does not read is refused with its
+    // place; any other statement is counted, as what creates a function that returns a table, or a stream on one.
+    let refused = [
+        ("snowflake", "create or replace secure materialized view m as select a from s"),
+        ("snowflake", "create volatile table m as select a from s"),
+        ("databricks", "create or refresh streaming table m as select a from s"),
+        ("databricks", "create global temporary view m as select a from s"),
+        ("postgresql", "create recursive view m (a) as select a from s"),
+        ("tsql", "select a into db..m from s"),
+    ];
+    let counted = [
+        ("snowflake", "create stream m on view s", "CREATE STREAM"),
+        (
+            "snowflake",
+            "create aggregate function m(x int) returns table (a int) as 'select a from s'",
+            "CREATE AGGREGATE",
+        ),
+        (
+            "tsql",
+            "create or alter function m(@a int) returns table with schemabinding as return (select a from s)",
+            "CREATE FUNCTION",
+        ),
+        ("databricks", "create or refresh streaming table m", "CREATE REFRESH"),
+        ("duckdb", "create macro m(a) as table select a from s", "CREATE MACRO"),
+        ("postgresql", "create publication m for table s", "CREATE PUBLICATION"),
+    ];
+    for (dialect, sql) in refused {
+        let path = &scratch("left-as-written.sql", &format!("{sql};\n"));
+        let told = lines(&["graph", "--dialect", dialect, path]);
+        assert!(told[0].starts_with(&format!("refused: {path}:1:1 ")), "{sql}: {told:?}");
+        assert_eq!(told[1..], ["skipped: 0"], "{sql}");
+    }
+    for (dialect, sql, keyword) in counted {
+        let path = &scratch("left-as-written.sql", &format!("{sql};\n"));
+        assert_eq!(lines(&["graph", "--dialect", dialect, path]), [format!("skipped: 1 ({keyword} 1)")], "{sql}");
+    }
+}
+
+#[test]
 fn a_statement_skipped_may_hide_what_a_walk_does_not_find() {
     let sql = "create table s (k int, a int);\ncreate view v as select k, 1 as one from s;\n";
     let hiding = "but what is told below may hide one";
