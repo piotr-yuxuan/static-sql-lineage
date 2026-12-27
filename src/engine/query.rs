@@ -190,11 +190,13 @@ pub enum Unmatched {
 }
 
 /// An output column of a query: its name, if it has one; the one that the query itself knows it by, where the
-/// list after its step gives it another; and what gives it.
+/// list after its step gives it another; the item of the select list, by its index there, that gives this name as an
+/// alias, if one does; and what gives it.
 #[derive(Clone)]
 pub struct Output<'t> {
     pub name: Option<Name>,
     pub own: Option<Option<Name>>,
+    pub alias: Option<usize>,
     pub value: Value<'t>,
 }
 
@@ -638,12 +640,12 @@ impl<'t> Queries<'t> {
         matches!(source.what, Origins::Query(query) if matches!(self.all[query].body, Body::Function(..)))
     }
 
-    /// The last output column that the alias `name` names, as DuckDB reads it, among those of the items that `stand` may read.
+    /// The last output column that the alias `name` names, as DuckDB reads it, among those of the items that `stand` may
+    /// read.
     pub fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
-        self.all[stand.query].columns.known.iter().rposition(|column| {
-            let aliased = matches!(column.value, Value::Item(item, Expression::Alias(_)) if item < stand.items);
-            aliased && column.called() == Some(name)
-        })
+        let aliased = |column: &Output| column.alias.is_some_and(|item| item < stand.items);
+        let known = &self.all[stand.query].columns.known;
+        known.iter().rposition(|column| aliased(column) && column.called() == Some(name))
     }
 }
 
@@ -878,7 +880,8 @@ impl Shown {
 impl<'t> Output<'t> {
     /// The output column of the name `name`, if any, that `value` gives.
     pub fn of(name: Option<Name>, value: Value<'t>) -> Output<'t> {
-        Output { name, own: None, value }
+        let alias = if let Value::Item(at, Expression::Alias(_)) = value { Some(at) } else { None };
+        Output { name, own: None, alias, value }
     }
 
     /// The name by which its query itself knows it, if it has one.
@@ -894,12 +897,14 @@ impl<'t> Output<'t> {
 
     /// The output column that `star`, the item at `at` of a select list that `sql` writes, gives for the column
     /// `name`, whose value is `listed`: with the value that its `REPLACE` gives, if any, and the name of its
-    /// `RENAME`.
+    /// `RENAME`. Either names it by an alias, as DuckDB reads it.
     pub fn restarred((at, star): (usize, &'t Star), name: Option<Name>, listed: Value<'t>, sql: &Sql) -> Output<'t> {
         let is = |other: &Identifier| name.is_some() && name == sql.name(other);
         let replaced = star.replace.iter().flatten().find(|alias| is(&alias.alias));
         let renamed = star.rename.iter().flatten().find(|(from, _)| is(from)).map(|(_, to)| sql.name(to));
-        Output::of(renamed.unwrap_or(name), replaced.map_or(listed, |alias| Value::Item(at, &alias.this)))
+        let alias = (replaced.is_some() || renamed.is_some()).then_some(at);
+        let value = replaced.map_or(listed, |alias| Value::Item(at, &alias.this));
+        Output { alias, ..Output::of(renamed.unwrap_or(name), value) }
     }
 
     /// The place, among the columns that `names` names, of the one that a set operation pairs with the one of its

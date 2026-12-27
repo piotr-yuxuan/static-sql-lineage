@@ -427,6 +427,13 @@ cases! {
         rule("duckdb", S, "select k from (select a as q, b as q, k from s order by q limit 1) d", "s.k -> k copy; s.b -> k rows");
         rule("duckdb", S, "select c from (select a as q, b as q, q + 1 as c from s) d", "s.b -> c derive");
     };
+    duckdb_the_name_that_a_star_gives_is_an_alias: {
+        rule("duckdb", S, "select k from (select * rename (b as a) from s order by a limit 1) d", "s.k -> k copy; s.b -> k rows");
+        rule("duckdb", S, "select k from (select b as q, * rename (a as q) from s order by q limit 1) d", "s.k -> k copy; s.a -> k rows");
+        rule("duckdb", S, "select k from (select a, * replace (b as a) from s order by a limit 1) d", "s.k -> k copy; s.b -> k rows");
+        rule("duckdb", S, "select k from (select * rename (a as q) from s order by q + 0 limit 1) d", "s.k -> k copy; s.a -> k rows");
+        rule("duckdb", S, "select k from (select * rename (b as a) from s order by a + 0 limit 1) d", "s.k -> k copy; s.a -> k rows");
+    };
     duckdb_a_name_of_two_columns_of_a_set_operation_is_the_first_one: rule("duckdb", S,
         "select k from (select a as q, b as q, k from s union all select x, z, k from u order by q limit 1) d",
         "s.k, u.k -> k copy; s.a, u.x -> k rows");
