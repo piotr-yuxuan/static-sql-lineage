@@ -37,15 +37,18 @@ pub struct Standing {
 pub type Stop = (usize, Option<usize>, bool);
 
 /// The places that the ways from the first of them go through; where they go next from each, with the kind of what
-/// is read: an end, by its index, or another place, by its own; the places from which they go to each; and those
-/// to which one may come back, through a CTE that reads itself. A way is the places that it goes through, by their
-/// indices, each with the kind of what it reads next.
+/// is read: an end, by its index, or another place, by its own; the places from which they go to each, with where
+/// it stands among what is next there; and those to which one may come back, through a CTE that reads itself. A way
+/// is the places that it goes through, by their indices, each with the kind of what it reads next.
 pub struct Places {
     all: Vec<Standing>,
     next: Vec<Vec<(Kind, Result<usize, usize>)>>,
-    before: HashMap<Result<usize, usize>, Vec<usize>>,
+    before: HashMap<Result<usize, usize>, Vec<(usize, usize)>>,
     looped: HashSet<usize>,
 }
+
+/// The places from which a way leads to an end, each with where what leads there stands among what is next, in order.
+pub type Leading = HashMap<usize, Vec<usize>>;
 
 impl Places {
     /// The query of the place at `at`, its column, none for its rows, and whether it is their order: a way comes to
@@ -56,19 +59,25 @@ impl Places {
     }
 
     /// The places from which a way leads to `end` through none of the stops of `left`.
-    pub fn leading(&self, end: usize, left: &HashSet<Stop>) -> HashSet<usize> {
-        let (mut pending, mut leading) = (vec![Ok(end)], HashSet::new());
+    pub fn leading(&self, end: usize, left: &HashSet<Stop>) -> Leading {
+        let (mut pending, mut leading) = (vec![Ok(end)], Leading::new());
         while let Some(read) = pending.pop() {
-            let before =
-                self.before.get(&read).into_iter().flatten().filter(|place| !left.contains(&self.stop(**place)));
-            pending.extend(before.filter(|place| leading.insert(**place)).map(|place| Err(*place)));
+            let before = self.before.get(&read).into_iter().flatten();
+            for (place, at) in before.filter(|(place, _)| !left.contains(&self.stop(*place))) {
+                let next = leading.entry(*place).or_default();
+                if next.is_empty() {
+                    pending.push(Err(*place));
+                }
+                next.push(*at);
+            }
         }
+        leading.values_mut().for_each(|next| next.sort_unstable());
         leading
     }
 
     /// The places from which a way leads to `end` through neither `place` nor those that `way` left, where `place`
     /// is in a loop and several ways go on from it, so that none is followed in vain; none elsewhere.
-    pub fn ahead(&self, place: usize, end: usize, way: &[(usize, Kind)]) -> Option<HashSet<usize>> {
+    pub fn ahead(&self, place: usize, end: usize, way: &[(usize, Kind)]) -> Option<Leading> {
         let after = self.next[place].iter().filter(|(_, next)| next.is_err()).count();
         (after > 1 && self.looped.contains(&place)).then(|| {
             let left = way.iter().map(|(left, _)| *left).chain([place]).map(|left| self.stop(left)).collect();
@@ -82,25 +91,26 @@ impl Places {
         &self,
         place: usize,
         end: usize,
-        leading: &HashSet<usize>,
+        leading: &Leading,
         way: &mut Vec<(usize, Kind)>,
         ways: &mut Vec<Vec<(usize, Kind)>>,
     ) {
         let again = self.ahead(place, end, way);
-        let leading = again.as_ref().unwrap_or(leading);
-        for (kind, next) in &self.next[place] {
+        let after = again.as_ref().unwrap_or(leading);
+        for at in leading.get(&place).into_iter().flatten() {
             if ways.len() > LISTED {
                 return;
             }
-            way.push((place, *kind));
+            let (kind, next) = self.next[place][*at];
+            way.push((place, kind));
             match next {
-                Ok(read) if *read == end => ways.push(way.clone()),
+                Ok(_) => ways.push(way.clone()),
                 Err(next)
-                    if leading.contains(next) && way.iter().all(|(left, _)| self.stop(*left) != self.stop(*next)) =>
+                    if after.contains_key(&next) && way.iter().all(|(left, _)| self.stop(*left) != self.stop(next)) =>
                 {
-                    self.list(*next, end, leading, way, ways);
+                    self.list(next, end, after, way, ways);
                 }
-                _ => {}
+                Err(_) => {}
             }
             way.pop();
         }
@@ -188,9 +198,9 @@ impl Ways<'_, '_, '_> {
         }
         let after = |next: &Vec<(Kind, Result<usize, usize>)>| next.iter().filter_map(|(_, next)| next.err()).collect();
         let looped = Search::cycles(&next.iter().map(after).collect::<Vec<_>>()).into_iter().flatten().collect();
-        let mut before: HashMap<Result<usize, usize>, Vec<usize>> = HashMap::new();
+        let mut before: HashMap<Result<usize, usize>, Vec<(usize, usize)>> = HashMap::new();
         for (place, next) in next.iter().enumerate() {
-            next.iter().for_each(|(_, read)| before.entry(*read).or_default().push(place));
+            next.iter().enumerate().for_each(|(at, (_, read))| before.entry(*read).or_default().push((place, at)));
         }
         Places { all, next, before, looped }
     }
