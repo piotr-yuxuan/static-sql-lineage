@@ -148,11 +148,17 @@ impl<'q, 't> Uses<'q, 't> {
             self.columns[at].push(uses);
         }
         if queries.collects(at) {
-            let (stand, mut ordered) = (self.stand(at), Vec::new());
-            let keys = queries.tails(at).into_iter().flat_map(|tail| tail.keys);
-            keys.for_each(|key| self.key(&stand, key, true, kind, &mut ordered));
+            let ordered = self.ordering(at, kind);
             self.columns[at].iter_mut().for_each(|uses| uses.extend(&ordered));
         }
+    }
+
+    /// What the keys of the orders of the query at `at`, and of the parentheses around it, read with `kind`.
+    pub fn ordering(&mut self, at: usize, kind: Kind) -> Vec<Use> {
+        let (stand, mut uses) = (self.stand(at), Vec::new());
+        let keys = self.queries.tails(at).into_iter().flat_map(|tail| tail.keys);
+        keys.for_each(|key| self.key(&stand, key, true, kind, &mut uses));
+        uses
     }
 
     /// Adds to `uses` what `value`, that of a column of the query of `stand`, or of one that a `*` lists there,
@@ -178,8 +184,7 @@ impl<'q, 't> Uses<'q, 't> {
             uses.extend(column.map(|column| Use { kind: Kind::Copy, read: Used::Column(*branch, column) }));
         }
         if branches.iter().any(|branch| queries.all[*branch].columns.all == Err(None)) {
-            let missed = Missed::of(GapReason::Wildcard, "the columns of a * are unknown".to_string());
-            uses.push(self.missed(Kind::Copy, Missed { whole: true, ..missed }));
+            uses.push(self.missed(Kind::Copy, Missed::starred(None)));
         }
     }
 
@@ -518,18 +523,20 @@ impl<'q, 't> Uses<'q, 't> {
     /// The expressions of the windows that `over`, at `stand`, names: their partitions, their orders and
     /// their frames.
     pub fn window_keys(&self, stand: &Stand, over: &Over) -> Vec<&'t Expression> {
-        let bound = |bound: &'t WindowFrameBound| match bound {
+        self.windows(stand, over).into_iter().flat_map(Uses::keys_of).collect()
+    }
+
+    /// The expressions of the window `over`: its partition, its order and its frame.
+    pub fn keys_of<'e>(over: &'e Over) -> Vec<&'e Expression> {
+        let bound = |bound: &'e WindowFrameBound| match bound {
             WindowFrameBound::Preceding(count)
             | WindowFrameBound::Following(count)
             | WindowFrameBound::Value(count) => Some(&**count),
             _ => None,
         };
-        let keys = |over: &'t Over| {
-            let bounds = over.frame.iter().flat_map(|frame| std::iter::once(&frame.start).chain(&frame.end));
-            let ordered = over.order_by.iter().map(|key| &key.this);
-            over.partition_by.iter().chain(ordered).chain(bounds.filter_map(bound)).collect::<Vec<_>>()
-        };
-        self.windows(stand, over).into_iter().flat_map(keys).collect()
+        let bounds = over.frame.iter().flat_map(|frame| std::iter::once(&frame.start).chain(&frame.end));
+        let ordered = over.order_by.iter().map(|key| &key.this);
+        over.partition_by.iter().chain(ordered).chain(bounds.filter_map(bound)).collect()
     }
 
     /// Whether `over`, at `stand`, or a window that it names, orders its rows by a key that tells them
@@ -545,6 +552,12 @@ impl Missed {
     /// What is unknown of each column that it reaches, for `reason`, as `detail` says.
     pub fn of(reason: GapReason, detail: String) -> Missed {
         Missed { reason, relation: None, detail, whole: false }
+    }
+
+    /// What is unknown where a `*` leaves the columns of a query so, by `relation` if it is one.
+    pub fn starred(relation: Option<String>) -> Missed {
+        let missed = Missed::of(GapReason::Wildcard, "the columns of a * are unknown".to_string());
+        Missed { relation, whole: true, ..missed }
     }
 
     /// The gap that says so of `column`, an output column that reaches it, if any.

@@ -142,7 +142,7 @@ impl Question<'_, '_> {
     /// The gap of a `*` whose columns are unknown, by `relation` if it is one, with those of the functions
     /// that decide the rows, which `rows` reach.
     pub fn starred(&self, relation: Option<String>, rows: &Reached) -> Vec<Gap> {
-        let star = Gap { relation, ..Gap::of(GapReason::Wildcard, None, "the columns of a * are unknown") };
+        let star = Missed::starred(relation).gap(None);
         let unread = self.uses.met(&Reached::new(), rows).1.into_iter().filter(|missed| missed.relation.is_some());
         unread.map(|missed| missed.gap(None)).chain([star]).collect()
     }

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::answer::{ClauseAt, ClauseReads, Hop, Kind, Paths, Use, Used, Uses};
 use crate::engine::steps::ClauseUse;
+use crate::shared::text::unrepeated;
 
 /// The number of ways past which the paths of an edge are not listed.
 const LISTED: usize = 1000;
@@ -78,7 +79,8 @@ impl Ways<'_, '_, '_> {
     }
 
     /// The paths by which the output column at `column` of the outermost query reaches each end, by its
-    /// index; none for one that it reaches by too many ways.
+    /// index, the same one for each way that differs outside the steps alone; none for one that it reaches by
+    /// too many ways.
     pub fn paths(&self, column: usize) -> HashMap<usize, Paths> {
         let Some(steps) = self.steps else { return HashMap::new() };
         let start = Standing { query: 0, column: Some(column), valued: false };
@@ -88,9 +90,8 @@ impl Ways<'_, '_, '_> {
             let listed = (*count <= LISTED).then(|| {
                 let mut paths = Vec::new();
                 self.list(start, *end, steps, &counted, &mut Vec::new(), &mut paths);
-                // A way that crosses no step has no path; and two ways may differ outside the steps alone.
-                let mut once = HashSet::new();
-                paths.retain(|path| !path.is_empty() && once.insert(path.clone()));
+                // A way that crosses no step has no path.
+                paths.retain(|path| !path.is_empty());
                 paths
             });
             (*end, listed)
@@ -183,9 +184,7 @@ impl Ways<'_, '_, '_> {
                 .filter(|deciding| deciding.clause.is_none())
                 .for_each(|deciding| self.go(&deciding.uses, true, valued, &mut found));
         }
-        let mut once = HashSet::new();
-        found.retain(|next| once.insert(*next));
-        found
+        unrepeated(found).collect()
     }
 
     /// Adds to `found` where `uses` go, but for the rows of a query of which `beside`, read with them,

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use polyglot_sql::expressions::{Expression, Over, Star};
+use polyglot_sql::expressions::{Expression, Star};
 
 use crate::answer::{Kind, Used, Uses};
 use crate::engine::query::{Body, Stand, Value};
@@ -16,9 +16,7 @@ impl<'t> Uses<'_, 't> {
     /// leaves out, renames or replaces. What is unknown of these, or refused, is not told.
     pub fn unread(&mut self, at: usize) {
         let (gaps, unknown, refused) = (self.gaps.len(), self.unknown.len(), self.refused.clone());
-        let (stand, mut uses) = (self.stand(at), Vec::new());
-        let ordered = self.queries.tails(at).into_iter().flat_map(|tail| tail.keys);
-        ordered.for_each(|key| self.key(&stand, key, true, Kind::Rows, &mut uses));
+        let (stand, mut uses) = (self.stand(at), self.ordering(at, Kind::Rows));
         self.keys_apart(at).into_iter().for_each(|key| self.read(&stand, key, Kind::Rows, &mut uses));
         self.stars(at).into_iter().for_each(|star| self.but(&stand, star));
         self.gaps.truncate(gaps);
@@ -32,10 +30,7 @@ impl<'t> Uses<'_, 't> {
         let query = &self.queries.all[at];
         match (&query.body, query.node) {
             (Body::Select(select), _) => {
-                let windows = select.windows.iter().flatten().map(|window| &window.spec);
-                let keys =
-                    |window: &'t Over| window.partition_by.iter().chain(window.order_by.iter().map(|key| &key.this));
-                windows.flat_map(keys).collect()
+                select.windows.iter().flatten().flat_map(|window| Uses::keys_of(&window.spec)).collect()
             }
             (_, Expression::Pivot(pivot)) => {
                 pivot.group.iter().flat_map(|group| self.queries.names_in(group, self.sql)).collect()
