@@ -157,8 +157,20 @@ impl Step {
     /// without one last; each step that several pieces hold, as a `MERGE`'s source, once.
     pub fn merged(mut steps: Vec<Step>) -> Vec<Step> {
         steps.sort_by_cached_key(|step| (step.place.is_none(), step.place, step.path.clone()));
-        steps.dedup();
-        steps
+        let mut merged: Vec<Step> = Vec::new();
+        for step in steps {
+            if !merged.iter().rev().take_while(|known| known.place == step.place).any(|known| known.is(&step)) {
+                merged.push(step);
+            }
+        }
+        merged
+    }
+
+    /// Whether `other`, of the same write, is this step: at the same place, wherever each piece holds it; or,
+    /// without a place, by the same path.
+    pub fn is(&self, other: &Step) -> bool {
+        let alike = self.place.is_some() || self.path == other.path;
+        alike && (self.kind, &self.name, self.place) == (other.kind, &other.name, other.place)
     }
 }
 

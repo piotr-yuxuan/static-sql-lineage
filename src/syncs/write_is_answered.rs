@@ -144,7 +144,7 @@ impl Answered {
         catalog: &dyn Known,
     ) -> Answered {
         let steps = Step::merged(answers.iter().flat_map(|piece| piece.steps.clone()).collect());
-        let at = |step: &Step| steps.iter().position(|known| known == step).expect("a step of a piece is merged");
+        let at = |step: &Step| steps.iter().position(|known| known.is(step)).expect("a step of a piece is merged");
         let answers = answers.into_iter().map(|piece| (piece.answer, piece.steps.iter().map(at).collect())).collect();
         let known = catalog.get(&write.target).map(|(_, columns)| columns);
         let (columns, named) = (Piece::target_columns(pieces, known), Piece::target_columns(pieces, None));

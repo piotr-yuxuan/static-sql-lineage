@@ -226,6 +226,7 @@ a step and a place are, and in which order writes are told.
   - `Joining::merge`: the keys of a join, shown as one column each.
   - `From::starred_of`: the columns of the source that a `*` names.
   - `Step::of_queries`: the steps among a write's queries, each with its place and its columns.
+  - `Step::is`: whether two pieces of a write hold one step.
   - `Step::opens`: the offset at which a query stands in its text.
   - `Clause::holds`: whether a clause's text holds an offset after its first character.
   - `Location::of`: the location part of a write: its clauses, those of each of its texts that hold a query, the whole and the inside of each pair of parentheses that opens with `SELECT`, `WITH` or another `(`.

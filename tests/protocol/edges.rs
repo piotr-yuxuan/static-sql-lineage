@@ -451,6 +451,21 @@ fn a_column_in_parentheses_is_copied_along_its_path() {
 }
 
 #[test]
+fn a_step_that_two_pieces_hold_is_listed_once() {
+    // The rows proposed, that an update reads as `excluded`, are those that the statement inserts.
+    let catalog: &[(&str, &[&str])] = &[("s", &["k", "a", "b"]), ("t", &["k", "a", "b"])];
+    let insert = "with c as (select k, a from s where b > 0) insert into t (k, a) select k, a from c \
+                  on conflict (k) do update set b = excluded.a";
+    let steps = &answer_in("postgresql", catalog, insert)["steps"];
+    let names: Vec<&str> = steps.as_array().expect("steps").iter().filter_map(|step| step["name"].as_str()).collect();
+    assert_eq!(names, ["c", "excluded"], "{steps}");
+    let branches = "insert into t replace using (k) select k, a, b from s union select a, k, b from s";
+    let steps = &answer_in("databricks", catalog, branches)["steps"];
+    let places: Vec<&str> = steps.as_array().expect("steps").iter().filter_map(|step| step["place"].as_str()).collect();
+    assert_eq!(places, ["1:33", "1:33", "1:61"], "{steps}");
+}
+
+#[test]
 fn a_step_that_names_only_an_alias_has_a_place() {
     // The protocol's `place`: null only where the step's own scope writes no name.
     let steps = |list: &str| stepped(&[("s", &["a"])], &format!("select s.a from s, (select {list}) d")).swap_remove(0);

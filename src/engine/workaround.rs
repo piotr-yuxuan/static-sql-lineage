@@ -144,16 +144,15 @@ fn paired(text: &str, words: &Words, dialect: &dyn Grammar) -> Option<Vec<Token>
 }
 
 /// The names of `words`, a text under `dialect`, that polyglot-sql takes for a word of the language, by its text
-/// alone: a quoted one of [`WORDS`], but where it calls a function; and before a `[`, `list`, and `array` where the
-/// dialect makes no array so (row `name_that_is_a_word`).
+/// alone: a quoted one of [`WORDS`], but where it calls a function; and before a `[`, `list`, and `array` with one
+/// index where the dialect makes no array so (row `name_that_is_a_word`).
 fn mistaken(words: &Words, dialect: &dyn Grammar) -> impl Iterator<Item = usize> {
-    let elements = if dialect.makes_arrays() { &["LIST"][..] } else { &["LIST", "ARRAY"] };
     (0..words.tokens.len()).filter(move |&at| {
         let Token { text, token_type, .. } = &words.tokens[at];
-        match (*token_type == TokenType::QuotedIdentifier, words.word(at + 1)) {
-            (true, next) => next != "(" && WORDS.iter().any(|word| text.eq_ignore_ascii_case(word)),
-            (false, "[") => elements.contains(&words.word(at)),
-            _ => false,
+        match (*token_type == TokenType::QuotedIdentifier, words.word(at + 1), words.word(at)) {
+            (true, next, _) => next != "(" && WORDS.iter().any(|word| text.eq_ignore_ascii_case(word)),
+            (false, "[", "ARRAY") => !dialect.makes_arrays() && words.word(at + 3) == "]",
+            (false, next, word) => (word, next) == ("LIST", "["),
         }
     })
 }

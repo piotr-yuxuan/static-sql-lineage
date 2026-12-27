@@ -674,6 +674,7 @@ cases! {
             "n.now -> c copy; n.k -> k copy; n.now -> k rows");
         rule("duckdb postgresql", relations, "select list[1] as c, \"list\"[k] as d, \"array\"[1] as e from n",
             "n.list -> c derive; n.list, n.k -> d derive; n.\"array\" -> e derive");
+        rule("snowflake databricks", "n(k, array)", "select array[1] as c, array[k, 2] as d from n", "n.array -> c derive; n.k -> d derive");
         rule("duckdb", relations, "select type.upper() as c from n", "n.type -> c derive");
         rule("duckdb postgresql redshift", relations, "select \"current_date\" as c from n", "n.\"current_date\" -> c copy");
         rule("duckdb", relations, "select current_date as c, user as d from n", "n.\"current_date\" -> c copy; n.user -> d copy");
