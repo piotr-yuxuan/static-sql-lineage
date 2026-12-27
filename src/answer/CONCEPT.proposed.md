@@ -34,10 +34,13 @@ unknown is not none.
   relation its listed columns, each comes from the column of the same name. This is for a `*` over a relation that
   nobody describes, and the gap that says so stays. An `INSERT` takes its columns by their places and not by their
   names, so that its `*` tells none of them.
-- mention (write, column): the text of the write names this column of a relation, wherever the name stands, so that
-  the write cannot run once the column is dropped. A `*` mentions none, but a name that finds its column through the
-  `*` of a step mentions the column that this `*` takes. The column list of an `INSERT`, a `SET` and a condition on the
-  target mention columns of the target.
+- mention (write, column): the write names this column of a relation, wherever the name stands, or takes it by its
+  place, so that once the column is dropped the write fails, or takes another in its stead. A `*` alone mentions none.
+  But a name that finds its column through the `*` of a step mentions the column that this `*` takes; and where the
+  columns that a `*` gives are taken by their places, by a list of names, by the number of one of them, by the other
+  branch of a set operation, by a comparison or by an `INSERT`, each is mentioned. Two branches that take the same
+  columns of the same relation lose them together, and so mention none. The column list of an `INSERT`, a `SET` and a
+  condition on the target mention columns of the target; an `INSERT` without a list mentions all those that it fills.
 - miss (write, reason): an edge of the write may be missing here, and this is a gap.
 - refuse (write, reason): the write cannot be read as one, and nothing of it is traced.
 - tell (write): the answer is given whole, and does not change any more.

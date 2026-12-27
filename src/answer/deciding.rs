@@ -7,7 +7,7 @@ use polyglot_sql::expressions::{Expression, GroupBy, Literal, Select, Where};
 use polyglot_sql::is_aggregate;
 
 use crate::answer::uses::followed;
-use crate::answer::{GapReason, Kind, Missed, Use, Uses};
+use crate::answer::{GapReason, Kind, Missed, Use, Used, Uses};
 use crate::engine::query::{Body, Condition, Seen, Stand, Value};
 use crate::engine::steps::{ClauseHead, ClauseUse};
 
@@ -34,7 +34,7 @@ impl<'t> Uses<'_, 't> {
                 grouping.iter().for_each(|seen| self.seen(seen, Kind::Rows, &mut clause.uses));
                 deciding.push(clause);
             }
-            Body::Set { filters: Some(word), branches } => deciding.push(self.filtering(word, branches[1])),
+            Body::Set { filters: Some(word), branches, .. } => deciding.push(self.filtering(word, branches[1])),
             Body::Set { .. } | Body::Plain | Body::Unread => {}
         }
         deciding.extend(self.kept(at));
@@ -274,7 +274,11 @@ impl<'t> Uses<'_, 't> {
     /// expression reads.
     pub fn key(&mut self, stand: &Stand, key: &'t Expression, first: bool, kind: Kind, uses: &mut Vec<Use>) {
         let columns = match self.placed(stand.query, key, first) {
-            Some(column) => column..column + 1,
+            Some(column) => {
+                let first = if matches!(key, Expression::Literal(_)) { 0 } else { column };
+                self.named.extend((first..=column).map(|column| Used::Column(stand.query, column)));
+                column..column + 1
+            }
             None if self.unplaced(stand.query, key) => {
                 let missed = self.missed(kind, Missed::starred(None));
                 return uses.push(missed);

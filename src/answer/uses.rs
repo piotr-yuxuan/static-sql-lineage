@@ -113,6 +113,8 @@ impl<'q, 't> Uses<'q, 't> {
             uses.rows.push(rows);
             uses.unread(at);
         }
+        uses.listed_by_place();
+        uses.paired_by_place();
         uses
     }
 
@@ -179,7 +181,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// what is unknown, where the columns of a branch are.
     pub fn branches(&mut self, at: usize, columns: &[Option<usize>; 2], uses: &mut Vec<Use>) {
         let queries = self.queries;
-        let Body::Set { filters, branches } = &queries.all[at].body else { return };
+        let Body::Set { filters, branches, .. } = &queries.all[at].body else { return };
         let given = if filters.is_none() { 2 } else { 1 };
         for (branch, column) in branches.iter().zip(columns).take(given) {
             uses.extend(column.map(|column| Use { kind: Kind::Copy, read: Used::Column(*branch, column) }));
@@ -214,9 +216,7 @@ impl<'q, 't> Uses<'q, 't> {
     /// its rows; and what any other expression holds, of which it is computed.
     pub fn read(&mut self, stand: &Stand, node: &'t Expression, kind: Kind, uses: &mut Vec<Use>) {
         if let Some(query) = self.queries.at(node) {
-            uses.extend(self.all_columns(query, kind));
-            uses.push(Use::rows(query));
-            return;
+            return self.whole(query, kind, uses);
         }
         match node {
             Expression::Alias(alias) => self.read(stand, &alias.this, kind, uses),
@@ -226,6 +226,14 @@ impl<'q, 't> Uses<'q, 't> {
             _ if self.said(stand, node, kind, uses) => {}
             _ => self.computed(stand, node, kind.max(Kind::Derive), uses),
         }
+    }
+
+    /// Adds to `uses` what the query at `query`, a value or what one is compared with, reads with `kind`: its rows, and
+    /// its columns, none of which it can lose, since what is around it counts them.
+    pub fn whole(&mut self, query: usize, kind: Kind, uses: &mut Vec<Use>) {
+        self.named.extend(self.every(query));
+        uses.extend(self.all_columns(query, kind));
+        uses.push(Use::rows(query));
     }
 
     /// Adds to `uses` what `node`, at `stand`, reads with `kind`, whose value is computed: by its own rule, or
@@ -371,10 +379,14 @@ impl<'q, 't> Uses<'q, 't> {
         }
     }
 
+    /// Every output column of the query at `query`.
+    pub fn every(&self, query: usize) -> impl Iterator<Item = Used> + use<> {
+        (0..self.queries.all[query].columns.known.len()).map(move |column| Used::Column(query, column))
+    }
+
     /// Every column of the query at `query`, each read with `kind`.
     pub fn all_columns(&self, query: usize, kind: Kind) -> impl Iterator<Item = Use> + use<> {
-        let columns = 0..self.queries.all[query].columns.known.len();
-        columns.map(move |index| Use { kind, read: Used::Column(query, index) })
+        self.every(query).map(move |read| Use { kind, read })
     }
 
     /// Adds to `uses` what `node`, the query of an `EXISTS`, reads: its rows; and its values too where it is
@@ -441,7 +453,10 @@ impl<'q, 't> Uses<'q, 't> {
                 self.seen(&seen, within(path), uses);
                 self.named.extend(uses[before..].iter().map(|used| used.read));
             }
-            Named::Alias(query, column, path) => self.output(query, column, within(path), uses),
+            Named::Alias(query, column, path) => {
+                self.named.insert(Used::Column(query, column));
+                self.output(query, column, within(path), uses);
+            }
             Named::Untold(source) => self.untold(source, parts, kind, uses),
             Named::Unresolved(detail) => {
                 uses.push(self.missed(kind, Missed::of(GapReason::UnresolvedReference, detail)));

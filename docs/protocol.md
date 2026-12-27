@@ -165,11 +165,12 @@ One answer per write, in the request's order, under the request's `protocol`. Fo
   holds it: a subquery's to the clause around it, `DISTINCT` to its `SELECT`, a join's condition to its `ON` or
   `USING`, a natural join's keys to the join, a pivot's grouping and a lateral table function's input to the `FROM`
   or the join that holds them, the second branch of `INTERSECT`, `EXCEPT` or `MINUS` to that word.
-- `mentions`: the columns that the write's text names, of the relations that it reads and of its target, each a
-  `relation` and a `column` as an edge's `parent`, ordered by relation then column: once one is dropped, the write
-  fails, whether an edge comes from it or not, as in `order by a` or `returning a`. A `*` names none, but a name that
-  finds its column through the `*` of a step names the column that this `*` takes. An `INSERT` without a column list
-  names none of its target's columns, though it no longer runs once the target loses one.
+- `mentions`: the columns that the write names or takes by their places, of the relations that it reads and of its
+  target, each a `relation` and a `column` as an edge's `parent`, ordered by relation then column: once one is dropped,
+  the write fails or takes another in its stead, whether an edge comes from it or not, as in `order by a` or
+  `returning a`. The entry of Answer says what a `*` mentions: nothing alone, but each of its columns under a list of
+  names, in a branch of a `union`, or in an `insert`. An `INSERT` without a column list mentions all the columns of its
+  target.
 - `gaps`: where an edge may be missing, each a `reason`: `wildcard`, `unknown_relation`, `unresolved_reference`,
   `ambiguous_relation`, `unattributed_use` or `analysis_failed`; the `relation` that it concerns, or the table
   function that an `unattributed_use` names, as the write's SQL spells it, or `null`; the output `column` that it
@@ -359,9 +360,10 @@ relation is on the way when the walk follows a column of it, the first one inclu
 
 The text, in this order:
 
-- where the walk starts, with the writes that fill its relation, or `which no write fills`;
-- for `uses`, `fail without it (<n>):` with the writes that mention the column, or that read or fill in part the whole
-  relation, then `fail without a column that its value reaches (<n>):` with the others that mention one that edges of
+- where the walk starts, with the writes that fill its relation, or `which no write fills`; then, on a line, the
+  relations that the scripts name with fewer or more parts, as `s` and `public.s`, which are other relations here;
+- for `uses`, `fail without it (<n>):` with the writes that mention the column, by its name or its place, or that read
+  or fill in part the whole relation, then `fail without a column that its value reaches (<n>):` with the others that mention one that edges of
   `copy` or `derive` lead to, however far, a depth or not; or a line that says that none does. Where the whole
   relation is dropped, a write further on may fail that reads no value of it, as over a view that counts its rows:
   `graph --after <relation>` lists every write that depends on it;

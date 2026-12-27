@@ -126,9 +126,9 @@ pub struct Piece {
 
 impl Piece {
     /// The target's columns, `known`, onto which `pieces`, a contribute write's, map, in its
-    /// order; or, without `known`, those that the statement names.
+    /// order; or, without `known`, those that the statement names, or that an `INSERT` fills by their places.
     pub fn target_columns(pieces: &[Piece], known: Option<&[Name]>) -> Vec<Name> {
-        let mapped = pieces.iter().filter(|piece| piece.named || known.is_some());
+        let mapped = pieces.iter().filter(|piece| piece.named || !piece.own || known.is_some());
         let mapped = mapped.flat_map(|piece| piece.columns.iter().flatten());
         match known {
             Some(known) => {

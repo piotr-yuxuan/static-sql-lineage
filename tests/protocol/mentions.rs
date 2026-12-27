@@ -33,6 +33,36 @@ cases! {
     a_name_that_a_star_of_a_step_gives: mentions("duckdb", "with c as (select * from s) select a from c", "s.a");
     a_name_that_both_stars_of_a_union_give: mentions("duckdb",
         "select a from (select * from s union all select * from s) d", "s.a");
+    // Taken by their places: without one of them, the others would move, or be too few.
+    a_list_of_names_over_a_star: mentions("postgresql", "with c (p, q) as (select * from s) select p from c", "s.a s.k");
+    a_list_of_names_over_a_relation: mentions("postgresql", "select p from s as d (p, q)", "s.a s.k");
+    a_star_beside_another_branch: mentions("duckdb",
+        "select a from (select * from s union all select *, 1 as y from t) d", "s.a s.b s.k t.a t.k");
+    a_star_beside_a_branch_that_names_the_same: mentions("duckdb",
+        "select a from (select * from s union all select k, a, b from s) d", "s.a s.b s.k");
+    a_star_beside_two_of_the_same: mentions("duckdb", "select a from
+        (select * from s where k = 1 union all select * from s where k = 2 union all select * from s) d", "s.a s.k");
+    a_star_in_a_branch_paired_by_name: mentions("duckdb",
+        "select a from (select * from s union all by name select * from u) d", "s.a");
+    the_number_of_a_column_of_a_star: mentions("postgresql", "select k from (select * from s order by 2) d", "s.a s.k");
+    a_star_that_a_comparison_takes: mentions("postgresql", "select 1 as n from u where (k, x) in (select * from t)",
+        "t.a t.k u.k u.x");
+    a_star_that_only_exists: mentions("postgresql", "select k from u where exists (select * from t)", "u.k");
+    a_star_that_an_insert_takes: mentions("snowflake", "insert into t (k, a) select u.* from u", "t.a t.k u.k u.x");
+    an_order_by_a_name_that_a_star_gives: {
+        for dialect in ["databricks", "duckdb", "postgresql", "redshift", "snowflake"] {
+            mentions(dialect, "with c as (select * from s order by b) select k from c", "s.b s.k");
+        }
+        mentions("tsql", "with c as (select top 3 * from s order by b) select k from c", "s.b s.k");
+        mentions("duckdb", "with c as (from s order by b) select k from c", "s.b s.k");
+        mentions("databricks", "with c as (select * from s sort by b) select k from c", "s.b s.k");
+        mentions("databricks", "with c as (select * from s cluster by b) select k from c", "s.b s.k");
+    };
+    what_the_rows_are_spread_by: mentions("databricks", "select k from s distribute by b", "s.b s.k");
+    the_key_of_a_conflict: {
+        mentions("postgresql", "insert into t (k) select k from s on conflict (a) do nothing", "s.k t.a t.k");
+        mentions("duckdb", "insert into t (k) select k from s on conflict (k) where a > 1 do nothing", "s.k t.a t.k");
+    };
     what_a_star_leaves_out: mentions("duckdb", "select * exclude (b) from s", "s.b");
     what_a_star_leaves_out_of_one_source: mentions("duckdb", "select s.* exclude (k), x from s, u", "s.k u.x");
     what_a_star_replaces: mentions("duckdb", "select * replace (1 as b) from s", "s.b");
@@ -45,7 +75,7 @@ cases! {
     a_query_that_only_exists: mentions("duckdb", "select k from u where exists (select b from s)", "s.b u.k");
     a_name_that_two_sources_have_is_no_mention: mentions("duckdb", "select x from s, u order by k", "u.x");
     the_list_of_an_insert: mentions("duckdb", "insert into t (a) select b from s", "s.b t.a");
-    an_insert_without_a_list: mentions("duckdb", "insert into t select k, b from s", "s.b s.k");
+    an_insert_without_a_list: mentions("duckdb", "insert into t select k, b from s", "s.b s.k t.a t.k");
     what_an_update_sets_and_reads: mentions("duckdb", "update t set a = u.x from u where u.k = t.k",
         "t.a t.k u.k u.x");
     what_a_delete_reads: mentions("duckdb", "delete from t using u where u.k = t.k", "t.k u.k");

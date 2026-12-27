@@ -338,12 +338,22 @@ impl<'a> Reading<'a> {
         (returning.iter().chain(output.iter().flat_map(|output| &output.columns)).collect(), into)
     }
 
-    /// The reading with a piece more where `statement`, parsed from `sql`, gives rows back: what it names there, over
-    /// the sources of its first piece, or over the target of an `INSERT`, after the CTEs of the statement. As no
-    /// column of the target comes from it, it is read as the key of an order.
+    /// What `statement` compares with the rows of its target to find those that an `ON CONFLICT` leaves or changes: its
+    /// key, and the condition of the index that the key says.
+    pub fn compared(statement: &Expression) -> impl Iterator<Item = &Expression> {
+        let conflict = if let Expression::Insert(insert) = statement { insert.on_conflict.as_deref() } else { None };
+        let conflict = if let Some(Expression::OnConflict(conflict)) = conflict { Some(conflict) } else { None };
+        let said = conflict.into_iter().flat_map(|conflict| [&conflict.conflict_keys, &conflict.index_predicate]);
+        said.flatten().map(|said| &**said)
+    }
+
+    /// The reading with a piece more for what `statement`, parsed from `sql`, names beside its query: where it gives
+    /// rows back, over the sources of its first piece, or over the target of an `INSERT`, after the CTEs of the
+    /// statement; and what [`Reading::compared`] gives. As no column of the target comes from it, it is read as the
+    /// key of an order.
     pub fn returning(mut self, statement: &Expression, sql: &Sql) -> Reading<'a> {
-        let given = Reading::returned(statement).0.into_iter();
-        let expressions: Vec<_> = given.filter(|given| !matches!(given, Expression::Star(_))).cloned().collect();
+        let given = Reading::returned(statement).0.into_iter().filter(|given| !matches!(given, Expression::Star(_)));
+        let expressions: Vec<_> = given.chain(Reading::compared(statement)).cloned().collect();
         let Some(target) = self.table.filter(|_| !expressions.is_empty()) else { return self };
         let (mut select, alias) = match (statement, self.pieces.first()) {
             (Expression::Insert(insert), _) => {

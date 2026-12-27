@@ -27,7 +27,7 @@ impl<'t> Nesting<'_, 't> {
             _ => None,
         };
         let parts = alias.and_then(|alias| self.sql.name(alias)).into_iter().collect();
-        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), hidden: false }
+        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), taken: 0, hidden: false }
     }
 
     /// Reads the query at `index`, which `node`, a pivot or an unpivot, is, over the `FROM` that `joining`

@@ -177,7 +177,10 @@ impl Answered {
         location: Option<&Location>,
     ) -> Result<Answered, Refusal> {
         let sql = Sql::of(&write.sql, dialect, &write.defaults, Some(catalog));
-        let queries = Nesting::queries(&piece.tree, &sql);
+        let mut queries = Nesting::queries(&piece.tree, &sql);
+        if piece.columns.is_some() {
+            queries.all[0].taken = usize::MAX;
+        }
         let uses = Uses::of(&queries, &sql);
         let (steps, indices) = location.map(|_| Step::of_queries(&queries, &sql)).unzip();
         let steps = steps.unwrap_or_default();

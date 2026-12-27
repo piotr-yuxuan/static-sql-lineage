@@ -36,8 +36,8 @@ pub struct Queries<'t> {
 /// derived table's; its path, that of the query around it for what is no step; the clause of that query
 /// that holds it; where it stands there, if it may read its names beside its own, as a subquery or a
 /// lateral derived table does; its node, without the parentheses around it, and these, the outermost
-/// first; the identifier that names it; what it is made of; what its `FROM` shows; its columns; and whether an
-/// array collects its rows, in their order.
+/// first; the identifier that names it; what it is made of; what its `FROM` shows; its columns; how many of the
+/// first of these what is around it takes by their places; and whether an array collects its rows, in their order.
 pub struct Queried<'t> {
     pub kind: Option<StepKind>,
     pub name: Option<Name>,
@@ -50,6 +50,7 @@ pub struct Queried<'t> {
     pub body: Body<'t>,
     pub from: From<'t>,
     pub columns: Heading<Output<'t>>,
+    pub taken: usize,
     pub collected: bool,
 }
 
@@ -80,9 +81,9 @@ pub struct Tail<'t> {
 pub enum Body<'t> {
     /// A `SELECT`.
     Select(&'t Select),
-    /// A set operation: its word, where its second branch only decides which rows of the first one stay; and its
-    /// branches.
-    Set { filters: Option<&'static str>, branches: [usize; 2] },
+    /// A set operation: its word, where its second branch only decides which rows of the first one stay; whether it
+    /// pairs the columns of its branches by their names; and its branches.
+    Set { filters: Option<&'static str>, by_name: bool, branches: [usize; 2] },
     /// A list of `VALUES`, or a join in parentheses: nothing of its own decides its rows.
     Plain,
     /// A function that gives rows, by its name as it is written, or, without one, a walk into a value; and
@@ -116,12 +117,13 @@ pub struct Heading<T> {
 
 /// One of the sources of a query: the names by which a column is qualified, its alias, or the parts of the
 /// relation's, none for a derived table without an alias; what it is; the names of its columns, after the
-/// list of its alias; and whether only the condition of its join sees them, as those of the right side of
+/// list of its alias; how many of the first of these that list takes by their places; and whether only the condition of its join sees them, as those of the right side of
 /// a semi-join or of an anti-join.
 pub struct Source {
     pub parts: Vec<Name>,
     pub what: Origins,
     pub columns: Heading<Option<Name>>,
+    pub taken: usize,
     pub hidden: bool,
 }
 

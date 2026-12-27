@@ -167,8 +167,8 @@ rows of top_customers by customer_revenue: revenue
 skipped: 0
 ```
 
-First come the statements that name the column, even where it reaches nothing, as in an
-`ORDER BY`; then the columns that a change to it reaches.
+First come the statements that name the column, or take it by its place, even where it
+reaches nothing, as in an `ORDER BY`; then the columns that a change to it reaches.
 
 Last come the things that may hide an answer, if there are any: a `gap` or a refusal of a
 statement on the way, a statement that was not read, a view defined twice. With

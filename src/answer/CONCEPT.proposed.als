@@ -9,7 +9,7 @@ abstract sig Kind {}
 one sig Copy, Derive, Rows extends Kind {}
 sig Gap { about: lone Relation }
 -- A write, the relations that it reads and that the catalog does not know when it is read, and the columns that its text
--- names.
+-- names or takes by their places.
 sig Write { unknown: set Relation, text: set Column }
 
 -- The first of some kinds, in the order that the entry gives.
@@ -60,7 +60,7 @@ pred tell[pre, post: State, w: Write] {
   w not in pre.told
   -- each relation that the catalog does not know has its gap by now
   w.unknown in pre.gaps[w].about
-  -- and each column that its text names is known to be mentioned
+  -- and each column that its text names or takes by its place is known to be mentioned
   w.text in pre.mentions[w]
   post.told = pre.told + w
   post.kind = pre.kind

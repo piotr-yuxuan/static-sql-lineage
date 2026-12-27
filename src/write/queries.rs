@@ -138,6 +138,7 @@ impl<'r, 't> Nesting<'r, 't> {
             body: Body::Unread,
             from: From::default(),
             columns: Heading::default(),
+            taken: held.list.len(),
             collected: false,
         });
         index
@@ -274,7 +275,7 @@ impl<'r, 't> Nesting<'r, 't> {
         self.ctes.extend(recursive);
         let branches = [left, self.query(operation.branches[1], held)];
         self.found.all[index].columns = self.branches(branches[0], Some(branches[1]), (operation.by_name, list));
-        self.found.all[index].body = Body::Set { filters: operation.filters, branches };
+        self.found.all[index].body = Body::Set { filters: operation.filters, by_name: operation.by_name, branches };
     }
 
     /// The output columns of a set operation of the queries at `first` and at `second`, none while it is
@@ -491,7 +492,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let step = self.query(node, held);
         let query = &self.found.all[step];
         let (parts, columns) = (query.name.iter().cloned().collect(), query.names());
-        Source { parts, what: Origins::Query(step), columns, hidden: false }
+        Source { parts, what: Origins::Query(step), columns, taken: 0, hidden: false }
     }
 
     /// Where a source of the query at `query` stands that may read the names of those before it.
@@ -557,6 +558,7 @@ impl<'r, 't> Nesting<'r, 't> {
         };
         source.parts = alias.unwrap_or(source.parts);
         source.columns = self.relisted(source.columns, list, |column, name| *column = name);
+        source.taken = list.len();
         source
     }
 
@@ -567,7 +569,13 @@ impl<'r, 't> Nesting<'r, 't> {
         let cte = self.ctes.iter().rev().find(|(name, _)| Some(name) == named.as_ref());
         if let Some((name, step)) = cte {
             let columns = self.found.all[*step].names();
-            return Some(Source { parts: vec![name.clone()], what: Origins::Query(*step), columns, hidden: false });
+            return Some(Source {
+                parts: vec![name.clone()],
+                what: Origins::Query(*step),
+                columns,
+                taken: 0,
+                hidden: false,
+            });
         }
         Some(self.known(self.sql.relation(table)?))
     }
@@ -580,7 +588,13 @@ impl<'r, 't> Nesting<'r, 't> {
             None => (relation.clone(), Vec::new(), Err(Some(relation))),
         };
         let known = columns.iter().cloned().map(Some).collect();
-        Source { parts, what: Origins::Relation(relation, columns), columns: Heading::of(known, all), hidden: false }
+        Source {
+            parts,
+            what: Origins::Relation(relation, columns),
+            columns: Heading::of(known, all),
+            taken: 0,
+            hidden: false,
+        }
     }
 
     /// The relation that `call`, the `IDENTIFIER` or the `TABLE` of a string, names, if it is one.
@@ -649,7 +663,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let known = outputs.map(|name| Output::of(name, Value::Computed(reads.clone()))).collect();
         self.found.all[step].body = Body::Function(name, reads);
         self.found.all[step].columns = Heading::of(known, Err(None));
-        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), hidden: false }
+        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), taken: 0, hidden: false }
     }
 
     /// The name of the function that `call`, the query at `step`, calls, `at` the offset of its alias, and
