@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: EUPL-1.2
+//! Pivots and unpivots, each read as a query over what it reads, whatever its form.
+
+use polyglot_sql::expressions::{Expression, Identifier, Pivot, TableRef};
+
+use crate::engine::query::{Body, Heading, Origins, Output, Shown, Source, Value};
+use crate::shared::name::Name;
+use crate::write::queries::{Joining, Nesting};
+
+/// What an unpivot says: the columns that it lists, together where several give the values of one row; the
+/// name of its column of names, and those of its columns of values; and whether it keeps a row whose
+/// values are null.
+pub struct Unpivoted<'t> {
+    cells: Vec<Vec<&'t Expression>>,
+    named: Option<Name>,
+    values: Vec<Option<Name>>,
+    nulls: bool,
+}
+
+impl<'t> Nesting<'_, 't> {
+    /// The source that `node`, a pivot or an unpivot that the query at `step` is, is by its alias.
+    pub fn pivot_source(&self, step: usize, node: &Expression) -> Source {
+        let alias = match node {
+            Expression::Pivot(pivot) => pivot.alias.as_ref(),
+            Expression::Unpivot(unpivot) => unpivot.alias.as_ref(),
+            _ => None,
+        };
+        let parts = alias.and_then(|alias| self.sql.name(alias)).into_iter().collect();
+        Source { parts, what: Origins::Step(step), columns: self.found.all[step].names(), hidden: false }
+    }
+
+    /// Reads the query at `index`, which `node`, a pivot or an unpivot, is, over the `FROM` that `joining`
+    /// gives or, where it gives none, over the source that it names, and whose first columns `list` names:
+    /// the columns of what it reads that it keeps, then its own. Where the dialect does not say in which order
+    /// they come, or how one is named, they are not all known.
+    pub fn pivoted(&mut self, index: usize, node: &'t Expression, mut joining: Joining<'t>, list: &'t [Identifier]) {
+        let (input, own, with) = match node {
+            Expression::Pivot(pivot) => (&pivot.this, &pivot.alias_columns[..], pivot.with.as_ref()),
+            Expression::Unpivot(unpivot) => (&unpivot.this, &unpivot.alias_columns[..], None),
+            _ => return self.found.unknown.push(node.variant_name()),
+        };
+        self.with(index, with);
+        if joining.from.sources.is_empty() {
+            self.pivoting(index, input, &mut joining);
+        }
+        let all = joining.from.starred(&self.found).all;
+        self.found.all[index].from = joining.from;
+        let known = match node {
+            Expression::Pivot(pivot) if !pivot.unpivot => self.spread(index, pivot),
+            _ => self.gathered(index, node),
+        };
+        let (count, named) = (known.len(), |column: &mut Output, name| column.name = name);
+        let columns = self.relisted(Heading { known, all }, own, named);
+        let columns = columns.named(self.sql.dialect.pivots() || own.len() >= count);
+        self.found.all[index].columns = self.relisted(columns, list, named);
+    }
+
+    /// Reads `input`, what a pivot, the query at `index`, reads, into `joining`.
+    pub fn pivoting(&mut self, index: usize, input: &'t Expression, joining: &mut Joining<'t>) {
+        // DuckDB's `PIVOT s ON ...`, whose relation the parser reads as a column.
+        let Expression::Column(column) = input else { return self.source(index, input, "from", joining) };
+        let table = TableRef { schema: column.table.clone(), ..TableRef::from_identifier(column.name.clone()) };
+        if let Some(source) = self.relation(&table) {
+            self.add(source, joining);
+        }
+    }
+
+    /// The columns of `pivot`, the query at `index`: those by which it groups; then one for each of its
+    /// values, or for each of these with one of each other list, and for each aggregate, computed from what
+    /// the aggregate reads and from what the values are of. Without a list, the values come from the data, and
+    /// nobody can name their columns: one stands for them all, without a name.
+    pub fn spread(&mut self, index: usize, pivot: &'t Pivot) -> Vec<Output<'t>> {
+        let (aggregates, fields) = match pivot.fields.is_empty() {
+            true => (&pivot.using, &pivot.expressions),
+            false => (&pivot.expressions, &pivot.fields),
+        };
+        let (of, values): (Vec<_>, Vec<_>) = fields.iter().map(Self::listed_values).unzip();
+        let read: Vec<&Expression> = aggregates.iter().chain(of.iter().copied()).collect();
+        let grouping = self.grouping(index, pivot.group.as_deref(), &read);
+        let (sql, alone) = (self.sql, aggregates.len() < 2);
+        let mut given: Vec<Option<&Expression>> = aggregates.iter().map(Some).collect();
+        given.resize(given.len().max(1), None);
+        let mut columns: Vec<Output> = grouping.iter().map(Shown::listed).collect();
+        // None stands for the values that the data gives.
+        let combined = Self::combined(values).map_or(vec![None], |all| all.into_iter().map(Some).collect());
+        for (values, aggregate) in combined.iter().flat_map(|values| given.iter().map(move |given| (values, *given))) {
+            let name = |values: &Vec<_>| sql.dialect.name_of_pivoted(values, aggregate, alone, &sql.chars);
+            let read = aggregate.into_iter().chain(of.iter().copied()).collect();
+            columns.push(Output { name: values.as_ref().and_then(name), value: Value::Computed(read) });
+        }
+        self.found.all[index].body = Body::Pivot(grouping.into_iter().map(|shown| shown.seen).collect(), Vec::new());
+        columns
+    }
+
+    /// The columns that the pivot at `index` groups by, among those of what it reads: those that its
+    /// `GROUP BY`, `group`, names or, without one, those that `read`, its aggregates and what its values are
+    /// of, do not.
+    pub fn grouping(&self, index: usize, group: Option<&'t Expression>, read: &[&'t Expression]) -> Vec<Shown> {
+        let named = self.columns_named(index, group.as_ref().map_or(read, std::slice::from_ref));
+        let shown = self.found.all[index].from.shown.iter();
+        shown.filter(|shown| named.iter().any(|seen| seen.meets(&shown.seen)) == group.is_some()).cloned().collect()
+    }
+
+    /// What `node`, an unpivot of either form, says. DuckDB names its columns `name` and `value` without an
+    /// `INTO`.
+    pub fn unpivoted(&self, node: &'t Expression) -> Option<Unpivoted<'t>> {
+        let named = |node: &Expression| self.sql.path(node)?.pop();
+        let spelled = |text: &str| self.sql.dialect.name_spelled(text).ok();
+        let (listed, nulls, name, values) = match node {
+            Expression::Unpivot(unpivot) => {
+                let values = std::iter::once(&unpivot.value_column).chain(&unpivot.extra_value_columns);
+                let values = values.map(|name| self.sql.name(name)).collect();
+                (&unpivot.columns, unpivot.include_nulls, self.sql.name(&unpivot.name_column), values)
+            }
+            Expression::Pivot(pivot) => {
+                let (name, values) = match pivot.into.as_deref() {
+                    Some(Expression::UnpivotColumns(into)) => {
+                        (named(&into.this), into.expressions.iter().map(named).collect())
+                    }
+                    _ => (spelled("name"), vec![spelled("value")]),
+                };
+                (&pivot.expressions, pivot.include_nulls, name, values)
+            }
+            _ => return None,
+        };
+        Some(Unpivoted {
+            cells: listed.iter().map(Unpivoted::cell).collect(),
+            named: name,
+            values,
+            nulls: nulls == Some(true),
+        })
+    }
+
+    /// The columns of the unpivot `node`, the query at `index`: those that it does not list; that of names, which holds no value; and those of values, which hold in turn what each
+    /// listed column does. The listed ones decide its rows, unless it keeps those whose values are null.
+    pub fn gathered(&mut self, index: usize, node: &'t Expression) -> Vec<Output<'t>> {
+        let Some(Unpivoted { cells, named, values, nulls }) = self.unpivoted(node) else { return Vec::new() };
+        let listed: Vec<&Expression> = cells.iter().flatten().copied().collect();
+        let mut columns: Vec<Output> = self.grouping(index, None, &listed).iter().map(Shown::listed).collect();
+        columns.push(Output { name: named, value: Value::Each(Vec::new()) });
+        columns.extend(values.into_iter().enumerate().map(|(at, name)| Output {
+            name,
+            value: Value::Each(cells.iter().filter_map(|cell| cell.get(at).copied()).collect()),
+        }));
+        self.found.all[index].body = Body::Pivot(Vec::new(), if nulls { Vec::new() } else { listed });
+        columns
+    }
+
+    /// What the values of `field`, one of a pivot's, are of; and these values, none where they come from the data.
+    pub fn listed_values(field: &'t Expression) -> (&'t Expression, Option<Vec<&'t Expression>>) {
+        let Expression::In(field) = field else { return (field, None) };
+        let asked = |value: &Expression| {
+            use Expression as Is;
+            matches!(value, Is::PivotAny(_) | Is::Subquery(_) | Is::Select(_) | Is::Star(_))
+        };
+        let known = field.query.is_none() && field.unnest.is_none() && !field.expressions.iter().any(asked);
+        (&field.this, known.then(|| field.expressions.iter().collect()))
+    }
+
+    /// One of each of `lists`, in each way, the first list varying the least; none where one is not known.
+    pub fn combined(lists: Vec<Option<Vec<&'t Expression>>>) -> Option<Vec<Vec<&'t Expression>>> {
+        lists.into_iter().try_fold(vec![Vec::new()], |before, values| {
+            let values = values?;
+            let with = |before: &Vec<&'t Expression>| {
+                let before = before.clone();
+                values.iter().map(move |value| before.iter().copied().chain([*value]).collect())
+            };
+            Some(before.iter().flat_map(with).collect())
+        })
+    }
+}
+
+impl<'t> Unpivoted<'t> {
+    /// The columns that `listed`, an item of the list of an unpivot, holds, without the alias of its name.
+    pub fn cell(listed: &'t Expression) -> Vec<&'t Expression> {
+        match listed {
+            Expression::PivotAlias(alias) => Unpivoted::cell(&alias.this),
+            Expression::Alias(alias) => Unpivoted::cell(&alias.this),
+            Expression::Paren(paren) => Unpivoted::cell(&paren.this),
+            Expression::Tuple(tuple) => tuple.expressions.iter().collect(),
+            _ => vec![listed],
+        }
+    }
+}

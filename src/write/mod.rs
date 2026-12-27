@@ -22,13 +22,16 @@ use crate::shared::text::{repeated, unrepeated};
 
 mod graph;
 mod location;
+mod pivot;
 mod place;
+mod queries;
 mod reading;
 mod script;
 
 pub use graph::Graph;
 pub use location::{Clause, Location};
 pub use place::Place;
+pub use queries::Nesting;
 pub use reading::Reading;
 pub use script::{Finding, Position, Script, Scripted, Skipped};
 
@@ -385,7 +388,15 @@ impl Write {
         query: &Expression,
         columns: Option<&[Name]>,
     ) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
-        let names = match named(query, &[], sql) {
+        Write::mapped(named(query, &[], sql), columns)
+    }
+
+    /// The names of the output columns of a query that gives them `names`, as [`Write::outputs`] says.
+    pub fn mapped(
+        names: Result<Vec<Option<Name>>, Option<String>>,
+        columns: Option<&[Name]>,
+    ) -> Result<Result<Vec<Name>, Option<String>>, Unread> {
+        let names = match names {
             Ok(names) => names,
             Err(relation) => return Ok(Err(relation)),
         };
