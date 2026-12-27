@@ -430,6 +430,8 @@ cases! {
     duckdb_a_name_of_two_columns_of_a_set_operation_is_the_first_one: rule("duckdb", S,
         "select k from (select a as q, b as q, k from s union all select x, z, k from u order by q limit 1) d",
         "s.k, u.k -> k copy; s.a, u.x -> k rows");
+    a_list_after_columns_of_no_known_place_leaves_them_no_name: rule("postgresql", S,
+        "select b from (select (s.a).*, s.b from s) as d(x, y)", "gap unresolved_reference - b");
     an_alias_is_read_where_no_column_has_its_name: {
         rule("snowflake databricks redshift duckdb", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p, q derive");
         rule("postgresql tsql", S, "select a + 1 as p, p * 2 as q from s", "s.a -> p derive; gap unresolved_reference - q");

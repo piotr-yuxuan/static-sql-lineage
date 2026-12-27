@@ -44,7 +44,7 @@ cases! {
         (select * from s where k = 1 union all select * from s where k = 2 union all select * from s) d", "s.a s.k");
     a_star_in_a_branch_paired_by_name: mentions("duckdb",
         "select a from (select * from s union all by name select * from u) d", "s.a");
-    the_number_of_a_column_of_a_star: mentions("postgresql", "select k from (select * from s order by 2) d", "s.a s.k");
+    the_number_of_a_column_of_a_star: mentions("postgresql", "select a from (select * from s order by 2) d", "s.a s.k");
     a_star_that_a_comparison_takes: mentions("postgresql", "select 1 as n from u where (k, x) in (select * from t)",
         "t.a t.k u.k u.x");
     a_star_that_only_exists: mentions("postgresql", "select k from u where exists (select * from t)", "u.k");
@@ -191,8 +191,11 @@ fn uses_tells_which_statements_fail_without_a_relation() {
     assert_eq!(told("orders")[..3], expected);
     assert_eq!(told("kept")[1], "fail without it (1): kept");
     assert_eq!(told("counted")[1], "no write reads it");
-    let json = printed_json(&["uses", "--json", "--dialect", "duckdb", "orders", path]);
-    assert_eq!(json["needed_by"], json!([format!("{path}:3:1"), format!("{path}:4:1")]));
+    for (relation, places) in [("orders", &["3:1", "4:1"][..]), ("kept", &["5:1"])] {
+        let json = printed_json(&["uses", "--json", "--dialect", "duckdb", relation, path]);
+        let expected: Vec<String> = places.iter().map(|place| format!("{path}:{place}")).collect();
+        assert_eq!(json["needed_by"], json!(expected), "{relation}");
+    }
 }
 
 #[test]
