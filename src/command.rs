@@ -333,7 +333,8 @@ impl Command {
             let mut read = Vec::new();
             let failed = Command::files(given)?.into_iter().find_map(|file| match std::fs::read(&file) {
                 Ok(bytes) => {
-                    read.push((file.display().to_string(), bytes));
+                    // With `/` on Windows too, so that the same files give the same answer.
+                    read.push((file.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"), bytes));
                     None
                 }
                 Err(error) => Some(Command::unread(&file, &error)),

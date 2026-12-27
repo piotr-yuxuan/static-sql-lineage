@@ -248,7 +248,8 @@ relations of one spelling, as `dbo.Stage` after two `USE`, read alike there; the
   too early grows over the next such line, and one where the parser stops after a complete statement at a statement's
   first word, as in `IF ... INSERT ...`, ends there.
 - A write is a statement that the entry of Write calls one, other than a bare query. Its id is its place,
-  `<path>:<line>:<column>`: the path as given, or as found under a directory, then its first token's.
+  `<path>:<line>:<column>`: the path as given, or as found under a directory, with `/` between its parts on
+  every system, then its first token's.
 - `USE` sets the defaults for the rest of its file, by the dialect's rules; a database without a schema takes the
   usual one. PostgreSQL's and Redshift's `SET search_path` is skipped.
 - Dynamic SQL, the `EXEC` of a string or of a variable in parentheses, `sp_executesql` or `EXECUTE IMMEDIATE`, is a
