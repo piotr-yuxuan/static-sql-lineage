@@ -494,6 +494,14 @@ cases! {
         // A derived table in two pairs of parentheses has no place, nor has its clause.
         clauses_and_expressions("snowflake", catalog, "select a from ((select a from s where b > 0)) d", &["WHERE - - s.b", "1:8 1:8"]);
     };
+    clauses_of_a_query_that_begins_with_its_from: {
+        let catalog: &[(&str, &[&str])] = &[("s", &["k", "a"])];
+        let sql = "select d.k from (from s select k where a > 0) as d";
+        clauses_and_expressions("duckdb", catalog, sql, &["WHERE 1:34 1:44 s.a", "1:8 1:10"]);
+        // `TRIM (FROM ...)` holds no query, but its operand may.
+        let trimmed = "select trim(from (select k from s where a > 0)) as x from s";
+        clauses_and_expressions("duckdb", catalog, trimmed, &["SELECT 1:1 1:52 s.a", "1:8 1:47"]);
+    };
     clauses_of_parenthesized_queries: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["k"])];
         clauses_and_expressions("snowflake", catalog, "create view t as (select a from s where b > 0)", &["WHERE 1:35 1:45 s.b", "1:26 1:26"]);

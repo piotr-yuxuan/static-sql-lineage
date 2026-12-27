@@ -117,7 +117,7 @@ a refusal; each is a defect of the code.
 
 - No place, `null`: a clause of a step that has none; an `OFFSET`, a `FETCH`, `CONNECT BY`, `SORT BY`,
   the keys of an `ON CONFLICT`, of `MERGE ... USING (k)` and of `REPLACE USING`; and the clauses of a query
-  in parentheses that begins by its `FROM`, or that follows `INSERT INTO t WITH ...`.
+  that follows `INSERT INTO t WITH ...`.
 - A clause that runs too far, over a word that the reader does not know: `RETURNING`, `WITH LOCAL CHECK
   OPTION`, `CLUSTER BY`, `START WITH`, or an `OFFSET` whose count is no number.
 - A clause cut short by a column named as the word of one, as `output` or `window`.

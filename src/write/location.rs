@@ -10,7 +10,7 @@ use polyglot_sql::traversal::ExpressionWalk;
 
 use crate::engine::grammar::Grammar;
 use crate::engine::steps::{ClauseHead, ClauseUse, StepPath};
-use crate::engine::words::{COMPARED, LEFT_OUT, SETS, Words};
+use crate::engine::words::{COMPARED, LEFT_OUT, QUERIES, SETS, Words};
 use crate::write::{Place, Step};
 
 /// The words that open a clause of a statement, but `WITH`, `GROUP BY`, `ORDER BY` and a join.
@@ -92,14 +92,15 @@ pub struct Location {
 
 impl Location {
     /// The location part of the statement `sql` under `dialect`: the clauses of each of its texts
-    /// that hold a query, the statement's, then that inside each `(` before another, a
-    /// `SELECT` or a `WITH`, up to its `)`.
+    /// that hold a query, the statement's, then that inside each `(` before another or one of [`QUERIES`], up to its
+    /// `)`; but for `TRIM (FROM ...)`, which holds none.
     pub fn of(sql: &str, dialect: &dyn Grammar) -> Location {
         let (words, starts) = (Words::read(sql, dialect), Place::starts(&sql.chars().collect::<Vec<_>>()));
         let location = Location { words, starts, clauses: Vec::new() };
         let words = &location.words;
+        let query = |word: &str| word == "(" || QUERIES.contains(&word);
         let opens = (0..words.tokens.len())
-            .filter(|&at| words.word(at) == "(" && ["SELECT", "WITH", "("].contains(&words.word(at + 1)))
+            .filter(|&at| words.word(at) == "(" && query(words.word(at + 1)) && words.before(0, at) != "TRIM")
             .map(|open| (words.tokens[open].span.end, open + 1..words.closing(open).unwrap_or(words.tokens.len())));
         let texts = std::iter::once((0, 0..words.tokens.len())).chain(opens);
         let mut clauses: Vec<Clause> =
