@@ -32,6 +32,13 @@ pub enum Chosen<'e> {
     Untold,
 }
 
+impl Chosen<'_> {
+    /// Whether they may be several.
+    pub fn is_several(&self) -> bool {
+        !matches!(self, Chosen::Named(names) if names.len() == 1)
+    }
+}
+
 impl<'a> Sql<'a> {
     /// The text `text`, read under `dialect` and `defaults`, against `catalog`.
     pub fn of(
@@ -148,8 +155,7 @@ impl<'a> Sql<'a> {
             _ => (item, false),
         };
         let gives = |(function, count)| self.dialect.gives_several(function, count, named);
-        let chooses =
-            |node| Sql::giving_rows(node).is_some_and(|(function, _)| function.eq_ignore_ascii_case("columns"));
+        let chooses = |node| self.chosen(node).is_some_and(|chosen| chosen.is_several());
         matches!(item, Expression::Dot(path) if path.field.name == "*")
             || Sql::giving_rows(item).is_some_and(gives)
             || self.dialect.chooses_columns() && item.dfs().any(chooses)

@@ -165,6 +165,12 @@ cases! {
 
     // Joins and the keys that they merge.
     an_inner_key_copies_both_sides: rule(USING, S, "select k from s join u using (k)", "s.k, u.k -> k copy");
+    // DuckDB (run) numbers the second ones, `k_1` and `a_1`, which are no keys; elsewhere, nobody can say which is one.
+    a_side_of_a_natural_join_may_show_its_keys_twice: rule("duckdb", "s(k, a) w(k, a, y)",
+        "select y from (select k, a, k, a from s) d natural join w", "w.y -> y copy; s.k, w.k, s.a, w.a -> y rows");
+    a_side_that_shows_its_key_twice_is_told: rule("postgresql snowflake", "s(k, a) w(k, a, y)",
+        "select y from (select k, a, k, a from s) d natural join w",
+        "w.y -> y copy; w.k, w.a -> y rows; gap unresolved_reference - -; gap unresolved_reference - -");
     an_outer_key_copies_the_side_that_is_kept: {
         rule(USING, S, "select k from s left join u using (k)", "s.k -> k copy; u.k -> k rows");
         rule(USING, S, "select k from s right join u using (k)", "u.k -> k copy; s.k -> k rows");
@@ -316,6 +322,31 @@ cases! {
                 &format!("s.b -> z copy; {rows}gap wildcard - -"));
             rule(dialect, T, &format!("insert into t select {item}, b from s"), "gap wildcard - -");
         }
+    };
+    // The alias of `COLUMNS` may be a pattern of the names that it gives (DuckDB's *Star Expression*).
+    duckdb_a_pattern_of_names_is_no_name: rule("duckdb", S, "select columns(['a', 'b']) as \"x_\\0\" from s", "refused unnamed_column");
+    // Nobody knows which names such an item has, one of which may be a key of the join.
+    a_natural_join_of_an_item_of_several_columns_is_told: {
+        rule("duckdb", S, "select y from w natural join (select k, columns('^a$') from s) d",
+            "w.y -> y copy; gap unresolved_reference - -");
+        rule("duckdb", S, "select d.a from (select a, columns(['b', 'k']) from s) d natural join (select b from u) e",
+            "s.a -> a copy; gap unresolved_reference - -");
+        rule("postgresql", S, "select y from w natural join (select k, (b).* from s) d",
+            "w.y -> y copy; gap unresolved_reference - -");
+    };
+    a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
+        "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
+        "s.a -> a copy; s.k -> a rows; gap unresolved_reference - -");
+    // DuckDB (run): a source that shows a name twice numbers the second one. Elsewhere, the name is ambiguous.
+    a_name_that_a_source_shows_twice_is_numbered: {
+        rule("duckdb", S, "select k, k_1 from (select k, a as k from s) d", "s.k -> k copy; s.a -> k_1 copy");
+        rule("duckdb", S, "select * exclude (k) from (select s.k, s.a, x, u.k from s join u on s.k = u.k) d",
+            "s.a -> a copy; u.x -> x copy; u.k -> k_1 copy; s.k, u.k -> a, x rows; s.k -> k_1 rows");
+        rule("duckdb", S, "select * from (select a as k, b as k_1, k from s) d", "s.a -> k copy; s.b -> k_1 copy; s.k -> k_2 copy");
+        rule("duckdb", S, "select * exclude (b) from s as d(b)", "s.a -> a copy; s.b -> b_1 copy");
+        rule("duckdb", S, "with c as (select a, k, b as k from s) select * from c as d(k)", "s.a -> k copy; s.k -> k_1 copy; s.b -> k_1_1 copy");
+        rule("duckdb", S, "with c(x, y) as (select a, k, b as k from s) select * from c", "s.a -> x copy; s.k -> y copy; s.b -> k copy");
+        rule("snowflake postgresql", S, "select k from (select k, a as k from s) d", "gap unresolved_reference - k");
     };
     // One alias names one column: DuckDB's `UNNEST` of a list (run), and Databricks' generators.
     an_item_of_one_alias_is_one_column: {

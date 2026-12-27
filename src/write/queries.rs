@@ -719,6 +719,8 @@ impl<'r, 't> Nesting<'r, 't> {
                 let placed = if self.sql.spreads(item) { 0 } else { 1 };
                 let aliased = workaround::string_aliased(item, self.sql.dialect);
                 let (name, item) = aliased.unwrap_or_else(|| (self.named(item, from), item));
+                // An alias such as `"x_\0"` is a pattern of the names of several columns, and none of them.
+                let name = name.filter(|name| placed > 0 || !name.to_string().contains('\\'));
                 Heading { known: vec![Output::of(name, Value::Item(at, item))], placed, all: Ok(()) }
             }
         });
@@ -770,7 +772,7 @@ impl<'t> Joining<'t> {
     /// order of the left one; one that is none where a side is unknown.
     pub fn common(&self, right: usize, found: &Queries) -> Vec<Option<Name>> {
         let mut since = self.from.sources.iter().filter(|at| **at >= self.since.0);
-        if since.any(|at| found.sources[*at].columns.all.is_err()) {
+        if since.any(|at| found.sources[*at].columns.lacks_names()) {
             return vec![None];
         }
         let shown = &self.from.shown;
@@ -814,7 +816,8 @@ impl<'t> Joining<'t> {
     }
 
     /// What the key `name` is on a side of a join, by the places of what this side shows and of its sources,
-    /// `hidden` or not; and why it is not known, where all the columns of this side are.
+    /// `hidden` or not; and why it is not known, but where a relation is, whose gap says so, or a function gives the
+    /// rows of this side, which reads what they are computed from.
     pub fn side(
         &self,
         name: &Name,
@@ -828,26 +831,29 @@ impl<'t> Joining<'t> {
         if let (Some(shown), None) = (first, named.next()) {
             return (shown.seen.clone(), None);
         }
-        let unknown = self.from.sources[sources].iter().any(|at| found.sources[*at].columns.all.is_err());
+        let untold = |source: &Source| matches!(source.columns.all, Err(Some(_))) || found.gives_rows(source);
+        let unknown = self.from.sources[sources].iter().any(|at| untold(&found.sources[*at]));
         let missing = format!("the key {name} is no column of a side of its join");
         (Seen::Unknown, (first.is_some() || !unknown).then_some(missing))
     }
 
     /// Shows `keys`, each once, by its name, in the place of the columns of that name of the two sides of a
     /// join, the right one shown from the place `right` on.
-    pub fn merge(&mut self, keys: Vec<(Name, Seen)>, right: usize, first: bool, found: &Queries) {
+    pub fn merge(&mut self, keys: Vec<(Name, Seen)>, mut right: usize, first: bool, found: &Queries) {
         let (since, shown) = (self.since.1, &mut self.from.shown);
         for (rank, (name, seen)) in keys.into_iter().enumerate() {
             let is = |shown: &Shown| shown.name.as_ref() == Some(&name) && !found.hides(&shown.seen);
             let left = shown[since..right].iter().position(is).map(|at| since + at);
             let at = if first { since + rank } else { left.unwrap_or(right) };
             let spelled = left.map_or(Some(name.clone()), |left| shown[left].name.clone());
-            let mut place = 0;
-            shown.retain(|shown| {
-                place += 1;
-                place <= since || !is(shown)
-            });
-            shown.insert(at.min(shown.len()), Shown { name: spelled, seen });
+            let others = shown.split_off(since);
+            let (before, after) = others.split_at(right - since);
+            let kept = |shown: &&Shown| !is(shown);
+            shown.extend(before.iter().filter(kept).cloned());
+            // The key stands among those of the left side.
+            right = shown.len() + 1;
+            shown.extend(after.iter().filter(kept).cloned());
+            shown.insert(at.min(right - 1), Shown { name: spelled, seen });
         }
     }
 }

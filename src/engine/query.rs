@@ -3,6 +3,7 @@
 //! follows them: a plain list, in which a query names another by its index; and what a name in one
 //! of them is.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -771,6 +772,14 @@ impl<T> Heading<T> {
         let made = self.known.into_iter().enumerate().filter_map(|(at, one)| Some((at < self.placed, make(one)?)));
         let (at_place, known): (Vec<bool>, Vec<U>) = made.unzip();
         Heading { known, placed: at_place.into_iter().filter(|placed| *placed).count(), all: self.all }
+    }
+
+    /// Whether some may have a name that is not known.
+    pub fn lacks_names<N>(&self) -> bool
+    where
+        T: Borrow<Option<N>>,
+    {
+        self.all.is_err() || !self.ordered() && self.known.iter().any(|name| name.borrow().is_none())
     }
 
     /// Whether they are all known, each at its place.
