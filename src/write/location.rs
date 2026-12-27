@@ -237,12 +237,16 @@ impl Location {
     }
 
     /// The clause that `head` is, among those that [`Location::onwards`] gives from `clause`, else those of the
-    /// parentheses around the query; or, for a `WHERE` that they lack, the `ON` of a `MERGE`.
+    /// parentheses around the query; for a `WHERE` that they lack, the `ON` of a `MERGE`; and, for a `UNION`, the
+    /// innermost whose text holds `clause`, its second branch's first.
     pub fn by_head(&self, clause: &Clause, head: ClauseHead) -> Option<usize> {
         if let Some(at) = head.at {
             return self.by_place(clause, at, head.words);
         }
         let is = |at: &usize| self.clauses[*at].keyword == head.opening();
+        if head.words == SETS[0] {
+            return self.holding(clause).rfind(is);
+        }
         let around = (0..self.clauses.len()).filter(|&at| {
             let other = &self.clauses[at];
             other.within < clause.within && other.place > clause.place

@@ -180,7 +180,7 @@ reach of a clause inside a scalar subquery, is carried over from the proof of co
 tests, which are its home (`decisions.md`, R7).
 
 - home: `Answer`, `Kind`, `Edge`, `Paths`, `Hop`, `ClauseReads`, `ClauseAt`, `Gap`, `GapReason`, `Refusal`, `Uses`, `Use`, `Used`, `Missed`, `Deciding`, `Ways`, `Standing`, `Stop`, `Places`, `Reached`, `Question`.
-- operations: `Uses::every`, `Uses::listed_by_place`, `Uses::origin`, `Uses::paired_by_place`, `Uses::unread`, `Uses::whole`, `Uses::keys_apart`, `Uses::stars`, `Uses::but`, `Uses::mentions`, `Uses::parts`, `Edge::ordered`, `Answer::of`, `Question::unread`, `Question::starred`, `Question::edges`, `Question::clauses`, `Question::own`, `Kind::of_sides`, `Uses::of`, `Uses::met`, `Uses::values`, `Uses::branches`, `Uses::given`, `Uses::read`, `Uses::computed`, `Uses::within`, `Uses::worded`, `Uses::bound`, `Uses::window`, `Uses::window_keys`, `Uses::keys_of`, `Uses::ordering`, `Uses::orders`, `Uses::coming`, `Uses::heed`, `Uses::tail`, `Uses::decided`, `Use::after`, `Uses::untold`, `Uses::deciding`, `Uses::clauses`, `Uses::joined`, `Uses::arguments`, `Uses::filtering`, `Uses::sources`, `Uses::grouped`, `Uses::listed`, `Uses::aggregates`, `Uses::placed`, `Uses::unplaced`, `Missed::starred`, `Ways::reached`, `Ways::by_rows`, `Ways::paths`, `Ways::places`, `Places::stop`, `Places::leading`, `Places::ahead`, `Places::list`, `Ways::path`, `Ways::clauses`, `Ways::clause`, `Answer::refused`, `Answer::starred`, `Answer::by_list`, `Answer::through`, `Answer::unrouted`, `Answer::merged`.
+- operations: `Uses::every`, `Uses::listed_by_place`, `Uses::origin`, `Uses::paired_by_place`, `Uses::unread`, `Uses::whole`, `Uses::keys_apart`, `Uses::stars`, `Uses::but`, `Uses::mentions`, `Uses::parts`, `Edge::ordered`, `Answer::of`, `Question::unread`, `Question::starred`, `Question::edges`, `Question::clauses`, `Question::own`, `Kind::of_sides`, `Uses::of`, `Uses::met`, `Uses::values`, `Uses::branches`, `Uses::given`, `Uses::read`, `Uses::computed`, `Uses::within`, `Uses::worded`, `Uses::bound`, `Uses::window`, `Uses::window_keys`, `Uses::keys_of`, `Uses::ordering`, `Uses::orders`, `Uses::coming`, `Uses::heed`, `Uses::tail`, `Uses::decided`, `Use::after`, `Uses::untold`, `Uses::deciding`, `Uses::clauses`, `Uses::joined`, `Uses::arguments`, `Uses::compared`, `Uses::sources`, `Uses::grouped`, `Uses::listed`, `Uses::aggregates`, `Uses::placed`, `Uses::unplaced`, `Missed::starred`, `Ways::reached`, `Ways::by_rows`, `Ways::paths`, `Ways::places`, `Places::stop`, `Places::leading`, `Places::ahead`, `Places::list`, `Ways::path`, `Ways::clauses`, `Ways::clause`, `Answer::refused`, `Answer::starred`, `Answer::by_list`, `Answer::through`, `Answer::unrouted`, `Answer::merged`.
 - accept `edge.alias-is-copy`: query `select id as order_id from s`: the edge
   `s.id -> t.order_id`, `copy`; no gap.
 - accept `edge.coalesce-is-derive`: query `select coalesce(a, 0) as a from s`: the
@@ -288,7 +288,12 @@ tests, which are its home (`decisions.md`, R7).
   (s.y)`: `s.f` gives `rows` to `t.a` alone, `s.g` to `t.b` alone, `s.k` to each column of `t`.
 - accept `edge.second-branch-decides-rows`: query `select a, b from s except select k, x from u`,
   and with `intersect`: `s.a -> t.a` and `s.b -> t.b`, `copy`; `u.k` and `u.x` to `t.a` and to
-  `t.b`, `rows`; no gap.
+  `t.b`, and `s.a -> t.b` and `s.b -> t.a`, `rows`, since whole rows are compared; no gap.
+- accept `edge.union-compares-rows`: query `select a, b from s union select k, x from u`: `s.a` and
+  `u.k` to `t.a`, `s.b` and `u.x` to `t.b`, `copy`; each of the four to the other column, `rows`, as
+  under a `distinct`; and `select count(*) as n from (select a from s union select k from u) d`:
+  `s.a` and `u.k` to `t.n`, `rows`. No gap.
+- reject `edge.union-all-compares-rows`: for these with `union all`, any edge of `rows`.
 - accept `edge.branch-in-parentheses`: query `select a from s union all (select x from u where
   k > 0)`: `s.a` and `u.x` to `t.a`, `copy`; `u.k -> t.a`, `rows`; no gap.
 - accept `edge.no-branch-lost`: query `select a from s where a in (select k from u) union all

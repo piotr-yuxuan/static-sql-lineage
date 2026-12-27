@@ -288,7 +288,8 @@ cases! {
         [vec!["subquery - 1:26", "subquery - 1:51"], vec!["u.k -> t.x derive"], vec!["0.- derive; 1.- derive"]]);
     twin_derived_set_operations_are_two_steps: assert_eq!(
         stepped(&[("s", &["id"]), ("u", &["id"])], &TWINS.replace("s)", "s union select id from u)"))[2],
-        ["1.id copy, x.id copy; 4.id copy, y.id copy", "2.id copy, x.id copy; 5.id copy, y.id copy"]);
+        ["1.id copy, x.id copy; 1.id copy, x.id rows; 4.id copy, y.id copy; 4.id copy, y.id rows",
+            "2.id copy, x.id copy; 2.id copy, x.id rows; 5.id copy, y.id copy; 5.id copy, y.id rows"]);
     twin_derived_tables_that_write_no_name_are_two_steps: assert_eq!(
         stepped(&[("s", &["id"])], "select s.id from s, (select 1) x, (select 1) y")[0],
         ["derived_table x -", "derived_table y -"]);
@@ -402,7 +403,7 @@ cases! {
     a_filtering_branch_after_two_in_a_cte_decides_its_rows: assert_eq!(
         stepped(&[("s", &["id"]), ("u", &["id"]), ("w", &["id"])],
             "with c as (select id from s except select id from u union select id from w) select id from c")[2],
-        ["1.id copy, c.id copy", "2.id copy, c.id rows", "3.id copy, c.id copy"]);
+        ["1.id copy, c.id copy; 1.id copy, c.id rows", "2.id copy, c.id rows", "3.id copy, c.id copy; 3.id copy, c.id rows"]);
 }
 
 #[test]

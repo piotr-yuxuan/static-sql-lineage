@@ -84,8 +84,10 @@ cases! {
     the_filter_branch_of_except_decides_rows: traces(&[("s", &["a", "b"]), ("u", &["x", "c"])],
         "select a, b from s except select x, c from u", &[
         "s.a -> t.a copy",
+        "s.b -> t.a rows",
         "u.c -> t.a rows",
         "u.x -> t.a rows",
+        "s.a -> t.b rows",
         "s.b -> t.b copy",
         "u.c -> t.b rows",
         "u.x -> t.b rows",
@@ -106,9 +108,11 @@ cases! {
         &[("s", &["a", "b"]), ("u", &["x"]), ("v", &["z", "c"])],
         "select a, b from s except select x, (select max(z) from v where c > 0) from u", &[
         "s.a -> t.a copy",
+        "s.b -> t.a rows",
         "u.x -> t.a rows",
         "v.c -> t.a rows",
         "v.z -> t.a rows",
+        "s.a -> t.b rows",
         "s.b -> t.b copy",
         "u.x -> t.b rows",
         "v.c -> t.b rows",

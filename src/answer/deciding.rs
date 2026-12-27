@@ -32,7 +32,9 @@ impl<'t> Uses<'_, 't> {
                 grouping.iter().for_each(|seen| self.seen(seen, Kind::Rows, &mut clause.uses));
                 deciding.push(clause);
             }
-            Body::Set { filters: Some(word), branches, .. } => deciding.push(self.filtering(word, branches[1])),
+            Body::Set { compares: Some(word), branches, .. } if !self.existing.contains(&at) => {
+                deciding.push(self.compared(word, *branches));
+            }
             Body::Set { .. } | Body::Plain | Body::Unread => {}
         }
         deciding.extend(self.kept(at));
@@ -40,15 +42,17 @@ impl<'t> Uses<'_, 't> {
         deciding
     }
 
-    /// The columns of the query at `branch`, the second branch of the set operation `word`, an `INTERSECT` or an
-    /// `EXCEPT`, which decide the rows of the first one.
-    pub fn filtering(&self, word: &'static str, branch: usize) -> Deciding {
-        let mut first = branch;
+    /// The columns of the queries at `compared`, the branches of the set operation `word`, which decide its rows,
+    /// as those of a `DISTINCT` do: of two alike, one is kept, or, by an `INTERSECT` or an `EXCEPT`, those that the
+    /// second one has, or has not. Its clause is found by where the second one begins.
+    pub fn compared(&self, word: &'static str, compared: [usize; 2]) -> Deciding {
+        let mut first = compared[1];
         while let Body::Set { branches, .. } = &self.queries.all[first].body {
             first = branches[0];
         }
         let clause = ClauseUse { path: self.queries.all[first].path.clone(), head: word.into() };
-        Deciding { clause: Some(clause), uses: self.all_columns(branch, Kind::Rows).collect() }
+        let uses = compared.into_iter().flat_map(|branch| self.all_columns(branch, Kind::Rows)).collect();
+        Deciding { clause: Some(clause), uses }
     }
 
     /// The rows of what the query at `at` reads, which are its own; and the order in which they come, where it

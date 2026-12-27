@@ -280,7 +280,8 @@ impl<'r, 't> Nesting<'r, 't> {
         self.ctes.extend(recursive);
         let branches = [left, self.query(operation.branches[1], held)];
         self.found.all[index].columns = self.branches(branches[0], Some(branches[1]), (operation.by_name, list));
-        self.found.all[index].body = Body::Set { filters: operation.filters, by_name: operation.by_name, branches };
+        let Operation { compares, filters, by_name, .. } = operation;
+        self.found.all[index].body = Body::Set { compares, filters, by_name, branches };
     }
 
     /// The output columns of a set operation of the queries at `first` and at `second`, none while it is

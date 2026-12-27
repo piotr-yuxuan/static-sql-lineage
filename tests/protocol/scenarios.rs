@@ -243,9 +243,21 @@ cases! {
     ]);
     edge_second_branch_decides_rows: for operation in ["except", "intersect"] {
         traces(ALL, &format!("select a, b from s {operation} select k, x from u"), &[
-            "s.a -> t.a copy", "u.k -> t.a rows", "u.x -> t.a rows",
-            "s.b -> t.b copy", "u.k -> t.b rows", "u.x -> t.b rows",
+            "s.a -> t.a copy", "s.b -> t.a rows", "u.k -> t.a rows", "u.x -> t.a rows",
+            "s.a -> t.b rows", "s.b -> t.b copy", "u.k -> t.b rows", "u.x -> t.b rows",
         ]);
+    };
+    edge_union_compares_rows: {
+        traces(ALL, "select a, b from s union select k, x from u", &[
+            "s.a -> t.a copy", "s.b -> t.a rows", "u.k -> t.a copy", "u.x -> t.a rows",
+            "s.a -> t.b rows", "s.b -> t.b copy", "u.k -> t.b rows", "u.x -> t.b copy",
+        ]);
+        traces(ALL, "select count(*) as n from (select a from s union select k from u) d", &["s.a -> t.n rows", "u.k -> t.n rows"]);
+    };
+    edge_union_all_compares_rows: {
+        traces(ALL, "select a, b from s union all select k, x from u",
+            &["s.a -> t.a copy", "u.k -> t.a copy", "s.b -> t.b copy", "u.x -> t.b copy"]);
+        traces(ALL, "select count(*) as n from (select a from s union all select k from u) d", &[]);
     };
     edge_branch_in_parentheses: traces(ALL, "select a from s union all (select x from u where k > 0)",
         &["s.a -> t.a copy", "u.k -> t.a rows", "u.x -> t.a copy"]);

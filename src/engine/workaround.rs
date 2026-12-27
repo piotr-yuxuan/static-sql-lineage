@@ -408,7 +408,7 @@ pub fn stop(parsed: &Result<Expression, polyglot_sql::Error>, start: usize, toke
 pub fn overreaching(operation: &Operation) -> bool {
     let [_, second] = operation.branches;
     let unlike =
-        |next: Operation| operation.filters.is_some() || next.filters.is_some() || operation.by_name != next.by_name;
+        |next: Operation| operation.filters || operation.compares != next.compares || operation.by_name != next.by_name;
     matches!(second, Expression::Union(_) | Expression::Except(_)) && Operation::of(second).is_some_and(unlike)
 }
 

@@ -105,6 +105,8 @@ pub struct Uses<'q, 't> {
     pub named: HashSet<Used>,
     /// The queries whose order something reads, not read yet.
     pub heeded: Vec<usize>,
+    /// The queries of which an `EXISTS` reads whether they have a row, however many are alike.
+    pub existing: HashSet<usize>,
     /// The index of each of the ends.
     known: HashMap<End, usize>,
     /// The parameters of the functions around the expression that is read, as `x` in `x -> x + 1`.
@@ -126,6 +128,7 @@ impl<'q, 't> Uses<'q, 't> {
             refused: None,
             named: HashSet::new(),
             heeded: Vec::new(),
+            existing: HashSet::new(),
             known: HashMap::new(),
             parameters: Vec::new(),
         };
@@ -214,7 +217,7 @@ impl<'q, 't> Uses<'q, 't> {
     pub fn branches(&mut self, at: usize, columns: &[Option<usize>; 2], uses: &mut Vec<Use>) {
         let queries = self.queries;
         let Body::Set { filters, branches, .. } = &queries.all[at].body else { return };
-        let given = if filters.is_none() { 2 } else { 1 };
+        let given = if *filters { 1 } else { 2 };
         for (branch, column) in branches.iter().zip(columns).take(given) {
             uses.extend(column.map(|column| Use { kind: Kind::Copy, read: Used::Column(*branch, column) }));
         }
@@ -422,16 +425,24 @@ impl<'q, 't> Uses<'q, 't> {
         self.every(query).map(move |read| Use { kind, read })
     }
 
-    /// Adds to `uses` what `node`, the query of an `EXISTS`, reads: its rows; and its values too where it is
-    /// a set operation whose second branch decides by them which rows stay.
+    /// Adds to `uses` what `node`, the query of an `EXISTS`, reads: its rows. A `UNION` that it is, or that is a
+    /// branch of one, has some whether it keeps those that are alike or not, unless its end counts them; what decides
+    /// its rows is read after this one, as that of any query is after what holds it.
     fn exists(&mut self, node: &Expression, uses: &mut Vec<Use>) {
         let Some(query) = self.queries.at(node) else {
             self.unknown.push("exists");
             return;
         };
         uses.push(Use::rows(query));
-        if matches!(self.queries.all[query].body, Body::Set { filters: Some(_), .. }) {
-            uses.extend(self.all_columns(query, Kind::Rows));
+        let mut pending = vec![query];
+        while let Some(at) = pending.pop() {
+            let counted = self.queries.tails(at).iter().any(|tail| tail.limited);
+            if let Body::Set { filters: false, branches, .. } = &self.queries.all[at].body
+                && !counted
+            {
+                self.existing.insert(at);
+                pending.extend(branches);
+            }
         }
     }
 

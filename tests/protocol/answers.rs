@@ -453,15 +453,21 @@ cases! {
     };
     clauses_of_set_operations: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["a", "b"]), ("w", &["a"])];
-        clauses_and_expressions("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 u.a", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 s.a, u.a", "1:8 1:8"]);
         let derived = "select a from s except select a from (select a from u where b > 0) d";
-        clauses_and_expressions("snowflake", catalog, derived, &["EXCEPT 1:17 1:68 u.a, u.b", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, derived, &["EXCEPT 1:17 1:68 s.a, u.a, u.b", "1:8 1:8"]);
         let union = "select a from s except (select a from u union select a from w)";
-        clauses_and_expressions("snowflake", catalog, union, &["EXCEPT 1:17 1:62 u.a, w.a", "1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, union, &["EXCEPT 1:17 1:62 s.a, u.a, w.a", "1:8 1:8"]);
         let minus = "select a from s minus select a from u where u.a > 0";
         for dialect in ["snowflake", "redshift", "databricks"] {
-            clauses_and_expressions(dialect, catalog, minus, &["MINUS 1:17 1:51 u.a", "1:8 1:8"]);
+            clauses_and_expressions(dialect, catalog, minus, &["MINUS 1:17 1:51 s.a, u.a", "1:8 1:8"]);
         }
+        // Each `UNION` that compares lists what it compares, the one that begins its second branch.
+        let unions = "select a from s union all select b from s union select a from u union (select b from u union select a from w)";
+        let clauses = ["UNION 1:43 1:63 s.a, s.b, u.a", "UNION 1:65 1:109 s.a, s.b, u.a, u.b, w.a", "UNION 1:88 1:108 u.b, w.a", "1:8 1:8"];
+        clauses_and_expressions("snowflake", catalog, unions, &clauses);
+        let held = "select a from s where a in (select b from (select a, b from u union select b, a from s) d)";
+        clauses_and_expressions("snowflake", catalog, held, &["WHERE 1:17 1:90 s.a, s.b, u.a, u.b", "1:8 1:8"]);
         let ordered = "select a from s where b > 0 union all select a from u where b < 0 order by a limit 5";
         let clauses = ["WHERE 1:17 1:27 s.b", "WHERE 1:55 1:65 u.b", "ORDER BY 1:67 1:76 s.a, u.a", "1:8 1:8"];
         clauses_and_expressions("snowflake", catalog, ordered, &clauses);
@@ -542,16 +548,16 @@ cases! {
         clauses_and_expressions("snowflake", named, "select ties, a from s", &["1:8 1:11", "1:14 1:14"]);
         clauses_and_expressions("tsql", named, "select top 3 ties, a from s", &["1:14 1:17", "1:20 1:20"]);
         clauses_and_expressions("tsql", named, "select top (3) percent with ties a from s", &["1:34 1:34"]);
-        clauses_and_expressions("snowflake", catalog, "select a from s union select a from u", &["1:8 1:8"]);
+        clauses_and_expressions("snowflake", catalog, "select a from s union select a from u", &["UNION 1:17 1:37 s.a, u.a", "1:8 1:8"]);
         clauses_and_expressions("snowflake", catalog, "create view t (c) as select a from s", &["1:29 1:29"]);
         for star in ["select * from s", "select s.* from s", "select * exclude (x) from s"] {
             clauses_and_expressions("duckdb", catalog, star, &["-"]);
         }
         clauses_and_expressions("duckdb", catalog, "select distinct on (b) a from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:33 1:42 s.b", "-"]);
         clauses_and_expressions("postgresql", catalog, "select distinct on (b) a, x from s order by b", &["SELECT 1:1 1:15 s.b", "ORDER BY 1:36 1:45 s.b", "-"]);
-        clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["-"]);
+        clauses_and_expressions("snowflake", catalog, "(select a from s) union (select a from u)", &["UNION 1:19 1:41 s.a, u.a", "-"]);
         let first = "create view t as (select a from s where b > 0) union select b as a from u";
-        clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "-"]);
+        clauses_and_expressions("snowflake", catalog, first, &["WHERE 1:35 1:45 s.b", "UNION 1:48 1:73 s.a, u.b", "-"]);
         // A name spelled as a clause's word cuts the select list (docs/differences.md).
         clauses_and_expressions("snowflake", &[("s", &["output", "a"])], "select output, a from s where a > 0", &["WHERE 1:25 1:35 s.a", "-"]);
         clauses_and_expressions("snowflake", catalog, "select a, a from s", &["-"]);

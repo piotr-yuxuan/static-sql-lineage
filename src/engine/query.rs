@@ -57,11 +57,12 @@ pub struct Queried<'t> {
     pub collected: bool,
 }
 
-/// A set operation, whichever of the three that the parser keeps apart it is: whether it keeps the rows of
-/// both its branches; its `WITH`; its branches; whether it pairs their columns by the name of each, and
-/// whether in another way that is not by place; and its end.
+/// A set operation, whichever of the three that the parser keeps apart it is: its word, where it compares the
+/// rows of its branches; whether it keeps those of the first one alone; its `WITH`; its branches; whether it
+/// pairs their columns by the name of each, and whether in another way that is not by place; and its end.
 pub struct Operation<'t> {
-    pub filters: Option<&'static str>,
+    pub compares: Option<&'static str>,
+    pub filters: bool,
     pub with: Option<&'t With>,
     pub branches: [&'t Expression; 2],
     pub by_name: bool,
@@ -84,9 +85,10 @@ pub struct Tail<'t> {
 pub enum Body<'t> {
     /// A `SELECT`.
     Select(&'t Select),
-    /// A set operation: its word, where its second branch only decides which rows of the first one stay; whether it
-    /// pairs the columns of its branches by their names; and its branches.
-    Set { filters: Option<&'static str>, by_name: bool, branches: [usize; 2] },
+    /// A set operation: its word, where it compares the rows of its branches, as all do but a `UNION ALL`; whether
+    /// its second branch only decides which rows of the first one stay; whether it pairs the columns of its branches
+    /// by their names; and its branches.
+    Set { compares: Option<&'static str>, filters: bool, by_name: bool, branches: [usize; 2] },
     /// A list of `VALUES`, or a join in parentheses: nothing of its own decides its rows.
     Plain,
     /// A function that gives rows, by its name as it is written, or, without one, a walk into a value; and
@@ -657,8 +659,9 @@ impl<'t> Operation<'t> {
     pub fn of(node: &'t Expression) -> Option<Operation<'t>> {
         // The parser gives each its own type, of the same fields.
         macro_rules! operation {
-            ($set:expr, $filters:expr) => {
+            ($set:expr, $compares:expr, $filters:expr) => {
                 Operation {
+                    compares: $compares,
                     filters: $filters,
                     with: $set.with.as_ref(),
                     branches: [&$set.left, &$set.right],
@@ -673,9 +676,9 @@ impl<'t> Operation<'t> {
             };
         }
         Some(match node {
-            Expression::Union(set) => operation!(set, None),
-            Expression::Intersect(set) => operation!(set, Some("INTERSECT")),
-            Expression::Except(set) => operation!(set, Some("EXCEPT")),
+            Expression::Union(set) => operation!(set, (!set.all).then_some("UNION"), false),
+            Expression::Intersect(set) => operation!(set, Some("INTERSECT"), true),
+            Expression::Except(set) => operation!(set, Some("EXCEPT"), true),
             _ => return None,
         })
     }

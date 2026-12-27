@@ -248,10 +248,28 @@ cases! {
     a_second_branch_that_filters_decides_every_column: {
         for operation in ["except", "intersect"] {
             for second in ["select k, a from s", "(select k, a from s)"] {
-                rule(ALL, S, &format!("select x, z from u {operation} {second}"), "u.x -> x copy; u.z -> z copy; s.k, s.a -> x, z rows");
+                rule(ALL, S, &format!("select x, z from u {operation} {second}"), "u.x -> x copy; u.z -> z copy; u.x -> z rows; u.z -> x rows; s.k, s.a -> x, z rows");
             }
         }
         rule("snowflake redshift databricks", S, "select a from s minus select k from u", "s.a -> a copy; u.k -> a rows");
+    };
+    // Two rows that are alike in every column are one: so each column decides the rows, as under a `DISTINCT`.
+    a_set_operation_but_a_union_all_compares_every_column: {
+        let compared = "s.a, u.x -> a copy; s.b, u.z -> b copy; s.b, u.z -> a rows; s.a, u.x -> b rows";
+        rule(ALL, S, "select a, b from s union select x, z from u", compared);
+        rule("duckdb postgresql databricks redshift", S, "select a, b from s union distinct select x, z from u", compared);
+        rule(ALL, S, "select a from (select a, b from s union select x, z from u) d", "s.a, u.x -> a copy; s.b, u.z -> a rows");
+        rule("duckdb snowflake", S, "select a from s union by name select x as c from u", "s.a -> a copy; u.x -> a rows; s.a -> c rows; u.x -> c copy");
+        for operation in ["union", "intersect", "except"] {
+            rule(ALL, S, &format!("select count(*) as n from (select a from s {operation} select x from u) d"), "s.a, u.x -> n rows");
+        }
+        rule("duckdb postgresql", S, "select count(*) as n from (select a from s intersect all select x from u) d", "s.a, u.x -> n rows");
+        // Of three branches, the last operation compares what those before it give.
+        rule(ALL, S, "select count(*) as n from (select a from s union all select b from s union select x from u) d", "s.a, s.b, u.x -> n rows");
+        rule(ALL, S, "select count(*) as n from (select a from s union select b from s union all select x from u) d", "s.a, s.b -> n rows");
+        // The parser gives the first branch all that follows it.
+        rule("duckdb", S, "select count(*) as n from (from s select a union all from s select b union from u select x) d",
+            "s.b, u.x -> n rows; gap analysis_failed - -");
     };
     a_branch_in_parentheses_means_the_same: {
         rule(ALL, S, "select a from s union all (select x from u where z > 0)", "s.a, u.x -> a copy; u.z -> a rows");
@@ -604,9 +622,13 @@ cases! {
         "s.a -> a copy; s.b, u.x -> m derive; s.k, u.k -> m rows");
     a_tuple_in_a_subquery_reads_every_column: rule("snowflake duckdb postgresql databricks redshift", S, "select a from s where (a, b) in (select x, k from u)",
         "s.a -> a copy; s.b, u.x, u.k -> a rows");
-    an_exists_looks_at_no_value_but_under_a_filtering_branch: {
+    an_exists_looks_at_no_value_but_those_that_are_compared: {
         rule(ALL, S, "select a from s where exists (select 1 union select k from u where z > 0)", "s.a -> a copy; u.z -> a rows");
         rule(ALL, S, "select a from s where exists (select k from u intersect select z from u)", "s.a -> a copy; u.k, u.z -> a rows");
+        // Nor does it matter to it that rows are alike, but where the query counts them.
+        rule(ALL, S, "select a from s where exists (select k from u union all select x from u union select z from u)", "s.a -> a copy");
+        rule("duckdb postgresql snowflake", S, "select a from s where exists (select k from u union select z from u offset 1)", "s.a -> a copy; u.k, u.z -> a rows");
+        rule(ALL, S, "select a from s where (select count(*) from (select k from u union select z from u) d) > 1", "s.a -> a copy; u.k, u.z -> a rows");
     };
     a_list_of_values_that_holds_another: rule("duckdb postgresql", S, "select m from (values ((select max(n) from (values (1)) as q (n)))) as v (m)", "");
 
