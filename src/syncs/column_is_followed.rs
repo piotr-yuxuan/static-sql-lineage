@@ -155,10 +155,17 @@ impl<'w> Gathered<'w> {
         let mut answers = answers.filter(fills).peekable();
         answers.peek()?;
         let hides = |gap: &Gap| gap.column.as_ref().is_none_or(|column| *column == end.column);
-        let bears =
-            |hides: Hides| matches!(hides, Hides::Every) || matches!(hides, Hides::Relation(of) if *of == end.relation);
-        let found = Hiding::of_findings(self.findings).any(|(hides, _)| bears(hides));
-        Some(!found && answers.all(|answer| !answer.gaps.iter().any(hides) && answer.refusal.is_none()))
+        let hidden = answers.any(|answer| answer.refusal.is_some() || answer.gaps.iter().any(hides));
+        Some(!hidden && !self.doubted(&end.relation))
+    }
+
+    /// Whether a finding of the scripts may hide an edge to a column of `relation`.
+    pub fn doubted(&self, relation: &RelationName) -> bool {
+        Hiding::of_findings(self.findings).any(|(hides, _)| match hides {
+            Hides::Every => true,
+            Hides::Relation(of) => of == relation,
+            Hides::Write(..) => false,
+        })
     }
 
     /// The writes that fill `relation`, each with its answer.
@@ -183,22 +190,23 @@ impl<'w> Gathered<'w> {
         if edges.is_empty() { Err(self.no_hop(at, !named.is_empty(), step, column)) } else { Ok(edges) }
     }
 
+    /// The names of the steps of the write at `at`, for a message.
+    pub fn named_steps(&self, at: usize) -> String {
+        let named = briefly(unrepeated(self.answers[at].steps.iter().flat_map(|step| &step.name)));
+        if named.is_empty() { "none has a name".to_string() } else { format!("those with a name: {named}") }
+    }
+
     /// Why no path of the write at `at` has a hop at the column `column` of a step named `step`,
     /// `named` where it has such a step: the write refused, with its reason; no such step, with those
     /// that it has; the
     /// paths of some of its edges unknown, with their number; else the step lacks the column, or
     /// the column reaches no column of the target, or a gap of the write hides that it does.
     pub fn no_hop(&self, at: usize, named: bool, step: &Name, column: &Name) -> String {
-        let Answered { write, steps, answer, .. } = &self.answers[at];
+        let Answered { write, answer, .. } = &self.answers[at];
         let unknown = answer.unrouted();
         let why = match (&answer.refusal, named) {
             (Some(refusal), _) => format!("the write is refused, {}", refusal.reason),
-            (None, false) => {
-                let steps = briefly(unrepeated(steps.iter().flat_map(|step| &step.name)));
-                let named =
-                    if steps.is_empty() { "none has a name".into() } else { format!("those with a name: {steps}") };
-                format!("the write has no step of that name; {named}")
-            }
+            (None, false) => format!("the write has no step of that name; {}", self.named_steps(at)),
             (None, true) if unknown > 0 => format!("the paths of {unknown} of its edges are unknown"),
             (None, true) => {
                 let gaps = listing(unrepeated(answer.gaps.iter().map(|gap| gap.reason)).map(|reason| spelled(&reason)));

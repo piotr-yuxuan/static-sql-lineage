@@ -117,12 +117,17 @@ impl Followed<'_> {
             Start::Relation { .. } if self.upstream => return None,
             _ => self.walk.hiding.is_empty(),
         };
-        Some(match (self.upstream, known) {
-            (false, true) => "its value reaches no column",
-            (false, false) => "no column found that its value reaches, but what is told below may hide one",
-            (true, true) => "no column gives it its value, as of a constant or a count",
-            (true, false) => "no column found that gives it its value, but what is told below may hide one",
-        })
+        let told = [
+            [
+                "no column found that its value reaches, but what is told below may hide one",
+                "its value reaches no column",
+            ],
+            [
+                "no column found that gives it its value, but what is told below may hide one",
+                "no column gives it its value, as of a constant or a count",
+            ],
+        ];
+        Some(told[usize::from(self.upstream)][usize::from(known)])
     }
 
     /// What the walk leaves out as it stops at a depth: how many edges, how many things that may hide

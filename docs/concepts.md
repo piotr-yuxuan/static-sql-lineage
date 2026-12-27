@@ -527,6 +527,8 @@ gives to the next.
   - `Gathered::no_hop`: why no path of a write has a hop at a step's column: the write refused, no such step, paths unknown, or none through it.
   - `Gathered::columns`: the columns of a relation that a declaration or an answer names.
   - `Gathered::filling`: the writes that fill a relation, each with its answer.
+  - `Gathered::doubted`: whether a finding of the scripts may hide an edge to a column of a relation.
+  - `Gathered::named_steps`: the names of a write's steps, for a message.
   - `Gathered::whole`: whether the answers to the writes that fill a column hide nothing of it.
   - `Start::read`: what an argument names: a step's column, a write's target, a relation's column or a whole relation.
   - `Start::step`: the column of a step that an argument names.
