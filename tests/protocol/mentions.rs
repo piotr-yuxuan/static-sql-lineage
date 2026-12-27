@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: EUPL-1.2
-//! The columns that a write mentions. A column is mentioned where the write cannot run once it is dropped, which
+//! The columns that a write mentions, and what the commands make of them: which statements fail without a
+//! column. A column is mentioned where the write cannot run once it is dropped, which
 //! each case that DuckDB runs was seen to do there, its column renamed.
 
-use super::{request_in, respond, text};
+use serde_json::json;
+
+use super::commands::{end, scratch};
+use super::{lines, printed_json, request_in, respond, text};
 
 /// Asserts that `sql`, a query or a statement that fills `t`, mentions all of `expected`, separated by spaces,
 /// and nothing else, against `s(k, a, b)`, `u(k, x)` and `t(k, a)`.
@@ -45,4 +49,43 @@ cases! {
     what_a_delete_reads: mentions("duckdb", "delete from t using u where u.k = t.k", "t.k u.k");
     what_a_merge_reads_and_sets: mentions("snowflake",
         "merge into t using u on t.k = u.k when matched then update set a = u.x", "t.a t.k u.k u.x");
+}
+
+/// Eight statements over one table, two of which mention `placed_at` and give no edge from it.
+const SHOP: &str = "create table orders (id int, amount int, placed_at date, junk int, source int);
+create view stg_orders as with o as (select id, amount, placed_at from orders) select id, amount from o;
+create view recent as select id from orders order by placed_at;
+create view late as select id from orders where placed_at > date '2026-01-01';
+create view dated as select id, placed_at from orders;
+create view starred as select * exclude (junk) from orders;
+create view later as select id from dated order by placed_at;
+create view latest as select placed_at from starred;
+";
+
+#[test]
+fn uses_tells_which_statements_fail_without_a_column() {
+    let path = &scratch("shop-uses.sql", SHOP);
+    let told = |start: &str| lines(&["uses", "--dialect", "duckdb", start, path]);
+    let placed = told("orders.placed_at");
+    let expected = [
+        "orders.placed_at, which no write fills",
+        "fail without it (4): stg_orders, recent, late, dated",
+        "fail without a column that its value reaches (2): later, latest",
+        "1 orders -> dated: copy placed_at",
+    ];
+    assert_eq!(placed[..4], expected);
+    assert_eq!(told("orders.junk")[1..3], ["fail without it (1): starred", "its value reaches no column"]);
+    // A `*` takes it, and still runs without it.
+    assert_eq!(told("orders.source")[1..3], ["no statement names it", "1 orders -> starred: copy source"]);
+    let whole = told("orders");
+    assert!(whole.contains(&"named, but reach no column: junk".to_string()), "{whole:?}");
+    // JSON gives the writes by their ids, for each column that the value reaches.
+    let json = printed_json(&["uses", "--json", "--dialect", "duckdb", "orders.placed_at", path]);
+    let ids = |lines: &[usize]| lines.iter().map(|line| format!("{path}:{line}:1")).collect::<Vec<_>>();
+    let mention = |relation: &str, lines: &[usize]| json!({"column": end(relation, "placed_at"), "writes": ids(lines)});
+    let expected = [mention("orders", &[2, 3, 4, 5]), mention("dated", &[7]), mention("starred", &[8])];
+    assert_eq!(json["mentions"], json!(expected));
+    // Up to a depth, only the statements that far.
+    let near = lines(&["uses", "--depth", "1", "--dialect", "duckdb", "orders.placed_at", path]);
+    assert!(!near.iter().any(|line| line.starts_with("fail without a column")), "{near:?}");
 }

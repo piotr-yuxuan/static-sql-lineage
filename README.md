@@ -146,11 +146,13 @@ m1>"skipped: 0"]
 ```
 </details>
 
-### What would a change to `lineitem.l_discount` reach?
+### What breaks without `lineitem.l_discount`?
 
 ```console
 $ static-sql-lineage uses --dialect duckdb lineitem.l_discount examples/tpch
 lineitem.l_discount, which no write fills
+fail without it (1): stg_line
+fail without a column that its value reaches (7): order_revenue, revenue_by_day, supplier_margin, customer_revenue, nation_revenue, top_customers, region_report
 1 lineitem -> stg_line: derive net_price, gross_price from l_discount
 2 stg_line -> order_revenue: derive revenue from net_price
 2 stg_line -> revenue_by_day: derive revenue from net_price
@@ -162,6 +164,9 @@ lineitem.l_discount, which no write fills
 rows of top_customers by customer_revenue: revenue
 skipped: 0
 ```
+
+First come the statements that name the column, even where it reaches nothing, as in an
+`ORDER BY`; then the columns that a change to it reaches.
 
 Last come the things that may hide an answer, if there are any: a `gap` or a refusal of a
 statement on the way, a statement that was not read, a view defined twice. With

@@ -636,7 +636,7 @@ fn view(line: usize) -> String {
 }
 
 /// An end of a walk's edge, as `docs/protocol.md` gives it.
-fn end(relation: &str, column: &str) -> Value {
+pub(super) fn end(relation: &str, column: &str) -> Value {
     json!({"relation": relation, "column": column})
 }
 
@@ -984,7 +984,7 @@ fn a_walk_is_told_by_pairs_of_relations() {
     assert!(from_rows.contains(&"rows of f by s: flag".to_string()), "{from_rows:?}");
     // Downstream, the pairs are in the direction of the walk.
     let down = told(&["uses", "v.c"]);
-    assert_eq!(down[1..3], ["1 v -> w: derive d, e from c", "2 w -> r: copy d; derive t from e"], "{down:?}");
+    assert_eq!(down[3..5], ["1 v -> w: derive d, e from c", "2 w -> r: copy d; derive t from e"], "{down:?}");
 }
 
 #[test]
@@ -1019,8 +1019,9 @@ fn the_columns_of_a_whole_relation_that_no_edge_joins_are_told() {
     let uses = told(&["uses", "raw.o"]);
     assert_eq!(uses[0], format!("raw.o, filled by {path}:4:1 (contribute)"));
     assert_eq!(uses[3..], ["further on, 8 more edges (--depth), which bring in w, r", "skipped: 0"]);
-    assert!(told(&["uses", "v"]).contains(&"reaches no column: one".to_string()));
-    let unused = ["old.o, which no write fills", "its value reaches no column", "reaches no column: id"];
+    assert!(told(&["uses", "v"]).contains(&"reach no column, and no statement names them: one".to_string()));
+    let unnamed = "reach no column, and no statement names them: id";
+    let unused = ["old.o, which no write fills", "its value reaches no column", unnamed];
     assert_eq!(told(&["uses", "old.o"])[..3], unused);
     // A gap may hide where a column comes from.
     let gap = &scratch("told-gap.sql", "create view g as select a, x.b, 1 as c from x join y on true;\n");
@@ -1066,7 +1067,12 @@ fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
         told(&["trace", "v.x"])[1..3],
         [format!("no column found that gives it its value, {hidden}"), gap.into()]
     );
-    assert_eq!(told(&["uses", "s.a"])[1..3], [format!("no column found that its value reaches, {hidden}"), gap.into()]);
+    let uses = [
+        format!("no statement found that names it, {hidden}"),
+        format!("no column found that its value reaches, {hidden}"),
+        gap.into(),
+    ];
+    assert_eq!(told(&["uses", "s.a"])[1..4], uses);
 }
 
 #[test]

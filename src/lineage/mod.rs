@@ -16,6 +16,8 @@ pub struct Lineage<'w, K, H> {
     edges: Vec<Joined<'w, K>>,
     /// The index of the edge of each pair of ends.
     found: HashMap<(&'w End, &'w End), usize>,
+    /// The writes that mention each column, by their ids.
+    mentions: HashMap<&'w End, Vec<&'w str>>,
     hiding: Vec<(Hides<'w>, H)>,
 }
 
@@ -68,11 +70,13 @@ pub enum Origin<'w, K> {
 }
 
 /// A walk over a lineage: each edge that it follows, with the depth of its first reaching; the
-/// cycles among the columns that it meets; what may hide an edge of it; and what one that stops at a
-/// depth leaves out.
+/// cycles among the columns that it meets; downstream, the columns that it goes on from and that writes
+/// mention, each with these, by their ids; what may hide an edge of it; and what one that stops at a depth
+/// leaves out.
 pub struct Walk<'l, K, H> {
     pub edges: Vec<(&'l Joined<'l, K>, usize)>,
     pub cycles: Vec<Vec<&'l End>>,
+    pub mentions: Vec<(&'l End, &'l [&'l str])>,
     pub hiding: Vec<&'l H>,
     pub further: Further<'l>,
 }
@@ -153,7 +157,7 @@ impl<'l> Way<'l> {
 impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
     /// The lineage of `writes`, none of whose edges is joined yet.
     pub fn of(writes: Vec<Filling<'w>>) -> Lineage<'w, K, H> {
-        Lineage { writes, edges: Vec::new(), found: HashMap::new(), hiding: Vec::new() }
+        Lineage { writes, edges: Vec::new(), found: HashMap::new(), mentions: HashMap::new(), hiding: Vec::new() }
     }
 
     /// Joins the edge of the write at `write` from `parent` to `child`, of `kind`: where several
@@ -166,6 +170,11 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
         let known = &mut self.edges[at];
         known.kind = known.kind.min(kind);
         known.writes.push(self.writes[write].id);
+    }
+
+    /// Records that the write at `write` mentions `column`.
+    pub fn mention(&mut self, write: usize, column: &'w End) {
+        self.mentions.entry(column).or_default().push(self.writes[write].id);
     }
 
     /// Keeps `what`, which may hide an edge of the walks that `hides` says.
@@ -190,7 +199,11 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
         // Up to a depth, the walk goes on from the columns before it, and meets those at it.
         let depth = depth.unwrap_or(usize::MAX);
         let mut walk = walk.up_to(depth, &columns);
-        let before = |depth: usize| columns.iter().filter(move |(_, at)| *at < depth).map(|(end, _)| *end).collect();
+        let before = |depth: usize| -> Vec<&End> {
+            columns.iter().filter(move |(_, at)| *at < depth).map(|(end, _)| *end).collect()
+        };
+        let mentions = before(depth).into_iter().filter(|_| !upstream);
+        walk.mentions = mentions.filter_map(|end| Some((end, &self.mentions.get(end)?[..]))).collect();
         walk.hiding = self.hiding_of(&Way::of(before(depth), origin, upstream));
         walk.further.hiding = self.hiding_of(&Way::of(before(usize::MAX), origin, upstream)).len() - walk.hiding.len();
         walk
@@ -262,6 +275,6 @@ impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
         }
         let cycles = Search::cycles(&reaches).into_iter();
         let cycles = cycles.map(|members| members.into_iter().map(|at| columns[at].0).collect()).collect();
-        (Walk { edges, cycles, hiding: Vec::new(), further: Further::default() }, columns)
+        (Walk { edges, cycles, mentions: Vec::new(), hiding: Vec::new(), further: Further::default() }, columns)
     }
 }

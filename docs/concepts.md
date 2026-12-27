@@ -506,6 +506,7 @@ column and a walk are.
 
 - home: `Lineage`, `Filling`, `Joined`, `Hides`, `Origin`, `Walk`, `Further`, `Way`.
 - operations:
+  - `Lineage::mention`: records that a write mentions a column.
   - `Lineage::join`: an edge of a write joined to the lineage, one kept for each pair of columns, of the first kind, with every write that gives it.
   - `Lineage::hide`: what may hide an edge, kept with the walks that it bears on.
   - `Lineage::joins`: whether a column is an end of an edge.
@@ -675,6 +676,10 @@ is written.
   - `Sorted::away`: how many edges that bear a value lie between a walk's start and each column.
   - `Followed::followed`: the text of a walk's edges, from its start to what it leaves out.
   - `Followed::opening`: where a walk starts, with the writes that fill its relation.
+  - `Followed::mentioned`: the columns that a walk meets by its value, with the writes that mention each.
+  - `Followed::failing`: the writes that fail without the column that a walk is from, then those that fail without one that its value reaches.
+  - `Followed::breaking`: the text of these.
+  - `Followed::idle`: the text of the columns of a relation that no edge leaves.
   - `Followed::pairs`: a line for each two relations that edges bearing values join at one distance.
   - `Followed::copied`: the columns copied between two relations.
   - `Followed::derived`: the columns derived between two relations, those of the same parents together.

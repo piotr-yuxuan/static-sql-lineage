@@ -92,12 +92,14 @@ impl<'l> Sorted<'l> {
 }
 
 impl Followed<'_> {
-    /// The parts that tell the walk's edges from `start`: where it starts; the edges that bear a value;
+    /// The parts that tell the walk's edges from `start`: where it starts; which writes fail without it, for
+    /// one downstream; the edges that bear a value;
     /// the rows that they decide or that decide them; and what this leaves out, behind these rows alone
     /// or further than the walk goes.
     pub fn followed(&self, start: &Start) -> Vec<Part> {
         let sorted = Sorted::of(&self.walk, self.upstream);
         let mut opening = vec![self.opening(start)];
+        opening.extend(self.breaking(start));
         if sorted.values.is_empty() {
             opening.extend(self.ended(start).map(|none| Line::from(none.to_string())));
         }
@@ -106,6 +108,49 @@ impl Followed<'_> {
         let (values, rows) = (self.pairs(&sorted.values), self.rows(&sorted, &sorted.rows));
         let parts = [(opening, "writes"), (values, "pairs"), (rows, "relations"), (left, "pairs")];
         parts.into_iter().map(|(lines, noun)| Part { lines, noun }).collect()
+    }
+
+    /// The columns that a walk from `start`, downstream, meets by its value and that writes mention, each with
+    /// whether it is where the walk is from, and with these writes, by their ids.
+    pub fn mentioned(&self, start: &Start) -> Vec<(bool, &End, &[&str])> {
+        let away = Sorted::away(&self.walk, self.upstream);
+        let own = |end: &End| match start {
+            Start::Column(from) => end == from,
+            Start::Relation { relation } => end.relation == *relation,
+            Start::Step { .. } => false,
+        };
+        let mentions = self.walk.mentions.iter().map(|(end, writes)| (own(end), *end, *writes));
+        mentions.filter(|(own, end, _)| *own || away.contains_key(end)).collect()
+    }
+
+    /// The writes that mention the column that the walk is from, `start`, and so fail once it is dropped; then
+    /// the others that mention a column that its value reaches; each as a text calls it.
+    pub fn failing(&self, start: &Start) -> [Vec<String>; 2] {
+        let alone = Graph::alone(&self.graph.writes);
+        let (own, others): (Vec<_>, Vec<_>) = self.mentioned(start).into_iter().partition(|(own, ..)| *own);
+        let [own, others] = [own, others].map(|mentions| mentions.into_iter().flat_map(|(_, _, writes)| writes));
+        let own: Vec<&&str> = own.collect();
+        let others: Vec<&&str> = unrepeated(others).filter(|write| !own.contains(write)).collect();
+        [own, others].map(|writes| writes.into_iter().map(|id| self.called(id, &alone)).collect())
+    }
+
+    /// The lines of these writes, or that none mentions the column that the walk is from; none upstream, nor for
+    /// a relation, whose columns [`Followed::described`] tells.
+    pub fn breaking(&self, start: &Start) -> Vec<Line> {
+        if self.upstream || matches!(start, Start::Relation { .. }) {
+            return Vec::new();
+        }
+        let failing = self.failing(start);
+        let none = match self.walk.hiding.is_empty() {
+            true => "no statement names it",
+            false => "no statement found that names it, but what is told below may hide one",
+        };
+        let none = matches!(start, Start::Column(_)).then(|| Line::from(none.to_string()));
+        let none = none.filter(|_| failing[0].is_empty());
+        let heads = ["fail without it", "fail without a column that its value reaches"].into_iter();
+        let lines = heads.zip(failing).filter(|(_, writes)| !writes.is_empty());
+        let lines = lines.map(|(head, writes)| Line::from(format!("{head} ({}):", writes.len())).with(" ", writes));
+        none.into_iter().chain(lines).collect()
     }
 
     /// What a walk from `start` says where no edge of it bears a value: whether there is none, or one may be
@@ -271,18 +316,28 @@ impl Followed<'_> {
 
     /// The part that tells the rest of a walk, from the whole `relation` if any: upstream, the steps of
     /// the writes that fill it, then the columns met that no edge bearing a value reaches; downstream,
-    /// its columns that no edge leaves.
+    /// its columns that no edge leaves, those that a write mentions first.
     pub fn described(&self, relation: Option<&RelationName>) -> Part {
         let ends = relation.into_iter().flat_map(|relation| self.apart(relation)).collect::<Vec<_>>();
         let lines = if self.upstream {
             relation.into_iter().flat_map(|relation| self.steps(relation)).chain(self.unsourced(ends)).collect()
         } else {
-            let known = self.walk.hiding.is_empty();
-            let head = if known { "reaches no column:" } else { "no column found that these reach:" };
-            let ends: Vec<_> = ends.iter().map(|end| self.names.plain(&end.column)).collect();
-            Vec::from_iter((!ends.is_empty()).then(|| Line::from(head.to_string()).with(" ", ends)))
+            self.idle(&ends)
         };
         Part { lines, noun: "lines" }
+    }
+
+    /// The lines of `ends`, columns that no edge leaves: those that a write mentions, then the others.
+    pub fn idle(&self, ends: &[End]) -> Vec<Line> {
+        let named: HashSet<&End> = self.walk.mentions.iter().map(|(end, _)| *end).collect();
+        let (named, unnamed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| named.contains(end));
+        let heads = match self.walk.hiding.is_empty() {
+            true => ["named, but reach no column:", "reach no column, and no statement names them:"],
+            false => ["named, but no column found that they reach:", "no use found of:"],
+        };
+        let lines = heads.into_iter().zip([named, unnamed]).filter(|(_, ends)| !ends.is_empty());
+        let columns = |ends: Vec<&End>| ends.into_iter().map(|end| self.names.plain(&end.column)).collect::<Vec<_>>();
+        lines.map(|(head, ends)| Line::from(head.to_string()).with(" ", columns(ends))).collect()
     }
 
     /// The lines of the ends that [`Followed::unfed`] gives: those that no column gives its value, as of
@@ -480,6 +535,11 @@ impl Printed for Followed<'_> {
             "replaced_twice": self.found("replaced_twice"),
             "cycles": self.walk.cycles,
         });
+        if let Some(start) = self.from.filter(|_| !self.upstream) {
+            let mentions = self.mentioned(start).into_iter();
+            value["mentions"] =
+                mentions.map(|(_, column, writes)| json!({"column": column, "writes": writes})).collect();
+        }
         match self.from {
             Some(Start::Step { .. }) => value["paths_unknown"] = json!(unknown),
             Some(Start::Relation { relation }) => {

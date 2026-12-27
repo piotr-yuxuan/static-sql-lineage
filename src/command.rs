@@ -185,9 +185,9 @@ pub enum Verb {
         "$ static-sql-lineage trace --dialect duckdb paid shop.sql"
     ))]
     Trace(Argument),
-    /// What a column, or a whole relation, reaches.
+    /// What a column, or a whole relation, reaches, and which statements fail without it.
     #[command(after_help = examples!(
-        "What would a change to `tax` in `raw.orders` reach?",
+        "What breaks without `tax` in `raw.orders`, and what does a change to it reach?",
         "$ static-sql-lineage uses --dialect duckdb raw.orders.tax shop.sql",
         "Which columns of `orders` does another relation take?",
         "$ static-sql-lineage uses --dialect duckdb orders shop.sql"

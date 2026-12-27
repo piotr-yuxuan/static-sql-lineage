@@ -529,6 +529,10 @@ The text, by default, as *The commands' texts* says, in this order:
   fills`; then, where no edge of `copy` or `derive` leads on from there, a line that says so, or that
   none is found where something below may hide one; but for `trace` from a column that no write
   fills, of which nothing more is known, and from a whole relation, whose columns are told further on;
+- for `uses`, from a column, `fail without it (<n>):` with the writes that mention it, or a line that says that
+  none does; then, but from a whole relation, `fail without a column that its value reaches (<n>):` with the
+  others that mention one that an edge of `copy` or `derive` leads to. A write is called by its target where it
+  alone fills it, by its id else;
 - a line for each pair of relations that edges of `copy` or `derive` join, the nearest first:
   how many of these edges lie from the start, `<child> <- <parent>:` for `trace` or `<parent> ->
   <child>:` for `uses`, the columns copied, `<parent> as <child>` where the two differ, then
@@ -548,8 +552,9 @@ The text, by default, as *The commands' texts* says, in this order:
   or are the relation's, that a write fills and that no edge of `copy` or `derive` reaches; and `no
   column found that gives a value to:` with those of them for which a gap, a refusal or a finding may
   hide one;
-- for `uses`, from a whole relation, `reaches no column:` with its columns that no edge leaves, or
-  `no column found that these reach:` where something below may hide one;
+- for `uses`, from a whole relation, its columns that no edge leaves: `named, but reach no column:` with those that
+  a write mentions, then `reach no column, and no statement names them:` with the others; or `named, but no column
+  found that they reach:` and `no use found of:` where something below may hide one;
 - `gap: <reason> <relation> in <write> (<column>, ...), ...; <relation> in <write>, ...`, once for
   each reason, or, with `--all`, for each reason and relation, a write by its target where it alone
   fills it, by its id else; without `--all`, where several writes have it, `(<n> columns)` in place of
@@ -578,7 +583,8 @@ order, each end a `relation` and a `column`, spelled as an edge of protocol 1 sp
 `kind`, the ids of its writes and its `depth`; a refused statement of the scripts is in
 `refusals` with its `place` and its `detail`, and no `write`; a finding not read is in
 `not_read`, with its `place` and its `detail`; a relation replaced twice is in
-`replaced_twice`, with its `writes`; `skipped` and `skipped_by` are `graph`'s. From a step,
+`replaced_twice`, with its `writes`; `skipped` and `skipped_by` are `graph`'s. For `uses`, `mentions` gives the start's column, or each of a whole
+relation, and each that its value reaches, with the ids of the `writes` that mention it, where some do. From a step,
 `paths_unknown` lists its write with their number, `[{"write": "views.sql:3:1", "count": 2}]`,
 or nothing. From a relation, `writes` lists those that fill it, each with its `id`, its
 `target`, its `mode`, and its `answer` as protocol 1 gives it, every place of its steps,
