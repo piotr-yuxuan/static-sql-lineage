@@ -490,6 +490,12 @@ impl Grammar for Dialect {
         *self == Dialect::Duckdb
     }
 
+    /// DuckDB's, run: `select k from s join u using (k) join w on true` gives the key of `s` and `u`. Elsewhere, `k`
+    /// may be the column of `w` too, and is ambiguous.
+    fn prefers_merged_keys(&self) -> bool {
+        *self == Dialect::Duckdb
+    }
+
     /// T-SQL's `UPDATE`, `DELETE`, `INSERT` and `MERGE`, whose target may be a CTE or a derived table that stands for
     /// the one table whose columns it takes (*UPDATE*, on *common table expressions*).
     fn writes_through_queries(&self) -> bool {

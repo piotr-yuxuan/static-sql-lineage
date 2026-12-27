@@ -26,6 +26,8 @@ pub struct Queries<'t> {
     pub sources: Vec<Source>,
     pub unknown: Vec<&'static str>,
     pub unnamed: bool,
+    /// Whether a name that a merged key and other columns have means this key.
+    pub prefers_merged: bool,
     /// The index of the query that a node is, by the address of the node: that of the query itself,
     /// and of each pair of parentheses around it.
     at: HashMap<*const Expression, usize>,
@@ -420,7 +422,16 @@ impl<'t> Queries<'t> {
 
     /// Whether only the condition of its join sees `seen`.
     pub fn hides(&self, seen: &Seen) -> bool {
-        matches!(seen, Seen::Column(source, _) if self.sources[*source].hidden)
+        match seen {
+            Seen::Column(source, _) => self.sources[*source].hidden,
+            Seen::Merged(_, sides) => sides.iter().any(|side| self.hides(side)),
+            Seen::Unknown => false,
+        }
+    }
+
+    /// The names of `shown`, but for what a join hides.
+    pub fn names_of(&self, shown: &[Shown]) -> Vec<Name> {
+        shown.iter().filter(|shown| !self.hides(&shown.seen)).filter_map(|shown| shown.name.clone()).collect()
     }
 
     /// What `node` holds outside the queries in it, itself among them, but for what stands in one that `stops`.
@@ -588,11 +599,22 @@ impl<'t> Queries<'t> {
         if found.is_empty() {
             found = named.into_iter().filter(|seen| !self.hides(seen)).cloned().collect();
         }
-        match (found.pop(), found.is_empty()) {
-            (None, _) => None,
-            (Some(seen), true) => Some(Named::Column(seen, parts.len() > 1)),
-            _ => Some(Named::Unresolved(format!("{} may be a column of several sources", parts[0]))),
+        if found.is_empty() {
+            return None;
         }
+        Some(self.meant(found).map_or_else(
+            || Named::Unresolved(format!("{} may be a column of several sources", parts[0])),
+            |seen| Named::Column(seen, parts.len() > 1),
+        ))
+    }
+
+    /// The one of `seen`, which have one name, that this name alone means; none where it may be any of several.
+    pub fn meant(&self, mut seen: Vec<Seen>) -> Option<Seen> {
+        let merged = |seen: &&Seen| matches!(seen, Seen::Merged(..));
+        if self.prefers_merged && seen.iter().filter(merged).count() == 1 {
+            seen.retain(|seen| merged(&seen));
+        }
+        seen.pop().filter(|_| seen.is_empty())
     }
 
     /// What the first of `parts`, which no source shows at `stand`, may be: a column of the one source there
@@ -838,6 +860,11 @@ impl Heading<Option<Name>> {
 }
 
 impl Shown {
+    /// Whether it is the column `name` that `side` says, or any of this name where `side` does not say which.
+    pub fn is(&self, name: &Name, side: &Seen) -> bool {
+        self.name.as_ref() == Some(name) && (*side == Seen::Unknown || *side == self.seen)
+    }
+
     /// This column alone or, for a key that joins merge, each of those that they merge, the left one first.
     pub fn sides(&self) -> Vec<Shown> {
         let Seen::Merged(_, sides) = &self.seen else { return vec![self.clone()] };

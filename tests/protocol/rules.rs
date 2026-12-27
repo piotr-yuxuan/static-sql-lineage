@@ -355,9 +355,34 @@ cases! {
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
         "s.a -> a copy; s.k -> a rows; gap unresolved_reference - -");
     // DuckDB (run): a source that shows a name twice numbers the second one. Elsewhere, the name is ambiguous.
+    // DuckDB (run). Elsewhere the name is ambiguous.
+    a_merged_key_wins_over_another_column_of_its_name: {
+        for sql in ["select k from s join u using (k) join w on true", "select k from w join (s join u using (k)) on true",
+            "select k from w, s natural join u"] {
+            rule("duckdb", S, sql, "s.k, u.k -> k copy");
+            rule("postgresql", S, sql, "s.k, u.k -> k rows; gap unresolved_reference - k");
+        }
+        rule("duckdb", S, "select y from s join u using (k) join w on k = 1", "w.y -> y copy; s.k, u.k -> y rows");
+        rule("duckdb", S, "select k from s join u using (k), w join (select z as k from u) v using (k)",
+            "s.k, u.k, w.k, u.z -> k rows; gap unresolved_reference - k");
+        for join in ["join (select z as k, x as q from u) v using (k)", "natural join (select z as k, x as q from u) v"] {
+            rule("duckdb", S, &format!("select * from (select * from (select k, a from s) s join (select k from u) u using (k) join w on true {join}) d"),
+                "s.k, u.k, u.z -> k copy; s.a -> a copy; w.k -> k_1 copy; w.y -> y copy; u.x -> q copy; s.k, u.k, u.z -> a, k_1, y, q rows");
+        }
+    };
     a_replaced_name_that_a_source_shows_twice_stands_once: {
         rule("duckdb", S, "select * replace (1 as k) from s join u on true", "s.a -> a copy; s.b -> b copy; u.x -> x copy; u.z -> z copy");
         rule("duckdb", S, "select k from (select * replace (s.a as k), z as v from s join u on true) d", "s.a -> k copy");
+    };
+    // DuckDB (run).
+    a_key_that_the_hidden_side_of_a_join_merges_is_hidden: {
+        rule("duckdb", S, "select * from w semi join (s join u using (k)) on true", "w.k -> k copy; w.y -> y copy; s.k, u.k -> k, y rows");
+        rule("duckdb", S, "select y from w semi join (s full join u using (k)) using (k)", "w.y -> y copy; w.k, s.k, u.k -> y rows");
+        rule("duckdb", S, "select s.a from s semi join (w semi join u on y = x) using (k)", "s.a -> a copy; s.k, w.k, w.y, u.x -> a rows");
+        rule("duckdb", S, "select s.a from s natural join (w semi join u on y = x)", "s.a -> a copy; s.k, w.k, w.y, u.x -> a rows");
+        rule("duckdb", S, "select * from s join (w semi join u on y = x) using (k)",
+            "s.k, w.k -> k copy; s.a -> a copy; s.b -> b copy; w.y -> y copy; w.y, u.x -> k rows; s.k, w.k, w.y, u.x -> a, b rows; s.k, w.k, u.x -> y rows");
+        rule("duckdb", S, "select k from w anti join (s join u using (k)) on y = u.k", "w.k -> k copy; w.y, s.k, u.k -> k rows");
     };
     a_name_that_a_source_shows_twice_is_numbered: {
         rule("duckdb", S, "select k, k_1 from (select k, a as k from s) d", "s.k -> k copy; s.a -> k_1 copy");

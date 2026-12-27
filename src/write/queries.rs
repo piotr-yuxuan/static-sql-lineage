@@ -84,6 +84,7 @@ impl<'r, 't> Nesting<'r, 't> {
     pub fn queries(tree: &'t Expression, sql: &'r Sql<'t>) -> Queries<'t> {
         let (found, ctes, first) = Default::default();
         let mut nesting = Nesting { sql, found, ctes, first };
+        nesting.found.prefers_merged = sql.dialect.prefers_merged_keys();
         nesting.query(tree, Held::default());
         nesting.found
     }
@@ -395,13 +396,14 @@ impl<'r, 't> Nesting<'r, 't> {
         let (joined, pivots) = workaround::joined_and_pivots(join, self.sql.dialect.pivots_joins());
         self.source(index, joined, clause, joining);
         joining.lateral = around;
-        joining.from.sources[count..].iter().for_each(|at| self.found.sources[*at].hidden = hides);
         let names = if natural {
             joining.common(right, &self.found)
         } else {
             join.using.iter().map(|key| self.sql.name(key)).collect()
         };
-        let keys = joining.keys(names, (count, right), kept, self.sql.dialect.keys_first(), &self.found);
+        let first = self.sql.dialect.keys_first();
+        let keys = joining.keys(names, (count, right), (kept, hides), first, &self.found);
+        joining.from.sources[count..].iter().for_each(|at| self.found.sources[*at].hidden |= hides);
         let sees = joining.since.0..self.found.sources.len();
         joining.from.joins.push(Condition { join, clause, sees, keys });
         for pivot in pivots {
@@ -770,90 +772,91 @@ impl<'t> Joining<'t> {
         Joining { from, since: (since.0, 0), lateral: false }
     }
 
-    /// The names that both sides of a `NATURAL` join show, the right one from the place `right` on, in the
-    /// order of the left one; then none, where a side may show another.
+    /// The names that both sides of a `NATURAL` join show, the right one from the place `right` on, each once, in
+    /// the order of the left one; then none, where a side may show another.
     pub fn common(&self, right: usize, found: &Queries) -> Vec<Option<Name>> {
-        let mut since = self.from.sources.iter().filter(|at| **at >= self.since.0);
-        let unknown = since.any(|at| found.sources[*at].columns.lacks_names()).then_some(None);
-        let shown = &self.from.shown;
-        let named = |one: &&Shown| {
-            one.name.is_some() && !found.hides(&one.seen) && shown[right..].iter().any(|other| other.name == one.name)
-        };
-        let known = shown[self.since.1..right].iter().filter(named).map(|shown| shown.name.clone());
-        known.chain(unknown).collect()
+        let mut since = self.from.sources.iter().filter(|at| **at >= self.since.0).map(|at| &found.sources[*at]);
+        let unknown = since.any(|source| !source.hidden && source.columns.lacks_names()).then_some(None);
+        let (left, other) = self.from.shown.split_at(right);
+        let (left, other) = (found.names_of(&left[self.since.1..]), found.names_of(other));
+        let left = left.iter().enumerate().filter(|(at, name)| other.contains(name) && !left[..*at].contains(name));
+        left.map(|(_, name)| Some(name.clone())).chain(unknown).collect()
     }
 
     /// The keys `names` of a join, whose right side begins at `count` among the sources and at `right` among
     /// what they show, and which keeps the rows that `kept` says: each looked up on both sides, then shown
     /// as one, before the other columns since the last comma where the keys come `first`, else in the place
-    /// of the left one; as it is on the left where the join hides its right side.
+    /// of the left one; as it is on the left where the join `hides` its right side.
     pub fn keys(
         &mut self,
         names: Vec<Option<Name>>,
         (count, right): (usize, usize),
-        kept: Unmatched,
+        (kept, hides): (Unmatched, bool),
         first: bool,
         found: &Queries,
     ) -> Vec<Paired> {
         let (mut keys, mut merged) = (Vec::new(), Vec::new());
         let since = self.from.sources.iter().position(|at| *at >= self.since.0).unwrap_or(count);
-        let hides = self.from.sources[count..].iter().any(|at| found.sources[*at].hidden);
         for name in names {
             let Some(name) = name else {
                 let missing = "the keys of a NATURAL join of a source that is unknown".to_string();
                 keys.push(Paired { sides: [Seen::Unknown, Seen::Unknown], missing: Some(missing) });
                 continue;
             };
-            let (left, lacks) = self.side(&name, (self.since.1..right, since..count), false, found);
+            let (left, lacks) = self.side(&name, (self.since.1..right, since..count), found);
             let shown = (right..self.from.shown.len(), count..self.from.sources.len());
-            let (other, missing) = self.side(&name, shown, hides, found);
-            merged.push((name, Seen::Merged(kept, Box::new([left.clone(), other.clone()]))));
+            let (other, missing) = self.side(&name, shown, found);
+            merged.push((name, [left.clone(), other.clone()]));
             keys.push(Paired { sides: [left, other], missing: lacks.or(missing) });
         }
         if !hides {
-            self.merge(merged, right, first, found);
+            self.merge(merged, right, (kept, first), found);
         }
         keys
     }
 
-    /// What the key `name` is on a side of a join, by the places of what this side shows and of its sources,
-    /// `hidden` or not; and why it is not known, but where a relation is, whose gap says so, or a function gives the
+    /// What the key `name` is on a side of a join, by the places of what this side shows and of its sources; and why it is not known, but where a relation is, whose gap says so, or a function gives the
     /// rows of this side, which reads what they are computed from.
     pub fn side(
         &self,
         name: &Name,
         (shown, sources): (Range<usize>, Range<usize>),
-        hidden: bool,
         found: &Queries,
     ) -> (Seen, Option<String>) {
-        let is = |shown: &&Shown| shown.name.as_ref() == Some(name) && found.hides(&shown.seen) == hidden;
-        let mut named = self.from.shown[shown].iter().filter(is);
-        let first = named.next();
-        if let (Some(shown), None) = (first, named.next()) {
-            return (shown.seen.clone(), None);
+        let is = |shown: &&Shown| shown.name.as_ref() == Some(name) && !found.hides(&shown.seen);
+        let named: Vec<Seen> = self.from.shown[shown].iter().filter(is).map(|shown| shown.seen.clone()).collect();
+        let shows = !named.is_empty();
+        if let Some(seen) = found.meant(named) {
+            return (seen, None);
         }
         let untold = |source: &Source| matches!(source.columns.all, Err(Some(_))) || found.gives_rows(source);
         let unknown = self.from.sources[sources].iter().any(|at| untold(&found.sources[*at]));
         let missing = format!("the key {name} is no column of a side of its join");
-        (Seen::Unknown, (first.is_some() || !unknown).then_some(missing))
+        (Seen::Unknown, (shows || !unknown).then_some(missing))
     }
 
-    /// Shows `keys`, each once, by its name, in the place of the columns of that name of the two sides of a
-    /// join, the right one shown from the place `right` on.
-    pub fn merge(&mut self, keys: Vec<(Name, Seen)>, mut right: usize, first: bool, found: &Queries) {
+    /// Shows `keys`, each once, by its name, in the place of what it is on the two sides of a join, the right one
+    /// shown from the place `right` on: of each column of that name, where a side does not say which one.
+    pub fn merge(
+        &mut self,
+        keys: Vec<(Name, [Seen; 2])>,
+        mut right: usize,
+        (kept, first): (Unmatched, bool),
+        found: &Queries,
+    ) {
         let (since, shown) = (self.since.1, &mut self.from.shown);
-        for (rank, (name, seen)) in keys.into_iter().enumerate() {
-            let is = |shown: &Shown| shown.name.as_ref() == Some(&name) && !found.hides(&shown.seen);
-            let left = shown[since..right].iter().position(is).map(|at| since + at);
+        for (rank, (name, sides)) in keys.into_iter().enumerate() {
+            let is = |shown: &Shown, side: &Seen| !found.hides(&shown.seen) && shown.is(&name, side);
+            let left = shown[since..right].iter().position(|shown| is(shown, &sides[0])).map(|at| since + at);
             let at = if first { since + rank } else { left.unwrap_or(right) };
             let spelled = left.map_or(Some(name.clone()), |left| shown[left].name.clone());
             let others = shown.split_off(since);
             let (before, after) = others.split_at(right - since);
-            let kept = |shown: &&Shown| !is(shown);
-            shown.extend(before.iter().filter(kept).cloned());
+            shown.extend(before.iter().filter(|shown| !is(shown, &sides[0])).cloned());
             // The key stands among those of the left side.
             right = shown.len() + 1;
-            shown.extend(after.iter().filter(kept).cloned());
+            shown.extend(after.iter().filter(|shown| !is(shown, &sides[1])).cloned());
+            let seen = Seen::Merged(kept, Box::new(sides));
             shown.insert(at.min(right - 1), Shown { name: spelled, seen });
         }
     }
