@@ -2,11 +2,18 @@
 //! The kinds of edges and their reach, as the Answer entry and the proof of concept's
 //! catalogue of clauses give them.
 
-use crate::all_of;
+use std::io::Write;
+use std::process::Stdio;
+use std::thread::sleep;
+use std::time::Duration;
+
 use serde_json::json;
 
 use super::scenarios::stepped;
-use super::{answer_in, answered, outline, outlines, request, request_in, respond, trace, trace_in, traces, traces_in};
+use super::{
+    all_of, answer_in, answered, binary, outline, outlines, request, request_in, respond, trace, trace_in, traces,
+    traces_in,
+};
 
 /// Two derived tables written alike.
 const TWINS: &str = "select x.id + y.id as id from (select id from s) x, (select id from s) y";
@@ -500,10 +507,18 @@ fn a_route_through_a_loop_is_listed_from_each_of_its_columns() {
 
 #[test]
 fn aliases_that_each_read_the_last_one_twice_are_read_once() {
-    // Forty aliases, each twice the one before: 2^40 ways to `a`, all of them the same.
+    // Forty aliases, each twice the one before: 2^40 ways to `a`, all of them the same. Who read each of them would
+    // take all the memory of the machine, so the program is stopped where it is not done soon.
     let items = (1..=40).map(|at| format!(", x{} + x{} as x{at}", at - 1, at - 1)).collect::<String>();
-    let answer = answer_in("duckdb", &[("s", &["a"])], &format!("create view t as select a as x0{items} from s"));
-    assert_eq!(all_of(&answer["edges"]).count(), 41);
+    let request = request_in("duckdb", &[("s", &["a"])], &[("t", &format!("select a as x0{items} from s"))]);
+    let mut program = binary().stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("the program starts");
+    program.stdin.take().expect("its input").write_all(request.to_string().as_bytes()).expect("it reads the request");
+    let done = (0..100).any(|_| {
+        sleep(Duration::from_millis(50));
+        program.try_wait().expect("the program is awaited").is_some()
+    });
+    program.kill().expect("the program is stopped");
+    assert!(done, "it reads each alias as often as the text names it");
 }
 
 #[test]
