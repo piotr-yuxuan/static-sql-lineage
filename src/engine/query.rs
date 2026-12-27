@@ -4,7 +4,7 @@
 //! of them is.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use polyglot_sql::expressions::{
@@ -301,7 +301,8 @@ impl<'t> Queries<'t> {
     /// The output columns that `star`, the item at `at` of a select list over `from`, or an argument in one,
     /// stands for, as `sql` writes it: all that the sources show, or those of the one that it names, but for those
     /// that it leaves out. A merged key of which it leaves out the first side alone stands where another side does:
-    /// their places are known where the dialect leaves the other keys in theirs.
+    /// their places are known where the dialect leaves the other keys in theirs. What a `REPLACE` puts in the place of
+    /// several columns of one name stands once, in the place of the first, where the dialect numbers such names.
     pub fn starred(&self, from: &From<'t>, (at, star): (usize, &'t Star), sql: &Sql) -> Heading<Output<'t>> {
         let shown = match &star.table {
             None => from.starred(self),
@@ -309,9 +310,12 @@ impl<'t> Queries<'t> {
         };
         let except = star.except.iter().flatten().map(|other| workaround::qualified(other, sql));
         let except: Vec<Vec<Name>> = except.collect();
+        let mut replaced = HashSet::new();
         let listed = shown.kept(|shown| {
             let (part, side, moved) = self.stars(from, (star, &except), &shown)?;
-            Some((side, moved, Output::restarred((at, star), shown.name, Value::Listed(shown.seen, part), sql)))
+            let output = Output::restarred((at, star), shown.name, Value::Listed(shown.seen, part), sql);
+            let again = matches!(output.value, Value::Item(_, by) if !replaced.insert(std::ptr::from_ref(by)));
+            (!again || !sql.dialect.numbers_names()).then_some((side, moved, output))
         });
         listed.moved(!sql.dialect.keys_first())
     }
@@ -768,7 +772,7 @@ impl<T> Heading<T> {
     }
 
     /// What `make` makes of each of these, but those of which it makes nothing.
-    pub fn kept<U>(self, make: impl Fn(T) -> Option<U>) -> Heading<U> {
+    pub fn kept<U>(self, mut make: impl FnMut(T) -> Option<U>) -> Heading<U> {
         let made = self.known.into_iter().enumerate().filter_map(|(at, one)| Some((at < self.placed, make(one)?)));
         let (at_place, known): (Vec<bool>, Vec<U>) = made.unzip();
         Heading { known, placed: at_place.into_iter().filter(|placed| *placed).count(), all: self.all }

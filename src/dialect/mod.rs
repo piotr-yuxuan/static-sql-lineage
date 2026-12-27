@@ -484,8 +484,8 @@ impl Grammar for Dialect {
         matches!(self, Dialect::Tsql | Dialect::Databricks | Dialect::Duckdb)
     }
 
-    /// DuckDB's, run: `select * from (select * from s join u on s.k = u.k) d` gives `k` and `k_1`. Elsewhere, a
-    /// reference to either is ambiguous.
+    /// DuckDB's, run: `select * from (select * from s join u on s.k = u.k) d` gives `k` and `k_1`, but
+    /// `select * replace (1 as k)` in it gives one `k`. Elsewhere, a reference to either is ambiguous.
     fn numbers_names(&self) -> bool {
         *self == Dialect::Duckdb
     }

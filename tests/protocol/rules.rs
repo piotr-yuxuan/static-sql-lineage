@@ -355,6 +355,10 @@ cases! {
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
         "s.a -> a copy; s.k -> a rows; gap unresolved_reference - -");
     // DuckDB (run): a source that shows a name twice numbers the second one. Elsewhere, the name is ambiguous.
+    a_replaced_name_that_a_source_shows_twice_stands_once: {
+        rule("duckdb", S, "select * replace (1 as k) from s join u on true", "s.a -> a copy; s.b -> b copy; u.x -> x copy; u.z -> z copy");
+        rule("duckdb", S, "select k from (select * replace (s.a as k), z as v from s join u on true) d", "s.a -> k copy");
+    };
     a_name_that_a_source_shows_twice_is_numbered: {
         rule("duckdb", S, "select k, k_1 from (select k, a as k from s) d", "s.k -> k copy; s.a -> k_1 copy");
         rule("duckdb", S, "select * exclude (k) from (select s.k, s.a, x, u.k from s join u on s.k = u.k) d",
