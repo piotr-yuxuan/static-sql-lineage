@@ -422,6 +422,31 @@ cases! {
         rule("duckdb", S, "select k_1 from (select columns(['a']), b as k_1 from s) d", "s.b -> k_1 copy");
         rule("duckdb", S, "select k_b from (select columns('k'), b as k_b from s) d", "s.b -> k_b copy");
     };
+    // DuckDB (run): of two columns of a `*` that have one name, the first keeps it, and the second gets a number.
+    a_name_that_a_source_before_it_may_have_is_doubted: {
+        const CHOICE: &str = "(select columns('k|a') from s) x";
+        let gap = |name: &str| format!("gap unresolved_reference - {name}");
+        rule("duckdb", S, &format!("select k from (select * from {CHOICE}, u) d"), &gap("k"));
+        rule("duckdb", S, &format!("select k from (select x.*, u.k from {CHOICE}, u) d"), &gap("k"));
+        rule("duckdb", S, "with x as (select columns('k|a') from s) select k from (select * from x, u) d", &gap("k"));
+        rule("duckdb", S, "select k_1 from (select * from (select columns('k|a') as k from s) x, u) d", &gap("k_1"));
+        rule("duckdb", S, "select k from (select * from (select * from (select columns('k') from s) x) x, u) d", &gap("k"));
+        rule("duckdb", S, "select k from (select * from (select columns('k|a') from s union all select k, x from u) x, u) d",
+            &gap("k"));
+        rule("duckdb", S, &format!("select j.k from ({CHOICE} join u on true) j"), &gap("k"));
+        // One that stands before it, or that it cannot have, is known.
+        rule("duckdb", S, &format!("select x from (select * from {CHOICE}, u) d"), "u.x -> x copy");
+        rule("duckdb", S, &format!("select k from (select * from u, {CHOICE}) d"), "u.k -> k copy");
+        rule("duckdb", S, "select k from (select * from (select x from (select columns('x') from u) c) x, s) d",
+            "s.k -> k copy");
+    };
+    // The data name the columns of the first; the list those of the second.
+    a_name_that_a_pivot_before_it_may_give_is_doubted: {
+        rule("duckdb", S, "select y from (select * from (pivot u on x using sum(k)) p, w) d",
+            "u.z -> y rows; gap unresolved_reference - y");
+        rule("duckdb", S, "select y from (select * from (from u pivot (sum(k) for x in ('m', 'n'))) p, w) d",
+            "u.z -> y rows; w.y -> y copy");
+    };
     a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",
         "s.a -> a copy; s.k -> a rows; gap unresolved_reference - -");

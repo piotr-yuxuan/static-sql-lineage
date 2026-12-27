@@ -55,6 +55,8 @@ impl<'t> Nesting<'_, 't> {
         let count = known.len();
         let columns = self.relisted(Heading::of(known, all), own, Output::renamed);
         let columns = columns.named(self.sql.dialect.pivots() || own.len() >= count);
+        let named = columns.known.iter().all(|column| column.name.is_some());
+        self.found.all[index].unsaid.all = named.then_some(()).ok_or(None);
         self.found.all[index].columns = self.relisted(columns, list, Output::renamed);
     }
 

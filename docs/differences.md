@@ -65,11 +65,12 @@ Told by a gap or a refusal; a later version may read them:
 - A CTE that changes rows, `with d as (delete ... returning k)`, and a relation with an empty part, as `db..s`, are an
   `analysis_failed` gap, which every `uses` tells. `graph` does not list what they read.
 - What T-SQL's `OUTPUT ... INTO` puts into a relation is `not_read`.
-- What an item that stands for several columns gives, as DuckDB's `COLUMNS('^a')` or `unnest(a)`, PostgreSQL's `(a).*`
-  or Databricks's `explode(a)`, is not worked out: a column after it is known by its name, unless `COLUMNS` may give
-  this name first, or one of which DuckDB would make it by a number, as `k_1` of `k`, though only one column has it; and
-  by its place it is a gap, unless the items are as many as the columns that they fill, one each.
-  `COLUMNS(['a'])` is one column even where two sources joined give an `a`, **in silence**.
+- What an item that stands for several columns gives, as DuckDB's `COLUMNS('^a')` or `unnest(a)`, PostgreSQL's
+  `(a).*` or Databricks's `explode(a)`, is not worked out: a column after it, in its list or under a `*` of the query
+  around it, is known by its name, unless `COLUMNS` may give this name first, or one of which DuckDB would make it by
+  a number, as `k_1` of `k`, though only one column has it; and by its place it is a gap, unless the items are as
+  many as the columns that they fill, one each. The same goes for a column after a DuckDB `PIVOT` whose columns the
+  data name. `COLUMNS(['a'])` is one column even where two sources joined give an `a`, **in silence**.
 - In DuckDB, what orders a set operation by a name that its second branch alone gives is an `unresolved_reference` gap.
 - In DuckDB, after a second branch that begins with `FROM`, a set operation of another kind than the one before it is an
   `analysis_failed` gap (`from_first_branch_takes_what_follows`).

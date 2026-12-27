@@ -65,11 +65,6 @@ pub struct Joining<'t> {
     lateral: bool,
 }
 
-/// `item`, of a select list, without the comment that the parser keeps with it.
-fn unannotated(item: &Expression) -> &Expression {
-    if let Expression::Annotated(annotated) = item { &annotated.this } else { item }
-}
-
 /// The alias of a function that gives rows: its name, if any; the names of its first columns; and its offset
 /// where the parser keeps it.
 #[derive(Default)]
@@ -140,6 +135,7 @@ impl<'r, 't> Nesting<'r, 't> {
             body: Body::Unread,
             from: From::default(),
             columns: Heading::default(),
+            unsaid: Heading::whole(Vec::new()),
             taken: held.list.len(),
             collected: false,
         });
@@ -182,7 +178,8 @@ impl<'r, 't> Nesting<'r, 't> {
             self.source(index, node, "FROM".into(), &mut joining);
         }
         self.joins(index, (&select.joins, &select.lateral_views), None, &mut joining);
-        let columns = self.listed(&select.expressions, &joining.from);
+        let (columns, unsaid) = self.listed(&select.expressions, &joining.from);
+        self.found.all[index].unsaid = unsaid;
         self.found.all[index].from = joining.from;
         columns
     }
@@ -209,8 +206,11 @@ impl<'r, 't> Nesting<'r, 't> {
             _ => self.source(index, core, "FROM".into(), &mut joining),
         }
         let Heading { known, placed, all } = joining.from.starred(&self.found);
+        let mut known: Vec<Output> = known.iter().map(Shown::listed).collect();
+        self.doubt(&mut known, &joining.from, &Heading::whole(Vec::new()));
+        self.found.all[index].unsaid = self.unsaid(&joining.from, usize::MAX);
         self.found.all[index].from = joining.from;
-        Heading { known: known.iter().map(Shown::listed).collect(), placed, all }
+        Heading { known, placed, all }
     }
 
     /// Whether the query that `held` says what it is, a CTE, may read itself by its name.
@@ -283,6 +283,8 @@ impl<'r, 't> Nesting<'r, 't> {
         let compared = self.found.at(workaround::compared(&operation)).unwrap_or(left);
         let compares = operation.compares.map(|word| (word, [compared, branches[1]]));
         let Operation { filters, by_name, .. } = operation;
+        let naming = branches.iter().take(if by_name { 2 } else { 1 }).map(|at| self.found.all[*at].unsaid.clone());
+        self.found.all[index].unsaid = naming.fold(Heading::whole(Vec::new()), Heading::then);
         self.found.all[index].body = Body::Set { compares, filters, by_name, branches };
     }
 
@@ -731,23 +733,45 @@ impl<'r, 't> Nesting<'r, 't> {
         (name, inner.children())
     }
 
-    /// The output columns that `items`, a select list over `from`, gives. Outside the query, nobody can tell which one
-    /// a name means that a choice of columns before it may give too.
-    fn listed(&self, items: &'t [Expression], from: &From<'t>) -> Heading<Output<'t>> {
+    /// The output columns that `items`, a select list over `from`, gives; and the names that those may have whose names
+    /// nobody can tell.
+    fn listed(&self, items: &'t [Expression], from: &From<'t>) -> (Heading<Output<'t>>, Heading<Option<Name>>) {
         let (mut listed, mut chosen) = (Heading::whole(Vec::new()), Heading::<Option<Name>>::whole(Vec::new()));
         for (at, item) in items.iter().enumerate() {
-            let mut given = self.given(from, (at, unannotated(item)));
-            let doubted = |column: &&mut Output| {
-                let mut names = column.name.iter().flat_map(|name| self.numbered_from(name));
-                chosen.lacks_names() || names.any(|name| chosen.known.contains(&name))
-            };
-            given.known.iter_mut().filter(doubted).for_each(|column| column.renamed(None));
+            // Without the comment that the parser keeps with it.
+            let item = if let Expression::Annotated(annotated) = item { &annotated.this } else { item };
+            let mut given = self.given(from, (at, item));
+            self.doubt(&mut given.known, from, &chosen);
             if !given.ordered() {
-                chosen = chosen.then(self.chosen_names(from, item));
+                chosen = chosen.then(self.chosen_names(from, item)).then(self.unsaid(from, usize::MAX));
             }
             listed = listed.then(given);
         }
-        listed
+        (listed, chosen)
+    }
+
+    /// Takes its name, outside the query, from each of `given`, columns over `from`, that one before it may have too, so
+    /// that nobody can tell which of them a name means: one of `chosen`, or one of the sources before its own.
+    pub fn doubt(&self, given: &mut [Output<'t>], from: &From<'t>, chosen: &Heading<Option<Name>>) {
+        for column in given {
+            let place = if let Value::Listed(seen, _) = &column.value { seen.place() } else { None };
+            let before = self.unsaid(from, place.map_or(0, |(source, _)| source));
+            let names: Vec<_> = column.name.iter().flat_map(|name| self.numbered_from(name)).collect();
+            let may = |given: &Heading<_>| given.lacks_names() || names.iter().any(|name| given.known.contains(name));
+            if may(chosen) || may(&before) {
+                column.renamed(None);
+            }
+        }
+    }
+
+    /// The names that the columns may have whose names nobody can tell, of the sources of `from` before the one at
+    /// `until`, where the dialect lets two columns share a name and tells them apart by a number.
+    pub fn unsaid(&self, from: &From, until: usize) -> Heading<Option<Name>> {
+        let before = from.sources.iter().filter(|at| **at < until && self.sql.dialect.numbers_names());
+        let query =
+            |at: usize| if let Origins::Query(query) = self.found.sources[at].what { Some(query) } else { None };
+        let names = before.filter_map(|at| query(*at)).map(|query| self.found.all[query].unsaid.clone());
+        names.fold(Heading::whole(Vec::new()), Heading::then)
     }
 
     /// The output columns that `item`, the one at `at` of a select list over `from`, gives: those of a `*`, as DuckDB's

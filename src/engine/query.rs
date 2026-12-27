@@ -39,8 +39,9 @@ pub struct Queries<'t> {
 /// derived table's; its path, that of the query around it for what is no step; the clause of that query
 /// that holds it; where it stands there, if it may read its names beside its own, as a subquery or a
 /// lateral derived table does; its node, without the parentheses around it, and these, the outermost
-/// first; the identifier that names it; what it is made of; what its `FROM` shows; its columns; how many of the
-/// first of these what is around it takes by their places; and whether an array collects its rows, in their order.
+/// first; the identifier that names it; what it is made of; what its `FROM` shows; its columns; the names that
+/// those of them may have whose names nobody can tell, as those that a choice of columns gives; how many of the first
+/// ones what is around it takes by their places; and whether an array collects its rows, in their order.
 pub struct Queried<'t> {
     pub kind: Option<StepKind>,
     pub name: Option<Name>,
@@ -53,6 +54,7 @@ pub struct Queried<'t> {
     pub body: Body<'t>,
     pub from: From<'t>,
     pub columns: Heading<Output<'t>>,
+    pub unsaid: Heading<Option<Name>>,
     pub taken: usize,
     pub collected: bool,
 }
