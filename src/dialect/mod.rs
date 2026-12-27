@@ -116,7 +116,8 @@ impl Dialect {
     /// The dialect of this build that `--help` spells `name`, or why there is none.
     pub fn named(name: &str) -> Result<Dialect, String> {
         let named = Dialect::built().into_iter().find(|dialect| dialect.name() == name);
-        named.ok_or_else(|| format!("the dialect {name:?} is not one of this build's: {:?}", Dialect::built()))
+        let names = || Vec::from_iter(Dialect::built().into_iter().map(Dialect::name)).join(", ");
+        named.ok_or_else(|| format!("the dialect {name:?} is not one of this build's: {}", names()))
     }
 
     /// The schema of a database given without one.

@@ -38,6 +38,8 @@ cases! {
     refuses_a_mistyped_field: refused(&valid_but("/catalog/0/columns", Some(json!("a"))), "invalid type");
     refuses_the_generic_dialect: refused(&valid_but("/dialect", Some(json!("generic"))), "generic");
     refuses_a_dialect_in_capitals: refused(&valid_but("/dialect", Some(json!("SNOWFLAKE"))), "SNOWFLAKE");
+    // The protocol: a dialect is one of this build's, as `--help` spells them.
+    tells_the_dialects_as_help_spells_them: refused(&valid_but("/dialect", Some(json!("Tsql"))), "snowflake, tsql, duckdb");
     refuses_a_default_that_is_not_one_identifier:
         refused(&valid_but("/defaults", Some(json!({"database": "db", "schema": "s.t"}))), "s.t");
     refuses_a_database_default_without_a_schema:
