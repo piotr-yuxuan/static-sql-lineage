@@ -851,15 +851,35 @@ cases! {
     // PostgreSQL's *INSERT*: `excluded` holds the row proposed, and the keys choose the rows to change.
     an_update_on_conflict_reads_the_proposed_row: {
         rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s on conflict (k) do update set b = excluded.a + t.b",
-            "s.k -> k copy; s.a -> a copy; s.a, t.b -> b derive; s.k -> b rows");
+            "s.k -> k copy; s.a -> a copy; s.a, t.b -> b derive; s.k -> a, b rows");
         rule("postgresql duckdb", T, "insert into t select k, b, a from s on conflict (k) do update set a = excluded.a where excluded.b > 0",
-            "s.k -> k copy; s.b -> a copy; s.a -> b copy; s.k, s.a -> a rows");
+            "s.k -> k copy; s.b -> a copy; s.a -> b copy; s.k, s.a -> a rows; s.k -> b rows");
         rule("postgresql duckdb", T, "insert into t (k) select k from s on conflict (k) do update set b = (select max(x) from u)",
             "s.k -> k copy; u.x -> b derive; s.k -> b rows");
         rule("postgresql", T, "insert into t as q (k, a) select k, a from s where a > 0 on conflict (k) do update set b = q.a",
-            "s.k -> k copy; s.a -> a copy; s.a -> k rows; t.a -> b copy; s.k, s.a -> b rows");
+            "s.k -> k copy; s.a -> a copy; s.a -> k rows; s.k -> a rows; t.a -> b copy; s.k, s.a -> b rows");
+    };
+    // PostgreSQL's *INSERT*, DuckDB's (run): no row comes in whose key another has.
+    the_key_of_an_insert_decides_which_rows_come_in: {
         rule("postgresql duckdb", T, "insert into t (k, a) select k, a from s on conflict (k) do nothing",
-            "s.k -> k copy; s.a -> a copy");
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows");
+        rule("postgresql duckdb", T, "insert into t select a, k, b from s where b > 0 on conflict (k, a) do nothing",
+            "s.a -> k copy; s.k -> a copy; s.b -> b copy; s.k, s.b -> k rows; s.a, s.b -> a rows; s.k, s.a -> b rows");
+        rule("postgresql", T, "insert into t (k, a) select k, a from s on conflict (lower(k)) do nothing",
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows");
+        rule("postgresql", T, "with c as (select k + 1 as n, a from s) insert into t (k, a) select n, a from c on conflict (k) do nothing",
+            "s.k -> k derive; s.a -> a copy; s.k -> a rows");
+        rule("postgresql duckdb", S, "insert into t (k, a) select k, a from s on conflict (k) do nothing",
+            "s.k -> k copy; s.a -> a copy; s.k -> a rows; gap unknown_relation t -");
+        // The rows that it reads from its own target decide as any others do.
+        rule("postgresql duckdb", T, "insert into t (k, a) select k + 1, a from t on conflict (k) do nothing",
+            "t.k -> k derive; t.a -> a copy; t.k -> a rows");
+        // The condition of the index: another row conflicts with none. A column that is left to its default has no parent.
+        rule("postgresql", T, "insert into t (k, a) select k, a from s on conflict (k) where a > 0 and b is null do nothing",
+            "s.k -> k copy; s.a -> a copy; s.a -> k rows; s.k -> a rows");
+        rule("postgresql duckdb", T, "insert into t (a) select a from s on conflict (k) do nothing", "s.a -> a copy");
+        rule("postgresql duckdb", T, "insert into t (a) select a from s on conflict (x) do nothing",
+            "s.a -> a copy; gap unresolved_reference - a");
     };
     // DuckDB's *MERGE INTO*: an action without a list pairs the columns by name or by place.
     a_merge_action_without_a_list_is_refused: {
@@ -1057,7 +1077,13 @@ cases! {
         rule("duckdb", T, "insert into t (k, a) select k, a from s on conflict do update set b = excluded.a",
             "s.k -> k copy; s.a -> a copy; s.a -> b copy; gap analysis_failed - -");
         rule("postgresql", T, "insert into t (k, a) select k, a from s on conflict (lower(k)) do update set b = excluded.a",
-            "s.k -> k copy; s.a -> a copy; s.a -> b copy; s.k -> b rows");
+            "s.k -> k copy; s.a -> a copy; s.a -> b copy; s.k -> a, b rows");
+        for conflict in ["on conflict do nothing", "on conflict on constraint c do nothing"] {
+            rule("postgresql", T, &format!("insert into t (k, a) select k, a from s {conflict}"), "s.k -> k copy; s.a -> a copy; gap analysis_failed - -");
+        }
+        for insert in ["insert or replace into", "insert or ignore into"] {
+            rule("duckdb", T, &format!("{insert} t (k, a) select k, a from s"), "s.k -> k copy; s.a -> a copy; gap analysis_failed - -");
+        }
         // Nothing names the columns that the row proposed has.
         rule("postgresql duckdb", S, "insert into t select k, a from s on conflict (a) do update set b = excluded.a",
             "gap analysis_failed - -; gap unknown_relation t -");

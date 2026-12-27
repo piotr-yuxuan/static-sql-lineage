@@ -4,7 +4,7 @@
 use std::slice::from_ref;
 
 use polyglot_sql::expressions::{
-    AlterViewAction, CreateTable, Delete, Expression, From, Identifier, Insert, Join, JoinKind, Merge, Null,
+    AlterViewAction, Column, CreateTable, Delete, Expression, From, Identifier, Insert, Join, JoinKind, Merge, Null,
     OnConflict, OrderBy, Ordered, Select, Subquery, TableRef, Tuple, Update, ViewColumn, When, Where, With,
 };
 use polyglot_sql::traversal::{ExpressionWalk, get_merge_target};
@@ -144,8 +144,8 @@ impl<'a> Reading<'a> {
 
     /// The reading of `insert`, parsed from `sql`, into a target of `width` columns: its query, onto its column
     /// list; then the rows of the target that its `REPLACE USING` removes, those whose keys the query gives; and
-    /// what its `ON CONFLICT` changes, as [`Reading::of_conflict`] reads it. None for an `INSERT` without a query
-    /// or `BY NAME`, or whose `ON CONFLICT` sets what is not a column.
+    /// what a conflict decides, as [`Reading::of_conflict`] reads it. None for an `INSERT` without a query or `BY
+    /// NAME`, or whose `ON CONFLICT` sets what is not a column.
     pub fn of_insert(insert: &'a Insert, sql: &Sql, width: usize) -> Option<Reading<'a>> {
         let query = with(insert.query.clone().filter(|_| !insert.by_name)?, insert.with.clone());
         let mut pieces = vec![(query.clone(), Columns::Listed(insert.columns.clone()), false)];
@@ -154,40 +154,85 @@ impl<'a> Reading<'a> {
             let join = paired(proposed(query.clone(), insert.columns.clone()), insert.replace_using.clone());
             pieces.push(Reading::deciding(width, |nulls| synthetic(nulls, vec![table], vec![join], None, None)));
         }
-        if let Some(Expression::OnConflict(conflict)) = insert.on_conflict.as_deref()
-            && let Some(Expression::Tuple(set)) = conflict.action.as_deref()
-        {
-            pieces.push(Reading::of_conflict((insert, query), (conflict, &set.expressions), sql)?);
+        if let Some(conflict) = Reading::conflict(insert) {
+            pieces.extend(Reading::of_conflict((insert, query), conflict, sql)?);
         }
         Some(Reading { table: Some(&insert.table), mode: Mode::Contribute, pieces })
     }
 
-    /// The piece of `insert`, whose query is `query`, that changes the rows of the target that `conflict` finds
-    /// there: the `SELECT` of the values of `set` over the target and the rows proposed, paired by the columns
-    /// of its key; that of a form that nothing reads, in the place of a key that it does not name, and of the
-    /// values too where nothing names the columns proposed; none where it sets what is not a column.
+    /// What `insert` says of a row whose key another has: its `ON CONFLICT`; one that names nothing for an `OR
+    /// REPLACE` or an `OR IGNORE`; none where it says nothing of it.
+    pub fn conflict(insert: &Insert) -> Option<OnConflict> {
+        match insert.on_conflict.as_deref() {
+            Some(Expression::OnConflict(conflict)) => Some(OnConflict::clone(conflict)),
+            _ => insert.conflict_action.is_some().then(|| OnConflict {
+                duplicate: None,
+                expressions: Vec::new(),
+                action: None,
+                conflict_keys: None,
+                index_predicate: None,
+                constraint: None,
+                where_: None,
+            }),
+        }
+    }
+
+    /// The pieces of `insert`, whose query is `query`, that `conflict` gives, each a `SELECT` over the rows proposed,
+    /// joined by the columns that find a conflict: one that decides which rows come in; and, over the target too,
+    /// where it changes those that it finds there, one of the values that it sets. In the place of a key that it does
+    /// not name stands a form that nothing reads, and in that of these values too where nothing names the columns
+    /// proposed. None where it sets what is not a column.
     pub fn of_conflict(
         (insert, query): (&Insert, Expression),
-        (conflict, set): (&OnConflict, &[Expression]),
+        conflict: OnConflict,
         sql: &Sql,
-    ) -> Option<(Expression, Columns, bool)> {
-        let (named, mut values) = Reading::set(set)?;
+    ) -> Option<Vec<(Expression, Columns, bool)>> {
         let untold = Expression::OnConflict(Box::new(conflict.clone()));
         let filled = Reading::filled(insert, sql);
-        if filled.is_empty() {
-            values.fill(untold.clone());
+        let named = conflict.conflict_keys.is_some() && !filled.is_empty();
+        let found = if named { Reading::finding(insert, &conflict, &filled, sql) } else { untold.clone() };
+        let columns = filled.iter().map(|name| Identifier::new(name.to_string())).collect();
+        let join = Join { on: Some(found), ..paired(proposed(query, columns), Vec::new()) };
+        let nulls = vec![Expression::Null(Null); filled.len()];
+        let decided = synthetic(nulls, Vec::new(), vec![join.clone()], None, None);
+        let mut pieces = vec![(decided, Columns::Listed(insert.columns.clone()), false)];
+        if let Some(Expression::Tuple(set)) = conflict.action.as_deref() {
+            let (named, mut values) = Reading::set(&set.expressions)?;
+            if filled.is_empty() {
+                values.fill(untold);
+            }
+            let target = Expression::Table(Box::new(TableRef { alias: insert.alias.clone(), ..insert.table.clone() }));
+            // After the first join, whose condition does not see it.
+            let joins = vec![join, paired(target, Vec::new())];
+            let condition = conflict.where_.map(|this| Where { this: *this });
+            pieces.push((synthetic(values, Vec::new(), joins, condition, None), Columns::Listed(named), true));
         }
-        let keys = conflict.conflict_keys.iter().filter(|_| !filled.is_empty()).flat_map(|keys| keys.dfs());
-        let keys = keys.filter_map(assigned).cloned().collect();
-        let join = paired(proposed(query, filled), keys);
-        let condition = match join.using.is_empty() {
-            true => Some(untold),
-            false => conflict.where_.as_deref().cloned(),
+        Some(pieces)
+    }
+
+    /// The columns of a row that `insert` proposes, whose columns are `filled`, by which `conflict` finds another:
+    /// those of its key, and of the condition of the index that this says; but for one of the target that the
+    /// statement does not fill, whose default comes from no column.
+    pub fn finding(insert: &Insert, conflict: &OnConflict, filled: &[Name], sql: &Sql) -> Expression {
+        let known = sql.relation(&insert.table).and_then(|table| sql.columns(&table)).map(|(_, columns)| columns);
+        let default = |column: &Identifier| {
+            sql.name(column)
+                .is_some_and(|name| !filled.contains(&name) && known.is_some_and(|known| known.contains(&name)))
         };
-        let target = TableRef { alias: insert.alias.clone(), ..insert.table.clone() };
-        let sources = vec![Expression::Table(Box::new(target))];
-        let tree = synthetic(values, sources, vec![join], condition.map(|this| Where { this }), None);
-        Some((tree, Columns::Listed(named), true))
+        let said = [&conflict.conflict_keys, &conflict.index_predicate].into_iter().flatten();
+        let columns = said.flat_map(|said| said.dfs()).filter_map(assigned).filter(|column| !default(column));
+        let columns = columns.map(|name| {
+            let (name, table, trailing_comments, span) = (name.clone(), None, Vec::new(), None);
+            Expression::Column(Box::new(Column {
+                name,
+                table,
+                join_mark: false,
+                trailing_comments,
+                span,
+                inferred_type: None,
+            }))
+        });
+        Expression::Tuple(Box::new(Tuple { expressions: columns.collect() }))
     }
 
     /// The piece that only decides which rows its target keeps, all of whose `width` columns they are: what `over`
@@ -198,11 +243,10 @@ impl<'a> Reading<'a> {
 
     /// The columns that `insert`, parsed from `sql`, fills, as [`Columns::of_target`] gives them; none where they
     /// are unknown or refused.
-    pub fn filled(insert: &Insert, sql: &Sql) -> Vec<Identifier> {
+    pub fn filled(insert: &Insert, sql: &Sql) -> Vec<Name> {
         let known = sql.relation(&insert.table).and_then(|table| sql.columns(&table));
         let filled = Columns::Listed(insert.columns.clone()).of_target(known.map(|(_, columns)| columns), sql);
-        let filled = filled.ok().flatten().into_iter().flatten();
-        filled.map(|name| Identifier::new(name.to_string())).collect()
+        filled.ok().flatten().unwrap_or_default()
     }
 
     /// The reading of `update`, parsed from `sql`: one piece, the `SELECT` of its values over its
@@ -340,11 +384,10 @@ impl<'a> Reading<'a> {
 
     /// What `statement` compares with the rows of its target to find those that an `ON CONFLICT` leaves or changes: its
     /// key, and the condition of the index that the key says.
-    pub fn compared(statement: &Expression) -> impl Iterator<Item = &Expression> {
-        let conflict = if let Expression::Insert(insert) = statement { insert.on_conflict.as_deref() } else { None };
-        let conflict = if let Some(Expression::OnConflict(conflict)) = conflict { Some(conflict) } else { None };
-        let said = conflict.into_iter().flat_map(|conflict| [&conflict.conflict_keys, &conflict.index_predicate]);
-        said.flatten().map(|said| &**said)
+    pub fn compared(statement: &Expression) -> impl Iterator<Item = Expression> {
+        let conflict = if let Expression::Insert(insert) = statement { Reading::conflict(insert) } else { None };
+        let said = conflict.into_iter().flat_map(|conflict| [conflict.conflict_keys, conflict.index_predicate]);
+        said.flatten().map(|said| *said)
     }
 
     /// The reading with a piece more for what `statement`, parsed from `sql`, names beside its query: where it gives
@@ -353,7 +396,7 @@ impl<'a> Reading<'a> {
     /// key of an order.
     pub fn returning(mut self, statement: &Expression, sql: &Sql) -> Reading<'a> {
         let given = Reading::returned(statement).0.into_iter().filter(|given| !matches!(given, Expression::Star(_)));
-        let expressions: Vec<_> = given.chain(Reading::compared(statement)).cloned().collect();
+        let expressions: Vec<_> = given.cloned().chain(Reading::compared(statement)).collect();
         let Some(target) = self.table.filter(|_| !expressions.is_empty()) else { return self };
         let (mut select, alias) = match (statement, self.pieces.first()) {
             (Expression::Insert(insert), _) => {

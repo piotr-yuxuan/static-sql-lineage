@@ -451,6 +451,9 @@ cases! {
         let apply = "select s.a from s cross apply dbo.f(s.k) as f";
         clauses_and_expressions("tsql", &[("s", &["a", "k"])], apply, &["CROSS APPLY 1:19 1:45 s.k", "1:8 1:10"]);
     };
+    clauses_of_a_conflict: clauses_and_expressions("postgresql", &[("s", &["k", "a", "b"]), ("t", &["k", "a", "b"])],
+        "insert into t (k, a) select k, a from s where b > 0 on conflict (k) do update set b = excluded.a",
+        &["WHERE 1:41 1:51 s.b", "ON - - s.k", "-"]);
     clauses_of_set_operations: {
         let catalog: &[(&str, &[&str])] = &[("s", &["a", "b"]), ("u", &["a", "b"]), ("w", &["a"])];
         clauses_and_expressions("snowflake", catalog, "select a from s intersect select a from u", &["INTERSECT 1:17 1:41 s.a, u.a", "1:8 1:8"]);

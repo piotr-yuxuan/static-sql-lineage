@@ -247,6 +247,15 @@ cases! {
             "s.a -> t.b rows", "s.b -> t.b copy", "u.k -> t.b rows", "u.x -> t.b rows",
         ]);
     };
+    edge_key_decides_rows: {
+        let insert = "insert into t (k, a) select k, a from s on conflict (k)";
+        let inserted = ["s.k -> t.k copy", "s.a -> t.a copy", "s.k -> t.a rows"];
+        traces_in("postgresql", ALL, &format!("{insert} do nothing"), &inserted);
+        traces_in("postgresql", ALL, &format!("{insert} do update set b = excluded.a"),
+            &[&inserted[..], &["s.a -> t.b copy", "s.k -> t.b rows"]].concat());
+    };
+    answer_key_not_named: traces_in("duckdb", ALL, "insert or replace into t (k, a) select k, a from s",
+        &["s.k -> t.k copy", "s.a -> t.a copy", "gap analysis_failed - -"]);
     edge_union_compares_rows: {
         traces(ALL, "select a, b from s union select k, x from u", &[
             "s.a -> t.a copy", "s.b -> t.a rows", "u.k -> t.a copy", "u.x -> t.a rows",

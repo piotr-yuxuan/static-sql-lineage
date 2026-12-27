@@ -165,7 +165,8 @@ One answer per write, in the request's order, under the request's `protocol`. Fo
   holds it: a subquery's to the clause around it, `DISTINCT` to its `SELECT`, a join's condition to its `ON` or
   `USING`, a natural join's keys to the join, a pivot's grouping and a lateral table function's input to the `FROM`
   or the join that holds them, the second branch of `INTERSECT`, `EXCEPT` or `MINUS` to that word, and to it too the
-  columns of both branches that it compares, as a `UNION` without `ALL` does.
+  columns of both branches that it compares, as a `UNION` without `ALL` does; the key of an `ON CONFLICT` to an `ON`
+  that is not placed.
 - `mentions`: the columns that the write names or takes by their places, of the relations that it reads and of its
   target, each a `relation` and a `column` as an edge's `parent`, ordered by relation then column: once one is dropped,
   the write fails or takes another in its stead, whether an edge comes from it or not, as in `order by a` or
