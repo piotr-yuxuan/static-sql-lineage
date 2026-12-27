@@ -831,6 +831,22 @@ cases! {
         rule("postgresql", S, "select s.k, r.w from s, regexp_split_to_table(s.a, ',') as r (w)", "s.k -> k copy; s.a -> w derive; s.a -> k rows");
         rule("postgresql", S, "select g.n from s join generate_series(1, s.a) as g (n) on true", "s.a -> n derive");
     };
+    // Databricks's *Table-valued functions*, Snowflake's *Table functions* and Redshift's *FROM clause*.
+    a_function_of_rows_of_each_product_is_followed: {
+        let followed = "s.k -> k copy; s.a -> c derive; s.a -> k rows";
+        for (dialect, call) in [
+            ("databricks", "lateral json_tuple(s.a, 'x') as j (c)"),
+            ("databricks", "lateral parse_url_tuple(s.a, 'HOST') as j (c)"),
+            ("databricks", "lateral variant_explode(s.a) as j (p, q, c)"),
+            ("databricks", "lateral variant_explode_outer(s.a) as j (p, q, c)"),
+            ("snowflake", "lateral split_to_table(s.a, ',') as j (p, q, c)"),
+            ("snowflake", "lateral strtok_split_to_table(s.a, ',') as j (p, q, c)"),
+            ("redshift", "unnest(s.a) as j (c)"),
+        ] {
+            rule(dialect, S, &format!("select s.k, j.c from s, {call}"), followed);
+        }
+        rule("snowflake", S, "select s.k from s join table(generator(rowcount => 3)) g on true", "s.k -> k copy");
+    };
     // A function that the product lacks is the user's own, whatever another product has of this name.
     a_function_of_another_product_is_a_gap: {
         rule("postgresql", S, "select s.k from s, flatten(s.a) as f (x)", "s.k -> k copy; s.a -> k rows; gap unattributed_use flatten -");

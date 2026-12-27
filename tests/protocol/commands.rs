@@ -1206,6 +1206,24 @@ fn a_constant_is_not_sure_beside_a_statement_that_may_fill_it() {
 }
 
 #[test]
+fn a_constant_is_not_sure_in_a_relation_that_is_replaced_twice() {
+    // The definition that holds may be neither of the two, as by a script that is not given.
+    let sql = "create view t as select 1 as a;\ncreate view t as select 2 as a;\n";
+    let path = &scratch("told-replaced-twice.sql", sql);
+    let told = |start: &str| lines(&["trace", "--dialect", "duckdb", start, path])[1].clone();
+    assert_eq!(told("t"), "no column found that gives a value to: t: a");
+    assert_eq!(told("t.a"), "no column found that gives it its value, but what is told below may hide one");
+}
+
+#[test]
+fn a_constant_is_not_sure_beside_a_gap_of_its_whole_write() {
+    let sql = "create table s (k int);\ngo\ncreate view v as select 1 as a from s cross apply dbo.udf(s.k) as f;\n";
+    let path = &scratch("told-whole-gap.sql", sql);
+    let told = lines(&["trace", "--dialect", "tsql", "v", path]);
+    assert!(told.contains(&"no column found that gives a value to: v: a".to_string()), "{told:?}");
+}
+
+#[test]
 fn a_value_that_ends_is_told_from_one_that_a_gap_may_hide() {
     // A count and a constant have no column behind them, however far the walk is; a column that no
     // write fills is where a value begins, and is no such end.
@@ -1364,12 +1382,17 @@ fn json_and_a_drawing_tell_the_names_told_apart() {
     // `public.s` has one part more than `s`: the text says that the two may be one, so do the others.
     let sql = "create view s as select 1 as k;\ncreate view w as select k from public.s;\n";
     let path = &scratch("told-apart-json.sql", sql);
-    for asked in [["uses", "s.k"], ["trace", "s"], ["graph", "--after=s"]] {
+    for (asked, one, other) in [
+        (["uses", "s.k"], "s", "public.s"),
+        (["trace", "s"], "s", "public.s"),
+        (["graph", "--after=s"], "s", "public.s"),
+        (["uses", "public.s"], "public.s", "s"),
+    ] {
         let printed = |format| stdout(&[asked[0], asked[1], format, "--dialect", "postgresql", path]);
         let json: Value = serde_json::from_str(&printed("--json")).expect("JSON");
-        assert_eq!(json["told_apart"], json!(["public.s"]), "{asked:?}");
-        let told = "told apart, though s may be the same relation: public.s";
-        assert!(printed("--mermaid").contains(told), "{asked:?}");
+        assert_eq!(json["told_apart"], json!([other]), "{asked:?}");
+        let told = format!("told apart, though {one} may be the same relation: {other}");
+        assert!(printed("--mermaid").contains(&told), "{asked:?}");
     }
 }
 
