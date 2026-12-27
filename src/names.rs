@@ -9,22 +9,28 @@ use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName, dotted};
 use crate::shared::text::{briefly, meant};
 
-/// The relations that scripts name, and how many of them end with each run of last parts.
+/// The relations that scripts name, and how many of them end with each run of last parts; and how many statements of
+/// the scripts were not read, any of which may name another.
 pub struct Names<'n> {
     dialect: &'n dyn Grammar,
     relations: HashSet<&'n RelationName>,
     endings: HashMap<&'n [Name], usize>,
+    unread: usize,
 }
 
 impl<'n> Names<'n> {
-    /// The names of `relations`, those that scripts name, in `dialect`.
-    pub fn of(relations: impl IntoIterator<Item = &'n RelationName>, dialect: &'n dyn Grammar) -> Names<'n> {
+    /// The names of `relations`, those that scripts name, in `dialect`, beside `unread` statements that were not read.
+    pub fn of(
+        relations: impl IntoIterator<Item = &'n RelationName>,
+        unread: usize,
+        dialect: &'n dyn Grammar,
+    ) -> Names<'n> {
         let relations: HashSet<&RelationName> = relations.into_iter().collect();
         let mut endings: HashMap<&[Name], usize> = HashMap::new();
         for parts in relations.iter().map(|relation| relation.parts()) {
             (0..parts.len()).for_each(|from| *endings.entry(&parts[from..]).or_default() += 1);
         }
-        Names { dialect, relations, endings }
+        Names { dialect, relations, endings, unread }
     }
 
     /// `name` without its quotes, where the dialect reads the same name so; else as it is spelled.
@@ -68,12 +74,15 @@ impl<'n> Names<'n> {
     }
 
     /// What to ask instead of `text`, which names no relation, as [`meant`] says it: relations like it, or
-    /// like what is before its last part, where that may be a column.
+    /// like what is before its last part, where that may be a column; and how many statements that were not read may
+    /// name it, if any.
     pub fn meant(&self, text: &str) -> String {
         let known = |text: &str| meant(text, self.relations.iter().map(|relation| self.short(relation)));
         let found = known(text);
         let before = self.dialect.parts(text).filter(|_| found.is_empty());
-        before.map_or(found, |(relation, _)| known(&relation))
+        let found = before.map_or(found, |(relation, _)| known(&relation));
+        let unread = format!("; statements that were not read, as `graph` tells them, may name it: {}", self.unread);
+        if self.unread > 0 { found + &unread } else { found }
     }
 
     /// The relation that `text` names: under `defaults`, or by its last parts where they are those of

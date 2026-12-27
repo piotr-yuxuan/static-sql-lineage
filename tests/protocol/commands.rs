@@ -1292,6 +1292,15 @@ fn a_name_that_names_nothing_is_told_with_those_like_it() {
     assert_says(&ask("order.amount"), &format!("{}; did you mean orders?", unnamed("order.amount")));
     assert_says(&ask("orders.amout"), "no script knows the column orders.amout; did you mean amount?");
     assert_says(&ask("nothing"), &unnamed("nothing"));
+    // A statement that is refused, not read or skipped may name it: that no script does is not told alone.
+    let sql = "create view v as select a from s;\ninsert into t by name select a from u;\ncall fill();\n";
+    let path = &scratch("told-unread-name.sql", sql);
+    let told = "; statements that were not read, as `graph` tells them, may name it: 2";
+    for arguments in [["trace", "u.a"], ["uses", "u"], ["graph --after", "u"], ["graph --before", "u"]] {
+        let [verb, name] = arguments;
+        let verb = verb.split(' ').collect::<Vec<_>>();
+        assert_refused(&command(&[&verb[..], &[name, "--dialect", "duckdb", path]].concat()), told);
+    }
 }
 
 #[test]

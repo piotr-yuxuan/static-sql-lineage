@@ -178,6 +178,12 @@ impl Graph {
         (0..self.writes.len()).filter(|at| around.binary_search(at).is_ok() || adds(&self.writes[*at].write)).collect()
     }
 
+    /// How many statements of the scripts were not read: those refused, those told as not read, and those skipped.
+    pub fn unread(&self) -> usize {
+        let told = |finding: &&Finding| matches!(finding, Finding::Refused { .. } | Finding::NotRead { .. });
+        self.findings.iter().filter(told).count() + self.skipped.total()
+    }
+
     /// The write of `writes` whose id is `id`.
     pub fn by_id<'w>(writes: &'w [Scripted], id: &str) -> Option<&'w Write> {
         writes.iter().map(|scripted| &scripted.write).find(|write| write.id == id)

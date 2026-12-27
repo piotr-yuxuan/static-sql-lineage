@@ -272,7 +272,7 @@ impl Command {
         let writes = graph.writes.iter().map(|scripted| &scripted.write);
         let named = writes.flat_map(|write| std::iter::once(&write.target).chain(&write.reads));
         let named: Vec<RelationName> = unrepeated(named.chain(catalog.relations())).cloned().collect();
-        let names = Names::of(&named, &self.dialect);
+        let names = Names::of(&named, graph.unread(), &self.dialect);
         match &self.verb {
             Verb::Graph(kept) => self.kept(graph, &names, kept),
             Verb::Lineage(_) | Verb::Unused(_) => Ok(self.whole(&graph, &names, catalog)),
