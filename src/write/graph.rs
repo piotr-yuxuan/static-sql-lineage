@@ -180,7 +180,10 @@ impl Graph {
 
     /// How many statements of the scripts were not read: those refused, those told as not read, and those skipped.
     pub fn unread(&self) -> usize {
-        let told = |finding: &&Finding| matches!(finding, Finding::Refused { .. } | Finding::NotRead { .. });
+        let told = |finding: &&Finding| match finding {
+            Finding::Refused { .. } | Finding::NotRead { .. } => true,
+            Finding::ReplacedTwice { .. } | Finding::DeclaredTwice { .. } | Finding::Cycle { .. } => false,
+        };
         self.findings.iter().filter(told).count() + self.skipped.total()
     }
 

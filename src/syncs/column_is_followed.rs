@@ -143,7 +143,8 @@ impl<'w> Gathered<'w> {
     /// them so, or that no script gives them; nothing where they are known.
     pub fn untold(&self, relation: &RelationName) -> String {
         if self.declared.named_by_any(relation).is_none() && self.filling(relation).next().is_none() {
-            return format!("; the columns of {relation} are unknown: no script declares it or fills it");
+            let none = if self.graph.unread() > 0 { "no script found that" } else { "no script" };
+            return format!("; the columns of {relation} are unknown: {none} declares it or fills it");
         }
         let untold = self.filling(relation).filter(|(_, told)| told.answer.columns.is_none());
         let untold = briefly(untold.map(|(write, _)| &write.id));

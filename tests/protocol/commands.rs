@@ -1319,6 +1319,8 @@ fn a_name_that_names_nothing_is_told_with_those_like_it() {
         let verb = verb.split(' ').collect::<Vec<_>>();
         assert_refused(&command(&[&verb[..], &[name, "--dialect", "duckdb", path]].concat()), told);
     }
+    let unknown = "the columns of s are unknown: no script found that declares it or fills it";
+    assert_refused(&command(&["uses", "s.b", "--dialect", "duckdb", path]), unknown);
 }
 
 #[test]
