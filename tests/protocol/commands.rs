@@ -953,6 +953,17 @@ create view r as select d, sum(e) as t from w group by d;
 ";
 
 #[test]
+fn a_walk_tells_the_shortest_way_to_a_column() {
+    // `q` reads `s` itself and through `v`: what follows it lies two edges away, not three.
+    let sql = "create table s (a int);\ncreate view v as select a from s;\n\
+               create view q as select s.a + v.a as a from s, v;\ncreate view r as select a from q;\n";
+    let path = &scratch("shortest-way.sql", sql);
+    let told = |more: &[&str]| lines(&[&["uses", "s.a", "--dialect", "duckdb", path], more].concat());
+    let pairs = ["1 s -> v: copy a", "1 s -> q: derive a from a", "2 v -> q: derive a from a", "2 q -> r: copy a"];
+    assert_eq!(told(&[])[3..7], pairs);
+}
+
+#[test]
 fn a_walk_is_told_by_pairs_of_relations() {
     let path = &scratch("told.sql", TOLD);
     let told = |arguments: &[&str]| lines(&[arguments, &["--dialect", "duckdb", path]].concat());
@@ -1203,6 +1214,22 @@ fn a_relation_is_named_by_its_last_parts() {
     let found = told("V");
     assert_eq!(found[1], "1 V <- t: copy \"X y\", k as \"k\"", "{found:?}");
     assert_eq!(told("v.\"X y\"")[1], "1 V <- t: copy \"X y\"");
+    // One of fewer parts is another relation, unless the script's schema says otherwise, which nobody knows.
+    // One that no script fills nor lists has no known column.
+    let why =
+        "no script knows the column public.s.z; the columns of public.s are unknown: no script declares it or fills it";
+    let sql = "create view s as select 1 as k;\ncreate view v as select k from s;\n\
+               create view w as select k from public.s;\n";
+    let path = &scratch("told-parts.sql", sql);
+    let apart = "told apart, though s may be the same relation: public.s";
+    assert_eq!(lines(&["uses", "s.k", "--dialect", "postgresql", path])[1], apart);
+    assert_eq!(lines(&["graph", "--after", "s", "--dialect", "postgresql", path])[2], apart);
+    assert_eq!(lines(&["uses", "v.k", "--dialect", "postgresql", path])[1], "no write names it");
+    assert_says(&command(&["uses", "public.s.z", "--dialect", "postgresql", path]), why);
+    // Two databases, one spelling.
+    let sql = "use a\ngo\ncreate view dbo.s as select 1 as k\ngo\nuse b\ngo\ncreate view dbo.s as select 1 as k\ngo\n";
+    let path = &scratch("told-databases.sql", sql);
+    assert_says(&command(&["uses", "dbo.s", "--dialect", "tsql", path]), "dbo.s may be any of a.dbo.s, b.dbo.s");
     // A name that is a relation's, and another's then its column's, is neither: a text gives more of it.
     let sql = "create table x (amount int);\ncreate table s.x.amount (z int);\ncreate table s.y.amount (z int);\n\
                create view v as select z from s.x.amount;\n";
@@ -1349,7 +1376,7 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
             "the write has no step of that name; those with a name: c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, and 3 more",
         ),
         (2, "c3.a", "the paths of 2 of its edges are unknown"),
-        (3, "k.x", "the step lacks the column, or the column reaches no column of the target"),
+        (3, "k.x", "the step lacks the column, or no edge goes through it, as of a constant or a count"),
     ];
     for (line, start, why) in reasons {
         let (id, (step, column)) = (format!("{HOPS}:{line}:1"), start.split_once('.').expect("a step's column"));
@@ -1357,6 +1384,16 @@ fn trace_from_a_step_says_why_it_finds_nothing() {
         let message = format!("no path of the write {id} has a hop at the column {column} of a step {step}: {why}");
         assert_says(&output, &message);
     }
+    // A constant has no edge through it; nor has a column that only decides rows one that bears its value.
+    let sql = "create table s (k int, a int);\ncreate view v as with c as (select k, 'x' as b, upper(a) as d from s where k > 0) \
+               select k, b from c where d = 'X';\ncreate view w as with c as (select k, 'x' as b from s) select k, b from c;\n";
+    let path = &scratch("steps-of-constants.sql", sql);
+    let nothing = "no edge through it bears a value, as of a constant, or of a column that only decides rows";
+    assert_eq!(lines(&["trace", "--dialect", "postgresql", "v/c.d", path])[1..3], [nothing, "rows of v by s: a"]);
+    assert_eq!(lines(&["uses", "--dialect", "postgresql", "v/c.b", path])[1], nothing);
+    let why = "the step lacks the column, or no edge goes through it, as of a constant or a count";
+    let output = command(&["uses", "--dialect", "postgresql", "w/c.b", path]);
+    assert_says(&output, &format!("no path of the write {path}:3:1 has a hop at the column b of a step c: {why}"));
     // A subquery has no name.
     let sql = "create view v as select id from s where id in (select id from u);\n";
     let path = &scratch("steps-unnamed.sql", &format!("create table s (id int); create table u (id int);\n{sql}"));

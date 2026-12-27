@@ -229,7 +229,8 @@ A text holds 4,000 characters at most, unless `--all` is given: where it would h
 fair share, and what a line or a part leaves out is counted, as `+<n> more (--all)`. JSON and a drawing leave out
 nothing. A text gives a relation by the fewest of its last parts that no other relation of the scripts ends with, and
 that are not those of another and a column, and a name without its quotes where the dialect reads the same name so; an
-argument is read back alike. JSON, and the nodes of a drawing, give every name in full.
+argument is read back alike. JSON, and the nodes of a drawing, give every name as a script spells it, so that two
+relations of one spelling, as `dbo.Stage` after two `USE`, read alike there; the text tells them apart.
 
 ### How scripts are read
 
@@ -364,7 +365,7 @@ The text, in this order:
   relation is dropped, a write further on may fail that reads no value of it, as over a view that counts its rows:
   `graph --after <relation>` lists every write that depends on it;
 - a line that says so where no edge of `copy` or `derive` leads on from a column, or that none is found where
-  something below may hide one;
+  something below, a statement skipped among them, may hide one;
 - a line for each pair of relations that edges of `copy` or `derive` join, the nearest first: how many of these edges
   lie from the start, `<child> <- <parent>:` for `trace` or `<parent> -> <child>:` for `uses`, the columns copied,
   `<parent> as <child>` where the two differ, then the columns derived;
@@ -432,13 +433,15 @@ What nothing in the scripts uses, among what their writes fill, each with its nu
   relation that a write with a gap or a refusal may use, as `uses` tells it.
 
 It cannot know what reads them elsewhere, such as a dashboard, nor in what is skipped or not read, and its first line
-says so. The columns stand by
+says so; its second, that a column under a `DISTINCT`, or in a `UNION` without `ALL`, decides which rows its own
+relation has, so that to drop it may change what others read. The columns stand by
 relation, the one that has the most of them first. Then come the lines that `lineage` gives of what may hide an edge.
 Its JSON gives `relations`, `unnamed`, `named` and `untold`, the last three lists of a `relation` and a `column`, and
 the fields of a walk's that tell what may hide a use. Its drawing is these lines, each a note.
 
 ```
 no statement of these files uses what follows, but a dashboard or another query may
+a column under a DISTINCT, or in a UNION without ALL, decides the rows of its own relation too
 relations that no other write reads (2): orders, customers
 columns that no write names, and that lead to none of these relations (3)
   stg_orders: source, loaded_at

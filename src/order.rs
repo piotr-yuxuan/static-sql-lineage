@@ -56,7 +56,8 @@ impl Printed for Ordered<'_> {
             let reads = if upstream { "" } else { ", and none reads it" };
             Line::from(format!("no write fills {}{reads}", self.names.short(relation)))
         });
-        let writes = Part { lines: lines.chain(none).collect(), noun: "writes" };
+        let alike = self.cut.and_then(|(relation, _)| self.names.alike(relation));
+        let writes = Part { lines: lines.chain(none).chain(alike).collect(), noun: "writes" };
         let whole = self.all || writes.size() <= LIMIT;
         let writes = if whole { writes } else { Part { lines: self.layers(), noun: "layers" } };
         std::iter::once(writes).chain(self.found()).collect()

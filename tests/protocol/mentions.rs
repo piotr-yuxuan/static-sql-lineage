@@ -171,6 +171,7 @@ fn unused_tells_what_leads_to_no_last_relation() {
     let told = lines(&["unused", "--dialect", "duckdb", path]);
     let expected = [
         "no statement of these files uses what follows, but a dashboard or another query may",
+        "a column under a DISTINCT, or in a UNION without ALL, decides the rows of its own relation too",
         "relations that no other write reads (5): stg_orders, recent, late, later, latest",
         "columns that no write names, and that lead to none of these relations (3)",
         "  starred: id, amount, source",

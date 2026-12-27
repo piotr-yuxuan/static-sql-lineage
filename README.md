@@ -198,6 +198,7 @@ a CTE `paid`.
 ```console
 $ static-sql-lineage unused --dialect duckdb examples/tpch
 no statement of these files uses what follows, but a dashboard or another query may
+a column under a DISTINCT, or in a UNION without ALL, decides the rows of its own relation too
 relations that no other write reads (5): revenue_by_day, region_report, top_customers, supplier_margin, nation_party
 columns that no write names, and that lead to none of these relations (7)
   order_revenue: order_date, line_count

@@ -45,10 +45,11 @@ impl Printed for Idle<'_> {
             true => "no write uses what follows, but what is told at the end may, or a dashboard",
             false => "no statement of these files uses what follows, but a dashboard or another query may",
         };
+        let own = "a column under a DISTINCT, or in a UNION without ALL, decides the rows of its own relation too";
         let short = relations.iter().map(|relation| self.whole.names.short(relation));
         let read = Line::from(format!("relations that no other write reads ({}):", relations.len())).with(" ", short);
         let mut parts = vec![
-            Part { lines: vec![Line::from(head.to_string()), read], noun: "lines" },
+            Part { lines: vec![Line::from(head.to_string()), Line::from(own.to_string()), read], noun: "lines" },
             self.listed("columns that no write names, and that lead to none of these relations", unnamed),
             self.listed("columns that a write names, but that lead to none of these relations", named),
         ];

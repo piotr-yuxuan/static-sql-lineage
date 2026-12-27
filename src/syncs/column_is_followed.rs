@@ -197,8 +197,11 @@ impl<'w> Gathered<'w> {
     }
 
     /// What says that the columns of `relation` are unknown, with the ids of the writes that leave
-    /// them so; nothing where none does.
+    /// them so, or that no script gives them; nothing where they are known.
     pub fn untold(&self, relation: &RelationName) -> String {
+        if self.declared.named(relation).is_none() && self.filling(relation).next().is_none() {
+            return format!("; the columns of {relation} are unknown: no script declares it or fills it");
+        }
         let untold = self.filling(relation).filter(|(_, told)| told.answer.columns.is_none());
         let untold = briefly(untold.map(|(write, _)| &write.id));
         if untold.is_empty() { untold } else { format!("; the columns of {relation} are unknown: {untold}") }
@@ -273,8 +276,8 @@ impl<'w> Gathered<'w> {
     /// Why no path of the write at `at` has a hop at the column `column` of a step named `step`,
     /// `named` where it has such a step: the write refused, with its reason; no such step, with those
     /// that it has; the
-    /// paths of some of its edges unknown, with their number; else the step lacks the column, or
-    /// the column reaches no column of the target, or a gap of the write hides that it does.
+    /// paths of some of its edges unknown, with their number; else the step lacks the column, or no edge goes
+    /// through it, as of a constant, or a gap of the write hides that one does.
     pub fn no_hop(&self, at: usize, named: bool, step: &Name, column: &Name) -> String {
         let Answered { write, answer, .. } = &self.answers[at];
         let unknown = answer.unrouted();
@@ -285,7 +288,7 @@ impl<'w> Gathered<'w> {
             (None, true) => {
                 let gaps = listing(unrepeated(answer.gaps.iter().map(|gap| gap.reason)).map(|reason| spelled(&reason)));
                 let gaps = if gaps.is_empty() { gaps } else { format!(", unless a gap of the write hides it: {gaps}") };
-                format!("the step lacks the column, or the column reaches no column of the target{gaps}")
+                format!("the step lacks the column, or no edge goes through it, as of a constant or a count{gaps}")
             }
         };
         format!("no path of the write {write} has a hop at the column {column} of a step {step}: {why}")

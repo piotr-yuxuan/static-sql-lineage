@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::engine::grammar::Grammar;
+use crate::format::Line;
 use crate::shared::end::End;
 use crate::shared::name::{Name, RelationName, dotted};
 use crate::shared::text::{briefly, meant};
@@ -54,6 +55,18 @@ impl<'n> Names<'n> {
         format!("{}.{}", self.short(&end.relation), self.plain(&end.column))
     }
 
+    /// The line that tells the other relations that may be `relation`, those of which one's parts end with the other's,
+    /// as `public.s` and `s`; none where there are none.
+    pub fn alike(&self, relation: &RelationName) -> Option<Line> {
+        let ends = |one: &RelationName, other: &RelationName| one.parts().ends_with(other.parts());
+        let others = self.relations.iter().filter(|other| **other != relation);
+        let others = others.filter(|other| ends(other, relation) || ends(relation, other));
+        let mut others: Vec<String> = others.map(|other| self.short(other)).collect();
+        others.sort();
+        let head = format!("told apart, though {} may be the same relation:", self.short(relation));
+        (!others.is_empty()).then(|| Line::from(head).with(" ", others))
+    }
+
     /// What to ask instead of `text`, which names no relation, as [`meant`] says it: relations like it, or
     /// like what is before its last part, where that may be a column.
     pub fn meant(&self, text: &str) -> String {
@@ -73,11 +86,11 @@ impl<'n> Names<'n> {
         }
         let found = self.relations.iter().filter(|relation| relation.parts().ends_with(last.parts()));
         let mut found: Vec<&RelationName> = found.copied().collect();
-        found.sort_by_cached_key(|relation| relation.to_string());
+        found.sort_by_cached_key(|relation| self.short(relation));
         match found[..] {
             [] => Ok(None),
             [one] => Ok(Some(one.clone())),
-            _ => Err(format!("{text} may be any of {}", briefly(found))),
+            _ => Err(format!("{text} may be any of {}", briefly(found.iter().map(|relation| self.short(relation))))),
         }
     }
 }

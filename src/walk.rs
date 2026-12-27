@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 //! How a walk over the lineage of scripts prints.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::{Entry, HashMap};
+use std::collections::{HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
@@ -90,7 +91,8 @@ impl<'l> Sorted<'l> {
         let bearing: HashMap<&End, Vec<&Met>> = bearing.into_iter().collect();
         let mut away = HashMap::new();
         while let Some((column, distance)) = next.pop_front() {
-            if away.insert(column, distance).is_none() {
+            if let Entry::Vacant(nearest) = away.entry(column) {
+                nearest.insert(distance);
                 let edges = bearing.get(column).into_iter().flatten();
                 next.extend(edges.map(|edge| (edge.ends(upstream).1, distance + 1)));
             }
@@ -118,7 +120,18 @@ impl Followed<'_> {
     /// writes fail without it; and that no edge bears a value, where none does.
     pub fn opened(&self, start: &Start, sorted: &Sorted) -> Vec<Line> {
         let ended = self.ended(start).filter(|_| sorted.values.is_empty()).map(|none| Line::from(none.to_string()));
-        std::iter::once(self.opening(start)).chain(self.breaking(start)).chain(ended).collect()
+        let alike = match start {
+            Start::Column(End { relation, .. }) | Start::Relation { relation } => self.names.alike(relation),
+            Start::Step { .. } => None,
+        };
+        let opening = std::iter::once(self.opening(start)).chain(alike);
+        opening.chain(self.breaking(start)).chain(ended).collect()
+    }
+
+    /// Whether nothing told beside the walk may hide what it lacks: no gap, no refusal, no finding, and no statement
+    /// that is skipped.
+    pub fn sure(&self) -> bool {
+        self.walk.hiding.is_empty() && self.graph.skipped.total() == 0
     }
 
     /// The columns that a walk from `start`, downstream, meets by its value and that writes mention, each with
@@ -167,7 +180,7 @@ impl Followed<'_> {
             Start::Relation { .. } => "reads",
             Start::Step { .. } => return None,
         };
-        Some(Line::from(match self.walk.hiding.is_empty() {
+        Some(Line::from(match self.sure() {
             true => format!("no write {verb} it"),
             false => format!("no write found that {verb} it, but what is told below may hide one"),
         }))
@@ -191,9 +204,14 @@ impl Followed<'_> {
     /// [`Followed::described`] tells.
     pub fn ended(&self, start: &Start) -> Option<&'static str> {
         let known = match start {
-            Start::Column(end) if self.upstream => self.gathered.whole(end)?,
+            Start::Column(end) if self.upstream => self.gathered.whole(end)? && self.graph.skipped.total() == 0,
             Start::Relation { .. } if self.upstream => return None,
-            _ => self.walk.hiding.is_empty(),
+            Start::Step { .. } if self.sure() => {
+                return Some(
+                    "no edge through it bears a value, as of a constant, or of a column that only decides rows",
+                );
+            }
+            _ => self.sure(),
         };
         let told = [
             [
