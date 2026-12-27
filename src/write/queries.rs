@@ -771,17 +771,16 @@ impl<'t> Joining<'t> {
     }
 
     /// The names that both sides of a `NATURAL` join show, the right one from the place `right` on, in the
-    /// order of the left one; one that is none where a side is unknown.
+    /// order of the left one; then none, where a side may show another.
     pub fn common(&self, right: usize, found: &Queries) -> Vec<Option<Name>> {
         let mut since = self.from.sources.iter().filter(|at| **at >= self.since.0);
-        if since.any(|at| found.sources[*at].columns.lacks_names()) {
-            return vec![None];
-        }
+        let unknown = since.any(|at| found.sources[*at].columns.lacks_names()).then_some(None);
         let shown = &self.from.shown;
         let named = |one: &&Shown| {
             one.name.is_some() && !found.hides(&one.seen) && shown[right..].iter().any(|other| other.name == one.name)
         };
-        shown[self.since.1..right].iter().filter(named).map(|shown| shown.name.clone()).collect()
+        let known = shown[self.since.1..right].iter().filter(named).map(|shown| shown.name.clone());
+        known.chain(unknown).collect()
     }
 
     /// The keys `names` of a join, whose right side begins at `count` among the sources and at `right` among

@@ -340,11 +340,16 @@ cases! {
     // Nobody knows which names such an item has, one of which may be a key of the join.
     a_natural_join_of_an_item_of_several_columns_is_told: {
         rule("duckdb", S, "select y from w natural join (select k, columns('^a$') from s) d",
-            "w.y -> y copy; gap unresolved_reference - -");
+            "w.y -> y copy; w.k, s.k -> y rows; gap unresolved_reference - -");
         rule("duckdb", S, "select d.a from (select a, columns(['b', 'k']) from s) d natural join (select b from u) e",
             "s.a -> a copy; gap unresolved_reference - -");
         rule("postgresql", S, "select y from w natural join (select k, (b).* from s) d",
-            "w.y -> y copy; gap unresolved_reference - -");
+            "w.y -> y copy; w.k, s.k -> y rows; gap unresolved_reference - -");
+    };
+    a_union_by_name_of_an_item_of_several_columns_is_told: {
+        rule("duckdb", S, "select x from u union all by name select columns('k|a') from s", "gap wildcard - -");
+        rule("duckdb", S, "select x from (select x from u union all by name select columns('k|a') from s) d",
+            "u.x -> x copy; gap wildcard - -");
     };
     a_key_that_an_item_of_several_columns_may_give_is_told: rule("duckdb", S,
         "select s.a from s join (select columns('^k$'), x from u) d(k, q) using (k)",

@@ -914,11 +914,16 @@ impl<'t> Queried<'t> {
         if each { Heading::whole(names.known) } else { names.in_place() }
     }
 
-    /// The names of its output columns as a set operation pairs them with those of `other`, if it is read, by name or
-    /// by place: these are as many as those of `other`.
+    /// The names of its output columns as a set operation pairs them with those of `other`, if it is read: by name,
+    /// which an item that stands for several columns does not say; or by place, as many as those of `other`.
     pub fn names_beside(&self, other: Option<&Queried>, by_name: bool) -> Heading<Option<Name>> {
         let known = other.map(|other| &other.columns).filter(|columns| columns.ordered());
-        if by_name { self.names() } else { self.names_in_place(known.map(|columns| columns.known.len())) }
+        if !by_name {
+            return self.names_in_place(known.map(|columns| columns.known.len()));
+        }
+        let names = self.names();
+        let said = if names.lacks_names() { Err(None) } else { Ok(()) };
+        Heading { all: names.all.clone().and(said), ..names }
     }
 }
 
