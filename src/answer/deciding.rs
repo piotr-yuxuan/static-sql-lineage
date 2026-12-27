@@ -56,10 +56,10 @@ impl<'t> Uses<'_, 't> {
     /// The rows of what the query at `at` reads, which are its own; and what is unknown, where it keeps some
     /// of them alone, and a step gives them in an order that nothing else reads.
     pub fn sources(&mut self, at: usize) -> Deciding {
-        let steps = self.queries.steps(at);
-        let mut uses: Vec<Use> = steps.iter().map(|step| Use::rows(*step)).collect();
+        let inputs = self.queries.inputs(at);
+        let mut uses: Vec<Use> = inputs.iter().map(|query| Use::rows(*query)).collect();
         let limited = self.queries.tails(at).iter().any(|tail| tail.limited);
-        if limited && steps.into_iter().any(|step| self.ordered(step)) {
+        if limited && inputs.into_iter().any(|query| self.ordered(query)) {
             uses.push(self.order_missed(Kind::Rows));
         }
         Deciding { clause: None, uses }
@@ -335,7 +335,7 @@ impl<'t> Uses<'_, 't> {
                 return true;
             }
             if after == 0 {
-                pending.extend(self.queries.steps(query));
+                pending.extend(self.queries.inputs(query));
             }
         }
         false

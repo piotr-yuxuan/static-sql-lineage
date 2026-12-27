@@ -127,7 +127,7 @@ pub enum Origins {
     /// A relation, as it is named, or as it is known, with its columns, as far as they are.
     Relation(RelationName, Vec<Name>),
     /// A query.
-    Step(usize),
+    Query(usize),
 }
 
 /// A join: the clause that it is; the sources that its condition sees, those since the last comma; and the
@@ -349,15 +349,15 @@ impl<'t> Queries<'t> {
     }
 
     /// The queries that the rows of the one at `index` come from, by its sources or its branches.
-    pub fn steps(&self, index: usize) -> Vec<usize> {
+    pub fn inputs(&self, index: usize) -> Vec<usize> {
         if let Body::Set { branches, .. } = &self.all[index].body {
             return branches.to_vec();
         }
-        let steps = self.read_by(index).filter_map(|(_, source)| match source.what {
-            Origins::Step(step) => Some(step),
+        let queries = self.read_by(index).filter_map(|(_, source)| match source.what {
+            Origins::Query(query) => Some(query),
             Origins::Relation(..) => None,
         });
-        steps.collect()
+        queries.collect()
     }
 
     /// Whether the rows of the query at `index` are made into one value, in their order: an array, or the text of
@@ -440,7 +440,7 @@ impl<'t> Queries<'t> {
     pub fn relations(&self) -> impl Iterator<Item = &RelationName> {
         (0..self.all.len()).flat_map(|index| self.read_by(index)).filter_map(|(_, source)| match &source.what {
             Origins::Relation(relation, _) => Some(relation),
-            Origins::Step(_) => None,
+            Origins::Query(_) => None,
         })
     }
 
@@ -469,8 +469,8 @@ impl<'t> Queries<'t> {
 
     /// Whether the source at `at` holds what is written at `stand`.
     pub fn holds(&self, at: usize, stand: &Stand) -> bool {
-        let Origins::Step(step) = self.sources[at].what else { return false };
-        self.around(stand).any(|around| around.query == step)
+        let Origins::Query(query) = self.sources[at].what else { return false };
+        self.around(stand).any(|around| around.query == query)
     }
 
     /// Whether a source that a name written at `stand` may read has unknown columns.
@@ -564,7 +564,7 @@ impl<'t> Queries<'t> {
 
     /// Whether `source` is a function that gives rows, whose columns are all computed from what it reads.
     pub fn gives_rows(&self, source: &Source) -> bool {
-        matches!(source.what, Origins::Step(step) if matches!(self.all[step].body, Body::Function(..)))
+        matches!(source.what, Origins::Query(query) if matches!(self.all[query].body, Body::Function(..)))
     }
 
     /// The first output column that the alias `name` names, among those of the items that `stand` may read.

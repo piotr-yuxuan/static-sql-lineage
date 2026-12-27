@@ -190,7 +190,7 @@ impl Ways<'_, '_, '_> {
     /// Adds to `found` where `uses` go, but for the rows of a query of which `beside`, read with them,
     /// read a column; to their values alone where they are `valued`, unless they read the rows too.
     fn go(&self, uses: &[Use], valued: bool, beside: &[Use], found: &mut Vec<(Kind, Result<usize, Standing>)>) {
-        let read = |query| beside.iter().any(|other| other.read.step() == Some(query));
+        let read = |query| beside.iter().any(|other| other.read.query() == Some(query));
         for used in uses {
             let next = match used.read {
                 Used::End(end) => Ok(end),

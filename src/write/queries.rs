@@ -415,7 +415,7 @@ impl<'r, 't> Nesting<'r, 't> {
     /// read the names of the former: its laterals, and the subqueries of its conditions.
     pub fn moved(&mut self, index: usize, to: usize, taken: &Joining<'t>) {
         for source in &taken.from.sources {
-            let Origins::Step(step) = self.found.sources[*source].what else { continue };
+            let Origins::Query(step) = self.found.sources[*source].what else { continue };
             let within = self.found.all[step].within.iter_mut();
             within.filter(|stand| stand.query == index).for_each(|stand| stand.query = to);
         }
@@ -483,7 +483,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let step = self.query(node, held);
         let query = &self.found.all[step];
         let (parts, columns) = (query.name.iter().cloned().collect(), query.names());
-        Source { parts, what: Origins::Step(step), columns, hidden: false }
+        Source { parts, what: Origins::Query(step), columns, hidden: false }
     }
 
     /// Where a source of the query at `query` stands that may read the names of those before it.
@@ -558,7 +558,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let cte = self.ctes.iter().rev().find(|(name, _)| Some(name) == named.as_ref());
         if let Some((name, step)) = cte {
             let columns = self.found.all[*step].names();
-            return Some(Source { parts: vec![name.clone()], what: Origins::Step(*step), columns, hidden: false });
+            return Some(Source { parts: vec![name.clone()], what: Origins::Query(*step), columns, hidden: false });
         }
         Some(self.known(self.sql.relation(table)?))
     }
@@ -640,7 +640,7 @@ impl<'r, 't> Nesting<'r, 't> {
         let known = outputs.map(|name| Output::of(name, Value::Computed(reads.clone()))).collect();
         self.found.all[step].body = Body::Function(name, reads);
         self.found.all[step].columns = Heading { known, all: Err(None) };
-        Source { parts, what: Origins::Step(step), columns: self.found.all[step].names(), hidden: false }
+        Source { parts, what: Origins::Query(step), columns: self.found.all[step].names(), hidden: false }
     }
 
     /// The name of the function that `call`, the query at `step`, calls, `at` the offset of its alias, and

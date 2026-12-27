@@ -43,7 +43,7 @@ impl Use {
 
 impl Used {
     /// The query whose column this is, if it is one.
-    pub fn step(&self) -> Option<usize> {
+    pub fn query(&self) -> Option<usize> {
         if let Used::Column(query, _) = self { Some(*query) } else { None }
     }
 }
@@ -361,7 +361,7 @@ impl<'q, 't> Uses<'q, 't> {
         let own = node.children().into_iter();
         own.chain(self.window_keys(stand, &window.over)).for_each(|child| self.read(stand, child, kind, uses));
         let unordered = matches!(window.this, Expression::RowNumber(_)) && !self.orders(stand, &window.over);
-        if unordered && self.queries.steps(stand.query).into_iter().any(|step| self.ordered(step)) {
+        if unordered && self.queries.inputs(stand.query).into_iter().any(|query| self.ordered(query)) {
             uses.push(self.order_missed(kind));
         }
     }
@@ -455,9 +455,9 @@ impl<'q, 't> Uses<'q, 't> {
     pub fn untold(&mut self, source: usize, parts: &[impl Display], kind: Kind, uses: &mut Vec<Use>) {
         let source = &self.queries.sources[source];
         match (&source.what, &source.columns.all) {
-            (Origins::Step(step), _) if self.queries.gives_rows(source) => {
-                let last = self.queries.all[*step].columns.known.len() - 1;
-                uses.push(Use { kind, read: Used::Column(*step, last) });
+            (Origins::Query(query), _) if self.queries.gives_rows(source) => {
+                let last = self.queries.all[*query].columns.known.len() - 1;
+                uses.push(Use { kind, read: Used::Column(*query, last) });
             }
             (_, Err(Some(_))) => {}
             _ => {
@@ -492,7 +492,7 @@ impl<'q, 't> Uses<'q, 't> {
             Seen::Unknown => return,
         };
         let read = match &self.queries.sources[source].what {
-            Origins::Step(step) => Used::Column(*step, column),
+            Origins::Query(query) => Used::Column(*query, column),
             Origins::Relation(relation, columns) => {
                 let end = End { relation: relation.clone(), column: columns[column].clone() };
                 let next = self.ends.len();
