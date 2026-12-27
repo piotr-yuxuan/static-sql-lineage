@@ -3,7 +3,7 @@
 //! that its answer tells. The kinds are those of the Answer entry; a rule of one product is the one that
 //! its documentation gives, or, for DuckDB, that the product showed when it ran the query.
 
-use super::trace_in;
+use super::{answer_in, trace_in};
 
 /// The relations of a rule that names no others.
 const S: &str = "s(k, a, b) u(k, x, z) w(k, y)";
@@ -381,6 +381,8 @@ cases! {
             rule("duckdb", S, &format!("select k from (select b as k, {chosen} from s) d"), "s.b -> k copy");
             rule("duckdb", S, &format!("select z from (select {chosen}, b as z from s) d"), "s.b -> z copy");
         }
+        let answer = answer_in("duckdb", &[("s", &["k", "a"])], "select d.k from (select columns('k|a') from s) d");
+        assert_eq!(answer["gaps"][0]["detail"], "nobody can tell whether k is a column");
         rule("duckdb", S, "select k from (select columns(['b', 'a']), k from s) d", "s.k -> k copy");
         rule("duckdb", S, "select k from (select columns(*) as x, k from s) d", "s.k -> k copy");
     };
