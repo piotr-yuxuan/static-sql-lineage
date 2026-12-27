@@ -111,11 +111,11 @@ pub struct Write {
     pub rank: usize,
 }
 
-/// One query that a write is read into: its tree in the statement; the target's columns onto which its
-/// output columns map by position, or none where it names them, or where nobody knows those of a contribute write's
-/// target; whether a contribute statement lists these columns of the target, rather than takes them all; whether it
-/// reads the target's own row, whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads
-/// its statement into.
+/// One query that a write is read into: its tree in the statement; the target's columns onto which its output columns
+/// map by position, or none where it names them, or where nobody knows those of a contribute write's target; whether a
+/// contribute statement lists these columns of the target, rather than takes them all; whether it reads the target's
+/// own row, whose conditions then give no edge; and its index among the pieces that [`Write::read`] reads its statement
+/// into.
 pub struct Piece {
     pub columns: Option<Vec<Name>>,
     pub listed: bool,
@@ -139,11 +139,11 @@ impl Piece {
     }
 }
 
-/// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set
-/// operation, its kind as protocol 1 spells it; its name, a CTE's or a derived table's, as
-/// the write spells it; its place in the write's SQL, none where its own scope writes no
-/// name, but a derived table of `VALUES` with an alias, placed at its `VALUES`; its ancestry; and the names of its columns, none where a `*` leaves them unknown. A step that
-/// several pieces hold is equal in each.
+/// A step of a write's query: a CTE, a derived table, a subquery or a branch of a set operation, its kind as protocol 1
+/// spells it; its name, a CTE's or a derived table's, as the write spells it; its place in the write's SQL, none where
+/// its own scope writes no name, but a derived table of `VALUES` with an alias, placed at its `VALUES`; its ancestry;
+/// and the names of its columns, none where a `*` leaves them unknown. A step that several pieces hold is equal in
+/// each.
 #[derive(Clone, PartialEq, Serialize)]
 pub struct Step {
     pub kind: StepKind,

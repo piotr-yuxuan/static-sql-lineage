@@ -261,8 +261,8 @@ impl Command {
     /// What the command prints, or why it cannot run: a path that does not read, or an argument that
     /// names nothing of the scripts. The scripts that [`Command::scripts`] reads give the graph of their
     /// writes and the catalog of their declarations; then `graph` prints the graph as
-    /// [`Command::spell`] spells it, or the part of it that its options keep, `lineage` the whole lineage of every write, and `trace` and `uses`
-    /// the walk from the argument, upstream or downstream, over the lineage of the writes.
+    /// [`Command::spell`] spells it, or the part of it that its options keep, `lineage` the whole lineage of every
+    /// write, and `trace` and `uses` the walk from the argument, upstream or downstream, over the lineage of the writes.
     #[tracing::instrument(level = "info", skip_all, fields(dialect = %self.dialect.name(), files = Empty, writes = Empty))]
     pub fn run(&self) -> Result<String, String> {
         let scripts = self.scripts()?;

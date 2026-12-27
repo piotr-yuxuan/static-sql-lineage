@@ -130,10 +130,10 @@ pub fn parsed(text: &str, dialect: &dyn Grammar) -> Result<Expression, polyglot_
     tokens.map_or_else(|| dialect.parse(&text), |tokens| dialect.parse_tokens(tokens, &text))
 }
 
-/// The tokens under `dialect` of `text`, a statement whose words are `words`, those of its grants and
-/// tags among them, with each query that [`operands`] and [`arrays`] find in two more pairs of
-/// parentheses, which change nothing of its meaning, and each name that [`mistaken`] finds with a [`MARK`]; none where they find none. Each added token stands at the place of the one
-/// beside it, so that every place is that of `text`, by which a name is read.
+/// The tokens under `dialect` of `text`, a statement whose words are `words`, those of its grants and tags among them,
+/// with each query that [`operands`] and [`arrays`] find in two more pairs of parentheses, which change nothing of its
+/// meaning, and each name that [`mistaken`] finds with a [`MARK`]; none where they find none. Each added token stands
+/// at the place of the one beside it, so that every place is that of `text`, by which a name is read.
 fn paired(text: &str, words: &Words, dialect: &dyn Grammar) -> Option<Vec<Token>> {
     let found = operands(words).chain(arrays(words)).flatten().chain(mistaken(words, dialect)).next();
     found?;
@@ -367,12 +367,12 @@ pub fn name_written(name: &str, sql: &Sql, alias: Option<usize>) -> String {
     run.map_or(name.to_string(), |run| sql.chars[run[0].span.start..run[width - 2].span.end].iter().collect())
 }
 
-/// The offset of the word that opens a step, a derived table, a subquery or a branch, whose first
-/// name is at `offset` in the text of `words`: its `SELECT`, or the `FROM` with which DuckDB's may
-/// begin, since polyglot-sql's tree of a query has no place (row `step_place`). It is the first of the two in the text that holds the name, as
-/// [`Words::start`] says where it begins, else in the one that holds that text, and so on: a `FROM`
-/// alone opens a query where the text begins with it, with a `WITH`, or with the `INSERT` or the
-/// `CREATE` that the query is for, but for `TRIM (FROM ...)`, which holds none.
+/// The offset of the word that opens a step, a derived table, a subquery or a branch, whose first name is at `offset`
+/// in the text of `words`: its `SELECT`, or the `FROM` with which DuckDB's may begin, since polyglot-sql's tree of a
+/// query has no place (row `step_place`). It is the first of the two in the text that holds the name, as
+/// [`Words::start`] says where it begins, else in the one that holds that text, and so on: a `FROM` alone opens a query
+/// where the text begins with it, with a `WITH`, or with the `INSERT` or the `CREATE` that the query is for, but for
+/// `TRIM (FROM ...)`, which holds none.
 pub fn unplaced_queries(words: &Words, offset: usize) -> Option<usize> {
     let mut end = words.at(offset);
     loop {

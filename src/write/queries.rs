@@ -539,9 +539,9 @@ impl<'r, 't> Nesting<'r, 't> {
         self.found.sources.push(source);
     }
 
-    /// Names each of `columns`, those of a source, that is one of those before it, where the dialect tells them apart by a
-    /// number: the first that no other has, `k`, then `k_1`. Where one of them has a name that nobody can tell, nor can
-    /// anybody tell this number, nor whether a name after it is this one.
+    /// Names each of `columns`, those of a source, that is one of those before it, where the dialect tells them apart
+    /// by a number: the first that no other has, `k`, then `k_1`. Where one of them has a name that nobody can tell,
+    /// nor can anybody tell this number, nor whether a name after it is this one.
     pub fn numbered(&self, columns: &mut Heading<Option<Name>>) {
         let (mut taken, mut untold, told) = (HashSet::new(), HashSet::new(), !columns.lacks_names());
         for column in columns.known.iter_mut().filter(|_| self.sql.dialect.numbers_names()) {
@@ -751,8 +751,8 @@ impl<'r, 't> Nesting<'r, 't> {
     }
 
     /// Takes its name, outside the query, from each of `given` that a column before it may have too, so that nobody can
-    /// tell which of them a name means: one of `chosen`, or one of those of `sources`, which a `*` lists, before its own,
-    /// the first one for a key.
+    /// tell which of them a name means: one of `chosen`, or one of those of `sources`, which a `*` lists, before its
+    /// own, the first one for a key.
     pub fn doubt(&self, given: &mut [Output<'t>], sources: &[usize], chosen: &Heading<Option<Name>>) {
         for column in given {
             let own = if let Value::Listed(seen, _) = &column.value { seen.first() } else { None };
@@ -765,9 +765,9 @@ impl<'r, 't> Nesting<'r, 't> {
         }
     }
 
-    /// The names that the columns may have whose names nobody can tell, of those of `sources` before the one at `until`,
-    /// where the dialect lets two columns share a name and tells them apart by a number: any, where a list names some of
-    /// them; and else those of the others too, which a number may tell apart.
+    /// The names that the columns may have whose names nobody can tell, of those of `sources` before the one at
+    /// `until`, where the dialect lets two columns share a name and tells them apart by a number: any, where a list
+    /// names some of them; and else those of the others too, which a number may tell apart.
     pub fn unsaid(&self, sources: &[usize], until: usize) -> Heading<Option<Name>> {
         let before = sources.iter().filter(|at| **at < until && self.sql.dialect.numbers_names());
         let untold = before.map(|at| &self.found.sources[*at]).filter(|source| source.columns.lacks_names());

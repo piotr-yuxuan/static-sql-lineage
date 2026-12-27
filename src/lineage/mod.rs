@@ -169,7 +169,8 @@ impl<'l> Way<'l> {
 }
 
 impl<'w, K: Copy + Ord, H> Lineage<'w, K, H> {
-    /// The lineage of `writes`, none of whose edges is joined yet, `bears` telling the kinds of those that bear a value.
+    /// The lineage of `writes`, none of whose edges is joined yet, `bears` telling the kinds of those that bear a
+    /// value.
     pub fn of(writes: Vec<Filling<'w>>, bears: fn(K) -> bool) -> Lineage<'w, K, H> {
         let (found, mentions) = (HashMap::new(), HashMap::new());
         Lineage { writes, bears, edges: Vec::new(), found, mentions, hiding: Vec::new() }

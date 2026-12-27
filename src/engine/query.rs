@@ -122,10 +122,10 @@ pub struct Heading<T> {
     pub all: Result<(), Option<RelationName>>,
 }
 
-/// One of the sources of a query: the names by which a column is qualified, its alias, or the parts of the
-/// relation's, none for a derived table without an alias; what it is; the names of its columns, after the
-/// list of its alias; how many of the first of these that list takes by their places; and whether only the condition of its join sees them, as those of the right side of
-/// a semi-join or of an anti-join.
+/// One of the sources of a query: the names by which a column is qualified, its alias, or the parts of the relation's,
+/// none for a derived table without an alias; what it is; the names of its columns, after the list of its alias; how
+/// many of the first of these that list takes by their places; and whether only the condition of its join sees them, as
+/// those of the right side of a semi-join or of an anti-join.
 pub struct Source {
     pub parts: Vec<Name>,
     pub what: Origins,
@@ -653,8 +653,8 @@ impl<'t> Queries<'t> {
         matches!(source.what, Origins::Query(query) if matches!(self.all[query].body, Body::Function(..)))
     }
 
-    /// The last output column that the alias `name` names, as DuckDB reads it, among those of the items that `stand` may
-    /// read.
+    /// The last output column that the alias `name` names, as DuckDB reads it, among those of the items that `stand`
+    /// may read.
     pub fn alias(&self, stand: &Stand, name: &Name) -> Option<usize> {
         let aliased = |column: &Output| column.alias.is_some_and(|item| item < stand.items);
         let known = &self.all[stand.query].columns.known;

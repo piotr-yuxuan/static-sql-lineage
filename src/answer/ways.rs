@@ -47,7 +47,8 @@ pub struct Standings {
     looped: HashSet<usize>,
 }
 
-/// The standings from which a way leads to an end, each with where what leads there stands among what is next, in order.
+/// The standings from which a way leads to an end, each with where what leads there stands among what is next, in
+/// order.
 pub type Leading = HashMap<usize, Vec<usize>>;
 
 impl Standings {
@@ -74,8 +75,8 @@ impl Standings {
         leading
     }
 
-    /// The standings from which a way leads to `end` through neither `standing` nor those that `way` left, where `standing`
-    /// is in a loop and several ways go on from it, so that none is followed in vain; none elsewhere.
+    /// The standings from which a way leads to `end` through neither `standing` nor those that `way` left, where
+    /// `standing` is in a loop and several ways go on from it, so that none is followed in vain; none elsewhere.
     pub fn ahead(&self, standing: usize, end: usize, way: &[(usize, Kind)]) -> Option<Leading> {
         let after = self.next[standing].iter().filter(|(_, next)| next.is_err()).count();
         (after > 1 && self.looped.contains(&standing)).then(|| {

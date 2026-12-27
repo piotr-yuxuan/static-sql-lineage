@@ -119,8 +119,9 @@ impl Followed<'_> {
         }
     }
 
-    /// The writes that fail once what the walk is from is dropped: those that mention the column, or that
-    /// need the relation, as [`Walk`] gives them; then the others that mention a column that its value reaches; each as a text calls it.
+    /// The writes that fail once what the walk is from is dropped: those that mention the column, or that need the
+    /// relation, as [`Walk`] gives them; then the others that mention a column that its value reaches; each as a text
+    /// calls it.
     pub fn failing(&self) -> [Vec<String>; 2] {
         let alone = Graph::alone(&self.graph.writes);
         let (own, others): (Vec<_>, Vec<_>) = self.walk.mentions.iter().partition(|(own, ..)| *own);

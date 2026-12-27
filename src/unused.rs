@@ -35,7 +35,7 @@ impl Idle<'_> {
 
 impl Printed for Idle<'_> {
     /// What nobody can tell from scripts; the relations that none of them reads; the columns that lead to none
-    /// of these, those that none names, those that one names, then those of which something hides a use; and
+    /// of these, those that none mentions, those that one does, then those of which something may hide a use; and
     /// what [`Followed::hidden`] tells.
     fn parts(&self) -> Vec<Part> {
         let Unused { relations, unmentioned, mentioned, untold } = &self.unused;

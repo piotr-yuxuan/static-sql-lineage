@@ -75,8 +75,8 @@ impl<'w> Gathered<'w> {
         Gathered { writes, answers, graph, declared, catalog }
     }
 
-    /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the gaps
-    /// and the refusal of each answer, then the findings that [`Hiding::of_findings`] gives.
+    /// The lineage of these writes: the edges of their answers, and what they mention; and what may hide an edge, the
+    /// gaps and the refusal of each answer, then the findings that [`Hiding::of_findings`] gives.
     pub fn lineage(&self) -> Lineage<'_, Kind, Hiding<'_>> {
         let mut lineage = Lineage::of(self.fillings().collect(), Kind::bears_value);
         for (at, Answered { write, answer, .. }) in self.answers.iter().enumerate() {
