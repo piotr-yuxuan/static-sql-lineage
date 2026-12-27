@@ -32,15 +32,16 @@ unknown is not none.
   columns: when several kinds apply, the first of `copy`, `derive`, `rows` is kept, but a `UNION` that copies in one
   branch and computes in another gives a `derive`, as the word *copy* says. Where a `*` over one relation alone gives a
   relation its listed columns, each comes from the column of the same name. This is for a `*` over a relation that
-  nobody describes, and the gap that says so stays. An `INSERT` takes its columns by their places and not by their
-  names, so that its `*` tells none of them.
+  nobody describes, and the gap that says so stays. An `INSERT`, or a list of names, takes the columns by their places
+  and not by their names, so that the `*` tells none of them there.
 - mention (write, column): the write names this column of a relation, wherever the name stands, or takes it by its
   place, so that once the column is dropped the write fails, or takes another in its stead. A `*` alone mentions none.
-  But a name that finds its column through the `*` of a step mentions the column that this `*` takes; and where the
-  columns that a `*` gives are taken by their places, by a list of names, by the number of one of them, by the other
-  branch of a set operation, by a comparison or by an `INSERT`, each is mentioned. Two branches that take the same
-  columns of the same relation lose them together, and so mention none. The column list of an `INSERT`, a `SET` and a
-  condition on the target mention columns of the target; an `INSERT` without a list mentions all those that it fills.
+  But a name that finds its column through the `*` of a step mentions the column that this `*` takes. And where the
+  columns that a `*` gives are taken by their places, by the other branch of a set operation, by a comparison, by an
+  `INSERT`, by a list of names or by the number of one of them, each is mentioned, up to the last that the list names or
+  that the number says. Two branches that take the same columns of the same relation lose them together, so that they
+  mention none of them for each other. The column list of an `INSERT`, a `SET` and a condition on the target mention
+  columns of the target; an `INSERT` without a list mentions all those that it fills.
 - miss (write, reason): an edge of the write may be missing here, and this is a gap.
 - refuse (write, reason): the write cannot be read as one, and nothing of it is traced.
 - tell (write): the answer is given whole, and does not change any more.

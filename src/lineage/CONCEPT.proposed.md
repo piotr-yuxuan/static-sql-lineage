@@ -14,8 +14,9 @@ sooner too after a number of edges, where somebody gives one: the edges that lie
 are then counted and no more. Where several writes fill one relation, each of them is followed. Where nobody can tell
 what lies further, the walk says so, with the write that hides it. What a column reaches is told with every gap of the
 writes that read a relation on the way, and with every write that mentions the column, or one that its value reaches,
-even where no edge leads further, or the walk ends sooner: once the column is dropped, that write may no longer run.
-What was not read is told with every walk, so that an empty one is not taken for a column that nothing uses.
+even where no edge leads further, or the walk ends sooner: once the column is dropped, that write may fail, or fill its
+relation otherwise. What was not read is told with every walk, so that an empty one is not taken for a column that
+nothing uses.
 
 ## State
 
@@ -31,7 +32,8 @@ What was not read is told with every walk, so that an empty one is not taken for
   reads are known, even where it has no edge.
 - join (write, edge): the edge of this write is part of the lineage. Where several writes give one pair of columns, the
   first of `copy`, `derive`, `rows` is kept, with every one of those writes.
-- mention (write, column): the text of this write names the column, and cannot run once the column is dropped.
+- mention (write, column): this write names the column, or takes it by its place, so that once the column is dropped the
+  write fails, or takes another in its stead.
 - hide (gap, refusal or statement): this may hide an edge, and nobody can say which.
 - trace (column): the column is followed upstream, from child to parent, each edge once. Columns that reach each other are
   told as a cycle.
